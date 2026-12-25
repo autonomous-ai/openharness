@@ -357,6 +357,15 @@ class _LineWork {
   /// The agents whose turn's end it told before its first list, which may be older than that word;
   /// null once that list came.
   Set<String>? turnsHeard = {};
+
+  /// The agents its first list said `unknown` of, until a turn's end is told: a question of theirs is asked in a turn.
+  final Set<String> unknown = {};
+
+  /// It told that [agentId]'s turn is over.
+  void turnOver(String agentId) {
+    turnsHeard?.add(agentId);
+    unknown.remove(agentId);
+  }
 }
 
 /// A line that is not proved ([AppNotifier.lineProved]). A new one each time the app leaves: an
@@ -6177,8 +6186,9 @@ class AppNotifier extends ChangeNotifier {
         machine.agentsLoadError = null;
         if (!hadAgents) _askSlowMachineAgain(machine, revision);
       } else if (error is WsRequestTimeout) {
-        machine.agentsLoadError =
-            'Harness is offline — run harness start on that machine';
+        machine.agentsLoadError = computerOfflineLine(
+          machine.machine.displayName,
+        );
         _recoverStaleSession(machine, connection);
       } else if (connection.isClosed || machine.nodeOnline == false) {
         machine.agentsLoadError = 'Could not load harnesses: $error';
@@ -6961,11 +6971,17 @@ class AppNotifier extends ChangeNotifier {
     if (_pausedAt != null) return;
     _turnActivityWatchdogs[key] = Timer(turnActivityTimeout, () {
       _turnActivityWatchdogs.remove(key);
+      final current = machineStates[machine.machine.machineId];
+      // No beat is told while the turn waits on the person (cli/src/core/turns/heartbeats.ts): the
+      // question's close starts the clock again ([_questionGone]).
+      if (identical(current, machine) &&
+          machine.blockedAgents.containsKey(agentId)) {
+        return;
+      }
       // Closed even when the machine has been replaced under us: this path is
       // the only end a stalled turn ever gets, and a stats turn left open would
       // sit there until quit and then bank every hour since as work.
       stats.onTurnEnded(key);
-      final current = machineStates[machine.machine.machineId];
       if (!identical(current, machine)) return;
       if (machine.processingAgentIds.remove(agentId)) notifyListeners();
     });
@@ -6978,6 +6994,15 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// What [agentId] asked is off its screen, and its beats come again: a turn at work has its full
+  /// time to be heard of.
+  void _questionGone(MachineState machine, String agentId) {
+    machine.blockedAgents.remove(agentId);
+    if (machine.processingAgentIds.contains(agentId)) {
+      _restartTurnWatchdog(machine, agentId);
+    }
+  }
+
   /// Takes who works from [rows], a list of agents asked for on [work]'s line. True when that
   /// changed anything to draw.
   ///
@@ -6985,6 +7010,11 @@ class AppNotifier extends ChangeNotifier {
   /// nobody, and its next beat may be seconds away, or held back by a question. It ends the marks
   /// from before the line that it does not confirm. From then on the line tells each turn itself.
   /// What it told before that list wins over it: the list may have been read before that.
+  ///
+  /// `unknown` is the computer not knowing, so it ends no mark. It says so of a turn that waits on
+  /// the person, until the next beat, and of a killed agent's unfinished transcript: only a question,
+  /// told before the list or after it, makes a turn of it that the phone did not know. The engine's
+  /// own dialog ([PendingQuestion.dialog]) is of no turn, and Stop's Escape could close the agent there.
   ///
   /// An agent at work is at another turn than the one that failed. One that rests may not be: the
   /// list says idle after a turn that failed as after any other (cli/src/lib/turnActivity.ts).
@@ -6997,8 +7027,20 @@ class AppNotifier extends ChangeNotifier {
     if (!identical(work, machine._work)) return false;
     if (told == null) return changed;
     for (final row in rows) {
-      if (row case {'id': final String id, 'activity': {'state': 'working'}}
+      if (row
+          case {
+            'id': final String id,
+            'activity': {'state': final state && ('working' || 'unknown')},
+          }
           when !told.contains(id)) {
+        if (state == 'unknown') {
+          work.unknown.add(id);
+          final asked = machine.blockedAgents[id];
+          if (!machine.worksFromBefore(id) &&
+              (asked == null || asked.dialog != null)) {
+            continue;
+          }
+        }
         machine.failedTurnAgents.remove(id);
         if (_markAgentProcessing(machine, id)) changed = true;
       }
@@ -10818,7 +10860,7 @@ class AppNotifier extends ChangeNotifier {
     if (!online) {
       _markSessionsUnreachable(
         machine,
-        'Harness is offline. Run harness start on that machine to reconnect.',
+        computerOfflineLine(machine.machine.displayName),
       );
       _startOfflineRetry(machine);
     } else {
@@ -13028,6 +13070,12 @@ class AppNotifier extends ChangeNotifier {
                 known != null && known.sameAs(asked)
                 ? asked.withSince(known.since)
                 : asked;
+            // The line's list came before this and could not tell the turn it is asked in ([_readWork]).
+            if (asked.dialog == null &&
+                machine._work.unknown.contains(agentId)) {
+              machine.failedTurnAgents.remove(agentId);
+              _markAgentProcessing(machine, agentId);
+            }
             // Whether it is NEWS is the announcer's to say, not [known]'s:
             // `blockedAgents` lets go of a question at its turn's end too, and
             // the daemon may say the same one again — see
@@ -13057,7 +13105,7 @@ class AppNotifier extends ChangeNotifier {
               (requestId is! String ||
                   requestId.isEmpty ||
                   open.requestId == requestId)) {
-            machine.blockedAgents.remove(agentId);
+            _questionGone(machine, agentId);
           }
           agentNotices.questionClosed((
             machineId: machine.machine.machineId,
@@ -13072,9 +13120,11 @@ class AppNotifier extends ChangeNotifier {
         final requestIds = payload['requestIds'];
         if (requestIds is! List) return;
         final open = requestIds.whereType<String>().toSet();
-        machine.blockedAgents.removeWhere(
-          (_, asked) => !open.contains(asked.requestId),
-        );
+        for (final asked in machine.blockedAgents.values.toList()) {
+          if (!open.contains(asked.requestId)) {
+            _questionGone(machine, asked.agentId);
+          }
+        }
         agentNotices.questionsOpen(machine.machine.machineId, open);
         sentMessages.questionsOpen(machineId, open);
         break;
@@ -13139,7 +13189,7 @@ class AppNotifier extends ChangeNotifier {
           }
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
-          machine._work.turnsHeard?.add(agentId);
+          machine._work.turnOver(agentId);
           // As the computer's own count has it (cli/src/lib/harnessMonitor.ts): a helper's end and a replayed one say
           // nothing of this turn, and a turn the person stopped did not fail.
           if (event['subagent'] != true && event['replay'] != true) {
@@ -13199,7 +13249,7 @@ class AppNotifier extends ChangeNotifier {
         }
         if (payload case {'activity': {'state': 'idle'}}) {
           final agentId = _eventAgentId(machine, event, payload);
-          if (agentId != null) machine._work.turnsHeard?.add(agentId);
+          if (agentId != null) machine._work.turnOver(agentId);
           final worked = machine.processingAgentIds.contains(agentId);
           if (worked) _endWork(machineId, agentId!);
           _ingestPreview(machine, event, type, payload);

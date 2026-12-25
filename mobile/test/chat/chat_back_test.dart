@@ -9,11 +9,14 @@ import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
 import '../app_lifecycle_fixture.dart';
@@ -903,6 +906,81 @@ void main() {
         phone.readable = true;
         await opened(phone);
         await phone.show();
+        phone.shows([...hadWords, ...missedWords]);
+        expect(_reconnecting, findsNothing);
+        expect(phone.newestRead, read + 7);
+        await phone.close();
+      });
+    }
+
+    final list = find.byType(TerminalSearchOverlay);
+
+    /// The list of agents swiped in over the chat.
+    Future<void> opensList(WidgetTester tester) async {
+      await tester.dragFrom(
+        tester.getCenter(find.byType(TerminalPage)) - const Offset(120, 0),
+        const Offset(300, 0),
+      );
+      await frames(tester);
+      expect(list, findsOneWidget);
+    }
+
+    for (final (how, closes) in <(String, Future<void> Function(_Phone))>[
+      (
+        "its own row's tap",
+        (phone) => phone.tester.tap(
+          find.descendant(
+            of: list,
+            matching: find.text('a', findRichText: true),
+          ),
+        ),
+      ),
+      ('back', (phone) => phone.tester.binding.handlePopRoute()),
+      (
+        'a swipe',
+        (phone) => phone.tester.fling(list, const Offset(-300, 0), 1500),
+      ),
+    ]) {
+      testWidgets('three times is tried as often again once the list of agents '
+          'over the chat is closed by $how, and not as it opens', (
+        tester,
+      ) async {
+        final phone = await both(tester);
+        final read = phone.newestRead;
+        Future<void> goes() async {
+          await closes(phone);
+          await frames(tester);
+          expect(list, findsNothing);
+        }
+
+        await opensList(tester);
+        await goes();
+        expect(phone.newestRead, read, reason: 'nothing is owed');
+
+        phone
+          ..leaves()
+          ..readable = false
+          ..page = [...had, ...missed];
+        await phone.comesBack();
+        Future<void> rests(int reads) async {
+          for (var i = 0; i < 8; i++) {
+            await tester.pump(_second);
+          }
+          await tester.pump(const Duration(minutes: 10));
+          expect(phone.newestRead, read + reads);
+          expect(_reconnecting, findsOneWidget);
+        }
+
+        await rests(3);
+        await opensList(tester);
+        await rests(3);
+        await goes();
+        await rests(6);
+
+        phone.readable = true;
+        await opensList(tester);
+        await rests(6);
+        await goes();
         phone.shows([...hadWords, ...missedWords]);
         expect(_reconnecting, findsNothing);
         expect(phone.newestRead, read + 7);
@@ -1846,14 +1924,16 @@ void main() {
 
   group('at work, with a line that died while the app was away, Stop', () {
     /// The turn heard begin, and the app back on a new line whose list of agents takes two seconds. Gives whether Stop
-    /// was there in each frame since the app left, and what lets the list end.
+    /// was there in each frame since the app left, and what lets the list end. [page] is the chat's by then.
     Future<(_Phone, List<bool>, Completer<void>)> back(
       WidgetTester tester,
-      String state,
-    ) async {
+      String state, [
+      _Events? page,
+    ]) async {
       final phone = await open(tester);
       await phone.starts();
       phone
+        ..page = page ?? phone.page
         ..lists(state)
         ..leavesAndLineDies();
       final list = phone.line.slow['agents_list'] = Completer<void>();
@@ -1890,6 +1970,41 @@ void main() {
       list.completeError(refusal('UNAVAILABLE'));
       await frames(tester);
       phone.rests();
+      await phone.close();
+    });
+
+    // The computer lists a turn that waits on the person as unknown, and tells no beat of it.
+    testWidgets('stands while the agent asks and once it is answered, and goes '
+        'with the turn, which ends before any beat: its tools have their check '
+        'marks', (tester) async {
+      Finder marks(IconData icon) => find.descendant(
+        of: find.byType(ChatTranscriptView),
+        matching: find.byIcon(icon),
+      );
+      final (phone, stops, list) = await back(tester, 'unknown', [
+        ...had,
+        asked,
+        toolStart('t'),
+      ]);
+      await phone.hear('commander_question', _permission);
+      await phone.hear('commander_questions_open', {
+        'requestIds': ['q_run'],
+      });
+      list.complete();
+      await frames(tester);
+      await tester.pump(const Duration(minutes: 1));
+      await phone.hear('commander_question_close', {'requestId': 'q_run'});
+      await tester.pump(const Duration(seconds: 4));
+      expect(stops, isNot(contains(false)));
+      phone.works(timed: false);
+      expect(marks(LucideIcons.check), findsNothing);
+
+      phone.page = [...had, asked, toolStart('t'), toolEnd('t')];
+      await phone.ends();
+      await frames(tester);
+      phone.rests();
+      expect(marks(LucideIcons.check), findsOneWidget);
+      expect(marks(LucideIcons.dot), findsNothing);
       await phone.close();
     });
   });

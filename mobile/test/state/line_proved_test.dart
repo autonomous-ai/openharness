@@ -1238,6 +1238,237 @@ void main() {
     });
   });
 
+  // A turn that waits on the person is listed as `unknown`, and no beat of it is told
+  // (cli/src/lib/turnActivity.ts, cli/src/core/turns/heartbeats.ts).
+  group('an agent whose work its computer lists as unknown', () {
+    for (final (name, asksFirst) in [
+      ('its question told before the list', true),
+      ('its question told right after the list', false),
+    ]) {
+      test('goes on at the turn the phone knew, $name', () {
+        onPhone((phone) {
+          phone.says('turn_started');
+          final works = phone.worksFromNow();
+          final lists = phone.holds('agents_list');
+          phone.dialledAnew();
+          if (asksFirst) phone.asks('q1');
+          lists.single.complete(_agents('unknown'));
+          phone.async.flushMicrotasks();
+          expect(phone.works, isTrue);
+          if (!asksFirst) phone.asks('q1');
+          phone.stillOpen(['q1']);
+
+          phone.async.elapse(const Duration(minutes: 1));
+          expect(phone.works, isTrue);
+          expect(works, isNot(contains(false)));
+        });
+      });
+
+      test('is at a turn that nobody told of, $name', () {
+        onPhone((phone) {
+          final lists = phone.holds('agents_list');
+          phone.dialledAnew();
+          if (asksFirst) phone.asks('q1');
+          expect(phone.works, isFalse);
+          lists.single.complete(_agents('unknown'));
+          phone.async.flushMicrotasks();
+          expect(phone.works, asksFirst);
+          if (!asksFirst) phone.asks('q1');
+          expect(phone.works, isTrue);
+
+          phone.async.elapse(const Duration(minutes: 1));
+          expect(phone.works, isTrue);
+          phone.says('turn_ended');
+          expect(phone.works, isFalse);
+        });
+      });
+    }
+
+    test('goes on at the turn the phone knew for 12 s with no question, and '
+        'longer by a beat', () {
+      for (final beats in [false, true]) {
+        onPhone((phone) {
+          phone.says('turn_started');
+          phone.async.elapse(const Duration(seconds: 8));
+          phone
+            ..lists('unknown')
+            ..dialledAnew();
+          phone.async.elapse(const Duration(seconds: 5));
+          if (beats) phone.beats();
+          phone.async.elapse(const Duration(milliseconds: 6999));
+          expect(phone.works, isTrue);
+          phone.async.elapse(const Duration(milliseconds: 1));
+          expect(phone.works, beats);
+        });
+      }
+    });
+
+    for (final (name, end) in <(String, void Function(_Phone))>[
+      ("a turn's end", (phone) => phone.says('turn_ended')),
+      ('the word idle alone', (phone) => phone.rests()),
+    ]) {
+      test('is at none once $name was told, before the list or after it, '
+          "whatever it asks: the engine's own dialog outlives its turn", () {
+        for (final endsFirst in [true, false]) {
+          onPhone((phone) {
+            final lists = phone.holds('agents_list');
+            phone.dialledAnew();
+            if (endsFirst) {
+              phone.asksItself();
+              end(phone);
+              expect(phone.question, 'd1');
+            }
+            lists.single.complete(_agents('unknown'));
+            phone.async.flushMicrotasks();
+            if (!endsFirst) end(phone);
+            phone.asksItself();
+            expect(phone.works, isFalse);
+          });
+        }
+      });
+    }
+
+    test("is at no turn for the engine's own dialog, told before the list or "
+        'after it, and at one for a question that comes once that closed', () {
+      for (final asksFirst in [true, false]) {
+        onPhone((phone) {
+          final lists = phone.holds('agents_list');
+          phone.dialledAnew();
+          if (asksFirst) phone.asksItself();
+          lists.single.complete(_agents('unknown'));
+          phone.async.flushMicrotasks();
+          if (!asksFirst) phone.asksItself();
+          expect(phone.question, 'd1');
+          expect(phone.works, isFalse);
+
+          phone.says('commander_question_close', {'requestId': 'd1'});
+          expect(phone.works, isFalse);
+          phone.asks('q1');
+          expect(phone.works, isTrue);
+        });
+      }
+    });
+
+    test("is not one it lists as idle, which the engine's own dialog holds "
+        'up', () {
+      onPhone((phone) {
+        phone
+          ..says('turn_started')
+          ..asksItself()
+          ..dialledAnew();
+        expect(phone.question, 'd1');
+        expect(phone.works, isFalse);
+
+        phone.asksItself();
+        expect(phone.works, isFalse);
+      });
+    });
+  });
+
+  group('a question open at work', () {
+    test('holds the turn however long it stands, and then the turn has its '
+        'full time to be heard of', () {
+      for (final (closes, beats) in <(void Function(_Phone), bool)>[
+        (
+          (phone) =>
+              phone.says('commander_question_close', {'requestId': 'q1'}),
+          false,
+        ),
+        (
+          (phone) =>
+              phone.says('commander_question_close', {'requestId': 'q1'}),
+          true,
+        ),
+        ((phone) => phone.stillOpen([]), false),
+        ((phone) => phone.stillOpen([]), true),
+      ]) {
+        onPhone((phone) {
+          phone
+            ..says('turn_started')
+            ..asks('q1');
+          phone.async.elapse(const Duration(minutes: 1));
+          expect(phone.works, isTrue);
+
+          closes(phone);
+          expect(phone.question, isNull);
+          phone.async.elapse(const Duration(seconds: 5));
+          if (beats) phone.beats();
+          phone.async.elapse(const Duration(milliseconds: 6999));
+          expect(phone.works, isTrue);
+          phone.async.elapse(const Duration(milliseconds: 1));
+          expect(phone.works, beats);
+        });
+      }
+    });
+
+    for (final (name, end) in <(String, void Function(_Phone))>[
+      ("the turn's end", (phone) => phone.says('turn_ended')),
+      ('the word idle alone', (phone) => phone.rests()),
+    ]) {
+      test('holds nothing against $name, and brings no turn back as it closes, '
+          'before that or after', () {
+        for (final closesFirst in [true, false]) {
+          onPhone((phone) {
+            void closes() =>
+                phone.says('commander_question_close', {'requestId': 'q1'});
+            phone
+              ..says('turn_started')
+              ..asks('q1');
+            phone.async.elapse(const Duration(minutes: 1));
+            if (closesFirst) closes();
+            expect(phone.works, isTrue);
+            end(phone);
+            expect(phone.works, isFalse);
+            if (!closesFirst) closes();
+            expect(phone.works, isFalse);
+          });
+        }
+      });
+    }
+
+    test('and answered elsewhere while the phone was away goes, and the turn '
+        'goes on in every step', () {
+      for (final state in ['working', 'unknown']) {
+        onPhone((phone) {
+          phone
+            ..says('turn_started')
+            ..asks('q1');
+          phone.async.elapse(const Duration(minutes: 1));
+          final works = phone.worksFromNow();
+          final lists = phone.holds('agents_list');
+          phone
+            ..dialledAnew()
+            ..stillOpen([]);
+          expect(phone.question, isNull);
+          lists.single.complete(_agents(state));
+          phone.async.elapse(const Duration(seconds: 5));
+          phone.beats();
+          phone.async.elapse(const Duration(seconds: 11));
+          expect(phone.works, isTrue, reason: state);
+          expect(works, isNotEmpty);
+          expect(works, isNot(contains(false)), reason: state);
+        });
+      }
+    });
+
+    test('whose turn was stopped while the phone was away goes, and the turn '
+        'with the list', () {
+      onPhone((phone) {
+        phone
+          ..says('turn_started')
+          ..asks('q1');
+        final lists = phone.holds('agents_list');
+        phone
+          ..dialledAnew()
+          ..stillOpen([]);
+        expect(phone.works, isTrue);
+        lists.single.complete(_agents('idle'));
+        phone.async.flushMicrotasks();
+        expect(phone.works, isFalse);
+      });
+    });
+  });
+
   // The computer tells a line that came up each question still open, then which are open at all
   // (cli/src/core/questions.ts `reannounceRemote`); down a line that was kept, each as it comes.
   group('the open question', () {
@@ -1476,6 +1707,26 @@ class _Phone {
       },
     ],
   });
+
+  /// The engine's own dialog, which is of no turn.
+  void asksItself() => says('commander_question', {
+    'requestId': 'd1',
+    'questions': <Object?>[],
+    'dialog': 'trust',
+    'line': 'Trust this folder?',
+  });
+
+  /// The word idle, with no turn's end.
+  void rests() => says('agent_activity', {
+    'activity': {'state': 'idle'},
+  });
+
+  /// Whether the agent works, at each change told from now on.
+  List<bool> worksFromNow() {
+    final seen = <bool>[];
+    app.addListener(() => seen.add(works));
+    return seen;
+  }
 
   void stillOpen(List<String> requestIds) =>
       says('commander_questions_open', {'requestIds': requestIds});

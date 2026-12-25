@@ -1159,7 +1159,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// Reads what [_ownChat] owes ([ChatConversation.owesRead]), if somebody can see it, under a system sheet and beside
   /// another app too, and its computer answers. Asked as any of that changes: its computer in reach again comes with a
   /// build ([_PageFacts]). Not once its computer is [PhoneMachineStatus.ready]: that waits for the list of agents too,
-  /// and this page has its agent. A chat that comes to the front has its tries again, once.
+  /// and this page has its agent. A chat that comes to the front, or that the list of agents goes down over
+  /// ([_closeSearch]), has its tries again, once.
   void _readOwed() {
     final chat = (_tickerMode?.value.enabled ?? true) ? _ownChat : null;
     if (!identical(chat, _chatInFront)) {
@@ -3013,6 +3014,10 @@ class _TerminalPageState extends State<TerminalPage>
       // the field down then would drop the keyboard it has just been given.
       if (!mounted || _searchOpen.status != AnimationStatus.dismissed) return;
       setState(() => _searching = false);
+      // The chat is opened again from the list, though it was in front all along. Only now: a page left for another
+      // agent's is gone by then, and reads nothing.
+      _chatInFront = null;
+      _readOwed();
       // The overlay is down, but its keyboard may still be falling — see
       // [_heldForSearch]. A terminal that had its own keyboard up before search
       // is going back to one, so there is nothing to wait out.
