@@ -638,6 +638,17 @@ it('its outcome comes once for every ending', …)                              
 before the words: a Stop, a question, the marks · `question_open`, `stopped` and `too_long` can come with nothing left · `hold` is absent once the question had gone by the last look · `untouched` gives the
 pane's own reason, a passing hold's name, or `screen_unreadable`. And the line for `core/messagePictures.ts` in `architecture.coreFiles.txt`, before `core/messagesLink.ts`.
 
+**From Task 9, for the door and the writer:**
+- The door: `submit(id, withPictures(n, words), deliveryId?, receipt?, pictures?)`. `'gone'` is looked at after the copy check, and gives one `invalid` with its words. `typing.pictures` and `typing.shows` are there only for a message with pictures.
+- The writer calls, in this order: `at('waiting')` as it begins with the pictures, at each try, after its first look (the app hears `waiting` without words, once; without this call it hears nothing and a copy isn't held off) ·
+  `at('pictures', into)` from `hands.pressing()`, with the agent's process · `shows(content)` as soon as all are in, our own marks alone with their numbers (the last n of `taken.marks`), then the words · `pasting`, `pasted`,
+  `entering` as today. The late Enter, the look after a No, `left` and a stop of the daemon all go by what `shows` said.
+- `hands.goes()` holds `typing.goes()`, the Stop check and the 60 s.
+- It returns `terminalActionNotStarted(reason)` for `untouched`, the only end that is tried again, and `picturesFailed({ end, left, hold })` for every other, a Stop after the first key too (`end: 'stopped'`), never `STOPPED_FIRST`.
+- `outcomeReceipt` and `told` hand on `became`'s third argument and `waits()` without words. `NOT_DELIVERED` comes from `messageHolds.ts` now. A message with no `messageId` hears nothing of `copied`: no `error` frame goes out for it, so it hears it as today's error.
+- The outcome comes once for every message, so its pictures are deleted there. A copy never deletes: one of a message still waiting names the same files.
+- One count a message: a copy that is told the first one's outcome is not counted again.
+
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
