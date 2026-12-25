@@ -1,0 +1,397 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_mic_button.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
+
+import '../app_lifecycle_fixture.dart';
+import '../phone_edge/edge_fixture.dart';
+import '../voice_fakes.dart';
+import 'chat_phone.dart';
+import 'watch_computer.dart';
+
+const _task = "the phone's made-up task";
+const _ctrlK = '\x0b';
+
+final _box = find.descendant(
+  of: find.byType(ChatComposer),
+  matching: find.byType(TextField),
+);
+final _mic = find.byType(ChatMicButton);
+
+const _imagePicker = MethodChannel('plugins.flutter.io/image_picker');
+
+/// A [WatchComputer] whose terminal shows Claude Code's empty prompt, and that takes a picture as the CLI's
+/// terminalStreamManager.ts does: the upload's begin accepted, its bytes confirmed, then pasted. It records, among its
+/// opens and in order, the keys it is sent (`('input', …)`) and each picture's bytes (`('paste', …)`) in [frames].
+class _Computer extends WatchComputer {
+  _Computer(
+    Map<String, Map<String, dynamic>> answers,
+    Map<String, dynamic>? Function(String, Map<String, dynamic>) respond,
+  ) : super(screen: '❯ ', answers: answers, respond: respond);
+
+  /// Set, a picture's bytes don't go: the line drops them.
+  bool pasteFails = false;
+
+  /// Set, the picture's bytes arrive and the computer says nothing of them yet.
+  bool holdsPaste = false;
+
+  int _total = 0;
+
+  /// The takes, the keys, the messages, the pastes and the watch opens, in order, a run of keys as one.
+  List<String> get steps {
+    final steps = <String>[];
+    for (final (type, payload) in this.frames) {
+      final step = switch (type) {
+        'terminal_open' => payload['watch'] == true ? 'watch' : 'take',
+        'input' => 'keys',
+        'message' => 'message',
+        'paste' => 'paste',
+        _ => null,
+      };
+      if (step == null || (step == 'keys' && steps.lastOrNull == 'keys')) {
+        continue;
+      }
+      steps.add(step);
+    }
+    return steps;
+  }
+
+  /// Every key sent, run together.
+  String get keys => [
+    for (final (type, payload) in this.frames)
+      if (type == 'input') payload['text'] as String,
+  ].join();
+
+  @override
+  Future<bool> sendTerminalFrame(
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    final sent = await super.sendTerminalFrame(type, payload);
+    if (type == 'terminal_chunked_upload_begin') {
+      _total = payload['totalBytes'] as int;
+      unawaited(
+        _say('terminal_chunked_upload_begin_result', {
+          'streamId': payload['streamId'],
+          'accepted': true,
+        }),
+      );
+    }
+    return sent;
+  }
+
+  @override
+  Future<bool> sendTerminalBinary(Uint8List bytes) async {
+    final frame = decodeTerminalLocal(bytes);
+    if (frame == null) return true;
+    switch (frame.kind) {
+      case TerminalBinaryKind.input:
+        this.frames.add(('input', {'text': utf8.decode(frame.bytes)}));
+      case TerminalBinaryKind.imagePaste:
+        if (pasteFails) return false;
+        this.frames.add(('paste', {'bytes': frame.bytes.length}));
+        if (!holdsPaste) unawaited(_pasted(frame.streamId));
+      default:
+    }
+    return true;
+  }
+
+  Future<void> _pasted(String stream) async {
+    await _say('terminal_chunked_upload_progress', {
+      'streamId': stream,
+      'bytesWritten': _total,
+      'totalBytes': _total,
+    });
+    await _say('terminal_paste_image_result', {'streamId': stream});
+  }
+
+  Future<void> _say(String type, Map<String, dynamic> payload) async {
+    await Future<void>.delayed(Duration.zero);
+    await app.handleMachineEventForTest('m', {
+      'type': type,
+      'payload': payload,
+    });
+  }
+}
+
+/// Agent `a`'s chat, opened by the app itself on a computer that lets a chat only watch, with a microphone the test
+/// talks into and a photo library it answers for.
+class _Phone {
+  _Phone(this.tester, {bool firstTask = false})
+    : chat = ChatPhone(
+        tester,
+        // A new session has no conversation yet.
+        sessionId: firstTask ? null : 'session-a',
+        line: (answers, respond) => _Computer(answers, respond),
+      ) {
+    if (firstTask) {
+      // `a` is the onboarding's first session, its task in its prompt and not sent yet.
+      chat.app.firstSessionLine = (
+        machineId: 'm',
+        agentId: 'a',
+        text: OnboardingCopy.micSayWhat,
+      );
+    }
+  }
+
+  final WidgetTester tester;
+  final ChatPhone chat;
+  final ({
+    VoiceInputController voice,
+    FakeVoiceRecorder recorder,
+    FakeTranscriber stt,
+  })
+  rig = edgeVoice();
+
+  _Computer get computer => chat.conn as _Computer;
+  AppNotifier get app => chat.app;
+  TerminalSession get session => app.paneOfAgent('m', 'a')!.session!;
+
+  /// The photo library, open until the test answers it: the path of the file picked, or null for a cancel.
+  Completer<String?>? library;
+  int picks = 0;
+
+  Future<void> open() async {
+    await chat.readsComputer();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      _imagePicker,
+      (call) {
+        picks++;
+        return (library = Completer<String?>()).future;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        _imagePicker,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      phoneApp(
+        TerminalPage(
+          key: const ValueKey('a'),
+          notifier: app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: rig.voice,
+        ),
+      ),
+    );
+    await frames(tester);
+    unawaited(app.selectAgent('m', 'a'));
+    await tester.pump();
+    chat.session = session;
+    // The open waits for the panel's measure, and falls back when the chat shows none.
+    await tester.pump(const Duration(seconds: 2));
+    await frames(tester);
+    expect(computer.steps, ['watch'], reason: 'the chat watches');
+  }
+
+  Future<void> send(String text) async {
+    await tester.enterText(_box, text);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await frames(tester);
+  }
+
+  Future<void> speak(String words) async {
+    rig.stt.replies.add(words);
+    await tester.tap(_mic);
+    await tester.pump();
+    expect(rig.voice.status, VoiceInputStatus.listening);
+    await tester.tap(_mic);
+    await frames(tester);
+  }
+
+  /// Chat UI's `+` ▸ Photos: the library opens, and nothing goes to the computer while it is up.
+  Future<void> openLibrary() async {
+    await tester.tap(find.byTooltip('Attach'));
+    await frames(tester);
+    await tester.tap(find.text('Photos'));
+    await frames(tester);
+    expect(picks, 1, reason: 'the library opened');
+    expect(computer.steps, ['watch'], reason: 'nothing while it is up');
+  }
+
+  /// The library closes on [path] (a file of this package), read and turned to a PNG off the test's clock, until [done].
+  Future<void> picked(String? path, bool Function() done) async {
+    library!.complete(path);
+    await tester.runAsync(() async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await frames(tester);
+  }
+
+  /// Time goes on, until [done] or [limit] tenths of a second: what the test expects then says which.
+  Future<void> until(bool Function() done, {int limit = 100}) async {
+    for (var i = 0; i < limit && !done(); i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// The row's take is let go: the terminal is watched again.
+  void watchedAgain() {
+    expect(computer.opened.last['watch'], isTrue, reason: 'let go');
+    expect(computer.takeovers, hasLength(1));
+    expect(session.watchOnly, isTrue);
+  }
+
+  Future<void> close() => chat.close();
+}
+
+/// A chat that only watches the computer's terminal takes it for the first session's ready task and for a picture,
+/// the rows whose keys a `message` can't carry, and lets go after (#6210): when the row is done, when it fails, and
+/// when the app goes away in the middle of it. A picture takes only once its picker has closed on one.
+void main() {
+  setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
+
+  testWidgets("a first session's ready task takes the terminal and lets go", (
+    tester,
+  ) async {
+    final phone = _Phone(tester, firstTask: true);
+    await phone.open();
+
+    await phone.send(_task);
+    await phone.until(() => phone.computer.steps.length >= 5);
+    await frames(tester);
+
+    expect(phone.computer.steps, ['watch', 'take', 'keys', 'message', 'watch']);
+    expect(phone.computer.keys, contains(_ctrlK));
+    expect(phone.computer.messages.single['content'], _task);
+    phone.watchedAgain();
+    await phone.close();
+  });
+
+  testWidgets(
+    "a first session's ready task said to the mic takes and lets go",
+    (tester) async {
+      final phone = _Phone(tester, firstTask: true);
+      await phone.open();
+
+      await phone.speak(_task);
+      await phone.until(() => phone.computer.steps.length >= 5);
+      await frames(tester);
+
+      expect(phone.computer.steps, [
+        'watch',
+        'take',
+        'keys',
+        'message',
+        'watch',
+      ]);
+      expect(phone.computer.messages.single['content'], _task);
+      phone.watchedAgain();
+      await phone.close();
+    },
+  );
+
+  testWidgets('a picture takes after the picker and lets go', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+
+    await phone.openLibrary();
+    await phone.picked(
+      'assets/app_icon.png',
+      () => phone.computer.steps.length >= 4,
+    );
+
+    expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+    phone.watchedAgain();
+    expect(find.byType(SnackBar), findsNothing);
+    await phone.close();
+  });
+
+  testWidgets('a picker cancelled takes nothing', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+
+    await phone.openLibrary();
+    await phone.picked(null, () => false);
+
+    expect(phone.computer.steps, ['watch']);
+    phone.computer.expectLeftAlone();
+    expect(find.byType(SnackBar), findsNothing);
+    await phone.close();
+  });
+
+  testWidgets("a picture that can't be read takes nothing", (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+
+    await phone.openLibrary();
+    await phone.picked(
+      'pubspec.yaml',
+      () => find.byType(SnackBar).evaluate().isNotEmpty,
+    );
+
+    expect(
+      find.text("That file isn't an image this phone can read."),
+      findsOne,
+    );
+    expect(phone.computer.steps, ['watch']);
+    phone.computer.expectLeftAlone();
+    await phone.close();
+  });
+
+  testWidgets('a picture whose paste fails lets go', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    phone.computer.pasteFails = true;
+
+    await phone.openLibrary();
+    await phone.picked(
+      'assets/app_icon.png',
+      () => find.byType(SnackBar).evaluate().isNotEmpty,
+    );
+    await phone.until(() => phone.computer.steps.last == 'watch');
+
+    expect(find.text('The image could not be sent.'), findsOne);
+    expect(phone.computer.steps, ['watch', 'take', 'watch']);
+    phone.watchedAgain();
+    await phone.close();
+  });
+
+  testWidgets('the app going away during the paste lets go', (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    phone.computer.holdsPaste = true;
+    phone.app.status = AppStatus.authenticated;
+    final shell = ShellLifecycle(phone.app);
+    addTearDown(shell.dispose);
+
+    await phone.openLibrary();
+    await phone.picked(
+      'assets/app_icon.png',
+      () => phone.computer.steps.contains('paste'),
+    );
+    expect(phone.computer.steps, ['watch', 'take', 'paste']);
+    lifecycleTo(AppLifecycleState.paused);
+    await tester.pump();
+
+    expect(phone.computer.steps, ['watch', 'take', 'paste', 'watch']);
+    // The paste runs out in the pocket, and the phone comes back.
+    await tester.pump(const Duration(minutes: 3));
+    lifecycleTo(AppLifecycleState.resumed);
+    await tester.pump();
+    await frames(tester);
+
+    expect(phone.computer.steps.last, 'watch');
+    phone.watchedAgain();
+    expect(phone.session.watching, isTrue, reason: 'it only watches');
+    await phone.close();
+  });
+}
