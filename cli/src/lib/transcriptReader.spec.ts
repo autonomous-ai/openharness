@@ -203,6 +203,15 @@ describe("the person's words outside Claude's prompt records", () => {
     ])
   })
 
+  it('reads a message typed while the agent worked once, a picture beside it or not', () => {
+    const normalize = lineNormalizer('claude', 'session-1')!
+    normalize(claude.prompt('look at the rows', 0))
+    const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }
+    for (const prompt of ['this row', [{ type: 'text', text: '[Image #1] this row' }, picture]]) {
+      expect(normalize(queued(prompt, 1)).map((event) => event.type)).toEqual(['user_message'])
+    }
+  })
+
   it('files a hand-back under the agent and leaves task notifications and other bookkeeping out', async () => {
     const path = file([
       claude.prompt('audit the dial', 0),

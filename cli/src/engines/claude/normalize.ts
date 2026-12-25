@@ -665,10 +665,11 @@ export function compactEventFromRaw(raw: Record<string, unknown>): SessionEvent[
 /** Convert a whole session's raw JSONL lines to replay events (same render path as streaming). */
 /**
  * A message the person typed while Claude Code was working. Claude Code delivers it into the running
- * turn as a `queued_command` attachment, not a prompt record. The live view leaves it out on purpose
- * (it opens no turn there), but the history must show it: without it a reopened conversation answered a
- * question it never showed (found by daemon QA with Claude Code 2.1.290). Sub-agent hand-backs and
- * Claude's own continuations arrive the same way, and they are not the person's words.
+ * turn as a `queued_command` attachment, not a prompt record. The history shows it: without it a reopened
+ * conversation answered a question it never showed (found by daemon QA with Claude Code 2.1.290). The live
+ * view says it as it is read, and opens no turn for it: that is how an app knows a message sent into a
+ * running turn has been read (#6149). Sub-agent hand-backs and Claude's own continuations arrive the same
+ * way, and they are not the person's words.
  */
 function queuedHumanPrompt(raw: Record<string, unknown>): string | null {
   if (raw.type !== 'attachment') return null
@@ -883,6 +884,7 @@ export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Agent', 'Task'])
 /**
  * Convert ONE appended JSONL line into live events. Derives turn_started/turn_ended from content:
  *  - a real user prompt  → (turn_ended if one was open) + turn_started{userMessage}
+ *  - a message taken in mid-turn → user_message; the turn goes on
  *  - assistant blocks    → thinking/text/tool_start (tool ids tracked as pending)
  *  - user tool_results   → tool_end (resolves pending ids)
  *  - assistant stop_reason in TERMINAL_STOP_REASONS with no pending tools → turn_ended
@@ -905,6 +907,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // continuation after the boundary just streams under it) instead of the summary opening a fake turn.
   const compact = compactEventFromRaw(raw)
   if (compact) return compact
+  const queued = queuedHumanPrompt(raw)
+  if (queued) return [{ type: 'user_message', payload: { content: queued } }]
   // A sub-agent or a background command finished. In a turn it is that turn's. A background command's, while the agent rests,
   // Claude Code answers with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer,
   // below. One it never answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until
