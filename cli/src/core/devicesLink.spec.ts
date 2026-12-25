@@ -236,6 +236,10 @@ describe('what the devices ask of the core', () => {
     expect(core.turns.recent).toHaveBeenLastCalledWith('', 3)
     expect(await devices.answer('asks', { agentId: 'a1' })).toEqual({ asks: ['why?'] })
     expect(await devices.answer('answerReviewed', { answer: { agentId: 'a1' } })).toEqual({ ok: true })
+    expect(await devices.answer('stop', { agentId: 'a1' })).toEqual({ ok: true })
+    vi.mocked(core.turns.stop).mockResolvedValueOnce(false)
+    expect(await devices.answer('stop', { agentId: 'a1' })).toEqual({ ok: false })
+    expect(vi.mocked(core.turns.stop).mock.calls).toEqual([['a1'], ['a1']])
     expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: null })
     vi.mocked(core.questions.open).mockResolvedValue('r1')
     expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: 'r1' })
@@ -275,10 +279,9 @@ describe('what the devices ask of the core', () => {
 })
 
 describe('what the devices tell the core', () => {
-  it('is a turn, a stop, an answer, a model, the windows\' frames and the device status', () => {
+  it('is a turn, an answer, a model, the windows\' frames and the device status', () => {
     const { core, devices } = link()
     devices.notice({ kind: 'turn', agentId: 'a1', text: 'hello' })
-    devices.notice({ kind: 'stop', agentId: 'a1' })
     devices.notice({ kind: 'answer', agentId: 'a1', requestId: 'r1', answers: { q: 'Coffee' } })
     devices.notice({ kind: 'answer', agentId: 'a1', requestId: 'r1', answers: 'nonsense' })
     devices.notice({ kind: 'setRuntime', agentId: 'a1', model: 'opus', effort: 'high' })
@@ -290,7 +293,6 @@ describe('what the devices tell the core', () => {
     devices.notice({ kind: 'sendToWindow', connId: 'w1', frame: null })
     devices.notice({ kind: 'devicesChanged', status: { attached: true }, revision: 2 })
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
-    expect(core.turns.stop).toHaveBeenCalledWith('a1')
     expect(vi.mocked(core.questions.answer).mock.calls).toEqual([['a1', 'r1', { q: 'Coffee' }], ['a1', 'r1', {}]])
     expect(vi.mocked(core.agents.setRuntime).mock.calls).toEqual([['a1', 'opus', 'high'], ['a1', undefined, undefined]])
     expect(vi.mocked(core.clients.sendLocal).mock.calls).toEqual([[{ type: 'dial_focus', payload: { agentId: 'a1' } }]])

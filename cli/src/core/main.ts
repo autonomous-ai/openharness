@@ -1104,7 +1104,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     turns: {
       send: (agentId, text) => backendRef?.onMessage?.(agentId, text),
-      stop: (agentId) => backendRef?.onCancel?.(agentId),
+      stop: (agentId) => backendRef?.onCancel?.(agentId) ?? Promise.resolve(false),
       recent: async (agentId, n) => cloudAgents?.recent(agentId) ?? mirror.recent(registry.resolve(agentId)?.sessionId || agentId, n),
       asks: async (agentId) => mirror.recentAsks(registry.resolve(agentId)?.sessionId || agentId),
       ...deliveries.turns,
@@ -2936,7 +2936,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tell: turnBeats.tell,
   })
   cancelLate = cancelAgent
-  backend.onCancel = id => { void cancelAgent(id) }
+  backend.onCancel = id => cancelAgent(id)
   backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
 
   /**

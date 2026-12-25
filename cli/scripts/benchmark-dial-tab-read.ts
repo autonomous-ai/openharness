@@ -60,7 +60,7 @@ try {
       machineId: () => 'bench',
       computerId: () => 'bench',
       sendTurn: () => {},
-      stopTurn: () => {},
+      stopTurn: async () => true,
       answer: () => {},
       recent: () => [],
       recentAsks: () => [],

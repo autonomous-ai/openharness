@@ -15648,6 +15648,37 @@ describe('what the dial cannot do for an agent', () => {
     } finally { await session.stop() }
   })
 
+  // #6216: a Stop answers once the core saw the turn end, or not, up to about 6 s later.
+  it('a turn.stop under way holds no other press, and one that fails is told once, by the last press', async () => {
+    const answers: Array<(stopped: boolean) => void> = [], lines: string[] = []
+    const stopTurn = vi.fn((): Promise<boolean> => new Promise((done) => answers.push(done)))
+    const sendTurn = vi.fn((): SendOutcome => ({ ok: true }))
+    const { session, port } = await greeted(caps({ stopTurn, sendTurn, log: (line) => lines.push(line) }))
+    const press = async (times: number) => {
+      const from = answers.length
+      for (let i = 0; i < times; i++) port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(answers).toHaveLength(from + times))
+      return answers.slice(from)
+    }
+    try {
+      const failed = await press(2)
+      port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
+      await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledOnce())
+      expect(toasts(port)).toEqual([])
+      for (const answer of failed) answer(false)
+      await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast', text: 'Not sent: Device firm… did not answer.' }]))
+      // The next press is a fresh one. One that stops the turn has the last word, whichever answers first.
+      const [first, second] = await press(2)
+      second!(true); await settle(); first!(false); await settle()
+      expect(toasts(port)).toHaveLength(1)
+      // A Stop whose way there broke did not stop it.
+      stopTurn.mockRejectedValueOnce(new Error('the core went away'))
+      port.say({ t: 'turn.stop', agentId: 'a2' })
+      await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
+      expect(lines).toContain('cable: turn.stop → failed · Error')
+    } finally { await session.stop() }
+  })
+
   // A question Codex queued while it works (#5520), or the next held in its place, is answered by the same frames as
   // any: on another machine the router refuses, it fails by name too, and is answered again once that machine is back.
   it.each<[string, string, (session: CableSession) => Promise<void>]>([

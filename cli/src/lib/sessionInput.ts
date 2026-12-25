@@ -360,7 +360,7 @@ interface InputState {
   /** What a turn an answer ended may have put back in the box, to be looked at once the pane is free ([lookBack]). */
   backLook?: BackLook
   /** The Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
-  stopping?: Promise<Pressed>
+  stopping?: Promise<Pressed | null>
   /** How many turns were told ended: a Stop tells the turn it met from the engine's next one by it ([stopShown]). */
   ends?: number
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
@@ -1759,8 +1759,9 @@ export class SessionInputController {
     }
   }
 
-  /** The person's Stop. False when it is not known to have stopped anything that went on, which the person is told. [over] is
-   *  waited for once it came to an end, before the messages held meanwhile go on: the turn is closed there. */
+  /** The person's Stop. False when it is not known to have stopped what went on, which the person is told, by a dial too;
+   *  never where nothing went on. [over] is waited for once it came to an end, before the messages held meanwhile go on: the
+   *  turn is closed there. */
   cancel(sessionId: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> {
     return this.interrupt(sessionId, true, over).then(() => true, (error) => {
       console.warn(`[inject] ${sid(sessionId)} cancel failed · ${errorKind(error)}`)
@@ -1840,7 +1841,8 @@ export class SessionInputController {
         if (error instanceof StopUnsure && error.pressed) this.keyPressed(sessionId, state, attempt, true)
         throw error
       }
-      // One that throws stopped nothing: a key of it closed a list over the box at most. Nor did a second beside another.
+      // One that throws stopped nothing: a key of it closed a list over the box at most. Nor did a second beside another, or
+      // one that met background commands alone.
       if (pressed === null) return false
       const { result, next } = pressed
       const key = typeof result !== 'boolean' ? result.dispatch : result ? 'executed' : 'possibly_executed'
@@ -1888,9 +1890,11 @@ export class SessionInputController {
     }
     const stop = this.deps.submission.policy(session.engine)?.stop
     state.stoppingTells = tells
-    const pressing = (async (): Promise<Pressed> => {
+    const pressing = (async (): Promise<Pressed | null> => {
       if (!stop) return { result: await this.mayRun(session, state, holdEnd) ? await this.stopPress(session, 'C-c') : terminalActionNotStarted('nothing goes on') }
-      const { key, before, keys } = await this.stopKey(session, stop, state, holdEnd)
+      const chosen = await this.stopKey(session, stop, state, holdEnd)
+      if (!chosen) return null
+      const { key, before, keys } = chosen
       if (key === null) {
         // A message whose Enter went in may draw its turn after the start time: that turn, and only it, is stopped once it
         // shows, for a short while ([onTurnStarted]). One sent while this Stop read is the person's later work: none then.
@@ -1942,12 +1946,13 @@ export class SessionInputController {
 
   /**
    * The key an engine's declared Stop presses now, by its screen, or null when nothing on it goes on, with the screen it
-   * chose by and how many keys it pressed with it. It throws when no key is known to be right: the screen unreadable, read past
-   * [STOP_READ_MS], a list over the box that stays, a turn this record holds open that the screen does not show, or one no key
-   * stops as the screen stands, with the engine's words for it. A turn being sent, just sent, or open by this record is given
-   * [STOP_START_MS] to show, which the screen is read again for before nothing going on is believed.
+   * chose by and how many keys it pressed with it; null alone when only its commands in the background go on. It throws when
+   * no key is known to be right: the screen unreadable, read past [STOP_READ_MS], a list over the box that stays, a turn this
+   * record holds open that the screen does not show, or one no key stops as the screen stands, with the engine's words for it.
+   * A turn being sent, just sent, or open by this record is given [STOP_START_MS] to show, which the screen is read again for
+   * before nothing going on is believed.
    */
-  private async stopKey(session: RegisteredSession, stop: StopPolicy, state: InputState, holdEnd: number): Promise<{ key: string | null, before: ScreenReading, keys: number }> {
+  private async stopKey(session: RegisteredSession, stop: StopPolicy, state: InputState, holdEnd: number): Promise<{ key: string | null, before: ScreenReading, keys: number } | null> {
     const deadline = Math.min(this.now() + STOP_READ_MS, holdEnd)
     // One frame that can't be read is no answer: a few more are, and no longer, as the person is told then and may press again.
     const read = async () => {
@@ -1989,9 +1994,11 @@ export class SessionInputController {
         if (!stop.agents.key || !screen.turn.empty) throw new StopUnsure(stop.agents.text)
         return { key: stop.agents.key, before: screen, keys: STOP_KEYS }
       }
+      // One that waits on its commands in the background alone has no turn to end: no failure, and nothing to settle.
+      if (state.turnOpen && screen.waits) return null
       // Open by this record all that time, its turn may be drawn out of the screen read (a long draft under it): pressing
-      // nothing would leave it running, unsaid. One that waits on its commands in the background alone has none to end.
-      if (state.turnOpen) throw new StopUnsure(undefined, screen.waits === true)
+      // nothing would leave it running, unsaid.
+      if (state.turnOpen) throw new StopUnsure()
       return { key: null, before: screen, keys }
     }
     if (!screen.waiting || !stop.waitingKey) return { key: stop.key, before: screen, keys }

@@ -158,8 +158,8 @@ export class BackendSocket {
   /** An app away from this desk (the phone, a browser) gained an E2EE session: it is told again what is still
    *  being asked (core/questions.ts), as a window on this computer is when it attaches (localWsServer.ts). */
   onRemoteAppJoined: ((connId: string) => void) | null = null
-  /** Cancels an agent's turn, for the orchestrator (cli.ts binds core/turns/cancel.ts). */
-  onCancel: ((sessionId: string) => void) | null = null
+  /** Cancels an agent's turn, for `turns.stop` (core/main.ts binds core/turns/cancel.ts); false when it failed. */
+  onCancel: ((sessionId: string) => Promise<boolean>) | null = null
   /** Takes a `cancel` frame, a turn interrupted with C-c (cli.ts binds core/turns/cancel.ts). */
   cancelProvider: ((payload: Record<string, unknown>) => void) | null = null
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session

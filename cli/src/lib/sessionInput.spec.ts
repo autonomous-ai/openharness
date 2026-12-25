@@ -3979,10 +3979,29 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     it('presses nothing and says nothing where only a command runs on in Antigravity\'s background', async () => {
       const t = stopping('agy', agy('background-waiting-130x40'))
       t.controller.setTurnOpen('s1', true)
-      expect(await t.stop()).toBe(false)
+      // Nor did it fail: a dial says a Stop that did.
+      expect(await t.stop()).toBe(true)
       expect(t.keys).toEqual([])
       expect(t.onError).not.toHaveBeenCalled()
       expect(t.ended).not.toHaveBeenCalled()
+    })
+
+    // What a dial says of its Stop is this answer: false only where the Stop did not do what was asked.
+    it('answers that it did not fail where nothing goes on, or the agent has gone', async () => {
+      const idle = stopping('claude', claude('stop-draft-ended'))
+      expect(await idle.stop()).toBe(true)
+      const gone = stopping('claude', claude('stop-draft'), undefined, { validateRuntime: async () => false })
+      expect(await gone.stop()).toBe(true)
+      expect([idle.keys, gone.keys]).toEqual([[], []])
+    })
+
+    it('answers a second Stop beside one that stops the turn as that one', async () => {
+      const t = stopping('claude', claude('stop-draft'), (pane) => { pane.screen = claude('stop-draft-ended') })
+      t.controller.setTurnOpen('s1', true)
+      const both = Promise.all([t.controller.cancel('s1'), t.controller.cancel('s1')])
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await both).toEqual([true, true])
+      expect(t.keys).toEqual(['Escape'])
     })
 
     it('reads a screen it can\'t read a few times more, then says at once that it did not reach, and the next press is a fresh one', async () => {

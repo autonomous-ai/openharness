@@ -121,7 +121,7 @@ export interface CableHostWiring {
    *  undefined when it takes none, and the router sends them. Absent, the router sends every one. [tell]: the device told
    *  later what came of plain words it answered at once (#5497). */
   paneSend?: (agentId: string, text: string, what: SendKind, tell?: DeviceTell) => SendOutcome | Promise<SendOutcome> | undefined
-  stopTurn: (agentId: string) => void
+  stopTurn: (agentId: string) => Promise<boolean>
   answer: (agentId: string, requestId: string, answers: Record<string, string>) => void
   answerReviewed?: (answer: ReviewedAnswer) => Promise<boolean>
   /** Recaps of an agent's last `n` completed turns — for routing, and for redrawing a reattached dial. */
@@ -1630,7 +1630,7 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** False when the router refused it: its agent's machine is not known, has no lane, or did not answer its last
-   *  request (#5598). True for an agent outside Harness, which nothing reaches: the dial has its in-app line for it,
+   *  request (#5598); or when it failed on this computer (#6216). True for an agent outside Harness, which nothing reaches: the dial has its in-app line for it,
    *  never "did not answer", which a dial on a window's tab, not knowing it is another app's, would show
    *  (#5598 review). */
   stopTurn(agentId: string): boolean | Promise<boolean> {
