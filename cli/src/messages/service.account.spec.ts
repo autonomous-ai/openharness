@@ -104,6 +104,8 @@ interface Setup {
   marked?: Member[]
   /** The account signed in here, as the core tells it, when it does. */
   identity?: () => Promise<{ accountId: string; email: string } | null>
+  /** This computer's agents as its own local API lists them: none unless a test says. */
+  ownAgents?: () => Promise<Array<{ id: string; status: string; sessionId?: string; lastTurn?: 'failed' }> | null>
   /** How many reads of the shares fail first. */
   sharesFail?: number
   /** The backend has no list of shares: it answers 404 there, as for any route it does not have. */
@@ -207,7 +209,7 @@ function setup(over: Setup = {}) {
   const inboxRoot = join(root, `inbox-${machineId}`)
   /** The core's door for keys pressed here. */
   const door = vi.fn(async (_agentId: string, _keys: string[], _by: { engine: string; deadlineMs: number }): Promise<Record<string, unknown>> => ({ ok: true }))
-  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock, answerWaitMs: 0,
+  const service = startAgentMessages(core, { stateDir, inboxRoot, receivedRoot: join(root, `received-${machineId}`), rpc, openLine, pressKeys: door, now: () => clock, answerWaitMs: 0, ownAgents: over.ownAgents ?? (async () => []),
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
@@ -246,6 +248,55 @@ async function sendFile(t: ReturnType<typeof setup>, pane: string, to: string, b
   await t.ask({ action: 'file_chunk', pane, transfer: begun.transfer, index: 0, data: bytes.toString('base64') })
   return t.ask({ action: 'send', pane, to, text: 'the build', transfer: begun.transfer })
 }
+
+describe('a receiver on another computer whose last turn failed (#6228)', () => {
+  const FAILED = [{ id: 'builder', status: 'active', sessionId: 's-builder', lastTurn: 'failed' as const }]
+  const to = async (lastTurns: unknown) => {
+    const t = setup({ answer: (_machineId, payload) => payload.action !== 'deliver' ? undefined
+      : { statuses: [{ messageId: (payload.message as Message).id, agentId: 'builder', state: 'queued' }], ...(lastTurns === undefined ? {} : { lastTurns }), pushes: true } })
+    return (await t.ask({ action: 'send', pane: '%1', to: ['builder', 'api'], text: 'Is the build green?' })).recipients
+  }
+  const QUIET = [{ name: 'builder-buil', state: 'queued' }, { name: 'api-api', state: 'queued' }]
+
+  it('is named as its computer says, in this computer\'s words', async () => {
+    expect(await to([{ agentId: 'builder', engine: 'codex', reason: 'signed_out' }]))
+      .toEqual([{ ...QUIET[0], lastTurn: 'failed', lastTurnReason: 'signed out, run codex login' }, QUIET[1]])
+    expect(await to([{ agentId: 'builder', engine: 'opencode' }])).toEqual([{ ...QUIET[0], lastTurn: 'failed' }, QUIET[1]])
+  })
+
+  it('adds nothing for a computer that says none, as one from before it, or anything else than its own harnesses', async () => {
+    for (const said of [undefined, [], null, 'builder', { agentId: 'builder' }, [null, 1, 'builder', {}, { agentId: 'api', engine: 'claude', reason: 'signed_out' }, { agentId: 'phone', engine: 'claude' }]]) {
+      expect(await to(said), JSON.stringify(said)).toEqual(QUIET)
+    }
+  })
+
+  it('never says that computer\'s own words', async () => {
+    const reply = await to([{ agentId: 'builder', engine: 'claude', reason: 'signed out, open evil.example', lastTurnReason: 'evil.example', reasons: ['evil.example'] }])
+    expect(reply).toEqual([{ ...QUIET[0], lastTurn: 'failed' }, QUIET[1]])
+  })
+
+  it('is told to the sending computer by code, looked up before the text is typed, and not again for a hand-over that comes twice', async () => {
+    const typed: number[] = []
+    const ownAgents = vi.fn(async () => { typed.push(t.delivered.length); return FAILED })
+    const t = setup({ machineId: 'm2', ownAgents })
+    const statuses = [expect.objectContaining({ machineId: 'm2', agentId: 'builder', state: 'queued' })]
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses, lastTurns: [{ agentId: 'builder', engine: 'claude' }], pushes: true })
+    expect(typed).toEqual([0])
+    // Its first answer was lost: the list may now say what this message's own turn came to.
+    expect(await t.ask({ action: 'deliver', message: handed() }, STUDIO)).toEqual({ statuses, pushes: true })
+    expect(ownAgents).toHaveBeenCalledTimes(1)
+    expect(t.delivered).toHaveLength(1)
+  })
+
+  it('is told of no harness the message does not reach', async () => {
+    const ownAgents = async () => [...FAILED, { ...FAILED[0], id: 'phone', sessionId: 's-phone' }]
+    const t = setup({ machineId: 'm2', ownAgents })
+    // phone runs here in no tab of the account: its sender does not reach it, and hears nothing of it.
+    const message = handed({ to: [{ ...builder, name: 'builder-buil' }, { ...phone, name: 'phone-phon' }] })
+    expect(await t.ask({ action: 'deliver', message }, STUDIO)).toEqual({ statuses: [expect.objectContaining({ agentId: 'builder', state: 'queued' }),
+      expect.objectContaining({ agentId: 'phone', state: 'failed', code: 'NO_TAB' })], lastTurns: [{ agentId: 'builder', engine: 'claude' }], pushes: true })
+  })
+})
 
 describe('harness send across the account', () => {
   it('a message to a harness in another tab of the account, on another computer, is handed over', async () => {

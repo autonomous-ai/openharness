@@ -177,7 +177,7 @@ function setup(over: Setup = {}) {
     account: { backend, ...shared },
     clients: { windows: (frame) => { windows.push(frame as { type: string; payload: Record<string, unknown> }) } },
   })
-  const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, `inbox-${machineId}`), rpc, pressKeys, now: () => clock, answerWaitMs: 0,
+  const service = startAgentMessages(core, { stateDir, inboxRoot: join(root, `inbox-${machineId}`), rpc, pressKeys, now: () => clock, answerWaitMs: 0, ownAgents: async () => [],
     watchSetting: () => () => {}, project: async () => null, tasks: async () => { throw new MessageError('GH_MISSING') } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
