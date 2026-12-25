@@ -113,7 +113,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_list',
-    description: 'The harnesses on a machine, this one unless machine names another: name, agent, state (working, idle, background when commands it started still run after its turn, needs the person), who started each ("you" for yours), when it was last active, its account, its folder, and what it is about.',
+    description: 'The harnesses on a machine, this one unless machine names another: name, agent, state (working, idle, background when commands it started still run after its turn, failed when its last turn did, needs the person), who started each ("you" for yours), when it was last active, its account, its folder, and what it is about.',
     inputSchema: schema({
       all: { type: 'boolean', description: 'Also the ones stopped in the last week.' },
       machine: { type: 'string', description: 'Another of the person\'s machines, by name (harness_machines), to list its harnesses: those you started there too.' },
