@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { screen as claudeScreen } from '../engines/claude/screen.js'
+import { claudeBox } from '../engines/kit/pane.js'
 import { teamWriteHold } from './teamWriteHold.js'
 import { SHORT_PANE_ROWS, shortPane } from '../testing/shortPane.js'
 import { CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_EMPTY, CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from './__fixtures__/rewindPickers.js'
@@ -109,6 +110,13 @@ describe('the label of what an IDE has open, in a narrow Claude composer', () =>
     'selected-box-empty-2.1.358-28x24'])('is no draft: %s', (name) => {
     expect(teamWriteHold('claude', drawn(name))).toBeNull()
     expect(claudeScreen.inspect(drawn(name)).pane).toMatchObject({ idle: true, draft: false })
+  })
+  // As behind no label: a suggestion is drawn dim, and typed by nobody.
+  it('is no draft with a dim suggestion behind it', () => {
+    const suggested = drawn('selected-box-empty-2.1.358-80x24').replace('selected]\u001b[39m ', 'selected]\u001b[39m \u001b[2mrun the tests\u001b[22m')
+    expect(suggested).toContain('run the tests')
+    expect(teamWriteHold('claude', suggested)).toBeNull()
+    expect(claudeBox(suggested.split('\n'))?.typed).toBe(false)
   })
   it.each(['long-words-2.1.358-80x24', 'long-words-2.1.358-40x24', 'long-words-2.1.358-28x24', 'long-two-lines-2.1.358-80x24', 'long-two-lines-2.1.358-40x24',
     'long-two-lines-2.1.358-28x24', 'brackets-words-2.1.358-28x24', 'space-words-2.1.358-28x24', 'words-wrap-2.1.358-28x24', 'word-below-2.1.358-28x24',
