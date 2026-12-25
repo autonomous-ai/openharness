@@ -1,0 +1,174 @@
+/**
+ * What a service's process does when the backend's name is not found (lib/backendLookup.ts): each test starts the
+ * process as its master does, so the start is what puts it in place, and reaches a backend on this computer by a made-up
+ * name. The link's hours away, and the 2 hours, are gateway/hoursAway.spec.ts's.
+ */
+import dns, { type LookupAddress } from 'node:dns'
+import http from 'node:http'
+import { connect, type AddressInfo } from 'node:net'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { WebSocket } from 'ws'
+import { env } from '../config/env.js'
+import { BACKEND, certificateFor, fakeBackend, LOOPBACK, startProcessOf, SystemLookup, trust } from '../testing/backendByName.js'
+
+// The start only: no socket is opened, and the console and the output every test here shares stay as they are.
+vi.mock('./localSocket.js', async (real) => ({ ...await real<object>(), unixSocketPath: () => '/data/daemon-18473.sock' }))
+vi.mock('./log.js', async (real) => ({ ...await real<object>(), installTimestampedConsole: () => {}, ignoreLogWriteErrors: () => {} }))
+
+const USING = '[backend] the server\'s name was not found (ENOTFOUND) — using its last known address'
+/** Another address, of this computer too: were it ever dialled, nothing would leave. */
+const ELSEWHERE: LookupAddress = { address: '127.0.0.3', family: 4 }
+
+const own = certificateFor(BACKEND)
+/** Trusted as well, so that only its name is wrong. */
+const anotherName = certificateFor('another.test')
+const untrusted = certificateFor(BACKEND)
+const backendUrl = env.BACKEND_WS_URL
+let distrust = (): void => {}
+beforeAll(() => { distrust = trust(own, anotherName) })
+afterAll(() => { distrust(); env.BACKEND_WS_URL = backendUrl })
+let over: Array<() => unknown> = []
+afterEach(async () => {
+  for (const end of over.splice(0)) await end()
+  vi.restoreAllMocks()
+})
+
+type Way = 'fetch' | 'ws'
+/** The two ways everything in a service's process reaches the backend. `connected`, or the code it failed with. */
+const reach = (port: number, way: Way): Promise<string> => way === 'fetch'
+  ? fetch(`https://${BACKEND}:${port}/api/asked`, { headers: { authorization: 'Bearer secret' } })
+    .then(async (answer) => { await answer.text(); return 'connected' }, (error: { cause: { code: string } }) => error.cause.code)
+  : new Promise((resolve) => {
+    const ws = new WebSocket(`wss://${BACKEND}:${port}/api/asked`, ['secret'])
+    ws.on('open', () => { ws.terminate(); resolve('connected') })
+    ws.on('error', (error: NodeJS.ErrnoException) => resolve(error.code!))
+  })
+
+/** `dns.lookup` asked with [options], and all it answered. */
+const ask = (name: string, ...options: unknown[]): Promise<unknown[]> => new Promise((resolve) => {
+  (dns.lookup as unknown as (...given: unknown[]) => void)(name, ...options, (...answer: unknown[]) => resolve(answer))
+})
+
+/** The process of [service] just started, its backend's name found; [known] once a connection to it has worked. */
+async function started({ service = 'gateway', known = true } = {}) {
+  const lookup = new SystemLookup().use()
+  lookup.names.set(BACKEND, [LOOPBACK])
+  const backend = await fakeBackend(own)
+  over = [() => backend.close(), () => lookup.restore()]
+  const lines: string[] = []
+  for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...said) => { lines.push(said.join(' ')) })
+  over.unshift(await startProcessOf(service, `wss://${BACKEND}:${backend.port}`))
+  if (known) expect(await reach(backend.port, 'fetch')).toBe('connected')
+  return { lookup, backend, lines, lose: () => { lookup.names.set(BACKEND, 'ENOTFOUND') } }
+}
+
+it.each(['gateway', 'devices'])('the process of the %s reaches the backend by its last known address while its name is not found, asking for the name each time', async (service) => {
+  const { lookup, backend, lines, lose } = await started({ service })
+  lose()
+  const asked = lookup.asked.length
+  for (const way of ['fetch', 'ws', 'fetch'] as const) expect(await reach(backend.port, way), way).toBe('connected')
+  expect(lookup.asked.slice(asked).map(({ name }) => name)).toEqual([BACKEND, BACKEND, BACKEND])
+  // Once for all of them, and nowhere an address or a host.
+  expect(lines).toEqual([USING])
+})
+
+it('answers in the shape and for the family asked, and with the failure itself where it knows none of that family', async () => {
+  const { lookup, lose } = await started()
+  lose()
+  expect(await ask(BACKEND, { all: true })).toEqual([null, [LOOPBACK]])
+  expect(await ask(BACKEND, { all: true, family: 4 })).toEqual([null, [LOOPBACK]])
+  for (const options of [[], [{}], [4], [{ family: 4 }], [{ family: 'IPv4' }], [0], [{ family: 0, all: false }]]) {
+    expect(await ask(BACKEND, ...options), JSON.stringify(options)).toEqual([null, LOOPBACK.address, 4])
+  }
+  for (const options of [[6], [{ family: 6 }], [{ family: 'IPv6', all: true }]]) {
+    const [error, ...rest] = await ask(BACKEND, ...options)
+    expect(error, JSON.stringify(options)).toBe(lookup.failures.at(-1))
+    expect(rest).toEqual([])
+  }
+})
+
+it('passes on another host\'s answer and failure untouched, and the backend\'s own failure while it knows no address', async () => {
+  const { lookup, backend, lines, lose } = await started({ known: false })
+  lookup.names.set('other.test', [ELSEWHERE])
+  expect(await ask('other.test', { all: true })).toEqual([null, [ELSEWHERE]])
+  lose()
+  expect(await ask(BACKEND, { all: true })).toEqual([lookup.failures.at(-1)])
+  expect(await reach(backend.port, 'ws')).toBe('ENOTFOUND')
+  // Known now, for the backend alone.
+  lookup.names.set(BACKEND, [LOOPBACK])
+  expect(await reach(backend.port, 'ws')).toBe('connected')
+  lookup.names.set('other.test', 'EAI_AGAIN')
+  expect(await ask('other.test')).toEqual([lookup.failures.at(-1)])
+  expect(lines).toEqual([])
+})
+
+it('takes the system\'s answer whenever there is one, and knows the address a connection last worked by', async () => {
+  const { lookup, backend, lose } = await started()
+  // As a hotel's sign-in page answers every name with its own address: the answer wins, and nothing worked by it.
+  lookup.names.set(BACKEND, [ELSEWHERE])
+  expect(await ask(BACKEND, { all: true })).toEqual([null, [ELSEWHERE]])
+  lose()
+  expect(await ask(BACKEND, { all: true })).toEqual([null, [LOOPBACK]])
+  // The backend's addresses changed, and a connection worked: those are the ones known now.
+  lookup.names.set(BACKEND, [LOOPBACK, ELSEWHERE])
+  expect(await reach(backend.port, 'ws')).toBe('connected')
+  lose()
+  expect(await ask(BACKEND, { all: true })).toEqual([null, [LOOPBACK, ELSEWHERE]])
+})
+
+it.each([
+  ['fetch', 'another host\'s', anotherName, 'ERR_TLS_CERT_ALTNAME_INVALID'],
+  ['ws', 'another host\'s', anotherName, 'ERR_TLS_CERT_ALTNAME_INVALID'],
+  ['fetch', 'an untrusted', untrusted, 'DEPTH_ZERO_SELF_SIGNED_CERT'],
+  ['ws', 'an untrusted', untrusted, 'DEPTH_ZERO_SELF_SIGNED_CERT'],
+] as const)('%s: a last known address that answers with %s certificate is refused, gets no request, and is dropped', async (way, _whose, certificate, code) => {
+  const { lookup, backend, lines, lose } = await started()
+  lose()
+  // No network is no refusal: the address stays.
+  backend.network(false)
+  expect(await reach(backend.port, way)).toBe('ECONNRESET')
+  backend.network(true)
+  expect(await reach(backend.port, way)).toBe('connected')
+  const reached = backend.reached.length
+  const hellos = backend.hellos.length
+  backend.server.setSecureContext(certificate)
+  expect(await reach(backend.port, way)).toBe(code)
+  // The hello named the backend as ever, which is what the certificate is held to.
+  expect(backend.hellos.slice(hellos)).toEqual([BACKEND])
+  expect(backend.reached).toHaveLength(reached)
+  // Dropped: the name's own failure again, even with the right certificate back.
+  backend.server.setSecureContext(own)
+  expect(await reach(backend.port, way)).toBe('ENOTFOUND')
+  expect(lines).toEqual([USING, `[backend] the server's certificate was refused (${code}) — its last known address is no longer used`])
+  // Found and connected to once more, it is known again.
+  lookup.names.set(BACKEND, [LOOPBACK])
+  expect(await reach(backend.port, way)).toBe('connected')
+  lose()
+  expect(await reach(backend.port, way)).toBe('connected')
+})
+
+it('behind a proxy, asks for the proxy\'s name alone and never stands in for it', async () => {
+  const { lookup, backend, lines, lose } = await started()
+  const asked: string[] = []
+  const proxy = http.createServer().on('connect', (request, client) => {
+    asked.push(request.url!)
+    const server = connect(backend.port, LOOPBACK.address, () => { client.write('HTTP/1.1 200 OK\r\n\r\n'); server.pipe(client).pipe(server) })
+    for (const end of [client, server]) end.on('error', () => { client.destroy(); server.destroy() })
+  })
+  await new Promise<void>((resolve) => { proxy.listen(0, LOOPBACK.address, resolve) })
+  over.push(() => new Promise((resolve) => { proxy.close(resolve); proxy.closeAllConnections() }))
+  // What Node does at its start with NODE_USE_ENV_PROXY=1; its types do not have it yet.
+  const { setGlobalProxyFromEnv } = http as unknown as { setGlobalProxyFromEnv(proxies: Record<string, string>): () => void }
+  over.unshift(setGlobalProxyFromEnv({ HTTPS_PROXY: `http://proxy.test:${(proxy.address() as AddressInfo).port}` }))
+  lookup.names.set('proxy.test', [LOOPBACK])
+  // Inside such a network, an outside name is often not found at all.
+  lose()
+  const before = lookup.asked.length
+  expect(await reach(backend.port, 'fetch')).toBe('connected')
+  expect(asked).toEqual([`${BACKEND}:${backend.port}`])
+  lookup.names.set('proxy.test', 'ENOTFOUND')
+  proxy.closeAllConnections()
+  expect(await reach(backend.port, 'fetch')).toBe('ENOTFOUND')
+  expect(new Set(lookup.asked.slice(before).map(({ name }) => name))).toEqual(new Set(['proxy.test']))
+  expect(lines).toEqual([])
+})
