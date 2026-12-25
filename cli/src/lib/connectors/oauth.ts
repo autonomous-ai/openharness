@@ -128,10 +128,10 @@ class Callback {
       if (url.pathname !== '/callback') { answered(404, 'no route'); response.writeHead(404).end(); return }
       this.result = Object.fromEntries(url.searchParams)
       const ok = 'code' in this.result
-      const page = '<!doctype html><meta charset=utf-8><title>Harness</title>'
+      const page = '<!doctype html><meta charset=utf-8><title>Tim</title>'
         + "<body style='font:16px ui-monospace,monospace;background:#11140f;color:#e7e8de;padding:48px'>"
-        + (ok ? '<h1>Connected.</h1><p>You can close this tab and return to Harness.</p><script>setTimeout(()=>window.close(),800)</script>'
-          : '<h1>Not connected.</h1><p>Return to Harness and try again.</p>')
+        + (ok ? '<h1>Connected.</h1><p>You can close this tab and return to Tim.</p><script>setTimeout(()=>window.close(),800)</script>'
+          : '<h1>Not connected.</h1><p>Return to Tim and try again.</p>')
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(page)
       this.done()
     })

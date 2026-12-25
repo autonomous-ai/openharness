@@ -1138,7 +1138,7 @@ class _ShareHarnessDialogState extends State<ShareHarnessDialog>
             Expanded(
               child: Text(
                 widget.tabMode
-                    ? 'People you invite see a notice in Harness.'
+                    ? 'People you invite see a notice in Tim.'
                     : 'Keep your machine online.',
                 style: DesktopChrome.metadata(),
               ),

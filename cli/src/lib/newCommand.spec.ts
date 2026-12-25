@@ -413,7 +413,7 @@ describe('harness new: the daemon', () => {
     expect(await newCommand(lamp)).toBe(0)
     expect(lamp.out).toEqual([
       'Created lamp-first-task on Mac mini.',
-      'Open it in Harness with ⌘O.',
+      'Open it in Tim with ⌘O.',
       'Read it: harness show --machine mini lamp-first-task · wait for it: harness wait --machine mini lamp-first-task',
     ])
     // A machine named with a space is quoted; a harness whose name is a sentence is called by its id.
@@ -423,7 +423,7 @@ describe('harness new: the daemon', () => {
     // This computer, named or not, is read without one, as before.
     const here = deps(['claude', '--machine', 'MacBook'], created({ id: 'h1', name: 'here' }))
     expect(await newCommand(here)).toBe(0)
-    expect(here.out.at(-1)).toBe('Open it in Harness with ⌘O.')
+    expect(here.out.at(-1)).toBe('Open it in Tim with ⌘O.')
   })
 
   // A typo used to reach the cloud service and come back a counted launch failure (Oct 26 report): refused here, in
@@ -874,7 +874,7 @@ describe('harness new: the daemon', () => {
     const atTerminal = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'c1', name: 'x' } } : null)
     const person = deps(['codex'], atTerminal, { origin: async () => null })
     expect(await newCommand(person)).toBe(0)
-    expect(person.out[1]).toBe('Open it in Harness with ⌘O.')
+    expect(person.out[1]).toBe('Open it in Tim with ⌘O.')
     expect(atTerminal.sent[1]!.payload).not.toHaveProperty('startedBy')
   })
 
@@ -1079,7 +1079,7 @@ describe('harness new: a folder the engine would ask about', () => {
     // The person is there to answer the question.
     const person = deps(['claude', scratch], creating({ id: 'p1', name: 'mine' }), { origin: async () => null, env: c.env, home: c.home })
     expect(await newCommand(person)).toBe(0)
-    expect(person.out).toEqual([`Created mine on this computer in ${scratch}.`, 'Open it in Harness with ⌘O.'])
+    expect(person.out).toEqual([`Created mine on this computer in ${scratch}.`, 'Open it in Tim with ⌘O.'])
     // Another machine's folders and settings are not here to read.
     const far = deps(['claude', '--machine', 'mini', scratch], creating({ id: 'f1', name: 'far' }), { origin: async () => origin, env: c.env, home: c.home })
     expect(await newCommand(far)).toBe(0)
@@ -1369,7 +1369,7 @@ describe('harness new: the account in use (#5661)', () => {
       expect(created(socket)).toMatchObject(home)
       expect(Object.keys(created(socket)!).filter((key) => key.endsWith('Home'))).toEqual(Object.keys(home))
       expect(socket.sent.find((frame) => frame.type === 'accounts_list')!.payload).toEqual({ newAgents: true, requestId: expect.any(String) })
-      expect(d.out).toEqual(['Created kid on this computer in /work/repo.', 'Open it in Harness with ⌘O.'])
+      expect(d.out).toEqual(['Created kid on this computer in /work/repo.', 'Open it in Tim with ⌘O.'])
     }
   })
 
@@ -1421,7 +1421,7 @@ describe('harness new: the account in use (#5661)', () => {
       const d = deps(['claude', '--machine', 'mini', 'kid'], socket)
       expect(await newCommand(d)).toBe(0)
       expect(created(socket)).not.toHaveProperty('claudeHome')
-      expect(d.out).toEqual(['Created kid on Mac mini.', 'Open it in Harness with ⌘O.',
+      expect(d.out).toEqual(['Created kid on Mac mini.', 'Open it in Tim with ⌘O.',
         'Read it: harness show --machine mini kid · wait for it: harness wait --machine mini kid'])
       expect(d.err).toEqual(line)
       const json = deps(['claude', '--machine', 'mini', 'kid', '--json'], machine(answer, { connected: there }))

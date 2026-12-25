@@ -288,7 +288,7 @@ async function linkNow(deps: RemoteCommandDeps, choice: RemoteMachineChoice): Pr
 export async function remoteCommand(deps: RemoteCommandDeps): Promise<number> {
   const { tmuxPane, output, error } = deps
   if (!tmuxPane || !HANDOFF_PANE_RE.test(tmuxPane)) {
-    error('`harness remote` runs inside a Harness terminal tile (New Harness ▸ Terminal).')
+    error('`harness remote` runs inside a Tim terminal tile (New Harness ▸ Terminal).')
     error('Open one and run it there.')
     return 1
   }
@@ -331,7 +331,7 @@ export async function remoteCommand(deps: RemoteCommandDeps): Promise<number> {
   try {
     const { windows } = await handoffTerminal(deps, deps.localMachineId, { tmuxPane, machineId: choice.machineId, agentId })
     if (windows === 0) {
-      output.write(`  ✓ Terminal opened on ${choice.label}. No Harness window is open here to switch this tile — find it in the app's agent list.\n`)
+      output.write(`  ✓ Terminal opened on ${choice.label}. No Tim window is open here to switch this tile — find it in the app's agent list.\n`)
       return 0
     }
     output.write(`  ✓ Terminal opened on ${choice.label}. Switching this tile…\n`)
