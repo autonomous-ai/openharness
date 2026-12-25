@@ -1361,6 +1361,20 @@ describe('TerminalStreamManager', () => {
         next.end()
       })
 
+      it('its terminal closed while it waited: no key can follow, so what the person copied stays, and the next goes at once', async () => {
+        const streamId = await openStream()
+        const other = another()
+        const { pasted } = await paste(streamId)
+        const next = another()
+        await manager.handleFrame('web-1', 'terminal_close', { streamId })
+        other.end()
+        await pasted
+        expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+        expect(stream.order).toEqual([])
+        expect(next.begun).toHaveBeenCalledOnce()
+        next.end()
+      })
+
       it('refused while it waited: told so, and what the person copied stays', async () => {
         let refused = false
         await manager.stop()
