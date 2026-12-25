@@ -358,6 +358,74 @@ void main() {
       expect(find.byType(TerminalSearchOverlay), findsOneWidget);
       await focus.close();
     });
+
+    // The phone tells nothing outside the app any more (#6195): no banner, no sound, no tap you
+    // feel. What needs the person is the title's words and the marks in the list, as before.
+    testWidgets(
+      'agents asking: no tap and no notice, in front or after the app was away; the title and the marks say it',
+      (tester) async {
+        final felt = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method.startsWith('HapticFeedback'))
+                felt.add(call.method);
+              return null;
+            });
+        final focus = await _Focus.open(
+          tester,
+          agents: [
+            edgeAgent('a'),
+            edgeAgent('b', name: 'api-fix'),
+            edgeAgent('c', name: 'docs'),
+          ],
+        );
+        final marks = focus.app.agentNotices.unread;
+        bool marked(String id) => marks.contains((machineId: 'm', agentId: id));
+
+        // The one on screen and two elsewhere ask; long past any wait a notice ever had.
+        await focus.question('a');
+        await focus.question('b');
+        await focus.question('c');
+        await tester.pump(const Duration(seconds: 20));
+        await frames(tester);
+        expect(felt, isEmpty);
+        expect(find.text('2 need you'), findsOneWidget);
+        expect([marked('a'), marked('b'), marked('c')], [false, true, true]);
+
+        // The words open the list; an answer takes its mark off.
+        await tester.tap(find.text('2 need you'));
+        await frames(tester);
+        expect(find.byType(TerminalSearchOverlay), findsOneWidget);
+        await focus.answered('b');
+        await frames(tester);
+        expect(marked('b'), isFalse);
+        expect(marked('c'), isTrue);
+
+        // Away, and back: what asked meanwhile is marked, and nothing else happens. (The taps above
+        // answered the person's own touch.)
+        felt.clear();
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await focus.question('b');
+        await tester.pump(const Duration(seconds: 20));
+        for (final state in [
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await frames(tester);
+        expect(felt, isEmpty);
+        expect([marked('b'), marked('c')], [true, true]);
+        await focus.close();
+      },
+    );
   });
 
   // The desktop's ⌘F: the phone could not search what a harness had said at all — a long build's

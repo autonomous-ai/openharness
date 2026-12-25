@@ -313,17 +313,6 @@ String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
 String _accountName(String? name, int? number) =>
     name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
 
-/// What a notice says of an agent of [engine] at its limit. It is read on a lock screen, so it names no account.
-String limitNoticeLine(
-  AccountEngine engine,
-  DateTime? resetsAt,
-  DateTime now, {
-  required bool h24,
-}) => _atLimit(
-  _hitLimit(engine.label),
-  resetsAt == null ? null : resetTime(resetsAt, now, h24: h24),
-);
-
 /// What the row and the page of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
 /// two accounts are called, or null for one nobody can name. [asks]: a question is open in its terminal now, which a switch that
 /// waits waits for (#6023). [switchesAgents]: its computer switches it to another account, so a choice says why it may. Null:

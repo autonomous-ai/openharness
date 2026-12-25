@@ -5,7 +5,6 @@ import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/phone/agent_index.dart';
 import 'package:harness_mobile/phone/agent_swipe_list.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -79,13 +78,10 @@ const pagerAgentIds = ['a', 'b', 'c', 'd'];
 /// [storage] gives the app the preferences a real one keeps across launches —
 /// the agent to reopen among them. Left out, nothing is remembered anywhere,
 /// which is what a test that is not about a relaunch wants.
-/// [systemNotices] is where its notices go: a test that reads them passes a
-/// recording; left out, nothing reaches the OS.
 AppNotifier pagerApp(
   PagerConn conn, {
   bool online = true,
   LocalKeyValueStore? storage,
-  SystemNotices? systemNotices,
 }) {
   final session = AuthSession();
   final app = AppNotifier(
@@ -94,7 +90,6 @@ AppNotifier pagerApp(
     configStore: null,
     connectionForTest: (_) => conn,
     paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
-    systemNotices: systemNotices,
     viewer: ViewerServices(
       config: AppConfig.dev,
       session: session,

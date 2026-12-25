@@ -231,21 +231,13 @@ class SampleRuntime implements SampleHarnessHost {
     final machine = notifier.stateOf(harness.machineId);
     if (reply != null && machine != null) {
       final ref = (machineId: harness.machineId, agentId: harness.agentId);
-      notifier.agentNotices.turnEnded(
-        (
-          ref: ref,
-          name: harness.agent['name'] as String? ?? 'harness',
-          machine: machine.machine.displayName,
-        ),
-        (
-          aborted: false,
-          replay: false,
-          subagent: false,
-          reply: reply,
-          tier: null,
-        ),
-        watching: () => _watching(ref),
-      );
+      notifier.agentNotices.turnEnded(ref, (
+        aborted: false,
+        replay: false,
+        subagent: false,
+        reply: reply,
+        tier: null,
+      ), watching: () => _watching(ref));
     }
     notifier.changed();
   }
@@ -663,7 +655,7 @@ class SampleRuntime implements SampleHarnessHost {
     _send(
       stream,
       TerminalBinaryKind.keyframe,
-      '\x1b[?25l\x1b[?2004h${lines.join('\r\n')}',
+      '\x1b[?25l\x1b[?2004h${lines.join('\r\n')}${_toCaret(stream, width)}',
     );
   }
 
@@ -684,13 +676,25 @@ class SampleRuntime implements SampleHarnessHost {
       for (final entry in entries) ...[...harness.look.entry(entry, width), ''],
       ...live,
     ];
-    final back = stream.live > 1 ? '\x1b[${stream.live - 1}A' : '';
+    // From the caret, where the last redraw left the cursor, back to the live region's first line.
+    final up = stream.live - 1 - stream.caretUp;
+    final back = up > 0 ? '\x1b[${up}A' : '';
     stream.live = live.length;
     _send(
       stream,
       TerminalBinaryKind.output,
-      '\r$back\x1b[J${lines.join('\r\n')}',
+      '\r$back\x1b[J${lines.join('\r\n')}${_toCaret(stream, width)}',
     );
+  }
+
+  /// The cursor from the end of the live region onto its prompt's caret, where both CLIs keep it
+  /// ([SampleLook.caret]); how far up it went is kept for the next redraw's walk back.
+  String _toCaret(_Stream stream, int width) {
+    final harness = stream.harness;
+    final caret = harness.look.caret(harness.live, width);
+    stream.caretUp = caret?.up ?? 0;
+    if (caret == null) return '';
+    return '${caret.up > 0 ? '\x1b[${caret.up}A' : ''}\x1b[${caret.column}G';
   }
 
   void _send(_Stream stream, TerminalBinaryKind kind, String text) {
@@ -760,6 +764,9 @@ class _Stream {
 
   /// How many lines of live region the pane is showing — how far a redraw walks back up.
   int live = 0;
+
+  /// How many rows above the live region's last line the cursor was left, on the prompt's caret.
+  int caretUp = 0;
 }
 
 /// One sample computer's end of the wire: everything the app sends a machine is answered here,

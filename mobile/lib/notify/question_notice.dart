@@ -7,22 +7,19 @@
 /// What the dial does: a NEW question wakes the panel, takes the screen and
 /// beeps; the same request heard again — the daemon re-announces every open
 /// question after a reconnect — does nothing; a question answered anywhere
-/// else is taken down. The phone takes the same three steps, except that it
-/// never takes the screen from the agent somebody is looking at: a phone's
-/// terminal is the whole screen, and swapping it out under a thumb is not a
-/// notice, it is losing your place. The mark and the count say where to go.
+/// else is taken down. The phone marks a new question and takes the mark down
+/// with it, and nothing louder (#6195): it never takes the screen from the
+/// agent somebody is looking at, and the mark and the count say where to go.
 library;
 
 import 'package:harness_mobile/core/last_opened_agent.dart';
-
-import 'agent_notice.dart';
 
 /// Which question each agent was last announced for.
 ///
 /// Its own memory, and NOT the notifier's `blockedAgents`: that map lets go of
 /// a question at its turn's end too, and the daemon re-announces every open
-/// question on each new line. Read from there, a return to the app could buzz
-/// again for one already known. Only the question's own end forgets it here.
+/// question on each new line. Read from there, a return to the app could mark
+/// again one already known. Only the question's own end forgets it here.
 class AskedQuestions {
   final _asked = <String, String>{};
 
@@ -71,33 +68,4 @@ class AskedQuestions {
   }
 
   void clear() => _asked.clear();
-}
-
-/// What a question is worth. Only a NEW one is news; after that it is the same
-/// escalation a finished turn gets — but never a second buzz for what the
-/// person was already told:
-///
-/// - [told]: this very request buzzed, chimed or was posted already, and is
-///   back after its dialog left the pane — a capture mid-repaint reads as no
-///   dialog, and the daemon closes it and opens it again with the same id
-///   (cli `questionController.ts` `noteGone`). Marked and posted quietly.
-/// - [cooling]: the agent buzzed for another question moments ago
-///   (`AgentAnnouncer.alertCooldown`). A run of approvals is one interruption,
-///   then quiet updates of the same notice.
-///
-/// Where the person is looking at the agent, its pane already shows the
-/// dialog: a chime for a new question, nothing for one they were told of.
-AgentNotice decideQuestionNotice({
-  required bool isNew,
-  required bool inFront,
-  required bool watching,
-  bool told = false,
-  bool cooling = false,
-}) {
-  if (!isNew) return AgentNotice.none;
-  final seen = inFront && watching;
-  if (told) return seen ? AgentNotice.none : AgentNotice.quiet;
-  final notice = escalate(inFront: inFront, watching: watching);
-  if (notice == AgentNotice.alert && cooling) return AgentNotice.quiet;
-  return notice;
 }

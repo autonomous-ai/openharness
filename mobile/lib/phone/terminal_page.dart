@@ -105,7 +105,6 @@ import 'terminal_title.dart';
 import 'welcome/focus_hints.dart';
 
 import 'package:harness_mobile/demo/sample_mode.dart';
-import 'package:harness_mobile/notify/notifications_ask.dart';
 
 import 'voice_input_controller.dart';
 
@@ -1909,20 +1908,12 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// A line sent from this page — a Return typed or tapped, a take that went ([TerminalSession
-  /// .onLineSent]). The first on this phone asks for notifications, a moment later
-  /// ([NotificationsAsk]); and the onboarding's line by the mic has been answered.
+  /// .onLineSent]): the onboarding's line by the mic has been answered.
   ///
-  /// Not in the sample: nothing there reaches a harness, and its notices would be for nothing.
+  /// Not in the sample: nothing there reaches a harness.
   void _onLineSent() {
     if (!mounted || SampleMode.maybeOf(context) != null) return;
     final onboarding = widget.notifier.onboardingMeasurement;
-    unawaited(
-      NotificationsAsk.shared.afterSend(
-        () => onboarding.askNotifications(
-          widget.notifier.agentNotices.system.requestPermission,
-        ),
-      ),
-    );
     // The onboarding's first message is the first line sent after the hand-over in ANY session, not
     // only the one it opened: a person signing in again may go straight to a session of their own,
     // which read as no first message (1 in 3 on 2026-10-19). Nothing once it has ended.
@@ -4684,15 +4675,7 @@ class _TerminalPageState extends State<TerminalPage>
                         !_keyBarUp &&
                         !shared &&
                         SampleMode.maybeOf(context) == null)
-                      Positioned.fill(
-                        child: FocusHints(
-                          onDone: () => unawaited(
-                            widget.notifier.agentNotices.system
-                                .requestPermission(),
-                          ),
-                          micBottom: _micCenter,
-                        ),
-                      ),
+                      Positioned.fill(child: FocusHints(micBottom: _micCenter)),
                   ],
                 ),
               ),
