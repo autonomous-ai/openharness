@@ -13,6 +13,7 @@ import 'package:harness_mobile/api/api_client.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/agents_list_page.dart';
 import 'package:harness_mobile/phone/desk_tab_filter_bar.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
@@ -37,6 +38,7 @@ import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/widgets/engine_identity.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:xterm/xterm.dart';
 
@@ -719,6 +721,118 @@ void main() {
       await openFind(tester);
       await shoot(tester, key, '3d-find-tab-${phone.name}');
     });
+  }
+
+  // Each agent's engine mark at the left of its row (#6164): three engines and more, one with no
+  // mark of its own, one made from a Store harness, a stopped one with a long name; in light and dark,
+  // and at a large text size. Find and the Harnesses page.
+  void engines() {
+    notifier.machineStates['m']!.agents = [
+      ...notifier.machineStates['m']!.agents,
+      _agent(
+        'x1',
+        'release-notes',
+        cwd: '/Users/me/code/site',
+        minutesAgo: 8,
+        engine: 'codex',
+      ),
+      _agent(
+        'x2',
+        'lint-sweep',
+        cwd: '/Users/me/code/api',
+        minutesAgo: 15,
+        engine: 'opencode',
+      ),
+      Agent(
+        id: 'x3',
+        name: 'board-check',
+        engine: 'claude',
+        dsh: 'autonomous/kicad',
+        dshName: 'KiCad',
+        status: 'active',
+        project: const AgentProject(name: 'board', cwd: '/Users/me/code/board'),
+        updatedAt: DateTime.now().subtract(const Duration(minutes: 25)),
+        terminalAvailable: true,
+      ),
+      _agent(
+        'x4',
+        'gemini-try',
+        cwd: '/Users/me/code/site',
+        minutesAgo: 30,
+        engine: 'gemini',
+      ),
+      Agent(
+        id: 'x5',
+        name: 'migrate-the-billing-service-to-the-new-queue',
+        engine: 'codex',
+        status: 'stopped',
+        project: const AgentProject(name: 'api', cwd: '/Users/me/code/api'),
+        updatedAt: DateTime.now().subtract(const Duration(minutes: 50)),
+        terminalAvailable: false,
+      ),
+    ];
+  }
+
+  /// The engines' pictures decoded before the shot, so none is drawn blank.
+  Future<void> marksLoaded(WidgetTester tester) async {
+    final context = tester.element(find.byType(MaterialApp));
+    await tester.runAsync(() async {
+      for (final engine in ['codex', 'opencode']) {
+        await precacheImage(AssetImage(engineIdentity(engine).asset!), context);
+      }
+    });
+    await tester.pump();
+  }
+
+  /// The app in [brightness], as Settings ▸ Appearance sets it: a light app on Paper.
+  void lookOf(Brightness brightness) {
+    final before = (
+      grid.AppTheme.brightness.value,
+      grid.AppTheme.palette.value,
+    );
+    addTearDown(() {
+      grid.AppTheme.brightness.value = before.$1;
+      grid.AppTheme.palette.value = before.$2;
+    });
+    grid.AppTheme.brightness.value = brightness;
+    if (brightness == Brightness.light) {
+      grid.AppTheme.palette.value = HarnessPalette.paper;
+    }
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final large in [false, true]) {
+      final look = '${brightness.name}${large ? ', large text' : ''}';
+      final file = '${brightness.name}${large ? '-large' : ''}';
+      testWidgets('find, engine marks, $look', skip: skip, (tester) async {
+        engines();
+        lookOf(brightness);
+        if (large) {
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        }
+        final key = await pumpScreen(tester, focus(), brightness: brightness);
+        await openFind(tester);
+        await marksLoaded(tester);
+        await shoot(tester, key, '3e-find-marks-$file');
+      });
+
+      testWidgets('harnesses, engine marks, $look', skip: skip, (tester) async {
+        engines();
+        lookOf(brightness);
+        if (large) {
+          tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        }
+        final key = await pumpScreen(
+          tester,
+          AgentsListPage(notifier: notifier, large: true),
+          brightness: brightness,
+        );
+        await marksLoaded(tester);
+        await shoot(tester, key, '3f-harnesses-marks-$file');
+      });
+    }
   }
 
   testWidgets('new, task typed', skip: skip, (tester) async {

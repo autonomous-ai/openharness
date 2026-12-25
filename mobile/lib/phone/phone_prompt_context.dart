@@ -6,10 +6,6 @@ import 'package:harness_mobile/terminal/terminal_font_store.dart';
 
 import 'search_result_text.dart';
 
-/// What goes in front of the harness on the identity line. The desktop's
-/// `kHarnessPromptMarker`.
-const kHarnessPromptMarker = '>_';
-
 /// The terminal's own typeface, for the text that names a terminal.
 ///
 /// The desktop's `boxMonoStyle`. The picker's rows are set in it there, and that
@@ -34,7 +30,6 @@ TextStyle phoneBoxMonoStyle({
 @immutable
 class PhonePromptContext {
   const PhonePromptContext({
-    this.harness,
     this.machine,
     this.project,
     this.branch,
@@ -42,14 +37,15 @@ class PhonePromptContext {
     this.account,
   });
 
-  final String? harness, machine, project, branch, leading;
+  final String? machine, project, branch, leading;
 
   /// The account its agent runs on, last, as Find's row names it (`agentAccountLabel`). Null for none to name.
   final String? account;
 }
 
-/// The compact identity line under a result's name: what engine, on what
-/// machine, in what folder, on what branch, on what account.
+/// The compact identity line under a result's name: on what machine, in what
+/// folder, on what branch, on what account. The engine is the row's mark, at
+/// its left (`PhoneSearchRow`).
 ///
 /// A port of the desktop's `PromptContextView`, which is what its picker
 /// actually draws — and the reason the two lists did not look alike even once
@@ -100,14 +96,6 @@ class PhonePromptContextView extends StatelessWidget {
             Color color,
           })
         >[
-          if (data.harness?.isNotEmpty == true)
-            (
-              label: 'Harness',
-              value: data.harness!,
-              ascii: kHarnessPromptMarker,
-              icon: null,
-              color: faint,
-            ),
           if (data.leading?.isNotEmpty == true)
             (
               label: '',

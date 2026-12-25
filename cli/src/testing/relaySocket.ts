@@ -4,6 +4,7 @@
  * itself, so a spec written against that reads as it did; `gatewayOf` is the gateway it was built with.
  */
 import { BackendSocket } from '../backendSocket.js'
+import type { RemoteClient, RemoteRole } from '../core/api.js'
 import { RelayGateway } from '../gateway/gateway.js'
 import type { AuthSessionManager } from '../lib/authRefresh.js'
 import * as C from '../lib/e2ee/core.js'
@@ -31,13 +32,25 @@ export function gatewayOf(socket: BackendSocket): RelayGateway {
  * One frame into the socket as it arrives: a window's on this computer (`local`) straight to the socket's
  * dispatch, anything else (the relay's, a P2P channel's) through the gateway first, which applies the
  * relay's rules and hands on what it admits. Resolves once the frame is handled.
+ *
+ * A spec that stands in for the seal (`unwrapDown`) says no hello, so its client is told to the core here first, as
+ * the gateway tells one whose hello it answered: the core hears nobody else. A client with a session keeps its own.
  */
 export function dispatchDown(socket: BackendSocket, frame: Record<string, unknown>, connId: string, transport?: 'relay' | 'local' | 'p2p'): Promise<void> {
-  const internals = socket as unknown as { dispatchDown: (f: unknown, c: string, t: string) => Promise<void>; localClients: Map<string, unknown> }
+  const internals = socket as unknown as { dispatchDown: (f: unknown, c: string, sender: unknown) => Promise<void>; senderOf: (c: string, t: string) => unknown; localClients: Map<string, unknown> }
   // Unsaid, a frame on a window's live connection is that window's, as the socket reads one.
   const from = transport ?? (internals.localClients.has(connId) ? 'local' : 'relay')
-  if (from === 'local') return internals.dispatchDown(frame, connId, 'local')
+  if (from === 'local') return internals.dispatchDown(frame, connId, internals.senderOf(connId, 'local'))
+  if (connId && C.isWrapped(frame.payload)) announce(socket, connId)
   return gatewayOf(socket).dispatchDown(frame, connId, from)
+}
+
+/** Tells the core of the client a spec speaks for on [connId], unless it was told already. */
+export function announce(socket: BackendSocket, connId: string, client: Partial<RemoteClient> = {}): void {
+  if (socket.remoteClient(connId)) return
+  const { e2ee } = gatewayOf(socket)
+  ;(socket as unknown as { remoteClients: Map<string, RemoteClient> }).remoteClients.set(connId, {
+    role: e2ee.sessionRole(connId) as RemoteRole, label: null, identity: e2ee.sessionIdentity(connId) ?? connId, direct: false, ...client })
 }
 
 /** The upstream link of a socket's gateway, for a spec that reads what it queued or dialed. */

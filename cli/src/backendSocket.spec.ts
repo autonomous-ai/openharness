@@ -8,7 +8,7 @@ import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { BackendSocket } from './backendSocket.js'
-import { dispatchDown, gatewayOf, relaySocket, upstreamOf } from './testing/relaySocket.js'
+import { announce, dispatchDown, gatewayOf, relaySocket, upstreamOf } from './testing/relaySocket.js'
 import { AGENT_OPENED_THROTTLE_MS } from './core/agents/update.js'
 import { deviceAgentListItem, deviceAgentRow } from './core/agents/list.js'
 import { wholeHistoryPage } from './engines/others/transcripts.js'
@@ -755,6 +755,7 @@ function serveOn(socket: BackendSocket, serve: (host: ReturnType<typeof createSe
  *  sealed to it; this stub seals them transparently, so a test reads the reply as the client does, opened. */
 function withSession(socket: BackendSocket, connId: string): void {
   vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockImplementation((id) => id === connId)
+  announce(socket, connId, { role: 'web' })
   vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockImplementation((_id, type, requestId, payload) => ({ type, payload: { requestId, ...payload } }))
 }
 
@@ -1068,6 +1069,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'models_list_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'web-1')
     ws.message({
       t: 'down',
       connId: 'web-1',
@@ -1108,6 +1110,7 @@ describe('BackendSocket outbound queue', () => {
     const envelope = { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } }
     const ask = (type: string, payload: Record<string, unknown>) => {
       unwrap.mockReturnValueOnce({ type, payload })
+      announce(socket, 'web-1')
       ws.message({ t: 'down', connId: 'web-1', frame: { type, payload: envelope } })
     }
 
@@ -1236,6 +1239,7 @@ describe('BackendSocket outbound queue', () => {
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockImplementation((connId) => connId === 'web-1')
     vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockImplementation((_connId, type) => ({ type, payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'ciphertext' } } }))
     vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown').mockReturnValueOnce({ type: 'terminal_info', payload: { requestId: 'relay-info', agentId: 'a1' } })
+    announce(socket, 'web-1')
     ws.message({ t: 'down', connId: 'web-1', frame: { type: 'terminal_info', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     await vi.waitFor(() => expect(answers.has('relay-info')).toBe(true))
     answers.get('relay-info')!({ error: 'AGENT_NOT_FOUND' })
@@ -1254,6 +1258,7 @@ describe('BackendSocket outbound queue', () => {
     socket.registerLocalClient('local:window', { sendFrame: (frame) => { window.push(frame as Record<string, unknown>); return true }, sendBinary: () => true })
     // A paired client's request, sealed, of a type whose answer carries nothing: answered in the clear.
     vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown').mockReturnValueOnce({ type: 'nobody_answers', payload: { requestId: 'r-1' } })
+    announce(socket, 'web-1')
     ws.message({ t: 'down', connId: 'web-1', frame: { type: 'nobody_answers', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     const answers = () => parseSent(ws).filter((item) => (item.frame as { type?: string })?.type === 'nobody_answers_result')
     await vi.waitFor(() => expect(answers()).toHaveLength(1))
@@ -1279,6 +1284,7 @@ describe('BackendSocket outbound queue', () => {
     const unwrap = vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown')
     const ask = (connId: string, type: string, payload: Record<string, unknown>) => {
       unwrap.mockReturnValueOnce({ type, payload })
+      announce(socket, connId)
       ws.message({ t: 'down', connId, frame: { type, payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     }
     const answers = () => parseSent(ws).filter((item) => (item.frame as { type?: unknown })?.type === 'terminal_info_result')
@@ -1337,6 +1343,7 @@ describe('BackendSocket outbound queue', () => {
     unwrap.mockReturnValueOnce({
       type: 'theme_set', payload: { requestId: 't-1', background: '#171B29', foreground: '#f5f5f5' },
     })
+    announce(socket, 'web-1')
     ws.message({ t: 'down', connId: 'web-1', frame: { type: 'theme_set', payload: envelope } })
     await vi.waitFor(() => {
       expect(wrapReply).toHaveBeenCalledWith('web-1', 'theme_set_result', 't-1', { applied: true })
@@ -1376,6 +1383,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'usage_read_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'web-1')
     ws.message({
       t: 'down',
       connId: 'web-1',
@@ -1404,6 +1412,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'project_preview_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'project_preview', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1431,6 +1440,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'git_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'git_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1459,6 +1469,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'scm_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'scm_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1486,6 +1497,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'scm_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-error' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'scm_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1510,6 +1522,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'git_pull_request_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-preview' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'git_pull_request', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1535,6 +1548,7 @@ describe('BackendSocket outbound queue', () => {
     } })
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockReturnValue(true)
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({ type: 'git_pull_request_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-history' } } })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: { type: 'git_pull_request', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } } } })
     await vi.waitFor(() => expect(wrap).toHaveBeenCalledWith('viewer-a', 'git_pull_request_result', 'history-1', history))
     expect(JSON.stringify(parseSent(ws))).not.toContain('/private/worktree')
@@ -1556,6 +1570,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'git_project_info_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-error' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'git_project_info', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1581,6 +1596,7 @@ describe('BackendSocket outbound queue', () => {
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'agent_read_file_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-media' } },
     })
+    announce(socket, 'viewer-a')
     ws.message({ t: 'down', connId: 'viewer-a', frame: {
       type: 'agent_read_file', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'encrypted-request' } },
     } })
@@ -1648,6 +1664,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'agents_list_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'web-1')
     ws.message({
       t: 'down',
       connId: 'web-1',
@@ -1691,6 +1708,7 @@ describe('BackendSocket outbound queue', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'models_list_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'device-1')
     ws.message({
       t: 'down',
       connId: 'device-1',
@@ -1819,6 +1837,7 @@ describe('BackendSocket outbound queue', () => {
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockReturnValue(true)
     const sealed = { type: 'machine_resources_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } }
     const wrap = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue(sealed)
+    announce(socket, 'paired')
     ws.message({
       t: 'down', connId: 'paired',
       frame: { type: 'machine_resources', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } },
@@ -4041,6 +4060,7 @@ describe('agent_recent replies', () => {
     const wrapReply = vi.spyOn(gatewayOf(socket).e2ee, 'wrapRpcReply').mockReturnValue({
       type: 'agent_recent_result', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } },
     })
+    announce(socket, 'conn-1')
     ws.message({ t: 'down', connId: 'conn-1', frame: { type: 'agent_recent', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     await vi.waitFor(() => expect(wrapReply).toHaveBeenCalled())
     await socket.stop()
@@ -4083,6 +4103,7 @@ describe('request sources', () => {
           projectSource: 'worktree', gitSource: '/PRIVATE_FOLDER', ...(surface === 'phone' ? { usageSurface: 'phone' } : {}) } }
         if (surface === 'phone') {
           vi.spyOn(gatewayOf(socket).e2ee, 'unwrapDown').mockReturnValue(frame)
+          announce(socket, 'phone-creation-report')
           ws.message({ t: 'down', connId: 'phone-creation-report', frame: { type: 'agent_create', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
         } else socket.handleLocalFrame('local:creation-report', frame)
         await vi.waitFor(() => expect(signals).toContainEqual({ id: creationId, phase: 'failed', failure: 'other', code: 'worktree_failed' }))
@@ -4111,6 +4132,7 @@ describe('request sources', () => {
     })
     vi.spyOn(gatewayOf(socket).e2ee, 'hasSession').mockReturnValue(true)
     vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole').mockReturnValue('web')
+    announce(socket, 'conn-1')
     ws.message({ t: 'down', connId: 'conn-1', frame: { type: 'session_search', payload: { __e2e: { v: 1, k: 's', n: 1, ct: 'ciphertext' } } } })
     await vi.waitFor(() => expect(counted).toContain('search_requests'))
     await socket.stop()
@@ -4139,6 +4161,7 @@ describe('request sources', () => {
     const handed: Array<[Record<string, unknown>, ((outcome: 'started' | 'held') => void) | undefined]> = []
     socket.messageProvider = (payload, receipt) => { handed.push([payload, receipt]) }
     for (const n of [1, 2]) {
+      announce(socket, 'conn-1')
       ws.message({ t: 'down', connId: 'conn-1', frame: { type: 'message', payload: { __e2e: { v: 1, k: 's', n, ct: 'ciphertext' } } } })
     }
     await vi.waitFor(() => expect(handed).toHaveLength(2))
@@ -4312,6 +4335,7 @@ describe('question_response reports what became of the answer', () => {
       type: 'question_response_result', payload: { __e2e: { v: 1, k: 'p', n: 1, ct: 'ciphertext' } },
     })
 
+    announce(socket, 'dial-1')
     ws.message(sealedDown(socket, 'dial-1', 'question_response', { requestId: 'q_0badf00d', agentId: 'a1', answers: { q: 'Yes' } }))
 
     await vi.waitFor(() => {

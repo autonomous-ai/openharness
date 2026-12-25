@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../core/models.dart' show Agent;
 import '../shared/theme/app_theme.dart' as grid;
 import '../theme/app_theme.dart';
 
@@ -192,13 +193,42 @@ class EngineMark extends StatelessWidget {
   final bool enabled;
   final double size;
 
+  /// What a screen reader hears for the mark, in place of what it draws (an initial, or nothing).
+  /// Null where the words beside it already name the engine, so they are not said twice.
+  final String? semanticsLabel;
+
   const EngineMark({
     super.key,
     required this.engine,
     this.displayName,
     this.enabled = true,
     this.size = 16,
+    this.semanticsLabel,
   });
+
+  /// [agent]'s mark where it alone says what the agent is, as at the left of a list's row: its
+  /// Store harness's when it was made from one (`Agent.dsh`, the harness's initial, as the phone has
+  /// no Store harness pictures), else its engine's. A screen reader hears that name.
+  EngineMark.agent(
+    Agent agent, {
+    Key? key,
+    bool enabled = true,
+    double size = 16,
+  }) : this._spoken(
+         agent.identityEngine,
+         agent.dsh != null ? agent.dshName : agent.engineDisplayName,
+         key: key,
+         enabled: enabled,
+         size: size,
+       );
+
+  EngineMark._spoken(
+    this.engine,
+    this.displayName, {
+    super.key,
+    required this.enabled,
+    required this.size,
+  }) : semanticsLabel = engineIdentity(engine, displayName: displayName).label;
 
   @override
   Widget build(BuildContext context) {
@@ -249,7 +279,7 @@ class EngineMark extends StatelessWidget {
     final needsDarkTile =
         !dark &&
         const {'cursor', 'opencode', 'grok', 'copilot'}.contains(identity.id);
-    return Opacity(
+    final drawn = Opacity(
       opacity: enabled ? 1 : 0.45,
       child: needsDarkTile
           ? SizedBox.square(
@@ -266,6 +296,12 @@ class EngineMark extends StatelessWidget {
               ),
             )
           : mark,
+    );
+    final label = semanticsLabel;
+    if (label == null) return drawn;
+    return Semantics(
+      label: label,
+      child: ExcludeSemantics(child: drawn),
     );
   }
 }

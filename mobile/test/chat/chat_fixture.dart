@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/chat/teammate_message.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/appearance_builder.dart';
 import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
@@ -18,7 +20,11 @@ ComposerAgent composerAgent() => (
   sent: SentMessages(
     answers: (_) => false,
     asking: (_, _) => false,
-    readEnd: (_, _) async => null,
+    atWork: (_, _) => false,
+    session: (_, _) => null,
+    readEnd: (_, _, _, _) async => null,
+    lineRead: (_, _) async => true,
+    screen: (_, _) async => null,
   ),
   machineId: 'm',
   agentId: 'a',
@@ -55,7 +61,13 @@ List<Map<String, dynamic>> chatRows(int count, [String name = 'r']) => [
     },
 ];
 
-/// [count] tools run, a line each, named after [name].
+/// [count] rows of a line each, named after [name]: messages, as no run joins them.
+List<Map<String, dynamic>> lineRows(int count, String name) => [
+  for (var i = 0; i < count; i++)
+    chatEvent('user_message', {'content': '$name$i make'}),
+];
+
+/// [count] tools run, named after [name].
 List<Map<String, dynamic>> toolRows(int count, String name) => [
   for (var i = 0; i < count; i++)
     chatEvent('tool_start', {
@@ -145,14 +157,66 @@ Finder wordsIn(Finder of) => find.descendant(
   ),
 );
 
-/// Every one of [words] in sight can be read against what is drawn behind it.
+/// Every one of [words] in sight can be read against what is drawn behind it: the most frequent light color and the
+/// most frequent dark one there are 4.5 to 1. Flutter's `CustomMinimumContrastGuideline` measures the same at a pixel a
+/// point, where a real font's thin letters can be all soft edge. At 8 pixels a point they have their own color.
 Future<void> expectReadable(WidgetTester tester, Finder words) async {
   final inSight = words.hitTestable();
   expect(inSight, findsWidgets);
-  await expectLater(
-    tester,
-    meetsGuideline(CustomMinimumContrastGuideline(finder: inSight)),
-  );
+  final screen = tester.binding.renderViews.single;
+  final layer = screen.debugLayer! as OffsetLayer;
+  final ratio = screen.flutterView.devicePixelRatio;
+  for (final element in inSight.evaluate().toList()) {
+    final box = element.renderObject! as RenderBox;
+    final place = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      box.paintBounds.inflate(4),
+    );
+    // The layer is laid out in the screen's own pixels, not in points.
+    final onScreen = place.topLeft * ratio & place.size * ratio;
+    final pixels = await tester.runAsync(() async {
+      final image = await layer.toImage(
+        onScreen.intersect(screen.paintBounds),
+        pixelRatio: 8 / ratio,
+      );
+      final data = await image.toByteData();
+      image.dispose();
+      return data;
+    });
+
+    final bytes = pixels!.lengthInBytes;
+    final counts = <int, int>{};
+    for (var i = 0; i < bytes; i += 4) {
+      counts.update(pixels.getUint32(i), (n) => n + 1, ifAbsent: () => 1);
+    }
+    final colors = [
+      for (final MapEntry(key: rgba, value: count) in counts.entries)
+        (Color(0xFF000000 | rgba >> 8), count),
+    ];
+    colors.sort((a, b) => b.$2.compareTo(a.$2));
+    double lightness(Color color) => HSLColor.fromColor(color).lightness;
+    var sum = 0.0;
+    for (final (color, count) in colors) {
+      sum += lightness(color) * count;
+    }
+    final average = sum / (bytes / 4);
+    Color most(bool Function(Color color) side) {
+      for (final (color, _) in colors) {
+        if (side(color)) return color;
+      }
+      return colors.first.$1;
+    }
+
+    final light = most((color) => lightness(color) > average);
+    final dark = most((color) => lightness(color) <= average);
+    final contrast =
+        (light.computeLuminance() + .05) / (dark.computeLuminance() + .05);
+    expect(
+      contrast,
+      greaterThanOrEqualTo(4.5 - .01),
+      reason: '$element: ${contrast.toStringAsFixed(2)}, $light and $dark',
+    );
+  }
 }
 
 /// The first iPhone SE, the smallest phone there is.
@@ -178,11 +242,13 @@ class ChatPage extends StatefulWidget {
     super.key,
     this.question,
     this.readOnly = false,
+    this.reconnects = false,
   });
 
   final ChatConversation conversation;
   final QuestionPaneView? question;
   final bool readOnly;
+  final bool reconnects;
 
   @override
   State<ChatPage> createState() => ChatPageState();
@@ -191,6 +257,7 @@ class ChatPage extends StatefulWidget {
 class ChatPageState extends State<ChatPage> {
   late QuestionPaneView? question = widget.question;
   double box = 80;
+  List<({String id, String text, bool says})> waiting = const [];
   String? line;
   final List<String> pressed = [];
   int inTerminal = 0;
@@ -210,6 +277,8 @@ class ChatPageState extends State<ChatPage> {
               topInset: titleRoom,
               question: question,
               questionReadOnly: widget.readOnly,
+              reconnects: widget.reconnects,
+              waiting: waiting,
               onAnswer: (_, number) => pressed.add(number),
               onAnswerInTerminal: () => inTerminal++,
             ),
@@ -336,30 +405,37 @@ class OpenChat extends ChatGlass {
 
 final toEnd = find.bySemanticsLabel('Jump to latest');
 
-/// A chat of [rows] rows, or of [events], open on the phone.
+/// A chat of [rows] rows, or of [events], open on the phone. The page before it, [older], comes once [olderComes] does.
 Future<OpenChat> openChat(
   WidgetTester tester, {
   int rows = 200,
   List<Map<String, dynamic>>? events,
   List<Map<String, dynamic>> older = const [],
+  Future<void>? olderComes,
   bool streamsText = false,
   QuestionPaneView? question,
   bool readOnly = false,
   Phone phone = largePhone,
   double textScale = 1,
   Brightness brightness = Brightness.dark,
+  Future<DeliveredAnswer> Function(List<String> ids)? delivered,
 }) async {
   setPhone(tester, phone);
   final newest = events ?? chatRows(rows);
   final conversation = ChatConversation(
-    read: (before) async => before == null
-        ? (
-            events: newest,
-            hasMore: older.isNotEmpty,
-            oldestCursor: older.isEmpty ? null : 'older',
-          )
-        : (events: older, hasMore: false, oldestCursor: null),
+    read: (before) async {
+      if (before == null) {
+        return (
+          events: newest,
+          hasMore: older.isNotEmpty,
+          oldestCursor: older.isEmpty ? null : 'older',
+        );
+      }
+      await olderComes;
+      return (events: older, hasMore: false, oldestCursor: null);
+    },
     streamsText: streamsText,
+    delivered: delivered,
   );
   await conversation.open();
   await tester.pumpWidget(
