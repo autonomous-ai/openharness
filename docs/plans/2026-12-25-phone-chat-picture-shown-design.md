@@ -9,7 +9,8 @@ On the phone alone, for the build after 105. The full version (kept on the phone
 ```
 On its way                      There                           Not sent
 +----------------------------+  +----------------------------+  +----------------------------+
-| [ o ]                      |  | [pic] [pic]                |  | [pic] [pic x]              |
+|                            |  |                            |  |            (x)             |
+| [ o ]                      |  | [pic] [pic] [notes.md]     |  | [pic]  [ ↻ ]               |
 | Fix the button             |  | Fix the button             |  |       Not sent             |
 | (+) Claude Opus  (mic) (^) |  | (+) Claude Opus  (mic) (^) |  | Fix the button             |
 +----------------------------+  +----------------------------+  | (+) Claude Opus  (mic) (^) |
@@ -20,12 +21,12 @@ On its way                      There                           Not sent
 |---|---|---|
 | Picked, on its way | small, dimmed, with a spinner | opens it large |
 | The computer pressed the paste key | small, no words | opens it large |
-| It surely never got there | dimmed, `Not sent` under it in the danger color, with a cross that takes it off | sends it again |
-| Nobody can say | dimmed, no spinner, and under the row the line of today: `The picture may still be in the agent's prompt. Check before adding it again.` | opens it large; no second try, which could put it in twice |
+| It surely never got there | dimmed, the try-again arrow where the spinner stood, `Not sent` under it in the danger color, and a cross on its corner that takes it off | sends it again |
+| Nobody can say | dimmed, the same cross, no arrow, and under the row the line of today: `The picture may still be in the agent's prompt. Check before adding it again.` | opens it large; no second try, which could put it in twice. The cross takes it out of the box alone, which is all it can do |
 
 **Surely not sent:** the computer refused it before it began, or the line broke or went quiet before the last piece had left the phone. **Nobody can say:** the last piece had left, and then came an error, a lost line, or no answer. Slow is no failure: the spinner turns as long as the computer takes pieces; after 30 seconds without one the phone gives up, as today.
 
-**Several:** side by side, in the order they were picked; the row scrolls sideways. A second one picked while the first is on its way isn't lost any more, as it is today: it waits its turn and starts a second after the first was pasted, since the agent reads the clipboard by itself after the key. Up to 10.
+**Several:** side by side, in the order they were picked; one row for pictures and files, which scrolls sideways. The newest is in view, and one that fails is brought into view. The box never grows by more than that row and the line under it. A second one picked while the first is on its way isn't lost any more, as it is today: it waits its turn and starts a second after the first was pasted, since the agent reads the clipboard by itself after the key. Up to 10.
 
 **When it leaves the box:** with the next message, once that has left the phone; one that is `Not sent` stays. If that message comes back, its words are in the box again with the line of today that the picture may still be in the prompt.
 
@@ -42,9 +43,9 @@ There is no time limit of its own: the picture's giving up is the end of it. Wor
 
 **Bounds.** Up to 10 an agent. In memory is only the small picture. The large one is made when its turn comes and let go as it ends, so there is never more than one. A tap opens the picker's own copy, which the system leaves in the app's cache today, by the page that shows a picture from the terminal. Nothing else is on disk, and nothing in a log or a count.
 
-**The look** is the app's own: the box as it is, the spinner, the danger color, the caption size. New is the small picture alone; it goes into the design doc and its gallery with this.
+**The look** is the app's own: the box as it is, the spinner, the danger color, the caption size. New are the small picture, the file's card and the small round cross on their corner; they go into the design doc and its gallery with this. Every touch area is at least 44 points each way and none lies over another's: the cross's reaches outward, and the row leaves the room for it.
 
-**Settled with the leader:** Send waits as above; a picture that is `Not sent` has a cross, and only that one, as it is nowhere but on the phone; files are shown the same way, by their name with the paper clip, as New harness shows one, for they vanish today just as pictures do.
+**Settled with the leader:** Send waits as above; a picture that is `Not sent` has a cross, and one nobody can say of, or it could never be taken away; files stand in the same row, a card as high as a picture with the paper clip and the name on up to two lines, cut in its middle so that its ending shows, with the same states, for they vanish today just as pictures do. The words stand in the box itself, without the field's own frame and gray that the app's theme draws there today.
 
 **Other ways, not taken.** Keeping the picture until Send and then sending it today's way: the words would follow in the same moment and could go without it. Reading on the phone's copy of the terminal that the agent shows the picture: it would say more, but needs each agent's own reading, which the full version has on the computer.
 
