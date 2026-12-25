@@ -912,7 +912,7 @@ class AccountsController extends ChangeNotifier {
     if (tap == SwitchTap.go && goesTo == null) return;
     agent.error = null;
     if (!_canAsk(machineId)) {
-      agent.error = unreachableLine(_nameOf(machineId));
+      agent.error = computerOfflineLine(_nameOf(machineId));
       return notifyListeners();
     }
     // Its card offers none there; one asked all the same is never sent (#5982). Back is the way out of a refused one.
@@ -985,7 +985,7 @@ class AccountsController extends ChangeNotifier {
     };
     if (mapEquals(_picks[id], payload)) return (refused: null, error: null);
     if (!_canAsk(machineId)) {
-      return (refused: null, error: unreachableLine(computer));
+      return (refused: null, error: computerOfflineLine(computer));
     }
     // Harness 0.7.85 would take it, and copy the conversation (#5982).
     if (!switchesAgents(machineId, to.engine)) {

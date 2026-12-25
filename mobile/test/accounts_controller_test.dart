@@ -661,7 +661,7 @@ void main() {
       f.online = false;
       unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
       await pumpEventQueue();
-      expect(f.choice()!.error, "Mac Studio isn't reachable.");
+      expect(f.choice()!.error, 'Mac Studio is offline.');
       expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
       f.online = true;
       for (final (tap, error, said) in [
