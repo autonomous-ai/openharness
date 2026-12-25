@@ -1340,11 +1340,16 @@ class _TerminalPageState extends State<TerminalPage>
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
       sample.endCardSeen = true;
-      // Only this page's keyboard: the one beside it in the swipe, or a form opened over it (New),
-      // has its own, which the person is typing into.
-      if (widget.isActive && (ModalRoute.of(context)?.isCurrent ?? true)) {
-        _dismissInput();
-      }
+      // Only this page's keyboard: the one beside it in the swipe, a form opened over it (New) or a
+      // dialog (Rename, on the root navigator, under which this page is still current) has its
+      // own, which the person is typing into. Decided by where the focus is, as [_heldForCover].
+      final focus = FocusManager.instance.primaryFocus;
+      final scope = FocusScope.of(context);
+      final ours =
+          focus == null ||
+          focus is FocusScopeNode ||
+          focus.ancestors.contains(scope);
+      if (widget.isActive && ours) _dismissInput();
       setState(() => _showEndCard = true);
     });
   }
