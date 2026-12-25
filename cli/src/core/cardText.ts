@@ -16,7 +16,7 @@
 const AGENT_DID_NOT_ACCEPT = 'The agent did not accept the message. Please try again.'
 
 /** Any http(s) link, together with the "Visit …" lead-in that introduces one. */
-const URL_CLAUSE = /\s*(?:visit|see|go to|open)?\s+https?:\/\/\S+/gi
+const URL_CLAUSE = /(?<!\s)(?:\s*(?:visit|see|go to|open))?\s+https?:\/\/\S+/gi
 
 export function deviceErrorText(message: string, engine?: string | null): string {
   if (message === AGENT_DID_NOT_ACCEPT && engine === 'claude') {
