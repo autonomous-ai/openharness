@@ -293,11 +293,32 @@ describe('a card waits until the pane is drawn anew', () => {
       t.watcher.stopAll()
     })
 
-    it('another size at the look: not whole until it is drawn', async () => {
+    it.each([3, 277])('another size at the look: one more look, and one card, whole; drawn anew %i ms after the change', async (late) => {
       const state: State = { pane: LONG.wide, cols: 100, unread: true }, t = daemon(state)
+      await t.after(POLL_MS + 100)
+      Object.assign(state, { pane: LONG_OLD, cols: 35 })
+      await t.after(late)
+      state.pane = LONG.narrow
+      await t.after(LOOK_MS * 2 - 100 - late - 1)
+      expect(t.onQuestion).not.toHaveBeenCalled()
+      await t.after(1)
+      expect(t.cards()).toHaveLength(1)
+      whole(t)
+      expect(t.cards()[0].question).toMatch(/and now some more of it$/)
+      await t.after(POLL_MS * 4)
+      expect(t.onQuestion).toHaveBeenCalledOnce()
+      // A change seen from here on is one as any.
+      Object.assign(state, { pane: narrowed(boxed(43, 'git push'), 34), cols: 34, asking: '1766538000000|toolu_2', call: 'toolu_3' })
+      await t.after(POLL_MS + LOOK_MS)
+      notWhole(t)
+      t.watcher.stopAll()
+    })
+
+    it('nothing on it, then another size: a permission there is not whole until it is drawn', async () => {
+      const state: State = { pane: EMPTY, cols: 100, unread: true }, t = daemon(state)
       await t.after(POLL_MS)
       Object.assign(state, { pane: LONG_OLD, cols: 35 })
-      await t.after(LOOK_MS * 2)
+      await t.after(POLL_MS * 2)
       expect(t.cards()).toHaveLength(1)
       notWhole(t)
       t.watcher.stopAll()
@@ -388,17 +409,35 @@ describe('a card waits until the pane is drawn anew', () => {
     t.watcher.stopAll()
   })
 
-  it('a card whose asking no record says is no word for the next size', async () => {
+  const SUBAGENT = { wide: screen('claude', 'permission-subagent-width-2.1.358-100x40'), narrow: screen('claude', 'permission-subagent-width-2.1.358-43x40') }
+  it.each([
+    ['two calls open, an Edit', 'claude', EDIT, 43, null], ['two calls open, a command', 'claude', { wide: WIDE, narrow: NARROW }, 43, null],
+    ['a subagent\'s', 'claude', SUBAGENT, 43, null], ['a subagent\'s, its lead\'s own asking known', 'claude', SUBAGENT, 43, undefined], ['Codex', 'codex', CODEX, 80, null],
+  ] as const)('a card whose asking no record says keeps its Yes at the new width: %s', async (_what, engine, panes, cols, asking) => {
+    const state: State = { pane: panes.wide, cols: 100, engine, asking, call: null }, t = daemon(state)
+    await t.after(POLL_MS)
+    const yes = free(t)[0]
+    expect(yes).toMatch(/^Yes/)
+    Object.assign(state, { pane: panes.narrow, cols })
+    await t.after(POLL_MS * 4)
+    expect(t.cards().every((card) => card.options.includes(yes))).toBe(true)
+    expect(await t.answer(yes)).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
+
+  it.each(['a key from here', 'a read that missed it'])('a card whose asking no record says is no word for the next size after %s', async (what) => {
     const state: State = { pane: CODEX.wide, cols: 100, engine: 'codex', asking: null }, t = daemon(state)
     await t.after(POLL_MS)
     whole(t)
+    if (what === 'a key from here') t.watcher.noteKeyed('session', t.onQuestion.mock.lastCall![1])
+    else {
+      state.pane = EMPTY
+      await t.after(POLL_MS)
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+    }
     Object.assign(state, { pane: CODEX.narrow, cols: 80 })
-    expect(await t.answer(free(t)[0])).toEqual(ON_COMPUTER)
     await t.after(POLL_MS + LOOK_MS)
     notWhole(t)
-    state.dot = true
-    await t.after(POLL_MS)
-    whole(t)
     t.watcher.stopAll()
   })
 
