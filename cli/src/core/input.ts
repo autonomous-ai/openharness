@@ -178,6 +178,8 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
     const content = pictures ? pictures.content : text
     // The pane as it was before the paste: its box, read against this message, says whether it was empty (#6173).
     const typedOver = capture
+    /** When the last look of [settled] began. */
+    let seenAt = 0
     const settled = async (): Promise<string | null> => {
       if (pasteComesAsKeys(session.engine)) {
         const landed = await pasteOnScreen(async () => {
@@ -193,6 +195,7 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
         // Read under the record as it now stands when it is the launch typed into, bound to its first
         // conversation since (sessionBinding.ts `launchBound`); under any other change, as typed, which
         // the reading's fence refuses.
+        seenAt = performance.now()
         const capture = await captureTerminal(id)
         const now = resolve(id), read = launchBound(session, now)
         const next = await readScreen(read, capture)
@@ -245,7 +248,7 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
           if (key) {
             // The lease's check asks a probe that fails again for seconds. By then the person may have typed there, and the
             // key would send that too.
-            const { dispatch } = await keyTerminalAction(id, TMUX_KEYS[key], () => allowed() && performance.now() - lookedAt < NEXT_KEY_FRESH_MS)
+            const { dispatch } = await keyTerminalAction(id, TMUX_KEYS[key], () => allowed() && performance.now() - lookedAt < KEY_FRESH_MS)
             if (dispatch !== 'not_started' && dispatch !== 'rejected') pressed = key
             break
           }
@@ -260,13 +263,22 @@ export function messageWriter(deps: PictureDeps & Pick<InputDeps, 'promptTyped'>
     }
     // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
     const beforeEnter = async (): Promise<string | null> => await settled() ?? (stopped() ? 'stopped' : null)
-    /** Pictures with no words have nothing to paste: their Enter, held back as after a paste. */
+    /**
+     * Pictures with no words have nothing to paste: their Enter, held back as after a paste. It waits for a lease of its own,
+     * seconds at times, in which a question may open that would take it: held up or refused, the pane is looked at again.
+     */
     const enterAlone = async (): Promise<TerminalActionResult> => {
-      at('pasted')
-      const why = await beforeEnter()
-      if (why) return terminalEnterWithheld(why)
-      const entered = await keyTerminalAction(id, 'Enter', entersOf({ goes: allowed, at }))
-      return entered.state === 'failed' ? terminalEnterWithheld(entered.reason) : entered
+      const enters = entersOf({ goes: allowed, at })
+      for (const until = performance.now() + ENTER_CHECK_TRIES * ENTER_CHECK_RETRY_MS; ;) {
+        at('pasted')
+        const why = await beforeEnter()
+        if (why) return terminalEnterWithheld(why)
+        const entered = await keyTerminalAction(id, 'Enter', () => performance.now() - seenAt < KEY_FRESH_MS && enters())
+        if (entered.state !== 'failed') return entered
+        // Nothing was seen open, and nobody can say what is there now.
+        if (!allowed() || performance.now() >= until) return terminalEnterWithheld('screen_unreadable')
+        await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
+      }
     }
     const words = pictures ? pictures.words : text
     const result = pictures && !words ? await enterAlone() : await submitTerminalAction(id, listShut(words, policy?.opensList), { beforeEnter, allowed, at })
@@ -390,8 +402,8 @@ const ENTER_CHECK_RETRY_MS = 250
 /** How often, and how long, the pane is looked at for the key after a message's Enter: its row was measured 10 to 60 ms after. */
 const NEXT_KEY_LOOK_MS = 100
 const NEXT_KEY_MS = 300
-/** The oldest screen that key goes to: a look and its key took 0.15 to 0.25 s on a real agent. */
-const NEXT_KEY_FRESH_MS = 1_000
+/** The oldest screen that key, or an Enter of its own ([messageWriter]), goes to: a look and its key took 0.15 to 0.25 s on a real agent. */
+const KEY_FRESH_MS = 1_000
 
 /**
  * What holds a message from an OpenClaw pane as read: one the pane cannot send yet (Gateway not connected, history not
