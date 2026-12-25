@@ -410,9 +410,8 @@ class LocalCliDiscovery {
   /// timer to stop supervising — this never touches the daemon process itself (it self-daemonizes and
   /// must keep running after the app quits, see `harness_daemon_keep_alive` plan).
   ///
-  /// [onReady] fires on every transition INTO ready — the daemon coming back after an update, or
-  /// after a spawn — so the app can pick up where it left off without a click.
-  /// [onSnapshot] receives each ready probe, including changing local working folders.
+  /// [onSnapshot] receives each ready probe: the daemon coming back after an update or a spawn, so the
+  /// app can pick up where it left off without a click, and changing local working folders.
   Timer startSupervising({
     Duration checkInterval = const Duration(seconds: 5),
     Duration graceStep = const Duration(milliseconds: 500),
@@ -423,7 +422,6 @@ class LocalCliDiscovery {
     bool Function(DateTime now)? spawnAllowedAt,
     Future<bool> Function()? stillSignedIn,
     void Function()? onSignedOut,
-    void Function(LocalCliEndpoint endpoint)? onReady,
     void Function(LocalCliEndpoint endpoint)? onSnapshot,
     void Function(bool online)? onBackendOnline,
     Future<void> Function(int pid)? checkOwner,
@@ -433,7 +431,6 @@ class LocalCliDiscovery {
     int? ownerCheckedPid;
     var nextSpawnAllowedAt = _clock();
     var quietTicks = 0;
-    var wasReady = false;
     // The daemon's backend link as last observed. Reported on every CHANGE, including the first
     // ready probe, so the app learns "offline" at boot and "back" the moment the daemon reconnects —
     // this tick is the only poll of `/api/status` there is, and it is the right cadence for it.
@@ -453,8 +450,6 @@ class LocalCliDiscovery {
         backoff = initialBackoff;
         quietTicks = 0;
         onSnapshot?.call(seen.endpoint!);
-        if (!wasReady) onReady?.call(seen.endpoint!);
-        wasReady = true;
         final online = seen.endpoint!.backendOnline;
         if (online != backendOnline) {
           backendOnline = online;
@@ -462,7 +457,6 @@ class LocalCliDiscovery {
         }
         return;
       }
-      wasReady = false;
       if (seen.alive) quietTicks = 0;
     }
 

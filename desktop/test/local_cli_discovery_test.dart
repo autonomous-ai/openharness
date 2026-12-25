@@ -419,7 +419,6 @@ void main() {
           ],
         },
       );
-      var readyCount = 0;
       var spawns = 0;
       final before = Completer<void>();
       final after = Completer<void>();
@@ -430,7 +429,6 @@ void main() {
       );
       final timer = discovery.startSupervising(
         checkInterval: const Duration(milliseconds: 20),
-        onReady: (_) => readyCount++,
         onSnapshot: (endpoint) {
           final name = endpoint.agentProjects['agent']?.name;
           if (name == 'before' && !before.isCompleted) before.complete();
@@ -441,7 +439,6 @@ void main() {
       await before.future.timeout(const Duration(seconds: 3));
       cwd = '${scratch.path}/after';
       await after.future.timeout(const Duration(seconds: 3));
-      expect(readyCount, 1);
       expect(spawns, 0, reason: 'A ready daemon must not be restarted');
     },
   );
@@ -1108,19 +1105,17 @@ void main() {
         graceWindow: const Duration(milliseconds: 100),
         initialBackoff: const Duration(milliseconds: 200),
         maxBackoff: const Duration(milliseconds: 200),
-        onReady: readies.add,
+        onSnapshot: readies.add,
       );
       try {
         async.elapse(const Duration(milliseconds: 120));
         expect(spawnCount, 1);
         expect(running, isTrue);
 
-        // Discovery now succeeds on every tick — no further spawn should ever happen, and the
-        // transition into ready was reported exactly once.
+        // Discovery now succeeds on every tick — no further spawn should ever happen.
         async.elapse(const Duration(milliseconds: 200));
         expect(spawnCount, 1);
-        expect(readies, hasLength(1));
-        expect(readies.single.computerId, computerId);
+        expect(readies.map((ready) => ready.computerId).toSet(), {computerId});
       } finally {
         timer.cancel();
       }
@@ -1559,7 +1554,7 @@ void main() {
 
 /// A status client with no deadline. These tests ask what an answer means, and on a loaded machine
 /// the app's 400 ms budget turned a slow answer from a real loopback server into "timed out": a
-/// null endpoint, or a spurious second onReady.
+/// null endpoint.
 Dio _noDeadlineDio() => Dio();
 
 /// Control probe results while exercising the real supervisor, ensureRunning and restart, and their
