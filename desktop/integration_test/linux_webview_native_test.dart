@@ -117,6 +117,20 @@ void main() {
     await desk.type('d');
     await desk.until(() => desk.text.text.contains('d'), 'the viewer gone');
   });
+
+  // The plugin takes it for every viewer again as one comes or a size changes.
+  testWidgets('a viewer pressed in keeps the keyboard as another comes', (
+    tester,
+  ) async {
+    final desk = await _Desk.open(tester);
+    await desk.show(viewer: true);
+    await desk.press(300, 300);
+    await desk.type('a');
+    await desk.until(() => desk.heard.contains('a'), 'a press in it');
+    await desk.show(viewer: true, another: true);
+    await desk.type('b');
+    await desk.until(() => desk.heard.contains('b'), 'another viewer');
+  });
 }
 
 /// The app's own window over another program's, a field above a viewer in it,
@@ -137,7 +151,10 @@ class _Desk {
       '-event',
       'button',
     ]);
-    addTearDown(behind.kill);
+    addTearDown(() {
+      behind.kill();
+      return behind.exitCode;
+    });
     behind.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -174,9 +191,10 @@ class _Desk {
   final heard = <String>[];
   final pressedBehind = <String>[];
   final _controller = WebViewController();
+  late final _another = WebViewController();
   late final String _window;
 
-  Future<void> show({required bool viewer}) async {
+  Future<void> show({required bool viewer, bool another = false}) async {
     await _tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -184,9 +202,17 @@ class _Desk {
             children: [
               TextField(controller: text, autofocus: true),
               Expanded(
-                child: viewer
-                    ? WebViewWidget(controller: _controller)
-                    : const SizedBox.expand(),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: viewer
+                          ? WebViewWidget(controller: _controller)
+                          : const SizedBox.expand(),
+                    ),
+                    if (another)
+                      Expanded(child: WebViewWidget(controller: _another)),
+                  ],
+                ),
               ),
             ],
           ),
@@ -196,6 +222,7 @@ class _Desk {
     await _tester.pump();
     // The plugin has set the viewer's frame once it answers this.
     if (viewer) await _controller.currentUrl();
+    if (another) await _another.currentUrl();
   }
 
   Future<void> press(int x, int y, {int button = 1}) =>
@@ -217,8 +244,9 @@ class _Desk {
   }
 
   Future<String> _x(List<String> arguments) async {
-    final done = await Process.run('xdotool', arguments);
-    expect(done.exitCode, 0, reason: '${done.stderr}');
+    // A search waits for its window for good: a missing one must fail instead.
+    final done = await Process.run('timeout', ['20', 'xdotool', ...arguments]);
+    expect(done.exitCode, 0, reason: 'xdotool $arguments: ${done.stderr}');
     return (done.stdout as String).trim();
   }
 }
