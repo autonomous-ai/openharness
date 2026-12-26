@@ -984,7 +984,7 @@ Settings ▸ Terminal.
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of its week (`Work · 37% used`; a
-plan with no week `Work · Session 9% used`), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
+plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
 with two or more accounts of that engine. It is asked once as the menu opens
 (`accounts_list {agentId}`), never on a timer; with no answer, or one that
 names no account, there is no row. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
@@ -2063,7 +2063,8 @@ row. While its 5-hour window or its week is spent and resets ahead (one model's 
 says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
 and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
 figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
-heads with `Weekly` and that line; it says `Expired. Pull down to refresh.` only once its week has started over, not a
+heads with `Weekly` and that line; under the week's bar it says `Resets in 3d 8h`, and while Limited the week's own
+figure with its reset, `8% used · resets in 3d 8h`, so the card never says two resets. It says `Expired. Pull down to refresh.` only once its week has started over, not a
 shorter window, which is left out of its list until the next read.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,

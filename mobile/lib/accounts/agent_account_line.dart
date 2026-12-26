@@ -49,11 +49,16 @@ class AgentAccountLine extends ChangeNotifier {
     if (_id == null || accounts.length < 2) return null;
     final account = accounts.where((each) => each.id == _id).firstOrNull;
     if (account == null) return null;
-    // What is used now, never when it resets: the row is one line on a narrow phone (#5852).
-    final shown = _accounts.usageOf(account)?.shown(now);
+    // What is used now, never when it resets: the row is one line on a narrow phone (#5852). While Limited, that and
+    // no figure: a low week beside a stopped account reads as room to run (#6267).
+    final usage = _accounts.usageOf(account);
+    final shown = usage?.shown(now);
     return [
       accountName(account),
-      if (shown != null) figureUsed(shown),
+      if (limitedUntil(account, usage, now) != null)
+        'Limited'
+      else if (shown != null)
+        figureUsed(shown),
     ].join(' · ');
   }
 
