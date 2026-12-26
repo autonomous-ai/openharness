@@ -481,8 +481,12 @@ async function localization(ctx: Ctx, versionId: string | undefined): Promise<Re
   return (await localizations(ctx, versionId)).find((l) => l.attributes.locale === LOCALE);
 }
 
+// Every set is read here, and its display type names a folder of the saved state: one of another
+// shape ('../..') could reach outside it, so it is refused before any use.
 async function setsOf(ctx: Ctx, localizationId: string): Promise<Resource[]> {
-  return (await ctx.api.all(`/v1/appStoreVersionLocalizations/${localizationId}/appScreenshotSets?limit=200`)).data;
+  const sets = (await ctx.api.all(`/v1/appStoreVersionLocalizations/${localizationId}/appScreenshotSets?limit=200`)).data;
+  if (!sets.every((s) => /^[A-Z0-9_]+$/.test(String(s.attributes?.screenshotDisplayType)))) stop('the store named a display type of another shape; not used');
+  return sets;
 }
 
 // A set's pictures, in the order the store shows them.
