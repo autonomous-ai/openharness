@@ -139,7 +139,8 @@ const jsQuoted = (text: string): string => `'${text.replace(/\\/g, '\\\\').repla
  * baseline rejects old output left in the pane: a transient failure must be the new, final line within its
  * window; an update's restart request has no time limit, since the person may leave the update prompt open
  * before accepting. Normal exits, cancellation, auth/config errors, session failures and unavailable
- * terminal evidence fail closed. The baseline stores no terminal text or prompt.
+ * terminal evidence fail closed. The baseline stores no terminal text or prompt. SIGKILL as in lib/patientExec.ts: a
+ * client still sending, from the agent's large environment, hears no SIGTERM, and the launch waited with it.
  */
 export function startupProbe(retry: StartupRetry): string {
   return String.raw`
@@ -149,7 +150,7 @@ const [mode, tmux, pane, baseline] = process.argv.slice(1);
 try {
   if (!/^%\d+$/.test(pane)) process.exit(1);
   const screen = execFileSync(tmux, ['capture-pane', '-p', '-J', '-S', '-10', '-t', pane], {
-    timeout: 2000, maxBuffer: 1024 * 1024, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    timeout: 2000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
   });
   const last = screen.trimEnd().split('\n').at(-1)?.trim() ?? '';
   const hash = createHash('sha256').update(last).digest('hex');

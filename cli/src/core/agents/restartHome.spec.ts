@@ -27,6 +27,7 @@ import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/
 import { readHookCredential } from '../../lib/hookAuth.js'
 import { HOLD_WAIT_MS, MoveGate, type HoldRefusal } from '../../lib/hostMove/gate.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { registry, type ProcessIdentity, type RegisteredSession } from '../../lib/registry.js'
 import type { RestartAgentDeps, RestartAgentReply } from '../../lib/restartAgent.js'
 import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
@@ -898,6 +899,8 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
   const respawns: Array<{ env?: Record<string, string>; command: string }> = [], signals: number[] = [], delivered: unknown[] = [], refused: HoldRefusal[] = []
   const world_ = world({ sync, read }), gate = new MoveGate(), notes = vi.fn()
   let allowed = true, pane: TerminalPaneRead = ENDED
+  /** The tmux server the pane's state was asked of, each time. */
+  const servers: Array<string | undefined> = []
   setAgentSignaller((pid) => {
     if (!signals.length) calls.push('stop')
     signals.push(pid)
@@ -920,11 +923,11 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
       if (computer.engine) computer.processes = [computer.engine]
       return done
     },
-    isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
+    isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async (_pane: unknown, server?: string) => { calls.push('pane'); servers.push(server); return pane },
   }
   let held = false
-  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning, serverOf: async () => true,
-    prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') },
+  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id), askRunning: world_.askRunning,
+    prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') }, serverOf: async () => '41:9',
     stopNative: async () => { await during.server?.() }, relaunchMarks: { note: notes } })
   const swaps = { paneSwapDeps: (...args: Parameters<typeof paneSwapDeps>): RestartAgentDeps =>
     // The product looks for 8 s; what it would find is known here.
@@ -976,7 +979,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     cancel: () => { allowed = false },
     /** A message for the agent: which engine took it, or why none did. */
     send: () => { gate.enqueue(agentId, async () => { delivered.push(computer.engine?.startMarker) }, (why) => { refused.push(why) }) },
-    showPane: (state: TerminalPaneRead) => { pane = state },
+    servers, showPane: (state: TerminalPaneRead) => { pane = state },
   }
 }
 
@@ -1585,7 +1588,9 @@ describe('the hold', () => {
   ])('with no engine in either home ends the row only when its pane proves it: %s', async (_what, state, proven) => {
     const agent = await running('claude', { starts: ['nothing', 'nothing'] })
     agent.showPane(state)
+    vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
     expect(await agent.run()).toMatchObject({ reason: 'none' })
+    expect(new Set(agent.servers)).toEqual(new Set(['41:9']))
     // No second engine is started beside a late one: a `starting` record is not resumed.
     if (proven) expect([agent.row(), stoppedAgents.get(agent.agentId)?.sessionId]).toEqual([undefined, ID])
     else expect([agent.row()!.launch?.state, stoppedAgents.get(agent.agentId)]).toEqual(['starting', null])

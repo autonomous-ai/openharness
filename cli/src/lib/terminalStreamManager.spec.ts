@@ -2296,6 +2296,21 @@ describe('TerminalStreamManager', () => {
       expect(before.stream.snapshots).toBe(1)
     })
 
+    it('ends the agent\'s streams on a pane that is another agent\'s, and opens none again', async () => {
+      await openFrame('web-1')
+      await openFrame('web-2')
+      const openedOn = { backend: 'tmux', paneId: '%1' } as const
+      sent = []
+      // Another pane, and another agent's streams, are not these.
+      await manager.end('agent-1', newPane)
+      await manager.end('agent-2', openedOn)
+      expect(sent.filter(({ type }) => type === 'terminal_closed')).toEqual([])
+      await manager.end('agent-1', openedOn)
+      expect(sent.filter(({ type }) => type === 'terminal_closed').map(({ payload }) => payload.reason))
+        .toEqual(['TERMINAL_RUNTIME_UNAVAILABLE'])
+      expect(opens).toHaveLength(2)
+    })
+
     it('an open stream follows a retarget with no close, and gets the new pane\'s output', async () => {
       await openFrame('web-1')
       await openFrame('web-2')

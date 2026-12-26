@@ -4,7 +4,7 @@ import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets
 import { cellAdvance } from '../../lib/cellAdvance.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
 import { ruled, stripAnsi, stripColours } from './pane.js'
-import { requestMark } from './requestMark.js'
+import { lettersMark, requestMark } from './requestMark.js'
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
 // Rows that exist in every dialog but can never BE an answer.
@@ -50,6 +50,10 @@ export function cells(text: string): number {
 /** The columns `text` takes at least: a letter's marks, a joined emoji's parts and a skin's tone take none (tmux 3.8). */
 export const leastCells = (text: string): number =>
   cells(text.replace(/\u200d.|(?!\ufe0f)[\p{M}\p{Cf}\p{Emoji_Modifier}\u1160-\u11ff]/gu, ''))
+
+/** The columns `text` takes at most: two for each letter but plain ones and the marks engines draw, and no end to a tab. */
+export const mostCells = (text: string): number => /\p{Cc}/u.test(text) ? Infinity
+  : text.replace(/[^\u0020-\u007e\u2500-\u257f\u2026\u00b7\u276f\u203a\u2018\u2019\u201c\u201d]/gu, '  ').length
 
 /** How wide the pane is, as far as its capture shows: its widest line, with no trailing spaces. An engine that keeps a
  *  margin on its right on every line (Claude Code 2.1.339's fullscreen dialog stops 2 short of a 60-column pane) has its
@@ -958,6 +962,61 @@ function codexCommand(lines: string[], start: number, raw: string[], engine?: Pl
     once: engine === 'codex' && whole && alone && many ? codexOnce(raw, start, command) ?? (plain && codexAsDrawn(raw, start, command) ? { command } : null) : null }
 }
 
+/** Whether the rows of a card's command [drawn] are [command] to the letter. The pane ends a row at a space it doesn't draw,
+ *  or inside a word: only there may blanks be missing or more. */
+function drawnAs(drawn: string, command: string): boolean {
+  let at = 0
+  const blanks = () => { while (/[ \t\n]/.test(command[at] ?? '')) at++ }
+  for (const row of drawn.split('\n')) {
+    blanks()
+    const said = row.trim()
+    if (!command.startsWith(said, at)) return false
+    at += said.length
+    // A row that ends in a backslash reads as going on in the next one: a blank after it, not drawn, makes that untrue.
+    if (said.endsWith('\\') && /[ \t]/.test(command[at] ?? '')) return false
+  }
+  blanks()
+  return at === command.length
+}
+
+/** Whether [less]'s letters, blanks aside, are all in [more] in their order. */
+function lettersOf(less: string, more: string): boolean {
+  const letters = less.replace(/\s/g, '')
+  let at = 0
+  for (const letter of more) if (letter === letters[at]) at++
+  return at === letters.length
+}
+
+/** [command] without the blanks around it, but for one its last backslash keeps. */
+function unblanked(command: string): string {
+  const blank = (at: number) => ' \t\n'.includes(command[at])
+  let from = 0, to = command.length
+  while (from < to && blank(from)) from++
+  while (to > from && blank(to - 1)) to--
+  return command.slice(from, command[to - 1] === '\\' ? to + 1 : to)
+}
+
+/** Which of the commands open the card's rows [drawn] are: one alone or, beside others, one no other could be drawn as. */
+function recorded(drawn: string, commands: readonly string[]): boolean {
+  // Only what a shell takes for a blank is one: any other is a letter.
+  const open = [...new Set(commands.map(unblanked))]
+  const own = open.filter((command) => drawnAs(drawn, command))
+  return own.length === 1 && !UNSEEN.test(own[0].replaceAll('\t', ' ')) && open.every((command) => command === own[0]
+    || !(UNSEEN.test(command) || miscounted(command) || lettersOf(command, own[0]) || lettersOf(own[0], command)))
+}
+
+/**
+ * [view] beside the commands its engine's own record says are open now ([commands], facets/live.ts), null where that isn't
+ * known. A command's card read whole keeps its yes only where its rows are one of them. Else its words stay, and with them its
+ * id, and its yes is the computer's. The same view where nothing changes: Codex's commands alone are held to it.
+ */
+export function besideRecord(engine: string | undefined, view: PaneView, commands: readonly string[] | null | undefined): PaneView {
+  if (engine !== 'codex' || view?.kind !== 'question' || view.command === undefined || view.whole !== true
+    || !view.question.startsWith(`Approve ${CODEX_HEADER}: `) || (commands && recorded(view.command, commands))) return view
+  const own = declining(view.rows)
+  return { ...view, whole: false, rows: view.rows.map((row) => row === own ? row : { ...row, onComputer: true as const }) }
+}
+
 export const CODEX_ALWAYS = "Yes, and don't ask again for commands that start with"
 const CODEX_ALWAYS_RE = new RegExp(`^[\u203a ] (\\d)\\. ${CODEX_ALWAYS} \`([^\`]*)\` \\(p\\)$`.replace(/ (?=[a-z\`\\])/g, '(?: |\\n {5})'), 'm')
 
@@ -1129,6 +1188,7 @@ function codexTitles(lines: string[], start: number): number[] {
 function codexTitle(lines: string[], i: number): boolean {
   return /\S/.test(lines[i]) && CODEX_TITLE_RE.test(`${twoRows(lines, i)} `)
 }
+const CODEX_EDITS_RE = /^\s*Would you like to make the following edits\?/
 // Every title Codex asks an approval under, by its own first words (0.178.0 and 0.180.0 captures, and its source): a pane
 // with two is not read as either, whoever drew the other. A model's own `Do you want to …?` is none.
 const CODEX_TITLE_RE = /^\s*(?:Would you like to (?:run the following command\?|make the following edits\?|grant these permissions\?|send input to\b)|Do you want to approve network access to\b|Implement this plan\?|Allow the \S.* MCP server to )/
@@ -1427,7 +1487,7 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   }
   // A row that reads two ways is the computer's alone: Yes once and No say nothing of its folder.
   const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! }
-    : doubt.has(r.number) ? { ...r, label: doubt.get(r.number)!.label, onComputer: true as const } : r) }
+    : doubt.has(r.number) ? { ...r, label: doubt.get(r.number)!.label, onComputer: true as const, letters: lettersMark(doubt.get(r.number)!.joins[0]) } : r) }
   // A folder's row read one way only was broken at spaces alone: no key of it is cut there (#6166).
   if (loose.size === 0) return scoped.size === 0 && doubt.size === 0 ? found : { view: joined, at, spaced: new Set(scoped.keys()) }
   // A command card's rows go to the computer by its being not whole alone: the mask makes it again keeping each row's
@@ -1462,9 +1522,11 @@ const CLOCK_RE = /(⚠ [^⚠\n]*(?:\n[^⚠\n]*)?\bin)\s+\d+(?::\d\d){1,2}\b/g
  * its top is not on the pane (its yes is the computer's then). What a pane draws of its own accord is left out: its cursor,
  * the width of its rules, where it wraps a choice, and in the engine's notes under Claude Code's last dashed rule, where
  * they wrap and the clock of `⚠ Claude Code will automatically block this request in 1:55, …`. [words] is what its mark is
- * made of. [drawn] is the same with every break of a row left in, so it can be compared with a pane of another width (#6172).
+ * made of. [drawn] is the same with every break of a row left in, so it can be compared with a pane of another width (#6172);
+ * Codex's without its choices, as whether its last one is read as its footer hangs on where it wraps, and null for its edits,
+ * whose diff and path don't say whether a row broke at a blank (#6255).
  */
-function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: string[], engine: PlacedEngine): { words: string; drawn: string } | null {
+function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: string[], engine: PlacedEngine): { words: string; drawn: string | null } | null {
   if (start === undefined || view.kind !== 'question' || view.multi || !approves(view)) return null
   const top = engine === 'codex' ? range(0, start).findLast((i) => codexTitle(lines, i)) ?? -1 : claudeTop(lines, start)
   if (top < 0) return null
@@ -1486,10 +1548,10 @@ function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: strin
   // A rule of its own reaches the frame's end, a plan's two cells short of it; its gutter stands before two rows or more, or one over 80 cells.
   const edge = cells(lines[top].trimEnd()) - 2
   const barred = (row = '') => GUTTER_RE.test(row)
-  const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...choices].join('\n').split('\n')
+  const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...engine === 'claude' ? choices : []].join('\n').split('\n')
     .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) || longRow(row) ? row.replace(GUTTER_RE, '')
       : cells(row) >= edge ? row.replace(DRAWN_RULE_RE, '$1') : row).join('\n')
-  return { words, drawn }
+  return { words, drawn: engine === 'codex' && CODEX_EDITS_RE.test(twoRows(lines, top)) ? null : drawn }
 }
 
 /** The frame of the Claude Code dialog whose first row is at `start`, or -1: a plan ready to run has its question under a
@@ -1505,7 +1567,7 @@ export function claudeTop(lines: string[], start: number): number {
 /** The one row of a card whose dialog hides some of its answers (#6258), as a screen whose rows aren't known has one
  *  (claude/screen.ts SHOWN_CHOICES): it is chosen on the computer. No few answers read as all there are. Row 0 has a
  *  walk, or the reader's protocol refuses the whole screen (worker/screenProtocol.ts). */
-const HIDDEN_ROW: QuestionRow = { number: '0', label: 'Choose', checked: false, walk: 'down', onComputer: true }
+export const HIDDEN_ROW: QuestionRow = { number: '0', label: 'Choose', checked: false, walk: 'down', onComputer: true }
 const hidesAnswers = (view: QuestionView): boolean => view.rows[0]?.label === HIDDEN_ROW.label && view.rows[0].number === HIDDEN_ROW.number
 
 // Claude Code 2.1.358 under the answers it has room for: `  +2 more options`, ` ↑ 1 more line · +4 more options`, in its own

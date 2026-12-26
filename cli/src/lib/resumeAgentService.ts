@@ -25,6 +25,7 @@ import type { AgentRestartCoordinator } from './restartAgent.js'
 import { missingBackendCode, terminalTargetOf, type TerminalBackend } from './terminalBackend.js'
 import { windowsLaunchRefusal } from './windows/launch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from './windows/engineStart.js'
+import { paneServers } from './paneServers.js'
 import { sameProcessIdentity, sameTerminalPlacement } from './terminalRuntime.js'
 import type { TerminalRuntimeRef } from './terminalTypes.js'
 import { harnessPermissionEnvironment } from './harnessDefaults.js'
@@ -134,6 +135,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
     const target = terminalTargetOf(saved, backendFor)
     if (!target) return { ok: false as const, error: missingBackendCode(saved) }
     const { backend: terminal, runtime } = target
+    const paneState = () => terminal.paneState(runtime, paneServers.of(saved.agentId, runtime))
     // A second look at an unconfirmed resume: the verdict is withdrawn before the check, or the
     // readiness probe would return it straight back. The desk sees the tile leave "Start failed".
     const unconfirmed = ownsRoute() ? registry.byAgent(saved.agentId) : undefined
@@ -146,11 +148,11 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       current: ownsRoute,
       session: () => registry.byAgent(saved.agentId),
       process: async () => {
-        const found = await resolvePaneEngineProcess(terminal, runtime, saved.engine)
+        const found = await resolvePaneEngineProcess(terminal, runtime, saved.engine, paneServers.of(saved.agentId, runtime))
         if (found) seen = found
         return found
       },
-      pane: () => terminal.paneState(runtime),
+      pane: paneState,
       sleep: ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.() }),
     })
     if (!ownsRoute()) return resumeChanged
@@ -164,13 +166,13 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
           ? await registry.confirmLaunch(saved.agentId, { processIdentity: null, grid, launchArgs }, {
             current: ownsRoute,
             refresh: async () => {
-              const pane = await terminal.paneState(runtime)
+              const pane = await paneState()
               if (pane === 'gone' || pane === 'unknown' || pane.dead || pane.engineExit != null) {
                 throw new IdentityReadUnavailable('the resumed terminal could not be confirmed')
               }
             },
           })
-          : await publishEngine(process!, () => resolvePaneEngineProcess(terminal, runtime, saved.engine),
+          : await publishEngine(process!, () => resolvePaneEngineProcess(terminal, runtime, saved.engine, paneServers.of(saved.agentId, runtime)),
             { gone: changed, changed }, (identity, refresh, expires) => {
               if (identity !== process) console.log(`[resume] publication · engine renamed · ${sid(saved.agentId)}`)
               return registry.confirmLaunch(saved.agentId, { processIdentity: identity, grid, launchArgs }, { current: ownsRoute, refresh, expires })
@@ -182,7 +184,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
         throw error
       }
       if (!ready || !ownsRoute() || !confirmedResume(ready)) return resumeChanged
-      await terminal.releaseHold(runtime, () => ownsRoute() && confirmedResume(ready!))
+      await terminal.releaseHold(runtime, () => ownsRoute() && confirmedResume(ready!), paneServers.of(saved.agentId, runtime))
       if (!ownsRoute() || !confirmedResume(ready)) return resumeChanged
       stoppedAgents.finishResume(saved.agentId)
       // The row as it is now: one its own process moved onto another conversation is announced on that one.
@@ -216,7 +218,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       // keeps both runtime and reservation; another Enter cannot launch a duplicate process.
       if (result.error === 'RESUME_FAILED' && (await checkPidRuntime(row)).state === 'gone') {
         if (!ownsRoute()) return resumeChanged
-        const pane = await terminal.paneState(runtime)
+        const pane = await paneState()
         if (!ownsRoute()) return resumeChanged
         // Only a pane known to be gone or dead loses its row. One tmux could not read keeps it, as a
         // terminal: the reconciler removes it once its scans agree the pane is gone.
@@ -440,7 +442,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
             const result = await createBackend.create(request)
             if (result.dispatch !== 'not_started') allocationAttempted = true
             return result
-          }, kill: runtime => createBackend.kill(runtime) },
+          }, kill: (...args) => createBackend.kill(...args) },
           registry: { openPendingAgent: async input => sourceCurrent()
             ? registry.resumePendingAgent(saved, input.runtimes, input.nativeToken, { current: sourceCurrent }) : null },
           maxAttempts: 1,
@@ -463,7 +465,7 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
         if (!current()) {
           // Stop may have completed while allocation was awaiting its tmux reply.
           // The newly claimed runtime still belongs to this cancelled operation.
-          const killed = await createBackend.kill(spawned.runtime)
+          const killed = await createBackend.kill(spawned.runtime, undefined, spawned.server)
           if (killed.state === 'succeeded') {
             const selected = structuredClone(pending)
             const retained = await retainExitedSession(pending, false, { current: () => matchesLaunchReceipt(registry.byAgent(agentId), selected) })

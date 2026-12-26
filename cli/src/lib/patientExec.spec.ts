@@ -1,11 +1,11 @@
 import { execFile, spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HELD_MS, MAX_WINDOWS, endHeldOutput, knownCommand, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { END_WAIT_MS, HELD_MS, MAX_WINDOWS, endChild, endHeldOutput, knownCommand, patientDeadline, patientExec, type EndingChild, type ExecDone } from './patientExec.js'
 import { enableOffThreadExec, resetOffThreadExec } from './offThreadExec.js'
 
 const hold = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
@@ -99,6 +99,38 @@ describe('execFile whose timeout a held event loop cannot fool', () => {
     const { error } = await answer('sleep', ['5'], 100)
     expect(error).toMatchObject({ killed: true, code: 'ETIMEDOUT', signal: 'SIGTERM' })
     expect(error!.message).toBe('sleep did not answer within 100 ms')
+  })
+
+  it.each(['on this thread', 'on the probe worker'] as const)('fails a tmux that did not answer, though it exits 0 when it is told to end, %s', async (where) => {
+    const folder = mkdtempSync(join(tmpdir(), 'tmux-'))
+    const ready = join(folder, 'ready')
+    writeFileSync(join(folder, 'tmux'), `#!${process.execPath}\nprocess.on('SIGTERM', () => process.exit(0)); require('node:fs').writeFileSync(${JSON.stringify(ready)}, ''); setInterval(() => {}, 1000)\n`, { mode: 0o755 })
+    if (where === 'on the probe worker') enableOffThreadExec()
+    try {
+      const { error } = await new Promise<{ error: Error | null }>((resolve) => {
+        run('tmux', ['kill-pane'], { timeout: 2_000, env: { PATH: folder } }, (failure) => resolve({ error: failure }))
+      })
+      expect(existsSync(ready)).toBe(true)
+      expect(error).toMatchObject({ killed: true, code: 'ETIMEDOUT' })
+    } finally {
+      resetOffThreadExec()
+    }
+  })
+
+  it.each(['on this thread', 'on the probe worker'] as const)('ends a child that hears no SIGTERM, still as the timeout it is, %s (#6185)', async (where) => {
+    const pidFile = join(mkdtempSync(join(tmpdir(), 'deaf-')), 'pid')
+    if (where === 'on the probe worker') enableOffThreadExec()
+    let pid = 0
+    try {
+      const deaf = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`
+      const ended = new Promise((resolve) => { run(process.execPath, ['-e', deaf], { timeout: 1_500 }, (...given) => resolve(given)) })
+      await vi.waitFor(() => { pid = Number(readFileSync(pidFile, 'utf8')); expect(pid).toBeGreaterThan(0) }, 1_400)
+      expect(await within(5_000, ended)).toEqual([expect.objectContaining({ killed: true, code: 'ETIMEDOUT', signal: 'SIGTERM' }), '', ''])
+      expect(() => process.kill(pid, 0)).toThrow()
+    } finally {
+      if (pid) try { process.kill(pid, 'SIGKILL') } catch {}
+      resetOffThreadExec()
+    }
   })
 
   it('ends within its bound, as a failure, while another process holds its output pipe (#5749)', async () => {
@@ -224,6 +256,50 @@ describe('the end of a wait whose output another process holds', () => {
 })
 
 // A daemon log line names no path, nor a path's last part, which can name the person's files (architecture.failureLogs.spec.ts).
+describe('the end of a child past its time (#6185)', () => {
+  /** A child as Node has one: what it was sent, and its exit, which comes when it is told to. */
+  const child = () => {
+    const sent: Array<NodeJS.Signals | undefined> = []
+    const one = Object.assign(new EventEmitter(), { exitCode: null as number | null, signalCode: null as NodeJS.Signals | null,
+      kill: (signal?: NodeJS.Signals) => { sent.push(signal); return true } })
+    return { one: one as unknown as EndingChild, sent, exits: () => { one.exitCode = 0; one.emit('exit', 0, null) } }
+  }
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('is SIGKILL once it has had its moment and has not exited, once', () => {
+    const { one, sent } = child()
+    endChild(one, 'SIGTERM')
+    vi.advanceTimersByTime(END_WAIT_MS - 1)
+    expect(sent).toEqual(['SIGTERM'])
+    vi.advanceTimersByTime(60_000)
+    expect(sent).toEqual(['SIGTERM', 'SIGKILL'])
+  })
+
+  it('is the one signal for a child that exits on it, and no timer is left', () => {
+    const { one, sent, exits } = child()
+    endChild(one, 'SIGTERM')
+    exits()
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(60_000)
+    expect(sent).toEqual(['SIGTERM'])
+  })
+
+  it('is SIGKILL alone where that was asked for, and nothing more for a child that has exited', () => {
+    const killed = child(), gone = child()
+    endChild(killed.one, 'SIGKILL')
+    gone.exits()
+    endChild(gone.one, 'SIGTERM')
+    expect([killed.sent, gone.sent, vi.getTimerCount()]).toEqual([['SIGKILL'], ['SIGTERM'], 0])
+  })
+
+  it('is Node\'s one signal on Windows, which nothing there can miss', () => {
+    const { one, sent } = child()
+    endChild(one, 'SIGTERM', 'win32')
+    expect([sent, vi.getTimerCount()]).toEqual([['SIGTERM'], 0])
+  })
+})
+
 describe('the command a held output is logged under', () => {
   it('is a program the core runs, by its name, and any other is "a command"', () => {
     expect(knownCommand('C:\\Program Files\\Harness\\harness-pty.exe')).toBe('harness-pty')

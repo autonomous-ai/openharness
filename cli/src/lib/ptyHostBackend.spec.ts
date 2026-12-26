@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PtyEvent, PtyOp } from './ptyHost/protocol.js'
 import type { PtyHostClient } from './ptyHost/client.js'
 import type { EnsurePtyHostResult, PtyHostTarget } from './ptyHost/launch.js'
-import type { PtyRuntimeRef } from './terminalTypes.js'
+import { PANE_CHANGED, type PtyRuntimeRef } from './terminalTypes.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
 // validate's branches, not the process table: the same narrow mock tmuxBackendValidate.spec.ts uses.
@@ -584,10 +584,9 @@ describe('PtyHostBackend input', () => {
     }
   })
 
-  it('setTitle sets it on the host; notify needs nothing', async () => {
+  it('setTitle sets it on the host', async () => {
     const { backend, calls } = await ready()
     expect(await backend.setTitle(PANE, 'x'.repeat(300))).toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(await backend.notify(PANE, 'done', 'body')).toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(calls).toEqual([{ op: 'setTitle', pane: '%1', title: 'x'.repeat(200) }])
   })
 })
@@ -605,7 +604,7 @@ describe('PtyHostBackend hold and respawn', () => {
   it('respawn passes the request on, and the caller\'s held token', async () => {
     const { backend, calls } = await ready()
     expect(await backend.respawn(PANE, { command: ['claude'], cwd: '/w', env: { K: 'v' } })).toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(await backend.respawn(PANE, { command: ['sh'], expectedHeldToken: TOKEN })).toEqual({ state: 'succeeded', dispatch: 'executed' })
+    expect(await backend.respawn(PANE, { command: ['sh'], expects: { is: 'waiting', token: TOKEN } })).toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(calls).toEqual([
       { op: 'respawn', pane: '%1', command: ['claude'], cwd: '/w', env: { K: 'v' } },
       { op: 'respawn', pane: '%1', command: ['sh'], expectedHeldToken: TOKEN },
@@ -633,13 +632,13 @@ describe('PtyHostBackend hold and respawn', () => {
 
   it('a pane that is not the held shell is not replaced', async () => {
     const { backend } = await ready({ respawn: { state: 'failed', dispatch: 'rejected', code: 'held_mismatch', reason: 'pane %1 is not held under that token' } })
-    expect(await backend.respawn(PANE, { command: ['sh'], expectedHeldToken: TOKEN }))
-      .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'The waiting pane changed' })
+    expect(await backend.respawn(PANE, { command: ['sh'], expects: { is: 'waiting', token: TOKEN } }))
+      .toEqual({ state: 'failed', dispatch: 'not_started', reason: PANE_CHANGED })
   })
 
   it('a token that is not one is refused before anything is sent', async () => {
     const { backend, calls } = await ready()
-    expect(await backend.respawn(PANE, { command: ['sh'], expectedHeldToken: 'tok' }))
+    expect(await backend.respawn(PANE, { command: ['sh'], expects: { is: 'waiting', token: 'tok' } }))
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'invalid waiting pane identity' })
     expect(calls).toEqual([])
   })

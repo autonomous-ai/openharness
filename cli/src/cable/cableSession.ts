@@ -5339,7 +5339,7 @@ export class CableSession {
   }
 
   /** Words or an answer the router refused, as its agent's machine could not be reached (#5598); or a Stop refused so, or
-   *  that failed on this computer, its key gone in or not (#6216). A Stop whose answer was lost on its way counts as failed.
+   *  that failed on its computer, its key gone in or not (#6216). A Stop the core gave no answer to counts as failed.
    *  An agent the host cannot describe (the fleet off) is named by the ring the dial holds; one the ring lacks too is
    *  refused by Harness, never "Not sent:  did not answer." with no name (#5598 review). */
   private notAnswered(agentId: string, kind: 'no_answer' | 'not_stopped' = 'no_answer'): Promise<void> {

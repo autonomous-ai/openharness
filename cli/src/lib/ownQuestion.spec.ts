@@ -144,6 +144,49 @@ it('no row of a list read from a permission\'s words is pressed, one that declin
   expect(free(read('commandcode', text.join('\n')))).toEqual([])
 })
 
+describe('a form\'s last screen beside a permission is answered on the computer', () => {
+  const PAIR = ['  ┃  ❯ 1. Submit', '  ┃    2. Cancel']
+  const CASES: Array<[AgentEngine, string, string, string]> = [
+    ['commandcode', 'permission-words-1.100.3-45x24', 'as captured', '45x24'],
+    ['opencode', 'permission-words-always-1.19.6-80x24', 'as captured', '80x24'],
+    ['opencode', 'permission-words-always-two-1.19.6-80x12', 'as captured', '80x24'],
+    ...['permission-words-1.19.6-30x36', 'permission-words-1.19.6-34x30', 'permission-words-always-1.19.6-80x12']
+      .flatMap((name): typeof CASES => [['opencode', name, 'as captured', '80x24'], ['opencode', name, 'the other screen', '80x24']]),
+  ]
+  it.each(CASES)('%s, %s: %s', async (engine, name, drawn, size) => {
+    const question = pane(engine, `question-yes-no-${engine === 'opencode' ? '1.19.6' : '1.100.3'}-${size}`), keys: string[] = []
+    const lines = stripAnsi(pane(engine, name)).split('\n'), at = lines.findLastIndex((line) => /^ {2}┃ +Review *$/.test(line))
+    if (drawn !== 'as captured') expect(at).toBeGreaterThan(0)
+    const waits = drawn === 'as captured' ? pane(engine, name) : lines.toSpliced(at, 2, ...PAIR).join('\n')
+    // It comes up as the answer to the question before it goes in: that answer's own key is pressed, and none after it.
+    const controller = new AskQuestionController({
+      questionControlFor: () => undefined, getSession: () => ({ agentId: 'a', sessionId: 's', engine, active: true, boundAt: 1 }),
+      capture: async () => keys.length ? waits : question, readQuestion: (_session: unknown, now: string) => parseEngineQuestionPane(engine, now),
+      wait: async () => {}, heldRequestId: () => 'r1', sendText: async () => { throw new Error('typed') },
+      sendKey: async (_id: string, key: string) => { keys.push(key); return true },
+    } as never)
+    const answer = await controller.answer({ agentId: 'a', requestId: 'r1', answers: { [read(engine, question).question]: 'Yes' } } as never)
+    expect([keys, answer]).toEqual([['1'], { ok: true }])
+    // And the permission is told, to be answered on the computer.
+    const view = read(engine, waits)
+    expect([view.permission, view.typeRow, free(view)]).toEqual([true, null, []])
+  })
+
+  it('copilot, its box cut at the pane\'s end', () => {
+    const lines = stripAnsi(pane('copilot', 'permission-rows-1.0.80-80x15')).trimEnd().split('\n'), at = lines.findLastIndex((line) => /❯ 1\. Yes/.test(line))
+    expect(at).toBeGreaterThan(0)
+    const view = read('copilot', lines.toSpliced(at, 5, ...['❯ 1. Submit', '  2. Cancel', ''].map((text) => `│ ${text.padEnd(77)}│`)).join('\n'))
+    expect([view.permission, free(view)]).toEqual([true, []])
+  })
+
+  it('hermes, its box cut at the pane\'s end', () => {
+    const lines = stripAnsi(pane('hermes', 'permission-rows-1.1.1-45x20')).trimEnd().split('\n'), at = lines.findLastIndex((line) => /Allow once/.test(line))
+    expect(at).toBeGreaterThan(2)
+    const width = lines[at].length - 4, view = read('hermes', [...lines.slice(0, at - 2), ...['❯ 1. Submit', '  2. Cancel'].map((text) => `│ ${text.padEnd(width)} │`), lines[at]].join('\n'))
+    expect([view.permission, free(view)]).toEqual([true, []])
+  })
+})
+
 describe('a question not known by all its engine draws is answered as a permission is', () => {
   const held = (engine: AgentEngine, text: string) => {
     const view = read(engine, text)

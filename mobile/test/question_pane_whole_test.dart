@@ -160,8 +160,8 @@ void main() {
     // #6216's form of an MCP server that a Stop closes, #6222's such form over a cleared draft, #6253's three of
     // Codex's approval at 48 columns, #6254's twelve of boxes to tick over `space to toggle` and its five at the
     // phones' widths, #6262's fifteen of Codex's forms of questions, #6257's seven of the question on resuming a long
-    // idle conversation, and #6258's two of wide marks.
-    expect(read, hasLength(228));
+    // idle conversation, and #6258's three: two of wide marks, and a command of Codex's over two rows, whole.
+    expect(read, hasLength(229));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.

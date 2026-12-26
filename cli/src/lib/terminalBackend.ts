@@ -37,11 +37,13 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   capabilities(): Promise<TerminalBackendCapabilities>
 
   create(request: TerminalCreateRequest): Promise<TerminalCreateResult<Ref>>
-  /** Recheck the original Stop permission after backend waits, at command dispatch. */
-  kill(runtime: Ref, current?: () => boolean): Promise<TerminalActionResult>
+  /** Recheck the original Stop permission after backend waits, at command dispatch. A tmux pane is closed only on
+   *  [server], its own (paneServers.ts); with none it is left. So is it with every call below that takes one. */
+  kill(runtime: Ref, current?: () => boolean, server?: string): Promise<TerminalActionResult>
   inventory(): Promise<TerminalInventoryResult>
   validate(runtime: Ref, expected: TerminalProcessExpectation): Promise<RuntimeValidation>
-  capture(runtime: Ref, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>>
+  /** Read on [server], as [kill] closes on it: a tmux pane's screen and [paneInfo] are nobody's with none. */
+  capture(runtime: Ref, options?: TerminalCaptureOptions, server?: string): Promise<TerminalReadResult<string>>
   typeLiteral(runtime: Ref, text: string, allowed?: () => boolean): Promise<TerminalActionResult>
   submitText(runtime: Ref, text: string, options?: SubmitOptions): Promise<TerminalActionResult>
   /** [leaveScroll]: a scroll mode of the backend's own, which would take the key, is left first. Only tmux has one. */
@@ -53,18 +55,18 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   /** A paste into the pane, as a stream's paste frame makes it (bracketed when the program asked for that),
    *  with no stream open: `writeInput`'s companion for a held paste. */
   pasteInput?(runtime: Ref, text: string): Promise<TerminalActionResult>
-  setTitle(runtime: Ref, title: string): Promise<TerminalActionResult>
-  notify(runtime: Ref, title: string, body: string): Promise<TerminalActionResult>
+  setTitle(runtime: Ref, title: string, server?: string): Promise<TerminalActionResult>
 
   /** Hand a pane back to the backend's default disposal after `create()` kept it when dead. Rechecks
    *  [current] after its own waits, before the command. */
-  releaseHold(runtime: Ref, current?: () => boolean): Promise<void>
+  releaseHold(runtime: Ref, current?: () => boolean, server?: string): Promise<void>
   /** Pane liveness plus, for a held pane, how its process ended. */
-  paneState(runtime: Ref): Promise<TerminalPaneRead>
+  paneState(runtime: Ref, server?: string): Promise<TerminalPaneRead>
   /** The pane's foreground command, working directory, pid and tty; null when the pane is unknown. */
-  paneInfo(runtime: Ref): Promise<TerminalPaneInfo | null>
-  /** The pane's own root process, 'missing' when the backend says the pane does not exist, null when it could not ask. */
-  rootProcess(runtime: Ref): Promise<number | 'missing' | null>
+  paneInfo(runtime: Ref, server?: string): Promise<TerminalPaneInfo | null>
+  /** The pane's own root process, 'missing' when the backend says the pane does not exist, null when it could not ask. On
+   *  [server], where it is given, as [paneState]. */
+  rootProcess(runtime: Ref, server?: string): Promise<number | 'missing' | null>
   /**
    * The process table this backend's panes are in, when it is not the machine's own: a guest's host runs in another
    * account and the owner's `ps` cannot see its processes (nor may it). Absent means the machine's own table.
@@ -83,14 +85,15 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   /** Restart's two primitives, optional per backend: tmux and the pty host swap a pane's process in place. A
    *  backend without them makes restart, retarget and restore report RESTART_UNSUPPORTED_BACKEND (`canRestart`). */
   /** Re-arm a pane's "keep it when the process dies" behavior ahead of killing that process. */
-  holdOpen?(runtime: Ref, current?: () => boolean): Promise<TerminalActionResult>
+  holdOpen?(runtime: Ref, current?: () => boolean, server?: string): Promise<TerminalActionResult>
   /** Replace the process occupying an existing pane/session in place, preserving its identity. */
   respawn?(runtime: Ref, request: TerminalRespawnRequest): Promise<TerminalActionResult>
-  /** Whether the pane runs the inert held shell under [token] (`nativePaneHold.heldPaneFormat`). Read only: a
-   *  respawn with `expectedHeldToken` checks it again where it replaces. 'unknown' when it could not be asked. */
+  /** Whether the pane runs the inert held shell under [token] (`nativePaneHold.paneStartFormat`). Read only: a
+   *  respawn that `expects` it checks it again where it replaces. 'unknown' when it could not be asked. */
   isHeld?(runtime: Ref, token: string): Promise<boolean | 'unknown'>
-  /** Close the pane only while it still runs the held shell under [token]: an adoption cancelled, or rolled back. */
-  killHeld?(runtime: Ref, token: string, current: () => boolean): Promise<TerminalActionResult>
+  /** Close the pane only while it still runs the held shell, under [token] where it has one, on [server] where that is
+   *  known: an adoption cancelled or rolled back, or an agent that waited in it failed. */
+  killHeld?(runtime: Ref, token: string | undefined, current: () => boolean, server?: string): Promise<TerminalActionResult>
   /** The server these panes are on now (tmux's pid and start), null when it did not say. Left out by a backend that never
    *  gives a pane's number out again (the pty host): its panes need no server to be told apart. */
   server?(): Promise<string | null>
@@ -99,7 +102,7 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   respawnRefusal?(request: Pick<TerminalRespawnRequest, 'env'>): Promise<string | null>
   /** Remove [names] from what a respawn in the pane inherits (tmux's session environment). Left out: a respawn
    *  inherits nothing it is not given (the pty host), so there is nothing to clear. */
-  clearEnv?(runtime: Ref, names: readonly string[], current?: () => boolean): Promise<TerminalActionResult>
+  clearEnv?(runtime: Ref, names: readonly string[], current?: () => boolean, server?: string): Promise<TerminalActionResult>
 }
 
 /** A backend that swaps a pane's process in place: restart, retarget and restore run on it. */

@@ -1,6 +1,6 @@
 import type { AgentEngine } from '../engines/types.js'
 import type { FoundDialog, PaneView, QuestionView } from '../engines/facets/screen.js'
-import { approvalOnComputer, approves, declines, recardCommand, locateQuestionPane, parseQuestionPane, parseRow } from '../engines/kit/questionPane.js'
+import { approvalOnComputer, approves, declines, HIDDEN_ROW, recardCommand, locateQuestionPane, parseQuestionPane, parseRow } from '../engines/kit/questionPane.js'
 import { stripAnsi, stripColours } from '../engines/kit/pane.js'
 import { earlierDialogEnd } from './dialogEnd.js'
 import { isOwnQuestion, unfoldKeys } from './ownQuestion.js'
@@ -114,15 +114,15 @@ function engineDialog(engine: AgentEngine, capture: string, waiting?: readonly s
     // still matches the `enter confirm` footer and walks up into whatever numbered rows are above, and
     // the tie goes to kilo's reader.
     const plain = unfoldKeys(questionText(engine, capture))
-    const permission = asPermission(locateKiloQuestion(capture)), question = locateQuestionPane(plain)
-    // Its permission prompt whose answers this reader does not know is answered on the computer: the question is read
-    // from its words, or from words over it.
-    const held = !permission && question && permissionTitle(stripAnsi(capture).split('\n'), question.at, true) >= 0
-    return lowest(permission, locateOpencodeReview(plain), held ? { ...question, view: onComputerWhole(question.view) } : question)
+    const permission = asPermission(locateKiloQuestion(capture)), raw = stripAnsi(capture).split('\n')
+    // In a permission's rail, any other dialog is answered on the computer.
+    const held = (found: FoundDialog | null) => found && permissionTitle(raw, found.at, true) >= 0
+      ? { ...found, view: onComputerWhole(found.view) } : found
+    return lowest(permission, held(locateOpencodeReview(plain)), held(locateQuestionPane(plain)))
   }
   if (engine === 'commandcode') {
     const found = locateQuestionPane(capture)
-    // Its permission's rows and then its keys are drawn last: with them under the dialog read, that one is of its words.
+    // Its permission's rows and then its keys are drawn last: with them under the dialog read, that one is the computer's.
     const under = found ? stripAnsi(capture).split('\n').slice(found.at + 1) : []
     const keys = under.findLastIndex((line) => /^\s*↑\/↓ navigate · enter\b/.test(line))
     const over = under.some((line, i) => i < keys && parseRow(line)?.number === '1')
@@ -131,10 +131,11 @@ function engineDialog(engine: AgentEngine, capture: string, waiting?: readonly s
   return parseQuestionPane(capture)
 }
 
-/** A question answered on the computer whole: no row of it is pressed from afar, and nothing is typed. */
-function onComputerWhole<V extends NonNullable<PaneView>>(view: V): V {
-  return view.kind !== 'question' ? view
-    : { ...view, typeRow: null, rows: view.rows.map((row) => ({ ...row, onComputer: true as const })) }
+/** A dialog answered on the computer whole: no row of it is pressed from afar, and nothing is typed. A form's last
+ *  screen is told so, its rows not known. */
+function onComputerWhole(view: NonNullable<PaneView>): QuestionView {
+  return view.kind === 'question' ? { ...view, typeRow: null, rows: view.rows.map((row) => ({ ...row, onComputer: true as const })) }
+    : { kind: 'question', permission: true, question: 'Permission required', rows: [HIDDEN_ROW], multi: false, typeRow: null }
 }
 
 /**
@@ -145,7 +146,8 @@ function onComputerWhole<V extends NonNullable<PaneView>>(view: V): V {
 function hermesDialog(capture: string): PaneView {
   const text = questionText('hermes', capture)
   const found = locateQuestionPane(text)
-  if (found?.view.kind !== 'question') return found?.view ?? null
+  if (!found) return null
+  if (found.view.kind !== 'question') return onComputerWhole(found.view)
   const raw = stripAnsi(capture).split('\n').slice(0, found.at), lines = stripAnsi(text).split('\n').slice(0, found.at)
   const marked = lines.flatMap((line, i) => /^\s*│\s*[❯›>]/.test(raw[i]) && parseRow(line) ? [i] : [])
   const edge = (from: number, step: 1 | -1) => {

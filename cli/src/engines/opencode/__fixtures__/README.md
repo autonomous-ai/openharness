@@ -13,3 +13,4 @@ The folder's path was written over with one of the same length. Every escape seq
 
 `question-yes-no` is its own question with the choices Yes and No (`two` with two questions, `multi` with boxes to tick), and
 `permission-rows` its permission for a command of many rows, taken the same way in a container with no network (#6251).
+`permission-words` the same for a command of several rows, `-always` its "Always allow" step.

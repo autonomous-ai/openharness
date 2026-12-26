@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { paneOwnerFormat } from '../lib/harnessSessionLabel.js'
 import { atLeast, parseTmuxVersion, TMUX_FEATURE_MIN } from '../lib/tmuxVersion.js'
 import type { Done } from './journal.js'
-import { defaultTmux, hasPaneOptions } from './panes.js'
+import { defaultTmux, hasPaneOptions, type TmuxAnswer } from './panes.js'
 
 const OLD = '0123456789abcdef', NEW = 'fedcba9876543210', OTHER = 'aaaaaaaaaaaaaaaa'
 const LISTING = ['list-panes', '-a', '-F', `#{pane_id}|${paneOwnerFormat(true)}`]
@@ -14,6 +14,9 @@ const spawned = vi.hoisted(() => vi.fn((_command: string, args: readonly string[
     : args[0] === 'list-panes' ? { status: 0, stdout: '%1|0123456789abcdef\n' } : { status: 0, stdout: '' }))
 vi.mock('node:child_process', async (original) => ({ ...await original<typeof import('node:child_process')>(), spawnSync: spawned }))
 
+const failure = (code: string) => Object.assign(new Error(`spawnSync tmux ${code}`), { code })
+const SILENT: TmuxAnswer = { status: null, stdout: '', stderr: '', error: failure('ETIMEDOUT') }
+
 /**
  * A tmux that lists [panes] as given, sets a tag on any pane but the [gone] ones, which it refuses, and the [closed] ones,
  * which close as their tag is set and are listed no more, and records every call.
@@ -21,11 +24,11 @@ vi.mock('node:child_process', async (original) => ({ ...await original<typeof im
 function fakeTmux({ version = 'tmux 3.4', panes = '', gone = [] as string[], closed = [] as string[], installed = true, server = true } = {}) {
   const calls: string[][] = []
   const shut = new Set<string>()
-  const run = (args: string[]): { status: number | null; stdout: string } => {
+  const run = (args: string[]): TmuxAnswer => {
     calls.push(args)
-    if (!installed) return { status: null, stdout: '' }
+    if (!installed) return { status: null, stdout: '', error: failure('ENOENT') }
     if (args[0] === '-V') return { status: 0, stdout: `${version}\n` }
-    if (!server) return { status: 1, stdout: '' }
+    if (!server) return { status: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default\n' }
     if (args[0] === 'list-panes') return { status: 0, stdout: panes.split('\n').filter((line) => !shut.has(line.split('|')[0])).join('\n') }
     if (args[0] === 'set-option' && closed.includes(args[3])) shut.add(args[3])
     if (args[0] === 'set-option') return { status: gone.includes(args[3]) || shut.has(args[3]) ? 1 : 0, stdout: '' }
@@ -114,6 +117,34 @@ describe('the move retags Harness\'s panes', () => {
     expect(noServer.retag(OLD, NEW, journal())).toEqual([])
   })
 
+  it.each<[string, TmuxAnswer]>([
+    ['did not answer in time', SILENT],
+    ['is not its server\'s version', { status: 1, stdout: '', stderr: 'protocol version mismatch (client 8, server 7)\n' }],
+  ])('a tmux that %s is not one with no panes: nothing is read or retagged, and the caller is told', (_, answer) => {
+    const tmux = fakeTmux({ panes: `%1|${OLD}\n` })
+    const asked = defaultTmux((args) => args[0] === 'list-panes' ? answer : tmux.run(args)), steps = journal()
+    expect(() => asked.tags(true)).toThrow(/could not list/)
+    expect(() => asked.retag(OLD, NEW, steps)).toThrow(/could not list/)
+    expect(() => asked.tag(['%1'], OLD, NEW)).toThrow(/could not list/)
+    expect([steps.done, tmux.calls]).toEqual([[], [['-V']]])
+  })
+
+  it('a tmux that does not say its version in time is not one with no tmux, nor a new one', () => {
+    const asked = defaultTmux(() => SILENT)
+    expect(() => asked.version()).toThrow(/version/)
+    expect(() => asked.retag(OLD, NEW, journal())).toThrow(/version/)
+  })
+
+  it('a pane whose tag tmux did not say it set is neither retagged nor closed: the step fails there', () => {
+    const tmux = fakeTmux({ panes: `%1|${OLD}\n%2|${OLD}\n` })
+    const asked = defaultTmux((args) => { const answer = tmux.run(args); return args[0] === 'set-option' ? SILENT : answer })
+    const steps = journal()
+    expect(() => asked.retag(OLD, NEW, steps)).toThrow(/%1/)
+    expect(() => asked.tag(['%1'], OLD, NEW)).toThrow(/%1/)
+    expect(steps.done).toEqual([{ did: 'pane', id: '%1' }])
+    expect(tmux.calls).toEqual([['-V'], LISTING, setTag('%1', NEW), LISTING, setTag('%1', NEW)])
+  })
+
   it('tags() reads every pane\'s tag, from its start command before tmux 3.0', () => {
     const now = fakeTmux({ panes: `${OLD}\n\n${OTHER}\n` })
     expect(defaultTmux(now.run).tags(true)).toEqual([OLD, OTHER])
@@ -134,10 +165,16 @@ describe('the move retags Harness\'s panes', () => {
   })
 
   it('tag() sets a list of panes back', () => {
-    const tmux = fakeTmux({ gone: ['%2'] })
-    defaultTmux(tmux.run).tag(['%1', '%2', '%3'], OLD)
+    const tmux = fakeTmux({ panes: `%1|${NEW}\n%2|${NEW}\n%3|${NEW}\n%4|${NEW}\n`, gone: ['%2'] })
+    defaultTmux(tmux.run).tag(['%1', '%2', '%3'], NEW, OLD)
     // A pane closed since has no tag to put back, and does not stop the others.
-    expect(tmux.calls).toEqual([setTag('%1', OLD), setTag('%2', OLD), setTag('%3', OLD)])
+    expect(tmux.calls).toEqual([LISTING, setTag('%1', OLD), setTag('%2', OLD), setTag('%3', OLD)])
+  })
+
+  it('tag() leaves a pane that does not have the new tag: the next tmux server numbers its own from %0 again', () => {
+    const tmux = fakeTmux({ panes: `%1|\n%2|${OTHER}\n%3|${NEW}\n` })
+    defaultTmux(tmux.run).tag(['%1', '%2', '%3'], NEW, OLD)
+    expect(tmux.calls).toEqual([LISTING, setTag('%3', OLD)])
   })
 
   it('each call has a five-second limit', () => {
@@ -145,9 +182,9 @@ describe('the move retags Harness\'s panes', () => {
     tmux.version()
     tmux.tags(true)
     tmux.retag(OLD, NEW, journal())
-    tmux.tag(['%1'], OLD)
+    tmux.tag(['%1'], NEW, OLD)
     expect(spawned.mock.calls.map(([command, args]) => [command, args[0]]))
-      .toEqual([['tmux', '-V'], ['tmux', 'list-panes'], ['tmux', '-V'], ['tmux', 'list-panes'], ['tmux', 'set-option'], ['tmux', 'set-option']])
+      .toEqual([['tmux', '-V'], ['tmux', 'list-panes'], ['tmux', '-V'], ['tmux', 'list-panes'], ['tmux', 'set-option'], ['tmux', 'list-panes']])
     for (const [, , options] of spawned.mock.calls) expect(options).toMatchObject({ timeout: 5_000 })
   })
 

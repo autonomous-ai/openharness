@@ -291,6 +291,7 @@ describe.each(['claude', 'codex'] as const)('a home still pending: %s', name => 
     expect(retainStopped).toHaveBeenCalledOnce()
     const [, kept, authority] = retainStopped.mock.calls[0]!
     expect(kept).toBe(alive)
+    expect(new Set(paneState.mock.calls.map(([, agentId]) => agentId))).toEqual(new Set([retainStopped.mock.calls[0]![0].agentId]))
     await expect(authority!.refresh!()).resolves.toBeUndefined()
     probeProcess.mockResolvedValue(engine)
     await expect(authority!.refresh!()).rejects.toThrow('the previous engine is not confirmed stopped')

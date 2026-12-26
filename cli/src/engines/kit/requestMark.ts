@@ -26,5 +26,8 @@ const mark = (key: Buffer, words: string): string => createHmac('sha256', key).u
  *  (lib/questionController.ts questionRequestId). */
 export const requestMark = (words: string): string => mark(keyOfComputer(), words)
 
-/** The same for a mark that stands on a frame by itself (agy's, in its dialog): another once the process restarts. */
+/** [requestMark] of a choice's letters, its blanks aside: a pane breaks it at one or inside a word. */
+export const lettersMark = (label: string): string => requestMark(label.replace(/\s+/g, ''))
+
+/** [requestMark] for a mark that stands on a frame by itself (agy's, in its dialog): another once the process restarts. */
 export const processMark = (words: string): string => mark(PROCESS_KEY, words)

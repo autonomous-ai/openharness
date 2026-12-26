@@ -772,7 +772,7 @@ describe('creating an agent', () => {
 
     // A terminal is ready at once, with no first launch to rebuild: a creation id on its row would outlive that.
     it('records none for a terminal made through an intent', async () => {
-      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
+      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' }, server: '41:9' }, pending: { ...pending, engine: 'terminal' } } as never)
       const prepared = await setup().create.prepare(request({ engine: 'terminal' }),
         { id: 'harness-terminal-fixture', label: 'harness-terminal-fixture', current: () => true, hold: () => {} },
         { local: true, creationId: 'intent-0123456789abcdef' })
@@ -840,11 +840,11 @@ describe('creating an agent', () => {
     })
 
     it('opens a terminal ready at once, with nothing to watch', async () => {
-      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' } }, pending: { ...pending, engine: 'terminal' } } as never)
+      vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%2' }, server: '41:9' }, pending: { ...pending, engine: 'terminal' } } as never)
       const { deps, create, runFirst } = setup()
       expect(await create(request({ engine: 'terminal' }))).toMatchObject({ ok: true, session: { launch: { state: 'ready' } } })
       expect(runFirst).not.toHaveBeenCalled()
-      expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' })
+      expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ paneId: '%2' }, undefined, '41:9')
       expect(deps.watchNewPane).not.toHaveBeenCalled()
       vi.mocked(createAndRegisterPane).mockResolvedValueOnce({ ok: true, spawned: { runtime: { paneId: '%3' } }, pending: { ...pending, engine: 'terminal' } } as never)
       vi.mocked(deps.registry.setLaunch).mockReturnValueOnce(null)

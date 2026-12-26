@@ -2270,18 +2270,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const subagentTask = (id, description) => ({ id, type: 'subagent', status: 'running', description, agent_type: 'general-purpose' })
 
   // A permission asked for in a turn, answered: the command run (and written as the engine writes it)
-  // or not. Returns what the turn says of it. `turnOf` is the turn that asked.
+  // or not. Returns what the turn says of it. `turnOf` is the turn that asked. Codex's call was written before it asked.
   const answered = (command, row, turnOf = turn) => {
     const allowed = row === 0 || row === 1
     const id = `call_${turnOf}_p`
-    if (allowed) {
-      if (engine === 'claude') {
-        claude({ type: 'assistant', message: { id: `msg_${turnOf}_p`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' } })
-        claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `ran ${command}` }] } })
-      } else {
-        codex('response_item', { type: 'function_call', call_id: id, name: 'exec_command', arguments: JSON.stringify({ cmd: command }) })
-        codex('response_item', { type: 'function_call_output', call_id: id, output: `ran ${command}` })
-      }
+    if (engine === 'codex') codex('response_item', { type: 'function_call_output', call_id: id, output: allowed ? `ran ${command}` : 'aborted by user' })
+    else if (allowed) {
+      claude({ type: 'assistant', message: { id: `msg_${turnOf}_p`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' } })
+      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `ran ${command}` }] } })
     }
     return allowed ? `ran ${command}` : `did not run ${command}`
   }
@@ -2309,10 +2305,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (engine === 'claude') void runHooks('PermissionRequest', { ...by, ...permitInput(command) })
   }
   /**
-   * Asks permission to run [command]: Codex first runs its PermissionRequest hooks and waits for them (facts-codex §2),
-   * then draws the request; Claude Code draws it at once. [resolve] takes the row chosen.
+   * Asks permission to run [command]: Codex writes its call to the rollout (measured, 0.180.0), then runs its
+   * PermissionRequest hooks and waits for them (facts-codex §2), then draws the request; Claude Code draws it at once.
+   * [resolve] takes the row chosen; [turnOf] is the turn that asks.
    */
-  const askPermission = (command, resolve, noticeMs) => {
+  const askPermission = (command, resolve, noticeMs, turnOf = turn) => {
+    if (engine === 'codex') codex('response_item', { type: 'function_call', call_id: `call_${turnOf}_p`, name: 'exec_command', arguments: JSON.stringify({ cmd: command }) })
     const hooks = engine === 'codex' ? runHooks('PermissionRequest', permitInput(command)) : undefined
     if (hooks) void hooks.then(() => permitDialog(command, resolve, noticeMs))
     else permitDialog(command, resolve, noticeMs)
@@ -2350,7 +2348,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (!armed) return
     const { command, turn: turnOf } = armed
     armed = null
-    askPermission(command, (row) => { void permitted(command, row, turnOf) })
+    askPermission(command, (row) => { void permitted(command, row, turnOf) }, undefined, turnOf)
   }
 
   /** A Codex turn's first records: its start, what it runs and the person's prompt. */

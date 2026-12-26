@@ -166,7 +166,7 @@ export class BackendSocket {
   /** Cancels an agent's turn, for `turns.stop` (core/main.ts binds core/turns/cancel.ts); false when it failed. */
   onCancel: ((sessionId: string) => Promise<boolean>) | null = null
   /** Takes a `cancel` frame, the person's Stop (core/main.ts binds core/turns/cancel.ts). */
-  cancelProvider: ((payload: Record<string, unknown>) => void) | null = null
+  cancelProvider: ((payload: Record<string, unknown>, answer: (result: { ok: boolean }) => void) => void) | null = null
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session
    *  forgotten, its recap and name kept (cli.ts binds core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
   stopProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
@@ -1476,7 +1476,7 @@ export class BackendSocket {
           return
 
         // A person interrupting an agent's turn (core/turns/cancel.ts, bound by cli.ts).
-        case 'cancel': this.cancelProvider?.(payload); return
+        case 'cancel': this.cancelProvider?.(payload, answer); return
 
         // A person's answer to an agent's question, keyed into its dialog (core/questions.ts, bound by cli.ts).
         case 'question_response':

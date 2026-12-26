@@ -6,7 +6,9 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFile, type ExecFileException } from 'node:child_process'
 import { HARNESSD_SET_VARIABLES, TmuxBackend, clearEnvArgs, serverVariablesToUnset, tmuxScript, tmuxWord, unsetServerEnvArgs } from './tmuxBackend.js'
-import { clearPaneRemainOnExit, forgetTmuxServer } from './tmux.js'
+import { onPaneServer } from './paneServers.js'
+import { PANE_CHANGED } from './terminalTypes.js'
+import { forgetTmuxServer } from './tmux.js'
 import { tmuxControlGate } from './tmuxControlGate.js'
 import { assumeTmuxVersion, resetTmuxVersionCache, tmuxFeatures } from './tmuxVersion.js'
 import { isHarnessdVariable } from './harnessdEnv.js'
@@ -70,13 +72,12 @@ beforeEach(() => assumeTmuxVersion(null))
 
 afterEach(async () => {
   await settled()
-  // The server an inventory remembered is this test's fake, never the next one's (`rememberTmuxServer`).
+  // The server an answer named is this test's fake, never the next one's (`heardTmuxServer`).
   forgetTmuxServer()
   resetTmuxVersionCache()
   process.env.PATH = originalPath
   delete process.env.TMUX_BACKEND_CALLS
-  // Retried: listing panes also remembers the tmux server in the background (lib/tmux.ts), and that
-  // fake tmux can still be writing its call into the folder as the test ends (ENOTEMPTY on CI's Linux).
+  // Retried: a fake tmux can still be writing its call into the folder as the test ends (ENOTEMPTY on CI's Linux).
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
@@ -99,7 +100,7 @@ describe('TmuxBackend lifecycle', () => {
     const journal = new Promise<void>(resolve => { release = resolve })
     const preparing = new Promise<void>(resolve => { entered = resolve })
     const backend = new TmuxBackend(undefined, () => 'private-test-owner', () => {})
-    const request = { command: ['never-executed'], current: () => current, onDispatch: () => { entered(); return journal } }
+    const request = { command: ['never-executed'], server: '41:9', current: () => current, onDispatch: () => { entered(); return journal } }
     const dispatched = operation === 'create' ? backend.create(request)
       : backend.respawn({ backend: 'tmux', paneId: '%42' }, request)
     await preparing
@@ -109,13 +110,11 @@ describe('TmuxBackend lifecycle', () => {
     expect(calls().some(call => call.includes('new-session') || call.includes('respawn-pane'))).toBe(false)
   })
 
-  it('keeps environment writes out of a pane revoked during session lookup', async () => {
-    const calls = recordingTmux('', '$4')
-    let current = true
-    const pending = new TmuxBackend().clearEnv({ backend: 'tmux', paneId: '%4' }, ['FIXTURE_MODEL'], () => current)
-    current = false
-    expect(await pending).toMatchObject({ state: 'failed', dispatch: 'not_started' })
-    expect(calls()).toEqual(['display-message -p -t %4 #{session_id}'])
+  it('keeps environment writes out of a pane that is no longer the caller\'s', async () => {
+    const calls = recordingTmux()
+    expect(await new TmuxBackend().clearEnv({ backend: 'tmux', paneId: '%4' }, ['FIXTURE_MODEL'], () => false, '41:9'))
+      .toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(calls()).toEqual([])
   })
 
   it('does not retain a pane after ownership changes during feature discovery', async () => {
@@ -139,7 +138,7 @@ describe('TmuxBackend lifecycle', () => {
     const features = vi.fn(async () => { await pending; return { paneOptions: true, sessionEnv: true, respawnEnv: true, controlNotifyGuard: true } })
     const backend = new TmuxBackend(undefined, () => 'private-test-owner', () => {}, features as never)
     const onDispatch = vi.fn()
-    const request = { command: ['never-executed'], current: () => current, onDispatch }
+    const request = { command: ['never-executed'], server: '41:9', current: () => current, onDispatch }
     const result = operation === 'create' ? backend.create(request) : backend.respawn({ backend: 'tmux', paneId: '%42' }, request)
     await vi.waitFor(() => expect(features).toHaveBeenCalled())
     current = false
@@ -210,7 +209,7 @@ if [ "$1" = "load-buffer" ]; then cat > /dev/null; exit 2; fi
     writeFileSync(tmux, `#!/bin/sh
 printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
 case "$1" in
-  new-session) printf '%%42\\n' ;;
+  new-session) printf '%%42 41:9\\n' ;;
   display-message) printf '$7\\n' ;;
 esac
 `)
@@ -221,10 +220,10 @@ esac
 
     const created = await backend.create({ cwd: '/tmp/work', label: 'harness-test' })
     expect(created).toEqual({
-      state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId: '%42' },
+      state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId: '%42' }, server: '41:9',
     })
     if (created.state !== 'succeeded') return
-    await expect(backend.kill(created.runtime)).resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
+    await expect(backend.kill(created.runtime, undefined, created.server)).resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
     expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
       // `remain-on-exit` is chained into the SAME invocation, not sent after it: an engine that
       // exits immediately would otherwise take its session down before a follow-up call landed,
@@ -236,7 +235,7 @@ esac
       // moves it, and never touch the rest of a window of theirs.
       'new-session -d -P -F #{pane_id} #{pid}:#{start_time} -c /tmp/work -s harness-test ; set-option -p remain-on-exit on ; set-option destroy-unattached off ; set-option -p window-style bg=#181818,fg=#f5f5f5 ; set-option -p @harness_daemon daemon-a',
       'set-option -t %42 mouse on',
-      'kill-pane -t %42',
+      'if-shell -F #{==:#{pid}:#{start_time},41:9} kill-pane -t %42 display-message -p "refused #{pid}:#{start_time}"',
     ])
   })
 
@@ -244,7 +243,7 @@ esac
     const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-gate-'))
     dirs.push(dir)
     const calls = join(dir, 'calls')
-    writeFileSync(join(dir, 'tmux'), `#!/bin/sh\nprintf '%s\\n' "$1" >> "$TMUX_BACKEND_CALLS"\n[ "$1" = new-session ] && printf '%%42\\n'\nexit 0\n`, { mode: 0o700 })
+    writeFileSync(join(dir, 'tmux'), `#!/bin/sh\nprintf '%s\\n' "$1" >> "$TMUX_BACKEND_CALLS"\n[ "$1" = new-session ] && printf '%%42 41:9\\n'\nexit 0\n`, { mode: 0o700 })
     process.env.PATH = `${dir}${delimiter}${originalPath ?? ''}`
     process.env.TMUX_BACKEND_CALLS = calls
     assumeTmuxVersion({ major: 3, minor: 4 })
@@ -265,12 +264,12 @@ esac
 
     attaching = await tmuxControlGate.enter('attach')
     const before = asked().length
-    const killed = backend.kill(made.runtime)
+    const killed = backend.kill(made.runtime, undefined, made.server)
     await wait()
     expect(asked()).toHaveLength(before)
     attaching()
     await expect(killed).resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(asked().at(-1)).toBe('kill-pane')
+    expect(asked().at(-1)).toBe('if-shell')
   })
 
   it('reads the machine\'s name before tmux makes a pane, the name tmux titles it with', async () => {
@@ -303,7 +302,7 @@ esac
     // Even if discovery hides this pane (e.g. its session was renamed), the
     // exact-pane check must see it and refuse a false successful pause.
     const discovery = vi.spyOn(backend, 'inventory').mockResolvedValue({ state: 'available', roots: [] })
-    expect((await backend.kill({ backend: 'tmux', paneId: '%42' })).state).toBe(mode === 'gone' || mode === 'no server' || mode === 'no socket' ? 'succeeded' : 'unknown')
+    expect((await backend.kill({ backend: 'tmux', paneId: '%42' }, undefined, '41:9')).state).toBe(mode === 'gone' || mode === 'no server' || mode === 'no socket' ? 'succeeded' : 'unknown')
     expect((await backend.killHeld({ backend: 'tmux', paneId: '%42' }, '12345678-1234-1234-1234-123456789012', () => true)).state)
       .toBe(mode === 'gone' || mode === 'no server' || mode === 'no socket' ? 'succeeded' : 'failed')
     expect(discovery).not.toHaveBeenCalled()
@@ -454,7 +453,7 @@ exit 1
     // The same with variables, whose list goes on stdin: a pipe to no process is not a throw.
     expect(await new TmuxBackend().create({ label: 'harness-test', env: { K: 'v' } }))
       .toMatchObject({ state: 'failed', dispatch: 'not_started', reason: 'tmux is unavailable' })
-    expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%9' }, { env: { K: 'v' }, command: ['claude'] }))
+    expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%9' }, { env: { K: 'v' }, server: '41:9', command: ['claude'] }))
       .toMatchObject({ state: 'failed', dispatch: 'not_started', reason: 'tmux is unavailable' })
   })
 
@@ -470,9 +469,9 @@ printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
     process.env.PATH = `${dir}${delimiter}${originalPath ?? ''}`
     process.env.TMUX_BACKEND_CALLS = calls
 
-    await expect(new TmuxBackend().holdOpen({ backend: 'tmux', paneId: '%9' }))
+    await expect(new TmuxBackend().holdOpen({ backend: 'tmux', paneId: '%9' }, undefined, '41:9'))
       .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(readFileSync(calls, 'utf8').trim()).toBe('set-option -p -t %9 remain-on-exit on')
+    expect(readFileSync(calls, 'utf8').trim()).toBe(guarded('set-option', '-p', '-t', '%9', 'remain-on-exit', 'on'))
   })
 
   it('inventory only exposes panes whose session was named by agent_create (autonomous-harness-desktop#6)', async () => {
@@ -548,52 +547,20 @@ exit 1
   })
 
   it('respawns a pane in place with -k, an optional cwd, and the exact argv, no shell', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-respawn-'))
-    dirs.push(dir)
-    const calls = join(dir, 'calls')
-    const tmux = join(dir, 'tmux')
-    writeFileSync(tmux, `#!/bin/sh
-printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
-`)
-    chmodSync(tmux, 0o700)
-    process.env.PATH = `${dir}${delimiter}${originalPath ?? ''}`
-    process.env.TMUX_BACKEND_CALLS = calls
-
-    const backend = new TmuxBackend()
+    const tmux = scriptTmux(`printf 'ran 41:9\\n'`)
+    const backend = new TmuxBackend(), done = { state: 'succeeded', dispatch: 'executed', server: '41:9' }
     await expect(backend.respawn({ backend: 'tmux', paneId: '%9' }, {
       command: ['claude', '--resume', 'abc; rm -rf /'],
-      cwd: '/tmp/work',
-    })).resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-    await expect(backend.respawn({ backend: 'tmux', paneId: '%9' }, { command: ['claude'] }))
-      .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
-      // The `;` inside an argv element is never shell-interpreted — it lands as one literal token.
-      'set-option -p -t %9 remain-on-exit on ; set-option -p -t %9 @harness_engine_exit  ; respawn-pane -k -c /tmp/work -t %9 claude --resume abc; rm -rf /',
-      'set-option -p -t %9 remain-on-exit on ; set-option -p -t %9 @harness_engine_exit  ; respawn-pane -k -t %9 claude',
-    ])
+      cwd: '/tmp/work', server: '41:9',
+    })).resolves.toEqual(done)
+    await expect(backend.respawn({ backend: 'tmux', paneId: '%9' }, { command: ['claude'], server: '41:9' })).resolves.toEqual(done)
+    // On stdin, with variables or none.
+    expect(tmux.calls()).toEqual(['source-file -', 'source-file -'])
+    // The `;` inside an argv element is never shell-interpreted — it lands as one literal token.
+    expect(tmux.stdin()).toBe(tmuxScript(respawning('%9', '-p', '-c', '/tmp/work', '-t', '%9', 'claude', '--resume', 'abc; rm -rf /'))
+      + tmuxScript(respawning('%9', '-p', '-t', '%9', 'claude')))
   })
 
-  it('displays a bounded message in the addressed pane without a shell', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-notify-'))
-    dirs.push(dir)
-    const calls = join(dir, 'calls')
-    const tmux = join(dir, 'tmux')
-    writeFileSync(tmux, `#!/bin/sh
-printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
-`)
-    chmodSync(tmux, 0o700)
-    process.env.PATH = `${dir}${delimiter}${originalPath ?? ''}`
-    process.env.TMUX_BACKEND_CALLS = calls
-
-    await expect(new TmuxBackend().notify(
-      { backend: 'tmux', paneId: '%7' },
-      'Build status',
-      'Ready; touch /tmp/must-not-run',
-    )).resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(readFileSync(calls, 'utf8').trim()).toBe(
-      'display-message -t %7 -- Build status: Ready; touch /tmp/must-not-run',
-    )
-  })
   it('hands the session its own environment, before the command it launches, with no value on a command line', async () => {
     const tmux = scriptTmux()
     const created = await new TmuxBackend(undefined, () => 'daemon-a').create({
@@ -655,53 +622,55 @@ printf '%s\\n' "$*" >> "$TMUX_BACKEND_CALLS"
   })
 
   it('respawns a pane in place with a new environment, keeping the pane id, with no value on a command line', async () => {
-    const tmux = scriptTmux()
+    const tmux = scriptTmux(`printf 'ran 41:9\\n'`)
     const moved = await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, {
       cwd: '/tmp/work',
+      server: '41:9',
       env: { ANTHROPIC_BASE_URL: 'https://relay.example/relay', ANTHROPIC_AUTH_TOKEN: 'gridkey-abc123' },
       command: ['/bin/zsh', '-lic', 'exec "$@"', 'harness-engine', 'claude', '--resume', 'sess-1'],
     })
 
-    expect(moved).toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(tmux.calls()).toEqual(['start-server ; source-file -'])
+    expect(moved).toEqual({ state: 'succeeded', dispatch: 'executed', server: '41:9' })
+    expect(tmux.calls()).toEqual(['source-file -'])
     // `remain-on-exit` is chained BEFORE the respawn, not after: an engine handed a rejected key can
     // exit before a follow-up call lands, taking its own error message down with it.
-    expect(tmux.stdin()).toBe(tmuxScript([
-      'set-option', '-p', '-t', '%42', 'remain-on-exit', 'on', ';', 'set-option', '-p', '-t', '%42', '@harness_engine_exit', '',
-      ';', 'respawn-pane', '-k', '-c', '/tmp/work',
+    expect(tmux.stdin()).toBe(tmuxScript(respawning('%42', '-p', '-c', '/tmp/work',
       '-e', 'ANTHROPIC_BASE_URL=https://relay.example/relay', '-e', 'ANTHROPIC_AUTH_TOKEN=gridkey-abc123',
-      '-t', '%42', '/bin/zsh', '-lic', 'exec "$@"', 'harness-engine', 'claude', '--resume', 'sess-1',
-    ]))
+      '-t', '%42', '/bin/zsh', '-lic', 'exec "$@"', 'harness-engine', 'claude', '--resume', 'sess-1')))
   })
 
   it('respawns a waiting pane with its variables on stdin too, and still hears a changed pane', async () => {
     const token = '0b4f6a8e-6d0c-4bd1-9a51-6c1a3b0f2e77'
-    const tmux = scriptTmux(`printf 'adoption-mismatch\\n'`)
+    const tmux = scriptTmux(`printf 'refused 41:9\\n'`)
     const moved = await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, {
-      env: { ANTHROPIC_AUTH_TOKEN: 'gridkey-abc123' }, command: ['claude'], expectedHeldToken: token,
+      env: { ANTHROPIC_AUTH_TOKEN: 'gridkey-abc123' }, command: ['claude'], expects: { is: 'waiting', token: token },
     })
-    expect(moved).toMatchObject({ state: 'failed', dispatch: 'not_started', reason: 'The waiting pane changed' })
-    expect(tmux.calls()).toEqual(['start-server ; source-file -'])
+    expect(moved).toMatchObject({ state: 'failed', dispatch: 'not_started', reason: PANE_CHANGED })
+    expect(tmux.calls()).toEqual(['source-file -'])
     // The if-shell's own command list is one word of the script, quoted twice over.
     expect(tmux.stdin()).toContain(tmuxWord(`'respawn-pane' '-k' '-e' 'ANTHROPIC_AUTH_TOKEN=gridkey-abc123' '-t' '%42' 'claude'`).slice(1, -1))
   })
 
-  it('never reports a failed respawn as untouched, because -k already killed the old process', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-respawn-fail-'))
-    dirs.push(dir)
-    const tmux = join(dir, 'tmux')
-    writeFileSync(tmux, `#!/bin/sh
-printf 'no such pane: %%99\\n' >&2
-exit 1
-`)
-    chmodSync(tmux, 0o700)
-    process.env.PATH = `${dir}${delimiter}${originalPath ?? ''}`
-
-    const moved = await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%99' }, { command: ['claude'] })
-    expect(moved.state).toBe('unknown')
-    expect(moved).toMatchObject({ dispatch: 'possibly_executed' })
-    if (moved.state === 'unknown') expect(moved.reason).toContain('no such pane')
+  it('does not say that a respawn ran when tmux ended well and said nothing', async () => {
+    scriptTmux(':')
+    expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%42' }, { command: ['claude'], server: '41:9' }))
+      .toMatchObject({ state: 'unknown', dispatch: 'possibly_executed' })
   })
+
+  // `-k` ends the old process before tmux starts the new one.
+  it('never reports a failed respawn as untouched, because -k already killed the old process', async () => {
+    scriptTmux(`printf 'respawn pane failed: fork failed: Resource temporarily unavailable\\n' >&2; exit 1`)
+    expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%99' }, { command: ['claude'], server: '41:9' }))
+      .toMatchObject({ state: 'unknown', dispatch: 'possibly_executed', reason: expect.stringContaining('respawn pane failed') })
+  })
+
+  it.each([['no such pane: %99', PANE_CHANGED], ['no such window: %99', PANE_CHANGED], ["can't find pane: %99", PANE_CHANGED],
+    ["can't find pane %99", PANE_CHANGED], ['command too long', 'tmux could not respawn the pane: command too long']])(
+    'says that nothing was started when tmux says "%s"', async (words, reason) => {
+      scriptTmux(`printf "${words.replace('%', '%%')}\\n" >&2; exit 1`)
+      expect(await new TmuxBackend().respawn({ backend: 'tmux', paneId: '%99' }, { command: ['claude'], server: '41:9' }))
+        .toMatchObject({ state: 'failed', dispatch: 'not_started', reason })
+    })
 })
 
 /** A fake tmux on PATH that records every call, prints [listing] for `list-panes` and `%42` otherwise. */
@@ -727,6 +696,15 @@ ${script}
     stdin: () => existsSync(stdin) ? readFileSync(stdin, 'utf8') : '',
   }
 }
+
+/** The one line tmux is sent for [args] on the server 41:9. */
+const guarded = (...args: string[]): string => onPaneServer('41:9', tmuxScript(args).trim())!.join(' ')
+
+/** What a respawn of [pane] on the server 41:9 sends: `respawn-pane -k` with [args], its options set in [scope] before it. */
+const respawning = (pane: string, scope: string, ...args: string[]): string[] => ['if-shell', '-F', '-t', pane, '#{==:#{pid}:#{start_time},41:9}',
+  tmuxScript(['set-option', scope, '-t', pane, 'remain-on-exit', 'on']).trim() + '; ' + tmuxScript(['set-option', scope, '-u', '-t', pane, '@harness_engine_exit']).trim()
+    + '; ' + tmuxScript(['respawn-pane', '-k', ...args]).trim() + '; display-message -p "ran #{pid}:#{start_time}"',
+  'display-message -p "refused #{pid}:#{start_time}"']
 
 function recordingTmux(listing = '', sessionId = '%42'): () => string[] {
   const dir = mkdtempSync(join(tmpdir(), 'tmux-backend-old-'))
@@ -773,18 +751,18 @@ describe('TmuxBackend on a tmux before 3.0', () => {
   })
 
   it('respawns with the tag kept in the new start command and the exit mark on the window', async () => {
-    const calls = recordingTmux()
-    await expect(new TmuxBackend(undefined, () => 'daemon-a').respawn({ backend: 'tmux', paneId: '%9' }, { command: ['claude'] }))
-      .resolves.toEqual({ state: 'succeeded', dispatch: 'executed' })
-    expect(calls()).toEqual([
-      'set-option -w -t %9 remain-on-exit on ; set-option -w -t %9 @harness_engine_exit  ; respawn-pane -k -t %9 /usr/bin/env HARNESS_DAEMON=daemon-a claude',
+    const tmux = scriptTmux(`printf 'ran 41:9\\n'`)
+    await expect(new TmuxBackend(undefined, () => 'daemon-a').respawn({ backend: 'tmux', paneId: '%9' }, { command: ['claude'], server: '41:9' }))
+      .resolves.toEqual({ state: 'succeeded', dispatch: 'executed', server: '41:9' })
+    expect(tmux.calls()).toEqual([
+      respawning('%9', '-w', '-t', '%9', '/usr/bin/env', 'HARNESS_DAEMON=daemon-a', 'claude').join(' '),
     ])
   })
 
   it('re-arms remain-on-exit on the window, the only place it can go', async () => {
     const calls = recordingTmux()
-    await new TmuxBackend().holdOpen({ backend: 'tmux', paneId: '%9' })
-    expect(calls()).toEqual(['set-option -w -t %9 remain-on-exit on'])
+    await new TmuxBackend().holdOpen({ backend: 'tmux', paneId: '%9' }, undefined, '41:9')
+    expect(calls()).toEqual([guarded('set-option', '-w', '-t', '%9', 'remain-on-exit', 'on')])
   })
 
   it('styles each pane with select-pane -P, never its window', async () => {
@@ -812,7 +790,7 @@ describe('handing a pane back to tmux\'s disposal', () => {
   it('cannot turn off a newer owner\'s remain-on-exit after the feature await', async () => {
     const calls = recordingTmux()
     let current = true
-    const pending = clearPaneRemainOnExit('%4', () => current)
+    const pending = new TmuxBackend().releaseHold({ backend: 'tmux', paneId: '%4' }, () => current, '41:9')
     current = false
     await pending
     expect(calls()).toEqual([])
@@ -822,15 +800,15 @@ describe('handing a pane back to tmux\'s disposal', () => {
   it('switches remain-on-exit off on the pane alone where tmux has pane options', async () => {
     assumeTmuxVersion({ major: 3, minor: 0 })
     const calls = recordingTmux()
-    await clearPaneRemainOnExit('%9')
-    expect(calls()).toEqual(['set-option -p -t %9 remain-on-exit off'])
+    await new TmuxBackend().releaseHold({ backend: 'tmux', paneId: '%9' }, undefined, '41:9')
+    expect(calls()).toEqual([guarded('set-option', '-p', '-t', '%9', 'remain-on-exit', 'off')])
   })
 
   it('switches it off on the window before tmux 3.0, the only place it can go', async () => {
     assumeTmuxVersion({ major: 2, minor: 8 })
     const calls = recordingTmux()
-    await clearPaneRemainOnExit('%9')
-    expect(calls()).toEqual(['set-option -w -t %9 remain-on-exit off'])
+    await new TmuxBackend().releaseHold({ backend: 'tmux', paneId: '%9' }, undefined, '41:9')
+    expect(calls()).toEqual([guarded('set-option', '-w', '-t', '%9', 'remain-on-exit', 'off')])
   })
 })
 
@@ -874,10 +852,9 @@ describe('TmuxBackend with variables on a tmux that cannot take them', () => {
   it('respawns with them from 3.1, on stdin', async () => {
     assumeTmuxVersion({ major: 3, minor: 1 })
     const tmux = scriptTmux()
-    await new TmuxBackend(undefined, () => 'daemon-a').respawn({ backend: 'tmux', paneId: '%9' }, { env, command: ['codex'] })
-    expect(tmux.calls()).toEqual(['start-server ; source-file -'])
-    expect(tmux.stdin()).toBe(tmuxScript(['set-option', '-p', '-t', '%9', 'remain-on-exit', 'on', ';', 'set-option', '-p', '-t', '%9',
-      '@harness_engine_exit', '', ';', 'respawn-pane', '-k', '-e', 'CODEX_HOME=/work/profile', '-t', '%9', 'codex']))
+    await new TmuxBackend(undefined, () => 'daemon-a').respawn({ backend: 'tmux', paneId: '%9' }, { env, server: '41:9', command: ['codex'] })
+    expect(tmux.calls()).toEqual(['source-file -'])
+    expect(tmux.stdin()).toBe(tmuxScript(respawning('%9', '-p', '-e', 'CODEX_HOME=/work/profile', '-t', '%9', 'codex')))
   })
 })
 
@@ -886,17 +863,17 @@ describe('TmuxBackend with variables on a tmux that cannot take them', () => {
 // ANTHROPIC_BASE_URL="" does not fall back to its own login; it tries to dial the empty string.
 describe('clearEnv command shape', () => {
   it('unsets each name against the pane\'s session, never assigning an empty value', () => {
-    const args = clearEnvArgs('$3', ['ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL'])
+    const args = clearEnvArgs('%3', ['ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL'])
     expect(args).toEqual([
-      'set-environment', '-t', '$3', '-u', 'ANTHROPIC_BASE_URL',
+      'set-environment', '-t', '%3', '-u', 'ANTHROPIC_BASE_URL',
       ';',
-      'set-environment', '-t', '$3', '-u', 'ANTHROPIC_MODEL',
+      'set-environment', '-t', '%3', '-u', 'ANTHROPIC_MODEL',
     ])
     expect(args.join(' ')).not.toContain('=')
   })
 
   it('asks for nothing when there is nothing to clear', () => {
-    expect(clearEnvArgs('$3', [])).toEqual([])
+    expect(clearEnvArgs('%3', [])).toEqual([])
   })
 })
 
@@ -1184,10 +1161,23 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('session variables on a real tmux 
     const created = await backend.create({ label: 'harness-sized', command: ['/bin/sh', '-c', `printf '\\033[?1049hready'; exec sleep 300`] })
     if (created.state !== 'succeeded') throw new Error(created.reason)
     await tmux.run('resize-window', '-t', created.runtime.paneId, '-x', '43', '-y', '17')
-    await vi.waitFor(async () => expect(await backend.capture(created.runtime, { sized: true, ansi: false }))
-      .toEqual({ state: 'succeeded', value: expect.stringMatching(/^ready\n+$/), pane: { cols: 43, rows: 17, alternate: true } }), { timeout: 10_000 })
-    expect(await backend.capture(created.runtime, { ansi: false })).toEqual({ state: 'succeeded', value: expect.stringMatching(/^ready\n+$/) })
-    expect(await backend.capture({ ...created.runtime, paneId: '%99' }, { sized: true })).toMatchObject({ state: 'failed' })
+    await vi.waitFor(async () => expect(await backend.capture(created.runtime, { sized: true, ansi: false }, created.server))
+      .toEqual({ state: 'succeeded', value: expect.stringMatching(/^ready\n+$/), pane: { cols: 43, rows: 17, alternate: true, edge: true } }), { timeout: 10_000 })
+    expect(await backend.capture(created.runtime, { ansi: false }, created.server)).toEqual({ state: 'succeeded', value: expect.stringMatching(/^ready\n+$/) })
+    expect(await backend.capture({ ...created.runtime, paneId: '%99' }, { sized: true }, created.server)).toMatchObject({ state: 'failed' })
+  })
+
+  // A permission is known to be drawn whole by that (#6247): each row holds 42 letters, then what is cut at the 43rd column.
+  it('shows what stood in the last column of a row its pane cut, a blank too', async () => {
+    const backend = new TmuxBackend(undefined, () => 'daemon-a', () => {})
+    const row = 'a'.repeat(42), cut = [' rm b', '\\t rm b', '\\033[46Grm b', 'b rm', '\\346\\235\\261 rm b']
+    const created = await backend.create({ label: 'harness-cut', command: ['/bin/sh', '-c',
+      `printf '\\033[?1049h'; for end in ${cut.map((end) => `'${end}'`).join(' ')}; do printf "${row}$end\\r\\n"; done; printf 'ready'; exec sleep 300`] })
+    if (created.state !== 'succeeded') throw new Error(created.reason)
+    const rows = async () => { const read = await backend.capture(created.runtime, { sized: true, ansi: false }, created.server); return read.state === 'succeeded' ? read.value.split('\n') : [] }
+    await vi.waitFor(async () => expect(await rows()).toContain('ready'), { timeout: 10_000 })
+    await tmux.run('resize-window', '-t', created.runtime.paneId, '-x', '43', '-y', '17')
+    await vi.waitFor(async () => expect((await rows()).filter((line) => line.startsWith(row)).map((line) => line.length > 42)).toEqual(cut.map(() => true)), { timeout: 10_000 })
   })
 
   it('gives its options to the new session, never to another already on the server', async () => {
@@ -1227,12 +1217,12 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('session variables on a real tmux 
     const launch = (out: string) => ['/bin/sh', '-c', `printf '%s' "$M2_TRICKY" > '${out}.tmp' && mv '${out}.tmp' '${out}'; exec sleep 300`]
     // The waiting pane's own check runs inside tmux, and its command list is quoted inside the script.
     const first = join(tmux.root, 'held.out')
-    expect(await backend.respawn(created.runtime, { env: { M2_TRICKY: tricky }, command: launch(first), expectedHeldToken: held }))
-      .toEqual({ state: 'succeeded', dispatch: 'executed' })
+    expect(await backend.respawn(created.runtime, { env: { M2_TRICKY: tricky }, command: launch(first), expects: { is: 'waiting', token: held } }))
+      .toEqual({ state: 'succeeded', dispatch: 'executed', server: created.server })
     expect(await written(first)).toBe(tricky)
     const second = join(tmux.root, 'plain.out')
-    expect(await backend.respawn(created.runtime, { env: { M2_TRICKY: tricky }, command: launch(second) }))
-      .toEqual({ state: 'succeeded', dispatch: 'executed' })
+    expect(await backend.respawn(created.runtime, { env: { M2_TRICKY: tricky }, command: launch(second), server: created.server }))
+      .toEqual({ state: 'succeeded', dispatch: 'executed', server: created.server })
     expect(await written(second)).toBe(tricky)
     expect(await showing(token)).toEqual([])
   })

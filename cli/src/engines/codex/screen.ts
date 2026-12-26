@@ -4,7 +4,7 @@ import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, ScreenReading }
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { CODEX_ALWAYS, heldCard, locateQuestionPane, readWhole } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
-import { maskPaneView, questionCounter } from '../../lib/paneQuestionMask.js'
+import { maskPaneView, questionCounter, shownWords } from '../../lib/paneQuestionMask.js'
 import { composerState } from './composer.js'
 import { isQueuedView, readQueued, withCodexLabels } from './asyncQuestions.js'
 import { policy } from './submissionPolicy.js'
@@ -20,16 +20,22 @@ export function questionPane(capture: string, cols?: number): PaneView {
   const found = locateQuestionPane(capture, 'codex')
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   if (isUpsell(paneLines(capture))) return null
-  const masked = ({ view: read, spaced, at }: FoundDialog): PaneView => {
+  const masked = ({ view: read, spaced, at }: FoundDialog): { shown: PaneView; hidden: boolean } => {
     const view = withCodexLabels(read)
     if (view?.kind === 'question' && view.enterSubmits && NOTE_OPEN.test(paneLines(capture)[at])) view.partial = true
-    return maskPaneView(view, capture, questionCounter(capture, view), spaced, cols)
+    const shown = maskPaneView(view, capture, questionCounter(capture, view), spaced, cols)
+    return { shown, hidden: view?.kind === 'question' && shown?.kind === 'question' && shownWords(view) !== shownWords(shown) }
   }
-  const view = masked(found)
+  const own = masked(found), view = own.shown
   // A card whole as it is drawn stays so; any other is read on one row, where its rows settle every break, and masked as one (#6253).
-  const once = found.once && view?.kind === 'question' && !readWhole(view) ? masked(found.once) : view
+  const { shown: once, hidden } = found.once && view?.kind === 'question' && !readWhole(view) ? masked(found.once) : own
   // Held last: how its words are read and masked is the same with a link and without.
-  const held = (card: PaneView): PaneView => found.linked !== undefined && card?.kind === 'question' ? heldCard(card, found.linked) : card
+  // A permission says how it is drawn, to be known again at another width (#6255).
+  const held = (card: PaneView): PaneView => {
+    if (card?.kind !== 'question') return card
+    const drawn = found.drawn === undefined || !cols ? card : { ...card, drawn: { width: cols, rows: hidden ? null : found.drawn } }
+    return found.linked === undefined ? drawn : heldCard(drawn, found.linked)
+  }
   if (once === view || once?.kind !== 'question' || !once.whole || !once.command?.includes('\n')) return held(once)
   return held({ ...once, rows: once.rows.map((row) => row.label.startsWith(CODEX_ALWAYS) ? { ...row, onComputer: true } : row) })
 }

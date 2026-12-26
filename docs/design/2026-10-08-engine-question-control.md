@@ -46,8 +46,8 @@ tmux queue/buffer/Enter path. Failure does not resume navigation through a repla
 fall back inline. A command already dispatched to the OS can have an uncertain effect and is not
 automatically retried; a new user answer is a new intent.
 
-The parent-bound `HARNESSD_ENGINE_QUESTION_CONTROL=<master-pid>:1` capability selects the isolated
-path. Explicit inline mode and older masters use the same core broker with inline native facets.
+The parent-bound `HARNESSD_ENGINE_QUESTION_CONTROL=<master-pid>:2` capability selects the isolated
+path (2: a step may name the call it is for, whose record the worker reads just before the first key, #6255). Explicit inline mode and older masters use the same core broker with inline native facets.
 The compatibility wrapper `lib/askQuestion.ts` retains direct-fixture APIs outside normal core's
 import closure.
 

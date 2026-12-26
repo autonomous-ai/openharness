@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { paneServers } from '../../lib/paneServers.js'
 import { registry, type RegisteredSession } from '../../lib/registry.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
@@ -304,11 +305,11 @@ describe('discovery', () => {
       const capture = vi.fn(async () => ({ state: 'succeeded' as const, value: screen }))
       const run = setup({ terminals: { backendFor: vi.fn(() => ({ paneState, capture }) as unknown as TerminalBackend) } })
       run.rows.set('a1', row({ engine: 'openclaw', sessionId: '' }))
-      const openclaw = seen({ engine: 'openclaw', args: 'openclaw' })
+      const openclaw = seen({ engine: 'openclaw', args: 'openclaw', server: '41:9' })
       vi.mocked(run.deps.registry.openProcessAgent).mockResolvedValue({ entry: row({ agentId: 'new', engine: 'openclaw' }), isNew: true, evicted: [] } as never)
       await run.handlers.onObserved(openclaw, row({ engine: 'terminal' } as Partial<RegisteredSession>))
       await run.handlers.onDiscovered(openclaw)
-      expect(capture).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
+      expect(capture.mock.calls).toEqual([[{ backend: 'tmux', paneId: '%0' }, undefined, '41:9'], [{ backend: 'tmux', paneId: '%0' }, undefined, '41:9']])
       expect(run.deps.registry.adoptEngine).not.toHaveBeenCalled()
       expect(run.deps.registry.openProcessAgent).not.toHaveBeenCalled()
       expect(run.deps.bindObservedAgent).not.toHaveBeenCalled()
@@ -936,6 +937,7 @@ describe('discovery', () => {
 
       it('for want of a Gateway token fails its launch, saying what to run, and is not retained', async () => {
         const { capture, terminals } = paneShowing({ state: 'succeeded', value: tokenless })
+        vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
         const run = setup({ terminals })
         const starting = row({ engine: 'openclaw', sessionId: '', launch: { state: 'starting' } } as Partial<RegisteredSession>)
         run.rows.set('a1', starting)
@@ -945,7 +947,7 @@ describe('discovery', () => {
         const failed = { ...running, active: false, launch: noToken } as RegisteredSession
         vi.mocked(run.deps.registry.setLaunch).mockReturnValueOnce(failed)
         await run.handlers.onDormant(running, 'engine process absent after 2 confirmed scans')
-        expect(capture).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
+        expect(capture).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' }, undefined, '41:9')
         expect(run.deps.registry.setLaunch).toHaveBeenCalledExactlyOnceWith('a1', noToken)
         expect(run.deps.announceSession).toHaveBeenLastCalledWith(failed)
         expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
@@ -1004,7 +1006,25 @@ describe('discovery', () => {
       expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
     })
 
+    // Its own server has ended, and a shell runs in the next one's pane of that number.
+    it.each([['on record', '41:9', true], ['it waits on, none on record', undefined, '41:9']] as const)(
+      'keeps no agent waiting for an engine in the next server\'s pane: the server %s', async (_which, record, awaitsEngine) => {
+        vi.spyOn(paneServers, 'of').mockReturnValue(record)
+        paneState.mockImplementation(async (_pane, server) => server === '41:9' ? 'gone' : { dead: false, exitStatus: null, command: 'zsh', engineExit: null })
+        const waits = row({ awaitsEngine })
+        const absent = setup()
+        absent.rows.set('a1', waits)
+        await absent.handlers.onDormant(waits, 'engine process absent after 2 confirmed scans')
+        expect(absent.deps.retainExitedSession).toHaveBeenCalledOnce()
+        const another = setup()
+        another.rows.set('a1', waits)
+        expect(await another.handlers.onObserved(seen(), waits)).toBe('soon')
+        expect(another.deps.retainExitedSession).toHaveBeenCalledOnce()
+        expect(another.deps.registry.updateProcessIdentity).not.toHaveBeenCalled()
+      })
+
     it('holds a failed resume while its pane may still be about to launch the engine', async () => {
+      vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
       const run = setup()
       const failed = row({ resumeOnly: true, tmuxPane: '%0', runtimes: [{ backend: 'tmux', paneId: '%0' }], launch: { state: 'failed' } } as Partial<RegisteredSession>)
       await run.handlers.onDormant(failed, 'engine process absent after 2 confirmed scans') // the pane is gone: the reconciler's to remove
@@ -1020,7 +1040,16 @@ describe('discovery', () => {
       await run.handlers.onDormant(failed, 'engine process absent after 2 confirmed scans')
       expect(run.deps.retainExitedSession).toHaveBeenCalledTimes(2)
       expect(run.deps.terminals.backendFor).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
-      expect(paneState).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' })
+      expect(paneState).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%0' }, '41:9')
+    })
+
+    it('holds a failed resume whose pane has no tmux server on record, with nothing asked by its number', async () => {
+      vi.spyOn(paneServers, 'of').mockReturnValue(undefined)
+      const run = setup()
+      paneState.mockResolvedValue({ dead: true, engineExit: null } as never)
+      await run.handlers.onDormant(row({ resumeOnly: true, tmuxPane: '%0', runtimes: [{ backend: 'tmux', paneId: '%0' }], launch: { state: 'failed' } } as Partial<RegisteredSession>), 'engine process absent after 2 confirmed scans')
+      expect(paneState).not.toHaveBeenCalled()
+      expect(run.deps.retainExitedSession).not.toHaveBeenCalled()
     })
 
     it('asks a failed resume\'s own backend about its pane, never tmux about a ptyhost pane\'s id', async () => {

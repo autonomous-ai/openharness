@@ -464,6 +464,8 @@ describe('a key in the command stays hidden at every width', () => {
       const view = read(drawn(width, command)), shown = JSON.stringify([view.question, view.command, view.rows.map((row) => row.label)])
       expect(parts.filter((part) => shown.includes(part)), String(width)).toEqual([])
       expect(view.whole, String(width)).not.toBe(true)
+      // Nor is it known again at another width (#6255).
+      expect(screenFor('codex').inspect(drawn(width, command), width).question, String(width)).toMatchObject({ drawn: { width, rows: null } })
     }
   })
 })

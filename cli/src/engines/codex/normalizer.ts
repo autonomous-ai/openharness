@@ -3,6 +3,8 @@ import type { LastTurnText, LiveEvent, SessionEvent } from '../../lib/normalize.
 import { quotaStop } from '../../cable/quotaStop.js'
 import { literalToolCall } from '../../lib/literalToolCall.js'
 import { taggedText } from '../kit/taggedText.js'
+import { OPEN_COMMANDS_BYTES, OPEN_COMMANDS_MAX } from '../worker/liveProtocol.js'
+import { scriptCommands } from './scriptCommands.js'
 import { TurnAsking } from '../kit/turnAsking.js'
 import {
   codexToolDescriptor,
@@ -25,6 +27,23 @@ const ORCHESTRATION_TOOLS = new Set([
   'close_agent',
   'resume_agent',
 ])
+
+/** The commands a call asks the shell for, null where its record doesn't say them to the letter (a script that makes
+ *  them of anything but its own words, a shell of the call's own, a tool that runs them by another name), and undefined for a call that
+ *  runs none. */
+function commandsOf(name: string, input: unknown): readonly string[] | null | undefined {
+  const command = (value: unknown): string | null => {
+    const args = typeof value === 'string' ? parseObject(value) : object(value)
+    return typeof args?.cmd === 'string' && args.cmd.trim() && args.shell === undefined ? args.cmd : null
+  }
+  if (name === 'exec_command') { const one = command(input); return one === null ? null : [one] }
+  if (name === 'exec') return typeof input === 'string' ? scriptCommands(input) : null
+  return /shell|exec/.test(name) ? null : undefined
+}
+
+/** So many scripts that go on are kept apart, far past any session's; one more and what is open stays unknown until an
+ *  interrupt ends them. */
+const CELLS_MAX = 64
 
 interface TaskInput {
   subagent_type: string
@@ -311,6 +330,14 @@ export class CodexNormalizer implements EngineNormalizer {
   /** Objective of the active `/goal`, so its re-injection each turn isn't read as a new submission. */
   private goalObjective: string | null = null
   private readonly turnAsking = new TurnAsking()
+  /** The commands of the calls open in this turn, by call: null for one whose commands its record doesn't say. */
+  private readonly commands = new Map<string, { said: readonly string[] | null; script: boolean }>()
+  /** Those of the scripts (code mode) answered as running and not over yet, by their cell, which outlives its turn; and the
+   *  calls that wait for one. */
+  private readonly cells = new Map<string, readonly string[] | null>()
+  private readonly cellWaits = new Map<string, string>()
+  /** Whether every call of this turn was read. */
+  private commandsRead = false
   /** A child was at work here. One can outlive its turn, whose end closes every card, so it is not taken for ended. */
   private hadChildren = false
   /** When Codex wrote the last record read (its own `timestamp`), epoch ms; undefined when it says none. */
@@ -327,13 +354,22 @@ export class CodexNormalizer implements EngineNormalizer {
   get asking(): string | undefined { return this.turnAsking.value }
   get openCall(): string | undefined { return this.turnAsking.call }
 
+  /** See `LiveTurn.commands`. The lead's own: a subagent's calls are in a record of its own, and its dialog names it. */
+  get openCommands(): readonly string[] | null {
+    if (!this.commandsRead) return null
+    const open = [...[...this.commands.values()].map((call) => call.said), ...this.cells.values()]
+    if (open.includes(null)) return null
+    const said = [...new Set(open.flatMap((commands) => commands ?? []))]
+    return said.length > OPEN_COMMANDS_MAX || said.reduce((bytes, command) => bytes + Buffer.byteLength(command), 0) > OPEN_COMMANDS_BYTES ? null : said
+  }
+
   closeTurn(): void { this.open = false; this.pendingTask = false }
 
   ingest(line: string): LiveEvent[] {
     const raw = parse(line)
     const at = typeof raw?.timestamp === 'string' ? Date.parse(raw.timestamp) : NaN
     this.at = Number.isSafeInteger(at) ? at : undefined
-    if (!raw) { if (line.trim()) this.turnAsking.doubt(); return [] }
+    if (!raw) { if (line.trim()) { this.turnAsking.doubt(); this.commandsRead = false } return [] }
     const topType = string(raw.type)
     const item = payload(raw)
     const type = string(item?.type)
@@ -363,6 +399,8 @@ export class CodexNormalizer implements EngineNormalizer {
   private eventMessage(type: string, item: JsonObject): LiveEvent[] {
     if (type === 'task_started') {
       this.pendingTask = true
+      // Every call since is read, those before its first words too. One open in a turn that has no end stays.
+      if (!this.open || !this.commandsRead) this.startCommands(true)
       return []
     }
 
@@ -372,7 +410,6 @@ export class CodexNormalizer implements EngineNormalizer {
       if (this.mode === 'replay') return [{ type: 'user_message', payload: { content: message } }]
       const events: LiveEvent[] = []
       if (this.open) events.push({ type: 'turn_ended', payload: {} })
-      this.pendingTask = false
       this.openTurn()
       events.push({ type: 'turn_started', payload: { userMessage: message } })
       return events
@@ -393,6 +430,8 @@ export class CodexNormalizer implements EngineNormalizer {
     if (type === 'task_complete' || type === 'turn_aborted') {
       this.pendingTask = false
       const aborted = type === 'turn_aborted'
+      // An interrupt ends the scripts too; any other end leaves them, to ask in a turn after it (measured, 0.180.0).
+      if (string(item.reason) === 'interrupted') this.cells.clear()
       const events = this.completeOutstanding(aborted)
       if (!this.open || this.mode === 'replay') return events
       this.open = false
@@ -418,22 +457,51 @@ export class CodexNormalizer implements EngineNormalizer {
     if (this.mode === 'replay') return [{ type: 'user_message', payload: { content: userMessage } }]
     const events: LiveEvent[] = []
     if (this.open) events.push({ type: 'turn_ended', payload: {} })
-    this.pendingTask = false
     this.openTurn()
     events.push({ type: 'turn_started', payload: { userMessage } })
     return events
   }
 
+  private startCommands(read: boolean): void { this.commands.clear(); this.cellWaits.clear(); this.commandsRead = read }
+
   private openTurn(): void {
+    // Words sent in the middle of a turn open one too, and end no call of it. Codex writes a turn's start before its first
+    // words: without it this turn is read from its middle (lib/attachTranscript.ts ATTACH_REACH_BYTES).
+    if (!this.open && !this.pendingTask) this.startCommands(false)
+    this.pendingTask = false
     this.open = true
     this.turnAsking.opened(this.at, this.hadChildren)
   }
 
   /** A call began, for `asking`. A script (code mode) runs its tools inside its one record: only one that is a single
    *  call asks once. */
-  private asks(id: string, name: string, input: unknown): void {
+  private asks(id: string, name: string, input: unknown, own: boolean): void {
     this.turnAsking.started(id, name !== 'exec' || (typeof input === 'string' && literalToolCall(input) !== null))
     if (ORCHESTRATION_TOOLS.has(name)) { this.hadChildren = true; this.turnAsking.doubt() }
+    const commands = commandsOf(name, input)
+    if (!id || this.commands.has(id)) this.commandsRead = false
+    else if (commands !== undefined) this.commands.set(id, { said: commands, script: own && name === 'exec' })
+    const cell = own && name === 'wait' && (typeof input === 'string' ? parseObject(input) : object(input))?.cell_id
+    if (cell) this.cellWaits.set(id, String(cell))
+  }
+
+  /** Call [id] was answered with [output]: its commands are over, but for a script's. Only the words Codex ends one with say
+   *  that it is: `notify` answers its call too, and a `wait` can fail while its script goes on (measured, 0.180.0). */
+  private settles(id: string, output: unknown): void {
+    const said = outputText(output), over = /^Script (?:completed|failed|terminated)\b/.test(said)
+    const cell = /^Script running with cell ID ([\w-]+)/.exec(said)?.[1]
+    const call = this.commands.get(id), waited = this.cellWaits.get(id)
+    if (!id) this.commandsRead = false
+    // A script not known, one id for two, or more of them than are said: whose commands are open isn't known.
+    const room = this.cells.size < CELLS_MAX
+    if (cell && !call && !this.cells.has(cell)) this.cells.set(room ? cell : '', null)
+    if (cell && call?.script) {
+      if (this.cells.has(cell)) this.cells.set(cell, null)
+      else this.cells.set(room ? cell : '', room ? call.said : null)
+    }
+    if (over && waited) this.cells.delete(waited)
+    if (over || cell || !call?.script) this.commands.delete(id)
+    this.cellWaits.delete(id)
   }
 
   private responseItem(type: string, item: JsonObject): LiveEvent[] {
@@ -447,6 +515,7 @@ export class CodexNormalizer implements EngineNormalizer {
     }
 
     if (type === 'agent_message') { this.noteChildReport(item); return [] }
+    if (type === 'local_shell_call') this.commandsRead = false
 
     if (type === 'reasoning') {
       const summary = Array.isArray(item.summary)
@@ -462,7 +531,7 @@ export class CodexNormalizer implements EngineNormalizer {
     if (type === 'function_call' || type === 'custom_tool_call' || type === 'tool_search_call') {
       const id = string(item.call_id) || string(item.id)
       const name = string(item.name) || (type === 'tool_search_call' ? 'tool_search' : 'tool')
-      if (this.mode === 'live') this.asks(id, name, item.arguments ?? item.input)
+      if (this.mode === 'live') this.asks(id, name, item.arguments ?? item.input, !item.namespace)
       if (!id) return []
       if (isCodexInternalToolCall(name, item.arguments ?? item.input)) {
         this.hiddenToolCalls.add(id)
@@ -487,6 +556,7 @@ export class CodexNormalizer implements EngineNormalizer {
     if (type === 'function_call_output' || type === 'custom_tool_call_output' || type === 'tool_search_output') {
       const id = string(item.call_id) || string(item.id)
       this.turnAsking.ended(id)
+      this.settles(id, item.output)
       if (!id) return []
       if (this.hiddenToolCalls.delete(id)) return []
       const rawName = this.rawToolNames.get(id) || ''

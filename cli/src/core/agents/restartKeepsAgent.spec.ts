@@ -25,6 +25,8 @@ import { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
+import { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
+import type { TerminalRuntimeRef } from '../../lib/terminalTypes.js'
 import { removeRegistryAgent } from '../../testing/registryFixtures.js'
 import { createNativeControls } from '../engines/nativeControls.js'
 import { createAgentClosing, type ClosingDeps } from './close.js'
@@ -33,7 +35,7 @@ import { createForgetSession, type ForgetDeps, type ForgetOptions } from './forg
 import { createStopRequest } from './lifecycle.js'
 import { createAgentRestarter, type RestartDeps } from './restart.js'
 import { createAgentRetargeter, type RetargetDeps } from './retarget.js'
-import { createPaneSwap, type PaneSwapDeps } from './swap.js'
+import { createPaneSwap } from './swap.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
 
 vi.mock('../../lib/paneEngineProcess.js', async original => ({ ...await original<object>(), resolvePaneEngineProcess: vi.fn(),
@@ -75,6 +77,10 @@ const backend = {
   kill: vi.fn(async () => { paneGone = true; running = null; return { state: 'succeeded' } }),
   server: async () => unreadable ? null : server ?? null, respawnRefusal: async () => null,
 } as unknown as TerminalBackend
+
+/** The server on record for the agent's pane, which a pass looks for first where there is none. */
+const terminals = new TerminalBackendCoordinator([backend], ['tmux'], { look: async () => reconcilers.at(-1)?.look() })
+const serverOf = (agentId: string, runtime: TerminalRuntimeRef) => terminals.serverOf(agentId, runtime)
 
 /** The core's own forgetting, which archives the row; what else it lets go of is nothing here. */
 const forget = (id: string, options?: ForgetOptions) => {
@@ -133,6 +139,7 @@ beforeEach(() => {
   server = '100:1766000000'
   unreadable = paneGone = false
   vi.mocked(resolvePaneEngineProcess).mockImplementation(async () => running)
+  vi.mocked(backend.paneState).mockImplementation(readPane)
 })
 afterEach(async () => {
   for (const reconciler of reconcilers) reconciler.stop()
@@ -180,8 +187,8 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       keepAbandoned: () => createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: async () => {} })(row) }
   }
   /** The core's own stop of what the pane runs, for a second press. [releasing]: what else happens as it lets the conversation go. */
-  const stopping = (releasing = () => {}) => coreSwap(async () => server ?? null, releasing).terminate
-  const coreSwap = (serverOf: PaneSwapDeps['serverOf'], releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
+  const stopping = (releasing = () => {}) => coreSwap(releasing).terminate
+  const coreSwap = (releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {},
     keepAbandonedConversation: () => {}, stopNative: async () => releasing(), askRunning: async () => null, serverOf }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
   /** A core's one restarter, by its discovery: what it keeps between presses is its own. */
   const restarters = new Map<TerminalAgentReconciler, { run: (agentId: string, launchArgs?: string[]) => ReturnType<ReturnType<typeof createAgentRestarter>>; at: { paneSwapDeps: () => RestartAgentDeps; current: () => boolean }; announce: ReturnType<typeof vi.fn> }>()
@@ -193,7 +200,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     const at = { paneSwapDeps, current }
     const native = { token: '11111111-1111-1111-1111-111111111111', current: () => at.current() } as NativeLaunch
     const shared = { registry, purgeBusy: () => false, restartJobs: new AgentRestartCoordinator(), agentReconciler: reconciler,
-      paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(asked => reconciler.serverOf(asked)); return { ...at.paneSwapDeps(), server: on, respawnRefusal } },
+      paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(); return { ...at.paneSwapDeps(), server: on, respawnRefusal } },
       relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), liveBypassPermission: async () => false,
       announceSession: vi.fn(), attach: vi.fn(), refreshGridAssignment: vi.fn() }
@@ -205,7 +212,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       restarters.set(reconciler, { run, at, announce: shared.announceSession })
       return run(row.agentId, launchArgs)
     }
-    return createAgentRetargeter({ ...shared, terminals: { backendFor: () => backend, instances: () => [backend] },
+    return createAgentRetargeter({ ...shared, terminals: { backendFor: () => backend, instances: () => [backend], serverOf },
         sessionTurnOpen: () => false, runtimeProfiles: { selectedModel: () => null }, acquireTerminalControl: () => () => {},
         launchOverridesDeps: { native: async () => ({ ok: true, launch: native }) }, opencodeDb: '/fixture/unused' } as unknown as RetargetDeps)({ agentId: row.agentId, grid: null })
   }
@@ -525,7 +532,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       inline: () => ({ activity: async () => 'idle', stop: async () => {}, recover: async () => {}, close: () => {} }), argv: argvTokens, log: () => {},
       rows: async () => [daemon, ...running ? [{ ...running, parentPid: 1, args: engine }] : []], readFile: async () => JSON.stringify({ pid: 90, processStartTime: 'start-90' }) })
     const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => backend,
-      agentReconciler: reconciler, forgetSession: forget,
+      serverOf, agentReconciler: reconciler, forgetSession: forget,
       markDeleted: () => {}, clearDeleted: () => {}, stopNative: (session, current, unused) => controls.stop(session, current, unused) })
     const { closeAgentService } = createAgentClosing({ registry, readScreen: async () => null, captureTerminal: async () => null, sessionTurnState: () => false,
       cleanupTabs: {}, watcher: { pollSession: async () => {} }, openQuestions: new Set(), terminals: { captureRetained: async () => null }, sessionCheckpoints: { save: async () => {} },
@@ -721,6 +728,20 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
   })
 
   // #6186: other words while it is coming would be dropped in silence: refused, and nothing is stopped or started.
+  // A new server numbers its panes from %0 again: a shell in the pane of that number there says nothing of this engine.
+  it.each(['as its own look ran out', 'before a second press'] as const)('is not told as still coming by another server\'s pane of its number, that server there %s', async when => {
+    vi.mocked(backend.paneState).mockImplementation(async (_pane, on) => on !== undefined && on !== server ? 'gone' : readPane())
+    const reconciler = await discovery(engine), launches: number[] = []
+    const press = () => operation('restart', reconciler, swap(count => { launches.push(count); if (when === 'as its own look ran out') server = '200:1766000500' }, async () => null), () => true)
+    const first = await press()
+    if (when === 'before a second press') {
+      expect(first).toMatchObject({ ok: true })
+      server = '200:1766000500'
+    }
+    expect(when === 'before a second press' ? await press() : first).toMatchObject({ ok: false, error: 'RESTART_FAILED' })
+    expect(launches).toEqual([1])
+  })
+
   it('refuses a second press with other words while its engine is still coming', async () => {
     const reconciler = await discovery(engine), done: string[] = []
     await operation('restart', reconciler, swap(() => {}, async () => null), () => true, ['--fixture'])

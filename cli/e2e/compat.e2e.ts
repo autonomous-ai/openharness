@@ -37,7 +37,12 @@ const NO_GRID = '/nonexistent/harness-compat/grid'
 // Found by QA on a quiet machine: 0.3.60 already ships terminal_info, permission frames, stopped
 // conversations and retained names. Requiring the old differences rejected 125 identical replies.
 // Remove shipped allowances instead of making the stale-explanation guard optional.
-const CHANGED: Record<string, string> = {}
+const CHANGED: Record<string, string> = {
+  // A released build of 0.7.99 or older answers no `cancel`; no app of theirs names its request (#6216).
+  'cancel with nothing': 'a Stop that names its request is answered how it ended',
+  'cancel for no such agent': 'a Stop that names its request is answered how it ended',
+  'cancel while idle': 'a Stop that names its request is answered how it ended',
+}
 
 /**
  * Changes made on purpose that show in the same field under many steps, by its path. Each must still
@@ -133,7 +138,7 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
   const walk = comparable(d, known)
   const answers: Answers = {}
   const client = await LocalClient.connect(d)
-  // A request some daemons never answer (`cancel` is fire-and-forget) is recorded as such: that is
+  // A request some daemons never answer (`cancel` up to 0.7.99) is recorded as such: that is
   // part of what the apps see too.
   const ask = async (step: string, type: string, payload: Record<string, unknown> = {}, ms = 60_000): Promise<Record<string, any>> => {
     const answer = await client.request(type, payload, ms).catch(() => ({ '<no reply>': true }))
@@ -281,7 +286,7 @@ async function scenario(d: IsolatedDaemon): Promise<Answers> {
     // Into models' own process (step 7). A Get and a Use are left out: they set grid up.
     'grid_fleet_run', 'grid_fleet_cancel', 'grid_fleet_model_stop']
   for (const type of malformed) {
-    // `cancel` and `message` are fire-and-forget: no build answers them, so waiting a minute shows nothing more.
+    // `message` is answered by no build and `cancel` by none up to 0.7.99: waiting a minute shows nothing more.
     const ms = type === 'cancel' || type === 'message' ? 5_000 : 60_000
     await ask(`${type} with nothing`, type, {}, ms)
     await ask(`${type} for no such agent`, type, { agentId: 'compat-no-such-agent', sessionId: 'compat-no-such-session', path: '/compat/no/such/path' }, ms)

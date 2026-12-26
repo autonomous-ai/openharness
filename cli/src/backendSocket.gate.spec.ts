@@ -15,7 +15,7 @@ describe('BackendSocket request gate', () => {
   it('answers at once when nothing holds it — the way every socket but the daemon\'s is built', async () => {
     const socket = relaySocket('fixture')
     const cancelled: string[] = []
-    bindCancelRequest(socket, (target) => { cancelled.push(target) })
+    bindCancelRequest(socket, async (target) => { cancelled.push(target); return true })
     client(socket, 'local:open')
     socket.handleLocalFrame('local:open', { type: 'cancel', payload: { agentId: 'a1' } })
     await settle()
@@ -32,7 +32,7 @@ describe('BackendSocket request gate', () => {
     socket.handleLocalFrame('local:held', { type: 'cancel', payload: { agentId: 'a2' } })
     await settle()
     // Wired only now, as start-up would: the held requests meet the handler, not its absence.
-    bindCancelRequest(socket, (target) => { cancelled.push(target) })
+    bindCancelRequest(socket, async (target) => { cancelled.push(target); return true })
     expect(cancelled).toEqual([])
     socket.openRequests()
     socket.openRequests()
@@ -49,7 +49,7 @@ describe('BackendSocket request gate', () => {
       const socket = relaySocket('fixture')
       socket.holdRequests()
       const cancelled: string[] = []
-      bindCancelRequest(socket, (target) => { cancelled.push(target) })
+      bindCancelRequest(socket, async (target) => { cancelled.push(target); return true })
       client(socket, 'local:flood')
       client(socket, 'local:calm')
       for (let i = 0; i < 300; i++) socket.handleLocalFrame('local:flood', { type: 'cancel', payload: { agentId: `f${i}` } })

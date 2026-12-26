@@ -6,6 +6,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { ScreenReading } from '../../engines/facets/screen.js'
 import { controlTranscriptEvidence } from '../../engines/transcriptBindings.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
+import { onPaneServer } from '../../lib/paneServers.js'
 import { createStopAgentService, type StopAgentServiceDeps } from '../../lib/stopAgentService.js'
 import { AgentRestartCoordinator } from '../../lib/restartAgent.js'
 import { TmuxBackend } from '../../lib/tmuxBackend.js'
@@ -57,15 +58,16 @@ function setup(physical = false) {
   const beforeSignal = vi.fn(async () => {})
   native.execFile.mockReset().mockImplementation((file: string, args: string[], _options: unknown, done: (error: null, out: string, err: string) => void) => {
     expect(file).toBe('tmux')
-    expect(args).toEqual(['kill-pane', '-t', '%1'])
+    expect(args).toEqual(onPaneServer('1:1', 'kill-pane -t %1'))
     queueMicrotask(() => done(null, '', ''))
     return { kill: vi.fn() }
   })
   native.spawn.mockReset().mockImplementation(() => { throw Error('No fixture may spawn a host process') })
   const stopDeps: StopAgentServiceDeps = {
-    registry: { resolve: () => session },
+    registry: { resolve: () => session, list: () => session ? [session] : [] },
     stoppedAgents: { save: vi.fn(), finishResume: vi.fn() } as unknown as StopAgentServiceDeps['stoppedAgents'],
     restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: (() => { const tmux = new TmuxBackend(); return () => tmux })(),
+    serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: vi.fn(async () => { stopped(); session = undefined }), markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: vi.fn(async () => {}),
   }

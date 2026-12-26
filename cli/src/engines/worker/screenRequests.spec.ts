@@ -57,7 +57,7 @@ describe('read-only engine screen workers', () => {
     expect(narrow).not.toEqual(screenFor(engine).inspect(text))
     expect(await send(40)).toEqual({ version: 1, answer: narrow })
     expect(await send()).toEqual({ version: 1, answer: screenFor(engine).inspect(text) })
-    expect(await send(SCREEN_CAPTURE_BYTES)).toEqual({ version: 1, answer: screenFor(engine).inspect(text) })
+    expect(await send(SCREEN_CAPTURE_BYTES)).toEqual({ version: 1, answer: screenFor(engine).inspect(text, SCREEN_CAPTURE_BYTES) })
     for (const wrong of [0, -1, 40.5, NaN, Infinity, '40', null, true, {}, SCREEN_CAPTURE_BYTES + 1]) expect(await send(wrong)).toEqual(fail('ENGINE_INVALID_REQUEST'))
   })
   it('bounds concurrent loads and contains a stopped or failed parser', async () => {
@@ -104,6 +104,14 @@ describe('read-only engine screen workers', () => {
     expect(screenReading(asked([walked('0', 'down'), walked('1', 'down')]))).toBe(true)
     for (const rows of [[walked('0')], [walked('0', 'up')], [walked('00', 'down')]]) expect(screenReading(asked(rows))).toBe(false)
   })
+  // A row cut before its folder carries a mark of its letters (#6258), as kit/requestMark.ts makes one.
+  it('reads a row\'s letters by their mark alone', () => {
+    const cut = (letters: unknown) => screenReading({ ...answer, messageHold: 'question_open',
+      question: { kind: 'question', question: 'Which?', rows: [{ number: '1', label: 'Yes', checked: false, letters }], multi: false, typeRow: null } })
+    expect(cut('0a1b2c3d')).toBe(true)
+    for (const letters of ['Yes', '0A1B2C3D', '0a1b2c3d4', 1, null]) expect(cut(letters)).toBe(false)
+  })
+
   // A row answered on the computer (#5640) is marked `onComputer: true`, nothing else.
   it('accepts a row answered on the computer only as marked true (#5640)', () => {
     const asked = (rows: unknown[]) => ({ ...answer, messageHold: 'question_open',
@@ -130,14 +138,14 @@ describe('read-only engine screen workers', () => {
   it('accepts the width a permission is drawn for only as a width, and that it is still to be drawn anew only as that (#6247)', () => {
     const asked = (more: object) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
       multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, ...more } })
-    for (const more of [{}, { frame: 43 }, { frame: 43, undrawn: true }]) expect(screenReading(asked(more))).toBe(true)
-    for (const more of [{ frame: 0 }, { frame: 4.5 }, { frame: '43' }, { undrawn: false }, { undrawn: 1 }]) expect(screenReading(asked(more))).toBe(false)
+    for (const more of [{}, { frame: 43 }, { frame: 43, undrawn: true }, { frame: 43, uncut: 20 }]) expect(screenReading(asked(more))).toBe(true)
+    for (const more of [{ frame: 0 }, { frame: 4.5 }, { frame: '43' }, { undrawn: false }, { undrawn: 1 }, { uncut: true }, { uncut: 0 }]) expect(screenReading(asked(more))).toBe(false)
   })
 
   it('accepts a permission as drawn only with its width and its rows', () => {
     const asked = (drawn: unknown) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
       multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, drawn } })
-    for (const value of [undefined, { width: 43, rows: 'Bash command\nls' }]) expect(screenReading(asked(value)), JSON.stringify(value)).toBe(true)
+    for (const value of [undefined, { width: 43, rows: 'Bash command\nls' }, { width: 43, rows: null }]) expect(screenReading(asked(value)), JSON.stringify(value)).toBe(true)
     for (const value of [null, 43, { width: 43 }, { rows: 'ls' }, { width: 0, rows: 'ls' }, { width: 43.5, rows: 'ls' }, { width: 43, rows: ['ls'] },
       { width: 43, rows: 'ls', more: 1 }, { width: 43, rows: 'x'.repeat(256 * 1024 + 1) }]) expect(screenReading(asked(value)), JSON.stringify(value)?.slice(0, 80)).toBe(false)
   })

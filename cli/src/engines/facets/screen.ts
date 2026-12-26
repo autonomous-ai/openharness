@@ -31,6 +31,9 @@ export interface QuestionRow {
    * the person answers this row in the agent's terminal.
    */
   onComputer?: true
+  /** A mark of all its letters (kit/requestMark.ts), blanks aside, on a row whose [label] is cut before its folder
+   *  (#6258). */
+  letters?: string
 }
 
 export interface QuestionView {
@@ -66,16 +69,25 @@ export interface QuestionView {
   /** How many requests wait, where the screen counts them on the dialog's heading (Claude Code 2.1.358's `1 of 2`, #6172). It
    *  moves while the dialog stays, so it is in none of its words or its mark. */
   waiting?: number
-  /** A permission known for the lead's own as it is drawn (Claude Code): how many cells wide its frame is, and every row from
-   *  that frame to its last choice, but for what the pane draws of its own accord (kit/questionPane.ts `exactRows`): the same
-   *  request breaks its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its
-   *  count tells from the first, and on one the mask hides a word of. */
-  drawn?: { width: number; rows: string }
+  /** A permission known for the lead's own as it is drawn: how many cells wide, by its frame, or its pane where its engine
+   *  draws none (Codex, with no `frame` then), and every row from its top to its last choice (Codex's to its first), but for
+   *  what the pane draws of its own accord (kit/questionPane.ts `exactRows`): the same request breaks its words elsewhere at
+   *  another width (#6172). Absent on the second of several that wait, which only its count tells from the first, and on
+   *  Claude Code's the mask hides a word of. `rows` is null where Codex's pane doesn't say all that is asked (#6255): one
+   *  with such a word, and its edits, whose path and diff don't show whether a row broke at a blank. */
+  drawn?: { width: number; rows: string | null }
   /** How wide a pane a permission is drawn for, by its frame (Claude Code, #6247). */
   frame?: number
   /** Its pane is not drawn anew for its width yet, by a sign of its engine's own (#6247). For the watcher and the answer
    *  alone (lib/questionController.ts `isDrawn`): no client is sent it. */
   undrawn?: true
+  /** Its engine's record doesn't say that it is what it is drawn as, or, to an answer, whether it is still the one its card
+   *  was told for at another width: its yes is the computer's. Set by the core, for the watcher and an answer alone. */
+  unrecorded?: true
+  /** Set where nothing stands in the last column of any row under its frame, so no pane cut one of them, where its terminal
+   *  shows what it cut (`PaneDrawn.edge`): how many rows the capture has from that frame on. In a pane of fewer the frame is
+   *  an earlier dialog's, over one cut at its top. For the same reader alone. */
+  uncut?: number
   /** A question of Codex's request_user_input form, by its footer (`enter to submit answer`, the last one's `enter to submit
    *  all`). Its number answers as every other dialog's does: no Enter goes after it (#6262). */
   enterSubmits?: boolean
@@ -175,7 +187,7 @@ export interface QueuedReading {
  *  #6166, #6253). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`).
  *  `once`: the same dialog with its command on one row, where Codex's rows settle every break of it, or as it was drawn (#6253).
  *  `linked`: an approval's own rows that hold a link, so its yes is the computer's (engines/kit/questionPane.ts `heldCard`). */
-export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string; once?: FoundDialog; linked?: string }
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string | null; once?: FoundDialog; linked?: string }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean

@@ -96,7 +96,8 @@ export interface MachineFleet {
   release(immediate?: boolean): void
   listAgents(machineId: string): Promise<CableAgent[]>
   sendTurn(machineId: string, agentId: string, text: string): void
-  stopTurn(machineId: string, agentId: string): void
+  /** False when that computer says that the Stop failed; true too where nothing is known of it. */
+  stopTurn(machineId: string, agentId: string): Promise<boolean>
   answer(machineId: string, agentId: string, requestId: string, answers: Record<string, string>): void
   answerReviewed?(machineId: string, answer: ReviewedAnswer): void
   updateAgent(machineId: string, agentId: string, model?: string, effort?: string): void

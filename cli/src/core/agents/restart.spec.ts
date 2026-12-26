@@ -21,11 +21,15 @@ import { MoveGate } from '../../lib/hostMove/gate.js'
 import { createHomeRestart, type HomeAsk, type HomeRestartDeps } from './restartHome.js'
 import { LINKED_FILE } from '../../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { execFileSync } from 'node:child_process'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { inspectHookFile, runHookPreparation, type HookPreparationProof } from '../../engines/kit/nativeHookFiles.js'
 import { nativeLaunchGuard } from '../../engines/kit/nativeLaunchGuard.js'
 import { executableSnapshot, nativeVersionProbe } from '../../engines/kit/nativeVersion.js'
+
+// The tmux server each tmux pane is on, as the daemon has it on record.
+beforeEach(() => { vi.spyOn(paneServers, 'of').mockImplementation((_agentId, runtime) => runtime.backend === 'tmux' ? '41:9' : undefined) })
 
 /** The login shell's environment, as a launch reads it. */
 const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
@@ -85,7 +89,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
     purgeBusy: vi.fn(() => false),
     stopJobs: new Map(),
     pinnedControls: new Set(),
-    terminals: { backendFor: vi.fn((runtime: { backend: string }) => runtime.backend === 'tmux' ? tmuxBackend : undefined) } as unknown as RestartDeps['terminals'],
+    terminals: { backendFor: vi.fn((runtime: { backend: string }) => runtime.backend === 'tmux' ? tmuxBackend : undefined), serverOf: async () => '41:9' } as unknown as RestartDeps['terminals'],
     sameRestartTarget: vi.fn(() => true),
     agentReconciler: { holdRoute: vi.fn((key: string) => () => deps.agentReconciler.releaseRoute(key)), releaseRoute: vi.fn() },
     terminalHintMachineName: () => 'studio',
@@ -198,9 +202,9 @@ describe('durable restart publication', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  it.each(['alive', 'gone', 'unknown', 'dead'] as const)('rechecks a replacement shell: %s', async proof => {
+  it.each(['alive', 'gone', 'unknown', 'dead', 'another server'] as const)('rechecks a replacement shell: %s', async proof => {
     const run = setup(terminal())
-    const paneState = vi.fn(async () => proof === 'gone' || proof === 'unknown' ? proof : { dead: proof === 'dead', engineExit: null })
+    const paneState = vi.fn(async (_runtime: unknown, server?: string) => proof === 'another server' && server === '41:9' ? 'gone' : proof === 'gone' || proof === 'unknown' ? proof : { dead: proof === 'dead', engineExit: null })
     const publish = vi.mocked(run.deps.registry.confirmLaunch).getMockImplementation()!
     vi.mocked(run.deps.registry.confirmLaunch).mockImplementation(async (id, input, authority) => {
       await authority?.refresh?.()
@@ -235,8 +239,8 @@ describe('durable restart publication', () => {
     expect(calls.map(call => call[1].processIdentity)).toEqual([started, newProcess])
     expect(calls[0]![2]!.expires).toEqual(expect.any(Number))
     expect(calls[1]![2]!.expires).toBe(calls[0]![2]!.expires)
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(run.tmuxBackend, runtime, 'claude')
-    expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(run.tmuxBackend, runtime, 'claude', '41:9')
+    expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function), '41:9')
     expect(run.deps.announceSession).toHaveBeenCalledWith(expect.objectContaining({ processIdentity: newProcess }))
     expect(log.mock.calls).toEqual([['[restart] publication · engine renamed · a1']])
     expect(warn).not.toHaveBeenCalled()
@@ -753,7 +757,7 @@ describe('restarting an agent', () => {
 
     it('for an agent with no tmux pane, or no tmux at all', async () => {
       expect(await setup(agent({ tmuxPane: undefined, runtimes: [] })).restart('a1')).toEqual({ ok: false, error: 'RESTART_UNSUPPORTED_BACKEND' })
-      expect(await setup(agent(), { terminals: { backendFor: () => undefined } }).restart('a1')).toEqual({ ok: false, error: 'RESTART_UNSUPPORTED_BACKEND' })
+      expect(await setup(agent(), { terminals: { backendFor: () => undefined, serverOf: async () => undefined } }).restart('a1')).toEqual({ ok: false, error: 'RESTART_UNSUPPORTED_BACKEND' })
     })
 
     it('for an agent on a ptyhost pane only, though its `tmuxPane` names that pane\'s id, with no ptyhost backend', async () => {
@@ -765,7 +769,7 @@ describe('restarting an agent', () => {
     it('for an agent whose backend has no restart primitives, whatever its name', async () => {
       const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%3' }
       const bare = { name: 'ptyhost', respawn: vi.fn(), releaseHold: vi.fn() }
-      const run = setup(agent({ runtimes: [pty] }), { terminals: { backendFor: () => bare as never } })
+      const run = setup(agent({ runtimes: [pty] }), { terminals: { backendFor: () => bare as never, serverOf: async () => undefined } })
       expect(await run.restart('a1')).toEqual({ ok: false, error: 'RESTART_UNSUPPORTED_BACKEND' })
       expect(bare.respawn).not.toHaveBeenCalled()
       expect(run.tmuxBackend.respawn).not.toHaveBeenCalled()
@@ -909,11 +913,11 @@ describe('restarting an agent', () => {
 
     it('restarts a terminal through that pane\'s own backend; tmux is never asked', async () => {
       const backend = ptyBackend()
-      const run = setup(terminal({ runtimes: [pty] }), { terminals: { backendFor: vi.fn(() => backend as never) } })
+      const run = setup(terminal({ runtimes: [pty] }), { terminals: { backendFor: vi.fn(() => backend as never), serverOf: async () => undefined } })
       expect(await run.restart('a1')).toMatchObject({ ok: true, resumed: false })
       expect(run.deps.terminals.backendFor).toHaveBeenCalledWith(pty)
       expect(backend.respawn).toHaveBeenCalledExactlyOnceWith(pty, { command: ['zsh', '-l'], cwd: homedir() })
-      expect(backend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+      expect(backend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
       expect(run.tmuxBackend.respawn).not.toHaveBeenCalled()
       expect(releaseHold).not.toHaveBeenCalled()
       expect(run.deps.agentReconciler.holdRoute).toHaveBeenCalledWith(terminalRouteKey(pty), null)
@@ -922,10 +926,10 @@ describe('restarting an agent', () => {
     it('swaps an engine in that pane and hands it back to that backend', async () => {
       const backend = ptyBackend()
       const row = agent({ runtimes: [pty] })
-      const run = setup(row, { terminals: { backendFor: () => backend as never } })
+      const run = setup(row, { terminals: { backendFor: () => backend as never, serverOf: async () => undefined } })
       expect(await run.restart('a1')).toMatchObject({ ok: true, resumed: true })
       expect(run.deps.paneSwapDeps).toHaveBeenCalledWith(row, { backend, runtime: pty }, { env: { GRID_KEY: 'k' } }, 'auto', expect.any(Function))
-      expect(backend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+      expect(backend.releaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
       expect(releaseHold).not.toHaveBeenCalled()
       expect(run.deps.agentReconciler.releaseRoute).toHaveBeenCalledWith(terminalRouteKey(pty))
     })
@@ -944,8 +948,8 @@ describe('restarting an agent', () => {
       const run = setup(terminal())
       expect(await run.restart('a1')).toEqual({ ok: true, session: expect.objectContaining({ agentId: 'a1', engine: 'terminal', launch: { state: 'ready' }, processIdentity: null }), resumed: false })
       expect(buildEngineLaunchArgv).toHaveBeenCalledWith('terminal', { cwd: '/work', terminalHint: { machineName: 'studio' } })
-      expect(run.tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['zsh', '-l'], cwd: homedir() })
-      expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function))
+      expect(run.tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['zsh', '-l'], server: '41:9', cwd: homedir() })
+      expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function), '41:9')
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.anything(), expect.anything())
       expect(run.deps.announceSession).toHaveBeenCalledWith(expect.objectContaining({ engine: 'terminal', launch: { state: 'ready' }, processIdentity: null }))
       expect(console.log).toHaveBeenCalledWith('[restart] a1 terminal · fresh shell')
@@ -961,7 +965,7 @@ describe('restarting an agent', () => {
         Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
         expect(await run.restart('a1')).toMatchObject({ ok: true })
       } finally { Object.defineProperty(process, 'platform', platform) }
-      expect(run.tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['zsh', '-l'], cwd: '/work' })
+      expect(run.tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['zsh', '-l'], server: '41:9', cwd: '/work' })
     })
 
     it('with no folder of its own, opens without one', async () => {
@@ -1021,7 +1025,7 @@ describe('restarting an agent', () => {
       // Its command line, where a Codex or pi grid's address and model are: never its executable alone.
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ processIdentity: newProcess, grid: null }), expect.anything())
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.anything(), expect.anything())
-      expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function))
+      expect(releaseHold).toHaveBeenCalledWith(runtime, expect.any(Function), '41:9')
       expect(run.deps.announceSession).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: newProcess }))
       expect(run.deps.refreshGridAssignment).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: newProcess }))
       expect(console.log).toHaveBeenCalledWith('[restart] a1 claude · resumed')
@@ -1139,7 +1143,7 @@ describe('a restart into another home', () => {
     ['one that is gone', 'AGENT_NOT_FOUND', () => setup(null)],
     ['a guest\'s harness', GUEST_HARNESS_REFUSAL.error, () => setup(agent({ guest: 'guest-1' } as Partial<RegisteredSession>))],
     ['a first launch still starting', 'NATIVE_LAUNCH_HELD', () => setup(agent({ sessionId: '', launch: { state: 'starting', nativeToken: 'original' } }))],
-    ['a pane that cannot restart in place', 'RESTART_UNSUPPORTED_BACKEND', () => setup(agent({ runtimes: [], tmuxPane: undefined } as Partial<RegisteredSession>), { terminals: { backendFor: () => undefined } })],
+    ['a pane that cannot restart in place', 'RESTART_UNSUPPORTED_BACKEND', () => setup(agent({ runtimes: [], tmuxPane: undefined } as Partial<RegisteredSession>), { terminals: { backendFor: () => undefined, serverOf: async () => undefined } })],
     ['one with no engine running', 'NO_ACTIVE_PROCESS', () => setup(agent({ processIdentity: null } as Partial<RegisteredSession>))],
     ['one that changed', 'AGENT_CHANGED', () => setup(agent(), { sameRestartTarget: () => false })],
   ])('refuses %s as today, before anything of the home', async (_what, error, make) => {

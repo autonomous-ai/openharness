@@ -304,6 +304,7 @@ engines/agy/waitingCommands.spec.ts
 engines/agy/wrappedRows.spec.ts
 engines/approvalKnown.spec.ts
 engines/approvalRules.spec.ts
+engines/besideRecord.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
@@ -758,6 +759,7 @@ lib/ownQuestion.spec.ts
 lib/ownerCommands.spec.ts
 lib/paneEngineProcess.probe.spec.ts
 lib/paneEngineProcess.spec.ts
+lib/paneOwnServer.spec.ts
 lib/paneQuestionMask.spec.ts
 lib/paneServers.spec.ts
 lib/pasteOnScreen.spec.ts
@@ -963,6 +965,7 @@ lib/tmuxExternalAdoption.spec.ts
 lib/tmuxLegacySessions.spec.ts
 lib/tmuxOnPath.spec.ts
 lib/tmuxPaneInfo.spec.ts
+lib/tmuxStalled.spec.ts
 lib/tmuxStream.decode.spec.ts
 lib/tmuxStream.failure.spec.ts
 lib/tmuxStream.oldTmux.spec.ts

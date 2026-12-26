@@ -277,8 +277,9 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
 /**
  * The daemon that made this pane: its port and data folder, from the pane's owner tag and the hook routes. None on
  * Windows, which has no tmux: a `tmux` found by name there is whatever PATH or the working folder holds, so none is run.
+ * SIGKILL as in lib/patientExec.ts: a client still sending, from an agent's large environment, hears no SIGTERM.
  */
-export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000 }),
+export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }),
   routesDir: string = env.HARNESS_HOOK_ROUTES_DIR, platform: NodeJS.Platform = PLATFORM): { port: number; dataDir: string } | null {
   // A pty host pane (`<instance>:%N`) is no tmux pane: its daemon is this install's.
   if (platform === 'win32' || !pane.startsWith('%')) return null

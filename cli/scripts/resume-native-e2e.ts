@@ -167,13 +167,13 @@ try {
           await new Promise(r => setTimeout(r, 200))
         }
         assert(trusted, 'Codex must trust fixture hooks through its native review UI')
-        await backend.kill(bootstrap.runtime)
+        await backend.kill(bootstrap.runtime, undefined, bootstrap.server)
       }
     }
     const jobs = new AgentRestartCoordinator()
     const stopJobs = new Map<string, Promise<void>>()
     const stopAgent = createStopAgentService({
-      registry, stoppedAgents, restartJobs: jobs, stopJobs, backendFor: () => backend,
+      registry, stoppedAgents, restartJobs: jobs, stopJobs, backendFor: () => backend, serverOf: async () => (await tmux('display-message', '-p', '#{pid}:#{start_time}')).trim(),
       agentReconciler: { suppress: () => {}, holdRoute: () => {}, releaseRoute: () => {}, nudge: () => {} },
       forgetSession: async (id, options) => {
         const publication = await registry.confirmEngineExit(id, 'remove', options?.authority)

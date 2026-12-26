@@ -350,7 +350,10 @@ describe('a card\'s rows are read as one text', () => {
     expect(names.length).toBeGreaterThan(100)
     for (const name of names) {
       const pane = readFileSync(new URL(name, folder), 'utf8'), widest = Math.max(1, ...stripAnsi(pane).split('\n').map((line) => line.length))
-      expect(screenFor(engine).inspect(pane, widest), name).toEqual(screenFor(engine).inspect(pane))
+      // Only how a permission of Codex's is known at another width says how wide its pane is (#6255).
+      const read = screenFor(engine).inspect(pane, widest)
+      const question = engine === 'codex' && read.question?.kind === 'question' ? { ...read.question, drawn: undefined } : read.question
+      expect({ ...read, question }, name).toEqual(screenFor(engine).inspect(pane))
     }
   })
 
@@ -419,7 +422,8 @@ describe('a card\'s rows are read as one text', () => {
 
   it('a width wider than every line changes nothing', () => {
     for (const pane of [codexCommand(100, ['npm test -- --made-up-words-of-a-run', 'text/a.md']), CHOICE]) {
-      expect(shown('codex', pane, 200)).toEqual(shown('codex', pane))
+      const { view, text } = shown('codex', pane, 200)
+      expect({ view: { ...view, drawn: undefined }, text }).toEqual(shown('codex', pane))
     }
     expect(labels(shown('codex', CHOICE, 200).view)).toEqual(['Use\u2026', 'Skip it'])
   })
@@ -471,5 +475,93 @@ describe('a card\'s rows are read as one text', () => {
 
   it('a question over two lines of plain words reads as before', () => {
     expect(shown('codex', codexQuestion(['Which of the garden beds is the one', 'for the beans?'], ['Yes'])).view.question).toBe('for the beans?')
+  })
+})
+
+// Claude Code's choice `Yes, and don't ask again for <commands> commands in <folder>`, broken before its `in` (#6258): its
+// own word there is as long as a piece of a key.
+describe('a choice of Claude Code broken before its folder', () => {
+  const capture = (size: string) =>
+    readFileSync(new URL(`../engines/claude/__fixtures__/permission-two-commands-2.1.358-${size}.txt`, import.meta.url), 'utf8')
+  const read = (pane: string, cols: number) => {
+    const { question } = screenFor('claude').inspect(pane, cols)
+    if (question?.kind !== 'question') throw new Error('not a question')
+    return question
+  }
+  const PANE = capture('80x40'), AGAIN = 'rm -rf old-beds and touch notes.txt commands'
+
+  it('is read whole at 80 columns', () => {
+    const view = read(PANE, 80)
+    expect(view).toMatchObject({ whole: true, question: 'Approve Bash command: rm -rf old-beds && touch notes.txt' })
+    expect(view.rows.map(({ label, onComputer }) => [label, onComputer ?? false])).toEqual([['Yes', false],
+      ['Yes, and don\'t ask again for rm -rf old-beds and touch notes.txt commands in /work/garden-notes1/projects/projects/shed', false],
+      ['Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you', false], ['No', false]])
+  })
+
+  it.each([
+    ['a run that ends in the word', 'rm -rf old-beds and touch notes MadeUp0Valuecommands', 'in /work'],
+    ['the word with a sign before it', 'rm -rf old-beds and touch notes.txt then =commands', 'in /work'],
+    ['a line under it that names no folder', AGAIN, 'inMadeUp0Value/work'],
+    ['a line under it of other words', AGAIN, 'in work'],
+  ])('%s is cut there as before', (_what, words, under) => {
+    const pane = PANE.replace(AGAIN, words).replace('in /work', under)
+    expect(pane).not.toBe(PANE)
+    const view = read(pane, 80)
+    expect(view.whole).toBe(false)
+    expect(view.rows[1].label).toMatch(/\u2026$/)
+    expect(view.rows[1].label).not.toMatch(/commands|MadeUp0/)
+  })
+
+  const PHONE = capture('42x39')
+  const said = (view: QuestionView) => view.rows.map(({ label, onComputer }) => `${onComputer ? '# ' : ''}${label}`)
+
+  // A phone's width breaks the folder inside its name: that choice alone is the computer's, cut before the folder.
+  it('is the computer\'s alone where its folder breaks inside the name, and Yes and No stay', () => {
+    const view = read(PHONE, 42)
+    expect(view).toMatchObject({ whole: true, question: 'Approve Bash command: mkdir beds && touch notes.txt' })
+    expect(said(view)).toEqual(['Yes', '# Yes, and don\'t ask again for mkdir beds * and touch notes.txt commands in\u2026',
+      'Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you', 'No'])
+  })
+
+  it.each([
+    ['broken after a dot', PHONE.replace('projects/pr\n      ojects/shed', 'projects/v1.\n      2/the-long-shed')],
+    ['broken at a blank of its own', PHONE.replace('projects/pr\n      ojects/shed', 'projects\n      of/the-long-shed')],
+    ['its last row full to the edge', PHONE.replace('/projects/pr\n      ojects/shed', '/proj/sheds')],
+    ['too little of it on the row before', PHONE.replace('beds * and touch notes.txt commands\n      in /work/garden-notes1/projects/pr\n      ojects/shed',
+      'beds * and touch a.txt commands in /wo\n      rk/garden-notes1/projects/the-shed')],
+    ['on one row with its words, full to the edge', PHONE.replace(/ {3}2\. Yes[^]*?ojects\/shed/, '   2. Yes, and don\'t ask again for ls commands in /work/shed')
+      .replace('auto\n      mode handles these ', 'auto mode handles these\n      ')
+      .replace(/([\u2500\u254c])\1+/g, (rule, one: string) => one.repeat(61))],
+  ])('is the computer\'s alone with its folder %s', (_what, pane) => {
+    expect(pane).not.toBe(PHONE)
+    const view = read(pane, pane.includes('\u2500'.repeat(61)) ? 61 : 42)
+    expect(view.whole).toBe(true)
+    expect(said(view)).toEqual(['Yes', expect.stringMatching(/^# Yes, and don't ask again for .* commands in\u2026$/), expect.stringMatching(/^Yes, and switch/), 'No'])
+  })
+
+  it.each([
+    ['a command cut in its box', PHONE.replace(' mkdir beds && touch notes.txt\n', ' mkdir beds && touch made-up-long-notes/am\n ong-the-beds.txt\n')],
+    ['a command that reads as the choice, cut', PHONE.replace(' mkdir beds && touch notes.txt\n',
+      ' echo "2. Yes, and don\'t ask again for ls\n commands in /work/garden-notes1/projects/p\n rojects/shed"; touch /made/up/long/fold\n er/notes.txt\n')],
+    ['a break in the words before the folder', PHONE.replace('beds * and touch notes.txt commands', 'beds * and touch MadeUp0Value/made\n      up.txt commands')],
+  ])('%s keeps No alone', (_what, pane) => {
+    expect(pane).not.toBe(PHONE)
+    const view = read(pane, 42)
+    expect(view.whole).toBe(false)
+    expect(view.rows.filter((r) => !r.onComputer).map((r) => r.label)).toEqual(['No'])
+  })
+
+  it('a key in the folder is shown in no part', () => {
+    const pane = PHONE.replace('projects/pr\n      ojects/shed', `${KEY.slice(0, 11)}\n      ${KEY.slice(11)}`)
+    expect(pane).not.toBe(PHONE)
+    const view = read(pane, 42)
+    expect(leaks(JSON.stringify(view.rows), KEY)).toBe(false)
+    expect(view.rows[1].onComputer).toBe(true)
+  })
+
+  it('another choice that ends in the word is cut there as before', () => {
+    const view = read(PANE.replace('Yes, and don\'t ask again for rm', 'Yes, and always say yes to rm -r'), 80)
+    expect(view.rows[1].label).not.toContain('commands')
+    expect(view.whole).toBe(false)
   })
 })

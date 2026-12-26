@@ -4311,6 +4311,20 @@ describe('question_response reports what became of the answer', () => {
     await socket.unregisterLocalClient('local:hn')
   })
 
+  it('tells who sent a Stop with a request how it ended, and one without a request nothing', async () => {
+    const { socket } = harness()
+    const mine: unknown[] = []
+    socket.registerLocalClient('local:stop', { sendFrame: (frame) => { mine.push(frame); return true }, sendBinary: () => true })
+    bindCancelRequest(socket, async (id) => id === 'a1')
+    for (const payload of [{ agentId: 'a1', requestId: 's1' }, { agentId: 'a2', requestId: 's2' }, { agentId: 'a1' }]) {
+      await dispatchDown(socket, { type: 'cancel', payload }, 'local:stop', 'local')
+    }
+    await vi.waitFor(() => expect(mine).toEqual([
+      { type: 'cancel_result', payload: { requestId: 's1', ok: true } }, { type: 'cancel_result', payload: { requestId: 's2', ok: false } }]))
+    await socket.unregisterLocalClient('local:stop')
+    await socket.unregisterLocalClient('local:hn')
+  })
+
   it('replies ok once the answer was typed', async () => {
     const { socket, dispatch, results } = harness()
     bindQuestionResponse(socket, vi.fn(async () => ({ ok: true as const })))

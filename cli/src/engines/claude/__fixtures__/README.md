@@ -947,3 +947,9 @@ still picks it.
 
 Real Claude Code on a stand-in model, tmux 3.4: in place of a command, its box holds Claude Code's own words that it is not
 shown in full. The talk above is left out.
+
+## Claude Code 2.1.358 and a choice that names two commands (`permission-two-commands-2.1.358-*.txt`, #6258)
+
+A Bash permission whose second choice ends `… commands in <folder>`, captured without its colours, the home folder's name
+made up at the same length. At 80 columns its row breaks before `in`, so Claude Code's own word `commands` stands at the
+pane's edge. At 42, a phone's width, the folder breaks inside its name besides.

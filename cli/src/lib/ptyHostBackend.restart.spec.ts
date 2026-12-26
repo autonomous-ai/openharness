@@ -14,7 +14,7 @@ import { listDiscoveries } from './ptyHost/launch.js'
 import { PTY_PROTOCOL } from './ptyHost/protocol.js'
 import { canRestart } from './terminalBackend.js'
 import { removeTree, SHELL } from './terminalBackend.contract.js'
-import type { PtyRuntimeRef, TerminalRuntimeRef } from './terminalTypes.js'
+import { PANE_CHANGED, type PtyRuntimeRef, type TerminalRuntimeRef } from './terminalTypes.js'
 import { registry } from './registry.js'
 import { StoppedAgentStore } from './stoppedAgents.js'
 import { AgentRestartCoordinator } from './restartAgent.js'
@@ -153,8 +153,8 @@ const screen = async (backend: PtyHostBackend, runtime: PtyRuntimeRef): Promise<
       const pane = await created(backend, shellThen(`echo harness-held ${token}`, `echo harness-held ${token}`))
       expect(await backend.isHeld(pane, token)).toBe(true)
       expect(await backend.isHeld(pane, other)).toBe(false)
-      expect(await backend.respawn(pane, { command: SHELL, expectedHeldToken: other }))
-        .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'The waiting pane changed' })
+      expect(await backend.respawn(pane, { command: SHELL, expects: { is: 'waiting', token: other } }))
+        .toEqual({ state: 'failed', dispatch: 'not_started', reason: PANE_CHANGED })
       expect(await backend.killHeld(pane, other, () => true)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
       expect(await backend.paneState(pane)).toMatchObject({ dead: false })
       expect(await backend.killHeld(pane, token, () => true)).toEqual({ state: 'succeeded', dispatch: 'executed' })
@@ -162,7 +162,7 @@ const screen = async (backend: PtyHostBackend, runtime: PtyRuntimeRef): Promise<
       expect(await backend.killHeld(pane, token, () => true)).toEqual({ state: 'succeeded', dispatch: 'executed' })
 
       const replaced = await created(backend, shellThen(`echo harness-held ${token}`, `echo harness-held ${token}`))
-      expect(await backend.respawn(replaced, { command: shellThen('echo engine-up', 'echo engine-up'), expectedHeldToken: token }))
+      expect(await backend.respawn(replaced, { command: shellThen('echo engine-up', 'echo engine-up'), expects: { is: 'waiting', token: token } }))
         .toEqual({ state: 'succeeded', dispatch: 'executed' })
       expect(await until(() => screen(backend, replaced), (text) => /^engine-up$/m.test(text))).toMatch(/^engine-up$/m)
       expect(await backend.isHeld(replaced, token)).toBe(false)
@@ -177,7 +177,7 @@ const screen = async (backend: PtyHostBackend, runtime: PtyRuntimeRef): Promise<
       // Its line follows its signal handling, so the respawn's hangup meets the pane as restore's would.
       expect(await until(() => screen(backend, pane), (text) => /^why$/m.test(text))).toMatch(/^why$/m)
       const started = performance.now()
-      const respawned = await backend.respawn(pane, { command: SHELL, expectedHeldToken: token })
+      const respawned = await backend.respawn(pane, { command: SHELL, expects: { is: 'waiting', token: token } })
       const ms = Math.round(performance.now() - started)
       console.log(`respawn over the held pane: ${ms} ms`)
       expect(respawned).toEqual({ state: 'succeeded', dispatch: 'executed' })
@@ -211,7 +211,7 @@ const screen = async (backend: PtyHostBackend, runtime: PtyRuntimeRef): Promise<
         // The only backend: every pane is the host's, as on Windows.
         const backendFor = (runtime: TerminalRuntimeRef) => runtime.backend === 'ptyhost' ? backend : undefined
         const stop = createStopAgentService({
-          registry, stoppedAgents, restartJobs, stopJobs, backendFor,
+          registry, stoppedAgents, restartJobs, stopJobs, backendFor, serverOf: async () => undefined,
           agentReconciler: { suppress() {}, holdRoute() {}, releaseRoute() {}, nudge: () => {} },
           forgetSession: async (id) => { (await removeRegistryAgent(registry, id)) }, markDeleted() {}, clearDeleted() {}, stopNative: async () => {},
         })

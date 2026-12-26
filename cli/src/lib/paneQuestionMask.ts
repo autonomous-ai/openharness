@@ -7,7 +7,7 @@
 import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
 import { offersApproval, parseRow, recardCommand, shownLetters } from '../engines/kit/questionPane.js'
 import { stripAnsi } from '../engines/kit/pane.js'
-import { requestMark } from '../engines/kit/requestMark.js'
+import { lettersMark, requestMark } from '../engines/kit/requestMark.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -135,20 +135,48 @@ function wrappedLines(lines: string[], row: QuestionRow): string[] | null {
  *  and with no two white-space runs side by side to backtrack across. */
 const ROW_START = /^\s*(?:[❯›>↑↓]\s*)?\d+\.\s/
 
+/** Whether [words] are Claude Code's choice up to its own word `commands`, and [next], the line under them, goes on with the
+ *  folder they are for: `Yes, and don't ask again for … commands` | `in /…` (#6258). */
+const namesFolder = (words: string, next: string) =>
+  /^Yes, and don't ask again for \S.* commands$/.test(words) && /^\s*in (?:~?\/|[A-Za-z]:\\)/.test(next)
+/** That choice as far as inside its folder's name, and its words before it. */
+const IN_FOLDER = /^(Yes, and don't ask again for \S.* commands in) (?:~?\/|[A-Za-z]:\\)/
+
 /**
  * Where a label read over [own], its lines, is to be cut: after the words of the first line the pane may have broken a
  * key at. That is a line `brokenAtEnd` takes for one, or a line whose last run and the next line's first make a key
  * whole, however short its first piece and wherever the engine wrapped it. A line that merely fills the pane is not
  * one: a wrap at a word ends there as often (Claude Code 2.1.339's fullscreen dialog, whose widest line is such a wrap).
- * Null when it is cut nowhere.
+ * Nor is Claude Code's own word before the folder it names (`namesFolder`). Null when it is cut nowhere.
  */
 function cutAtBreak(own: string[], width: number): string | null {
   for (let k = 0; k + 1 < own.length; k++) {
-    if (brokenAtEnd(own[k], width) || oneText(own, k)) {
-      return [parseRow(own[0])!.label, ...own.slice(1, k + 1).map((line) => line.trim())].join(' ')
-    }
+    const words = () => [parseRow(own[0])!.label, ...own.slice(1, k + 1).map((line) => line.trim())].join(' ')
+    if ((brokenAtEnd(own[k], width) && !namesFolder(words(), own[k + 1])) || oneText(own, k)) return words()
   }
   return null
+}
+
+/** How wide a capture's pane is: its widest line, or [cols] where that is narrower: tmux gives a line it wrapped itself as one. */
+const paneWidth = (lines: string[], cols: number) => Math.min(cols, lines.reduce((widest, line) => Math.max(widest, line.length), 0))
+
+/**
+ * [view], a command's card, with Claude Code's choice for a folder the pane broke, or may have, cut before the folder and
+ * the computer's alone, as a folder's row that reads two ways is (#6166): Yes once and No say nothing of it (#6258). A break
+ * in the words before the folder, or one in a key, is the mask's.
+ */
+export function cutFolder(view: PaneView, capture: string, cols = Infinity): PaneView {
+  if (view?.kind !== 'question' || view.command === undefined || !view.rows.some((row) => row.label.startsWith('Yes, and don\'t ask again for '))) return view
+  const lines = screenLines(capture), width = paneWidth(lines, cols)
+  const rows = view.rows.map((row) => {
+    const own = wrappedLines(lines, row) ?? lines.filter((line) => parseRow(line)?.label === row.label).slice(-1)
+    if (own.some((_line, k) => k + 1 < own.length && oneText(own, k))) return row
+    // Broken in its folder, wherever that is: at a blank or inside a word, no one can say.
+    const above = [parseRow(own[0])!.label, ...own.slice(1, -1).map((line) => line.trim())].join(' ')
+    const words = IN_FOLDER.exec(cutAtBreak(own, width) ?? (brokenAtEnd(own.at(-1), width) ? row.label : own.length > 1 ? above : ''))?.[1]
+    return words === undefined ? row : { ...row, label: `${words}\u2026`, onComputer: true as const, letters: lettersMark(row.label) }
+  })
+  return { ...view, rows }
 }
 
 /** The lines [rows], a command's, were read from: one block, the lowest over the choice numbered [first]. Null where none
@@ -210,6 +238,9 @@ export function questionCounter(capture: string, view: PaneView): number | null 
   return null
 }
 
+/** The words of [view] a mask may hide one of. */
+export const shownWords = (view: QuestionView): string => JSON.stringify([view.question, view.command, view.rows.map((row) => row.label)])
+
 /**
  * [view], read off [capture], with its question and every label masked; `dialog` stays as painted, since an approval's
  * id and the pair's floor rest on it (spec Decision 8). The reading keeps one screen line for a question, an option or a
@@ -231,8 +262,7 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
 
 function maskQuestion(view: QuestionView, capture: string, place: number | null, spaced: ReadonlySet<string>, cols = Infinity): QuestionView {
   const lines = screenLines(capture)
-  // The widest line, or the pane where that is narrower: tmux gives a line it wrapped itself as one.
-  const width = Math.min(cols, lines.reduce((widest, line) => Math.max(widest, line.length), 0))
+  const width = paneWidth(lines, cols)
   // The line a text ends on, as the reading took it: an option's row, a question's line, a title's argument.
   const lineOf = (text: string) => lines.findLast((line) => line.trim() !== '' && (line.endsWith(text) || text.endsWith(line.trim())))
   const endsBroken = (text: string) => text !== '' && brokenAtEnd(lineOf(text), width)

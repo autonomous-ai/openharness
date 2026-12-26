@@ -1540,6 +1540,9 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
         // Under another box with a highlighted row, which is the live one is not known: the same rows, on the computer (#6251).
         const held = { ...alone, typeRow: null, rows: alone.rows.map((row) => ({ ...row, onComputer: true })) }
         for (const read of under) expect(read).toMatchObject(held)
+      } else if (file === 'question-opencode-review.txt' && paneOf(other).includes('△')) {
+        // In a permission's own rail, it is answered on the computer.
+        expect(under).toEqual([alone, expect.objectContaining({ permission: true, rows: [expect.objectContaining({ onComputer: true })] })])
       } else expect({ other, under }).toEqual({ other, under: [alone, alone] })
     }
   })

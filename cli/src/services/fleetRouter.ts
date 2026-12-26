@@ -629,14 +629,13 @@ export class FleetRouter implements FleetRouting {
   }
 
   /** False when refused: its agent's machine is not known, has no lane, or did not answer its last request; or when it
-   *  failed on this computer. What came of one on another is not told here. */
+   *  failed on that machine, which one of an older version doesn't say. */
   stopTurn(agentId: string): boolean | Promise<boolean> {
     return when(this.placeLocal(agentId), (local) => {
       if (local) return this.local.stopTurn(agentId)
       const lane = this.laneTo(agentId, 'stop')
       if (!lane || this.unanswered(agentId, lane, 'stop')) return false
-      lane.fleet.stopTurn(lane.machineId, agentId)
-      return true
+      return lane.fleet.stopTurn(lane.machineId, agentId)
     })
   }
 

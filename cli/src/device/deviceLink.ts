@@ -1339,6 +1339,8 @@ export class DeviceLink {
       if (answered && answered === from) {
         this.heardAt.set(answered, this.now())
         for (const cb of this.aliveListeners) cb(answered)
+        // A Stop goes out as a turn does (`sendSealed`), with no waiter here: who sent it hears how it ended.
+        if (type === 'cancel_result') { for (const cb of this.listeners) cb(frame); return }
       }
       const requestId = typeof payload.requestId === 'string' ? payload.requestId : ''
       const waiter = requestId ? this.pending.get(requestId) : undefined
