@@ -55,11 +55,13 @@ void main() {
 
   /// How long the link takes to carry one key or paste.
   var link = Duration.zero;
+  var linkUp = true;
 
   setUp(() {
     sent = [];
     reads = [];
     link = Duration.zero;
+    linkUp = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) {
           if (call.method != 'Clipboard.getData') return null;
@@ -87,8 +89,9 @@ void main() {
             agentName: 'a0',
             engineId: 'claude',
             send: (type, payload) async {
-              if (type == 'message') sent.add('message ${payload['content']}');
-              return true;
+              if (type != 'message') return true;
+              if (linkUp) sent.add('message ${payload['content']}');
+              return linkUp;
             },
             sendBinary: (frame) async {
               final paste = frame.kind == TerminalBinaryKind.paste;
@@ -439,6 +442,57 @@ void main() {
     await wait(tester, 200);
     expect(await message, isTrue);
     expect(box.attached, [true]);
+  });
+
+  for (final (name, act, attached) in [
+    ('an Enter behind the paste', ['enter'], false),
+    ('a paste behind that Enter', ['enter', 'paste'], true),
+  ]) {
+    pane('a message waiting with $name knows what goes with it', (
+      tester,
+    ) async {
+      final box = session.sent = _Sent();
+      await paste(tester);
+      for (final step in act) {
+        await (step == 'enter' ? enter(tester) : paste(tester));
+      }
+      final message = session.sendComposerText('hello');
+      await answer(tester, 'one');
+      if (act.contains('paste')) await answer(tester, 'two');
+      expect(await message, isTrue);
+      expect(box.attached, [attached]);
+    });
+  }
+
+  pane('a message that did not go leaves its paste to the next', (
+    tester,
+  ) async {
+    final box = session.sent = _Sent();
+    await paste(tester);
+    await answer(tester, 'in the prompt');
+    // One that waits, and is dropped with a second paste.
+    await paste(tester);
+    final waiting = session.sendComposerText('hello');
+    await giveUp(tester);
+    expect(await waiting, isFalse);
+    // One that the link refuses.
+    linkUp = false;
+    expect(await session.sendComposerText('hello'), isFalse);
+    linkUp = true;
+    expect(await session.sendComposerText('hello'), isTrue);
+    expect(box.attached, [true, true, true]);
+  });
+
+  pane('a message dropped with its paste leaves nothing to the next', (
+    tester,
+  ) async {
+    final box = session.sent = _Sent();
+    await paste(tester);
+    final waiting = session.sendComposerText('hello');
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(await waiting, isFalse);
+    await session.sendComposerText('hello');
+    expect(box.attached, [true, false]);
   });
 
   Future<Finder> writeInComposer(WidgetTester tester, String text) async {

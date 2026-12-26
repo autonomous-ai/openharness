@@ -3395,7 +3395,20 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       }
     }
 
-    // Every non-image file, independently — no shared resource to race over.
+    if (others.isEmpty) return;
+    // The words typed before the drop may wait behind a paste that is being read (#6256).
+    if (!await session.behindPaste()) {
+      _toast('Nothing was dropped. Try again.');
+      return;
+    }
+    // Every non-image file, independently — no shared resource to race over. Paths go all at once, so that nothing
+    // typed after the drop gets between them; a remote pane takes one upload at a time.
+    if (reach?.local ?? false) {
+      await Future.wait([
+        for (final item in others) _dropFile(item, reach, session, streamId),
+      ]);
+      return;
+    }
     for (final item in others) {
       await _dropFile(item, reach, session, streamId);
     }
@@ -3407,7 +3420,6 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     TerminalSession session,
     String streamId,
   ) async {
-    if (!await session.behindPaste()) return;
     if (!_canDeliver(session, streamId)) return;
     // Not "cannot receive a native image paste" — that's a real capability gap, this is just a
     // race between the drop landing and machine state loading. Conflating the two would send the
@@ -3462,7 +3474,6 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     TerminalSession session,
     String streamId,
   ) async {
-    if (!await session.behindPaste()) return;
     if (!_canDeliver(session, streamId)) return;
     // Same reasoning as _dropImage: null here is a transient race, not "this machine can't do
     // this" — say so distinctly rather than falling through to the remote/upload branch below,
