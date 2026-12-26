@@ -184,7 +184,8 @@ void main() {
       expect(card.drawn.borderRadius, BorderRadius.circular(AppCard.radius));
       expect(card.thumb, isTrue);
       final room = tester.getRect(find.byKey(const ValueKey('box'))).top;
-      expect(card.rect.height, lessThanOrEqualTo((room - titleRoom) / 2));
+      // With the keyboard down, up to two thirds (#6249).
+      expect(card.rect.height, lessThanOrEqualTo((room - titleRoom) * 2 / 3));
       expect(card.rect.height, greaterThan(100));
       expect(card.rect.bottom, lessThanOrEqualTo(room));
 
