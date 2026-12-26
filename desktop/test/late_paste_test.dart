@@ -2,6 +2,7 @@
 // keys meanwhile: they wait behind the paste, and without it no line is sent.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -9,9 +10,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/clipboard/native_clipboard.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/sent_messages.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/terminal_composer.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
 import 'keymap_host_test.dart' show key;
 import 'support/late_field_read.dart';
@@ -19,6 +22,28 @@ import 'swarm_state_test.dart' show createApp;
 import 'terminal_clipboard_test.dart' show mount;
 
 final _unread = find.text('Could not read the clipboard. Try Paste again.');
+final _notPasted = find.text('Nothing was pasted. Try Paste again.');
+
+class _Sent extends SentMessages {
+  _Sent()
+    : super(
+        answers: (_) => false,
+        asking: (_, _) => false,
+        readEnd: (_, _) async => null,
+      );
+  final attached = <bool>[];
+
+  @override
+  String begin(
+    String machineId,
+    String agentId,
+    String text, {
+    bool attached = false,
+  }) {
+    this.attached.add(attached);
+    return super.begin(machineId, agentId, text, attached: attached);
+  }
+}
 
 void main() {
   late AppNotifier app;
@@ -28,9 +53,13 @@ void main() {
   late List<String> sent;
   late List<Completer<Object?>> reads;
 
+  /// How long the link takes to carry one key or paste.
+  var link = Duration.zero;
+
   setUp(() {
     sent = [];
     reads = [];
+    link = Duration.zero;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) {
           if (call.method != 'Clipboard.getData') return null;
@@ -69,6 +98,7 @@ void main() {
               } else {
                 sent.add('${paste ? 'paste' : 'keys'} $bytes');
               }
+              if (link > Duration.zero) await Future<void>.delayed(link);
               return true;
             },
           )
@@ -249,6 +279,189 @@ void main() {
     expect(sent, ['paste one', 'keys  and ', 'paste two', 'keys \r']);
   });
 
+  for (final ms in [0, 20]) {
+    pane('a second paste stays behind single keys, on a link of $ms ms', (
+      tester,
+    ) async {
+      link = Duration(milliseconds: ms);
+      await paste(tester);
+      for (final letter in ['a', 'b', 'c']) {
+        session.terminal.textInput(letter);
+      }
+      await paste(tester);
+      reads.last.complete({'text': 'one'});
+      await tester.pump();
+      // The owner has answered, so this read is quick.
+      reads.last.complete({'text': 'two'});
+      await tester.pump();
+      await enter(tester);
+      for (var turn = 0; turn < 10; turn++) {
+        await wait(tester);
+      }
+      expect(sent, ['paste one', 'keys abc', 'paste two', 'keys \r']);
+    });
+
+    pane('a message stays before a second paste, on a link of $ms ms', (
+      tester,
+    ) async {
+      link = Duration(milliseconds: ms);
+      await paste(tester);
+      session.terminal.textInput('a');
+      final message = session.sendComposerText('hello');
+      await paste(tester);
+      reads.last.complete({'text': 'one'});
+      await tester.pump();
+      reads.last.complete({'text': 'two'});
+      for (var turn = 0; turn < 10; turn++) {
+        await wait(tester);
+      }
+      expect(await message, isTrue);
+      expect(sent, ['paste one', 'keys a', 'message hello', 'paste two']);
+    });
+  }
+
+  // Any mix of keys, Enter, messages and pastes, on any link and any clipboard, leaves in the order it was made.
+  for (var seed = 0; seed < 40; seed++) {
+    pane('mix $seed leaves in its order', (tester) async {
+      final random = Random(seed);
+      link = Duration(milliseconds: const [0, 1, 3, 20][random.nextInt(4)]);
+      final made = StringBuffer();
+      final messages = <Future<bool>>[];
+      var pastes = 0, answered = 0;
+      Future<void> answerOne() async {
+        if (answered == reads.length) return;
+        reads[answered++].complete({'text': '<paste>'});
+        await tester.pump();
+      }
+
+      for (var step = 0; step < 14; step++) {
+        switch (random.nextInt(6)) {
+          case 0:
+            // A held chord is one paste: something is between any two.
+            session.terminal.textInput('v');
+            made.write('v<paste>');
+            pastes++;
+            await paste(tester);
+          case 1:
+            made.write('\r');
+            await enter(tester);
+          case 2:
+            made.write('<message $step>');
+            messages.add(session.sendComposerText('$step'));
+          default:
+            made.write('$step ');
+            session.terminal.textInput('$step ');
+        }
+        if (random.nextInt(4) == 0) await answerOne();
+        if (random.nextInt(3) == 0) await wait(tester, random.nextInt(8));
+      }
+      for (var turn = 0; turn < 60; turn++) {
+        await answerOne();
+        await wait(tester, random.nextInt(30));
+      }
+      expect(answered, pastes);
+      expect(await Future.wait(messages), everyElement(isTrue));
+      final left = [
+        for (final one in sent)
+          one.startsWith('keys ')
+              ? one.substring(5)
+              : one.startsWith('paste ')
+              ? one.substring(6)
+              : '<$one>',
+      ].join();
+      expect(left, made.toString());
+    });
+  }
+
+  pane('a message behind two pastes goes after both', (tester) async {
+    await paste(tester);
+    session.terminal.textInput('a');
+    await paste(tester);
+    final message = session.sendComposerText('hello');
+    await answer(tester, 'one');
+    expect(sent, ['paste one', 'keys a']);
+    await answer(tester, 'two');
+    expect(await message, isTrue);
+    expect(sent, ['paste one', 'keys a', 'paste two', 'message hello']);
+  });
+
+  pane('a message is kept when the stream ends before its turn', (
+    tester,
+  ) async {
+    link = const Duration(milliseconds: 50);
+    await paste(tester);
+    session.terminal.textInput('a');
+    final message = session.sendComposerText('hello');
+    reads.last.complete({'text': 'late'});
+    await tester.pump();
+    session.transportLost();
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream-a1';
+    await wait(tester, 200);
+    expect(await message, isFalse);
+    expect(sent, isNot(contains('message hello')));
+  });
+
+  pane('a message that waited takes the paste with it as attached', (
+    tester,
+  ) async {
+    final box = session.sent = _Sent();
+    await paste(tester);
+    final message = session.sendComposerText('hello');
+    await answer(tester, 'late');
+    await message;
+    await session.sendComposerText('next');
+    expect(box.attached, [true, false]);
+  });
+
+  pane('a pane that turned read-only gets nothing of it', (tester) async {
+    await paste(tester);
+    session.terminal.textInput('word');
+    await enter(tester);
+    await mount(tester, app, session, readOnly: true);
+    await answer(tester, 'late');
+    expect(sent, isEmpty);
+    expect(_notPasted, findsNothing);
+  });
+
+  pane('a paste lost to a pane that catches up says so', (tester) async {
+    await paste(tester);
+    session.terminal.textInput('word');
+    session.status = TerminalSessionStatus.resyncing;
+    await answer(tester, 'late');
+    expect(sent, isEmpty);
+    expect(_notPasted, findsOneWidget);
+  });
+
+  testWidgets('a message does not wait for ever on a pane that is gone', (
+    tester,
+  ) async {
+    app = createApp();
+    session =
+        TerminalSession(
+            machineId: 'm',
+            agentId: 'a0',
+            agentName: 'a0',
+            engineId: 'claude',
+            send: (_, _) async => true,
+            sendBinary: (_) async => true,
+          )
+          ..status = TerminalSessionStatus.controlling
+          ..streamId = 'stream-a0';
+    unawaited(
+      session.readPaste(
+        read: () => Completer<String?>().future,
+        deliver: (_) => true,
+        unread: (_) {},
+      ),
+    );
+    final message = session.sendComposerText('hello');
+    session.dispose();
+    expect(await message, isFalse);
+    app.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   pane('a paste given up on takes the one that waited with it', (tester) async {
     await paste(tester);
     session.terminal.textInput('word');
@@ -367,4 +580,73 @@ void main() {
     session.dispose();
     app.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'Enter in the composer waits for its own paste and not for a pane\'s',
+    (tester) async {
+      final read = lateFieldRead();
+      final outbound = <String>[];
+      app = createApp();
+      session =
+          TerminalSession(
+              machineId: 'm',
+              agentId: 'a0',
+              agentName: 'a0',
+              engineId: 'claude',
+              send: (type, payload) async {
+                if (type == 'message') outbound.add('${payload['content']}');
+                return true;
+              },
+              sendBinary: (_) async => true,
+            )
+            ..status = TerminalSessionStatus.controlling
+            ..streamId = 'stream-a0';
+      await mount(tester, app, session, composerVisible: true);
+      final field = find.descendant(
+        of: find.byType(TerminalComposer),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, 'look at ');
+      final pane = NativeClipboard.forPane(NativeClipboard.readText);
+      expect(NativeClipboard.reading, isFalse);
+      final reading = NativeClipboard.readText();
+      // The pane reads a paste of its own at the same time.
+      await tester.tap(find.byType(TerminalView));
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      expect(session.readingPaste, isTrue);
+      await tester.tap(field);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(outbound, isEmpty);
+      expect(tester.widget<TextField>(field).controller!.text, 'look at ');
+      read.complete('late');
+      await reading;
+      await pane;
+      reads.last.complete(null);
+      await tester.pump(const Duration(milliseconds: 20));
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(outbound, ['look at']);
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.linux]) {
+    testWidgets('$platform: only a Mac read of files holds Enter back', (
+      tester,
+    ) async {
+      final read = Completer<Object?>();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('harness/clipboard_image');
+      messenger.setMockMethodCallHandler(channel, (_) => read.future);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final files = NativeClipboard.readFilePaths();
+      expect(NativeClipboard.reading, platform == TargetPlatform.macOS);
+      read.complete(null);
+      await files;
+      expect(NativeClipboard.reading, isFalse);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
 }

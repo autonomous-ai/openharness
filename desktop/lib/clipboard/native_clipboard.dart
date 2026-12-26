@@ -50,6 +50,8 @@ class NativeClipboard {
   /// would send its text without the paste: what sends on Enter asks this first (#6256).
   static bool get reading => _reads > 0;
 
+  static Future<T> forPane<T>(Future<T> Function() read) => read();
+
   static Future<T?> _logTimeout<T>(
     String what,
     Future<T?> Function() read,
