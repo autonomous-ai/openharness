@@ -2838,8 +2838,9 @@ class AppNotifier extends ChangeNotifier {
     pendingComputerSignIn = null;
     // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
     VoiceInputController.forgetKeptTakes();
-    // The messages go here, before the awaits below: a sign-in started meanwhile reads them from the
-    // phone's disk.
+    // What this account's computers said of their usage goes here, before the awaits below: a sign-in started meanwhile
+    // ends this early, and must not inherit it. The messages too, which that sign-in reads from the phone's disk.
+    _forgetOlderUsage();
     sentMessages.clear();
     _closedHistory.clear();
     // Best-effort and fire-and-forget: local state is cleared below regardless, but the saved
@@ -2887,6 +2888,7 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.reset();
     _accounts?.reset();
     _automaticSwitch?.reset();
+    // Again: a page still open may have asked for it while the terminals closed.
     _forgetOlderUsage();
     // The account's device notices go with it: the next sign-in may be another account's, and what
     // is still pending comes back from its own log once it registers.
