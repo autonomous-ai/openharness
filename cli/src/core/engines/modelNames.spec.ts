@@ -141,6 +141,27 @@ describe('Claude Code: the version its replies name', () => {
     expect(await frames(t, () => t.say(reply('claude-opus-5-6-20261101', 'high')))).toBe(0)
   })
 
+  it('reads the effort a /model\'s own record names, and none from a quote of it', async () => {
+    // 2.1.358's list, its level moved with the arrows; 2.1.357's session-only one; an older one in bold.
+    for (const [words, wanted] of [
+      ['Opus 5.6 (default) and saved as your default for new sessions with high effort', 'opus@high'],
+      ['`Opus 5.6` and saved as your default for new sessions with `high` effort', 'opus@high'],
+      ['`Sonnet 5.6` for this session only with `max` effort', 'sonnet@max'],
+      ['\u001b[1mOpus 5.6\u001b[22m with \u001b[1mhigh\u001b[22m effort', 'opus@high'],
+      ['`Opus 5.6` with `some` effort', 'opus@medium'],
+      ['`Opus 5.6` with high effort, or so', 'opus@medium'],
+      ['`Opus 5.6` and saved as your default for new sessions', 'opus@medium'],
+    ] as const) {
+      const t = setup('claude')
+      await t.say(reply('claude-opus-5-5', 'medium'))
+      expect(await frames(t, () => t.say(switched(words))), words).toBe(1)
+      expect(t.selected(), words).toBe(wanted)
+    }
+    const quoted = setup('claude')
+    await quoted.say(reply('claude-opus-5-6', 'medium'), { type: 'user', message: { content: 'Set model to Opus 5.6 with high effort' } })
+    expect(quoted.selected()).toBe('opus@medium')
+  })
+
   it('takes a switch Harness made as the engine confirms it', async () => {
     const t = setup('claude')
     await t.say(reply('claude-opus-5-5', 'high'))
