@@ -800,7 +800,12 @@ void main() {
     );
     setPhone(tester, smallPhone);
     await tester.pumpWidget(
-      phoneApp(AccountsPage(notifier: rig.app, opensOn: 'n')),
+      phoneApp(
+        AccountsPage(
+          notifier: rig.app,
+          opensOn: (machineId: 'n', accountId: null),
+        ),
+      ),
     );
     await frames(tester);
     expect(on('off', find.text('Offline')), findsOneWidget);
@@ -816,6 +821,39 @@ void main() {
     await frames(tester);
     expect(row('m', 'Four'), findsOneWidget);
     expect(page.position.pixels, at);
+    await close(tester, rig);
+  });
+
+  testWidgets('opened at an account, that account is brought into view', (
+    tester,
+  ) async {
+    final rig = await phone(
+      tester,
+      second: FakeAccounts({
+        'claude': [
+          accountJson('l-system', key: 'key-other'),
+          for (var i = 1; i <= 12; i++)
+            accountJson('l-$i', number: i, name: 'Spare $i'),
+        ],
+      }),
+    );
+    setPhone(tester, smallPhone);
+    await tester.pumpWidget(
+      phoneApp(
+        AccountsPage(
+          notifier: rig.app,
+          opensOn: (machineId: 'n', accountId: 'l-12'),
+        ),
+      ),
+    );
+    await frames(tester);
+    final screen = tester.getRect(find.byType(AccountsPage));
+    final at = tester.getRect(row('n', 'Spare 12'));
+    expect(
+      at.top >= screen.top && at.bottom <= screen.bottom,
+      isTrue,
+      reason: '$at on $screen',
+    );
     await close(tester, rig);
   });
 
