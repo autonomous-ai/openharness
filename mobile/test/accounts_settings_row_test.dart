@@ -411,6 +411,7 @@ void main() {
           !valueWhole,
           reason: '×$scale',
         );
+        await takePicture(tester, 'phone-settings-accounts-390-x$scale');
       }
       await close(tester, rig);
     },
