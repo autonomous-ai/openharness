@@ -57,6 +57,8 @@ function versionedId(model: string | null): string | null {
 
 /** What a `/model` prints in its own record, never a tool's result or a prompt that quotes the words. */
 const isSwitch = (content: unknown): boolean => typeof content === 'string' && content.startsWith('<local-command-stdout>Set model to ')
+/** The level it ends on when its list set one too: `… with high effort`. */
+const SWITCH_EFFORT = / with `?(low|medium|high|xhigh|max|ultracode)`? effort\s*<\/local-command-stdout>\s*$/
 
 function claudeEfforts(model: string, cliVersion: string | null = null): string[] {
   // `[1m]` marks the 1M-context variant, not a different model — strip it so `claude-opus-5[1m]` gets
@@ -157,12 +159,13 @@ function decode(raw: Record<string, unknown>): RuntimeRecord | null {
   // Each reply records the effort it ran with. A session launched with --effort, or adopted, prints no "Set effort
   // level" and its banner names none: without this it read as "opus unknown" (2026-10-28).
   const replyEffort = raw.type === 'assistant' ? text(raw.effort).toLowerCase() : ''
+  const switched = [message?.content, raw.content].find(isSwitch) as string | undefined
   const effort = effortMatch?.[1].toLowerCase()
+    ?? (switched ? SWITCH_EFFORT.exec(stripAnsi(switched))?.[1] : null)
     ?? (CLAUDE_EFFORTS.has(replyEffort) ? replyEffort : null)
     ?? (confirmsClaudeAutoEffort(content) ? 'auto' : null)
   const version = parseVersion(cliVersion) ? cliVersion : null
-  const switched = isSwitch(message?.content) || isSwitch(raw.content)
-  return version || model || setModel || effort ? { version, model, setModel, nextModel, effort, ...(switched ? { switched } : {}) } : null
+  return version || model || setModel || effort ? { version, model, setModel, nextModel, effort, ...(switched ? { switched: true } : {}) } : null
 }
 
 function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRecord): void {
@@ -186,7 +189,8 @@ function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRe
     if (control) control.modelConfirmed = true
   }
   const effort = text(evidence.effort)
-  if (effort) {
+  // Harness's own switch types /effort after /model, and only that one's answer ends it.
+  if (effort && !(control && evidence.switched === true)) {
     showEffort(state, effort)
     if (control) control.effortConfirmed = control.target.effort === 'auto' || state.effort === control.target.effort
   }
