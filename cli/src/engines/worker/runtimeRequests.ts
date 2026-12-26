@@ -14,11 +14,11 @@ const loadRuntime = {
  * the answer it stands beside. Well inside RUNTIME_WAIT_MS, past which the worker ends. */
 const NAMES_WAIT_MS = 300
 
-async function namesOf(adapter: EngineRuntime, { session, state }: RuntimeContext, waitMs: number): Promise<RuntimeNames> {
+async function namesOf(adapter: EngineRuntime, { session, state }: RuntimeContext): Promise<RuntimeNames> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([adapter.names?.(session, state) ?? {},
-      new Promise<RuntimeNames>(resolve => { timer = setTimeout(resolve, waitMs, {}) })])
+      new Promise<RuntimeNames>(resolve => { timer = setTimeout(resolve, NAMES_WAIT_MS, {}) })])
   } catch { return {} }
   finally { clearTimeout(timer) }
 }
@@ -26,7 +26,6 @@ async function namesOf(adapter: EngineRuntime, { session, state }: RuntimeContex
 export interface RuntimeRequestDeps {
   load?: () => Promise<EngineRuntime>
   recycle?: () => void
-  namesWaitMs?: number
 }
 
 /** Each operation starts from a supplied value, so reconnecting never loses an acknowledged profile. */
@@ -61,7 +60,7 @@ export function engineRuntimeRequests(engine: ReaderEngine, deps: RuntimeRequest
         if (closed?.aborted) return failure('ENGINE_UNAVAILABLE')
         const answer: RuntimeAnswer = { state, cliVersion: session.cliVersion, control: control ?? null,
           selectedModel: adapter.selectedModel(session, state), supportsControl: adapter.supportsControl(session),
-          ...await namesOf(adapter, context, deps.namesWaitMs ?? NAMES_WAIT_MS), ...extra }
+          ...await namesOf(adapter, context), ...extra }
         const reply = { version: RUNTIME_VERSION, answer }
         return Buffer.byteLength(JSON.stringify(reply)) <= RUNTIME_REPLY_BYTES ? reply : failure('ENGINE_REPLY_TOO_LARGE')
       })()])

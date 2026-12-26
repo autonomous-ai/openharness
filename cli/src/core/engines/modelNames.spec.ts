@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RuntimeContext, RuntimeRecord } from '../../engines/facets/runtime.js'
 import { runtimeFor } from '../../engines/runtime.js'
 import { runtimeAnswer, RUNTIME_READ, type RuntimeAnswer, type RuntimeOperation } from '../../engines/worker/runtimeProtocol.js'
@@ -13,6 +13,14 @@ import { createRuntimeSessions, type RuntimeSessions } from './runtimeSessions.j
 // The model's version and effort as an agent's frame names them (#6271): the engine's real reader in its worker's
 // requests, under the core's sessions, so a case here is what a client is told.
 const active: RuntimeSessions[] = [], homes: string[] = []
+/** While set, a catalog's file answers only once this does: a home on a drive that is away. */
+const away = vi.hoisted(() => ({ until: null as Promise<void> | null }))
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, stat: async (path: string) => { if (away.until) await away.until; return fs.stat(path) } }
+})
+// No wait runs out on a busy machine: time passes only where a test moves it.
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
 afterEach(async () => {
   active.splice(0).forEach(s => s.stop()); vi.useRealTimers()
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true })
@@ -21,7 +29,7 @@ afterEach(async () => {
 function setup(engine: 'claude' | 'codex', over: Partial<RegisteredSession> = {}) {
   const s = { agentId: 'agent', sessionId: 'session', engine, model: null, cliVersion: engine === 'claude' ? '2.1.357' : '0.180.0',
     cwd: null, transcriptPath: null, codexHome: null, boundAt: 1, ...over } as RegisteredSession
-  const changed = vi.fn(), worker = engineRuntimeRequests(engine, { namesWaitMs: 4_000 }), adapter = runtimeFor(engine)!
+  const changed = vi.fn(), worker = engineRuntimeRequests(engine), adapter = runtimeFor(engine)!
   const read = async (_engine: string, context: RuntimeContext, operation: RuntimeOperation): Promise<RuntimeAnswer> => {
     const reply = await worker[RUNTIME_READ]({ version: 1, context, operation }, { owner: true, local: true }) as { answer: RuntimeAnswer }
     expect(runtimeAnswer(reply.answer, context, operation), JSON.stringify(reply)).toBe(true)
@@ -43,9 +51,8 @@ function setup(engine: 'claude' | 'codex', over: Partial<RegisteredSession> = {}
 }
 /** Past the 120 ms the core gathers changes for: how many frames went out. */
 async function frames(t: ReturnType<typeof setup>, run: () => Promise<unknown>): Promise<number> {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); t.changed.mockClear()
+  await vi.advanceTimersByTimeAsync(200); t.changed.mockClear()
   await run(); await vi.advanceTimersByTimeAsync(200)
-  vi.useRealTimers()
   return t.changed.mock.calls.length
 }
 const reply = (model: string, effort?: string, content = 'Done.') => ({ type: 'assistant', version: '2.1.357', ...(effort ? { effort } : {}), message: { model, content } })
@@ -255,6 +262,37 @@ describe('Codex: its model, and its own default effort', () => {
     const home = await codexHome([sol]), names = runtimeFor('codex')!.names!
     const ask = () => names({ ...setup('codex', { codexHome: home }).s }, { model: 'gpt-6.2-sol', effort: 'auto', mode: 'unknown', cliVersion: null, observedAt: null })
     expect(await Promise.all([ask(), ask(), ask()])).toEqual(Array(3).fill({ modelId: 'gpt-6.2-sol', modelEffort: 'medium' }))
+  })
+
+  it('keeps its last known level, and waits once, while the home does not answer', async () => {
+    const t = setup('codex', { codexHome: await codexHome([sol]) }), names = { modelId: 'gpt-6.2-sol', modelEffort: 'medium' }
+    await t.say(turn('gpt-6.2-sol'))
+    let back!: () => void
+    away.until = new Promise(resolve => { back = resolve })
+    const fresh = setup('codex', { codexHome: await codexHome([sol]) })
+    try {
+      expect(await frames(t, async () => {
+        const first = t.say(turn('gpt-6.2-sol'))
+        await vi.advanceTimersByTimeAsync(250)
+        await first
+        // The clock stands still now: a second wait would never end.
+        for (let i = 0; i < 20; i++) await t.say(turn('gpt-6.2-sol'))
+      })).toBe(0)
+      expect(t.names()).toEqual(names)
+      const unknown = fresh.say(turn('gpt-6.2-sol'))
+      await vi.advanceTimersByTimeAsync(250)
+      await unknown
+      expect(fresh.names()).toEqual({ modelId: 'gpt-6.2-sol' })
+    } finally { away.until = null; back() }
+    await vi.waitFor(async () => { await fresh.say(turn('gpt-6.2-sol')); expect(fresh.names()).toEqual(names) })
+  })
+
+  it('drops the level once its catalog is gone', async () => {
+    const home = await codexHome([sol]), t = setup('codex', { codexHome: home })
+    await t.say(turn('gpt-6.2-sol'))
+    await rm(join(home, 'models_cache.json'))
+    await t.say(turn('gpt-6.2-sol'))
+    expect(t.names()).toEqual({ modelId: 'gpt-6.2-sol' })
   })
 
   it('follows a catalog written anew', async () => {

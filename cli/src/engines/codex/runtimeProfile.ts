@@ -99,36 +99,39 @@ export async function codexCatalog(session: RuntimeSession): Promise<CodexCatalo
 
 const MAX_CATALOGS = 32
 const MAX_CATALOG_BYTES = 8 * 1024 * 1024
-/** The read under way for a home: a drive that is away answers none, and each further read would hold one more thread. */
-const reading = new Map<string, Promise<Map<string, string> | null>>()
+/** How long an answer waits for a home's catalog, below what its worker gives all the names. */
+const CATALOG_WAIT_MS = 200
+interface CatalogRead { done: Promise<void>; late: boolean }
+/** The read under way for a home, one at a time: on a drive that is away each more would hold one more thread. */
+const reading = new Map<string, CatalogRead>()
 const defaults = new Map<string, { stamp: string; efforts: Map<string, string> }>()
 
-/** The level Codex runs [model] at when none was chosen, as its catalog says; null when it says none. Asked with every
- * record of a session at its default, so the catalog, hundreds of KB, is parsed again only once its file changed. */
+/** The level Codex runs [model] at when none was chosen, as its catalog last said; null when it says none. Asked with
+ * every record of a session at its default. A read that is late is waited for once: until it ends, the last levels stand. */
 async function defaultEffort(session: RuntimeSession, model: string): Promise<string | null> {
   const home = sessionCodexHome(session)
-  let read = reading.get(home)
-  if (!read) {
-    read = catalogDefaults(session, home).finally(() => { reading.delete(home) })
+  const read = reading.get(home) ?? { done: readDefaults(session, home).finally(() => { reading.delete(home) }), late: false }
+  if (!read.late) {
     reading.set(home, read)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([read.done, new Promise<void>(resolve => { timer = setTimeout(() => { read.late = true; resolve() }, CATALOG_WAIT_MS) })])
+    clearTimeout(timer)
   }
-  const effort = (await read)?.get(model)
+  const effort = defaults.get(home)?.efforts.get(model)
   // The catalog's reader gives `none` for a model without a level.
   return effort !== 'none' && isKnownEffort(effort) ? effort : null
 }
 
-async function catalogDefaults(session: RuntimeSession, home: string): Promise<Map<string, string> | null> {
+/** Keeps [home]'s levels. The catalog, hundreds of KB, is parsed again only once its file changed. */
+async function readDefaults(session: RuntimeSession, home: string): Promise<void> {
   const file = await stat(join(home, 'models_cache.json')).catch(() => null)
-  if (!file?.isFile() || file.size > MAX_CATALOG_BYTES) return null
+  if (!file?.isFile() || file.size > MAX_CATALOG_BYTES) { defaults.delete(home); return }
   const stamp = `${file.mtimeMs}:${file.size}`
-  let kept = defaults.get(home)
-  if (kept?.stamp !== stamp) {
-    kept = { stamp, efforts: new Map((await codexCatalog(session)).map(entry => [entry.slug, entry.defaultEffort])) }
-    defaults.delete(home)
-    if (defaults.size >= MAX_CATALOGS) defaults.delete(defaults.keys().next().value!)
-    defaults.set(home, kept)
-  }
-  return kept.efforts
+  if (defaults.get(home)?.stamp === stamp) return
+  const efforts = new Map((await codexCatalog(session)).map(entry => [entry.slug, entry.defaultEffort]))
+  defaults.delete(home)
+  if (defaults.size >= MAX_CATALOGS) defaults.delete(defaults.keys().next().value!)
+  defaults.set(home, { stamp, efforts })
 }
 
 async function models(session: RuntimeSession, state: RuntimeState | undefined): Promise<RuntimeModelOption[]> {
