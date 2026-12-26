@@ -53,6 +53,7 @@ class TerminalView extends StatefulWidget {
     this.shortcuts,
     this.onKeyEvent,
     this.readOnly = false,
+    this.inputOwner,
     this.hardwareKeyboardOnly = false,
     this.simulateScroll = true,
     this.onAltBufferScroll,
@@ -158,6 +159,11 @@ class TerminalView extends StatefulWidget {
   /// True if no input should send to the terminal.
   final bool readOnly;
 
+  /// Whose typing the input buffer holds, such as the agent's session. A new [terminal] for the
+  /// same owner (its screen sent again whole) keeps the buffer and anything being composed in
+  /// it; another owner starts empty. Null: every new terminal is another owner.
+  final Object? inputOwner;
+
   /// True if only hardware keyboard events should be used as input. This will
   /// also prevent any on-screen keyboard to be shown.
   final bool hardwareKeyboardOnly;
@@ -228,19 +234,24 @@ class TerminalViewState extends State<TerminalView> {
     if (!identical(oldWidget.terminal, widget.terminal)) {
       oldWidget.terminal.removeListener(_onTerminalChanged);
       widget.terminal.addListener(_onTerminalChanged);
-      // A marked string is owned by the old native input session. TerminalView
-      // states are reused while switching agents, so never carry that overlay
-      // or editing buffer into the newly selected terminal.
-      _composingText = null;
-      _composingBacktrackCells = 0;
-      _composition = null;
-      _compositionBacktrackCells = 0;
       _echoHold.reset();
-      final currentTerminal = widget.terminal;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !identical(widget.terminal, currentTerminal)) return;
-        _customTextEditKey.currentState?.resetEditingState();
-      });
+      // The same owner's screen sent again whole: what is typed or composed stays its own.
+      final sameOwner = widget.inputOwner != null &&
+          identical(widget.inputOwner, oldWidget.inputOwner);
+      if (!sameOwner) {
+        // A marked string is owned by the old native input session. TerminalView
+        // states are reused while switching agents, so never carry that overlay
+        // or editing buffer into the newly selected terminal.
+        _composingText = null;
+        _composingBacktrackCells = 0;
+        _composition = null;
+        _compositionBacktrackCells = 0;
+        final currentTerminal = widget.terminal;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !identical(widget.terminal, currentTerminal)) return;
+          _customTextEditKey.currentState?.resetEditingState();
+        });
+      }
     }
     if (oldWidget.focusNode != widget.focusNode) {
       if (oldWidget.focusNode == null) {

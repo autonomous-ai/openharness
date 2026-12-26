@@ -123,13 +123,17 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
               ? null
               : (text) {
                   if (widget.readOnly) return;
-                  updateEditingValue(TextEditingValue(
+                  final value = TextEditingValue(
                     text: text,
                     selection: TextSelection.collapsed(offset: text.length),
-                  ));
+                  );
+                  _applyEditingValue(
+                    value,
+                    hasTextMutation: value.text != _currentEditingState.text,
+                  );
                   // A semantic action did not originate in the platform editor. Keep
                   // its buffer current so the next native key cannot replay old text.
-                  _connection?.setEditingState(_currentEditingState);
+                  _setPlatformState(_currentEditingState);
                 },
           child: widget.child,
         ),
@@ -158,7 +162,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _currentEditingState = value;
     _semanticEditingState.value = value;
     _terminalText = value.text;
-    _connection?.setEditingState(value);
+    _setPlatformState(value);
   }
 
   /// Types [text] at the cursor without going through the platform's input
@@ -178,7 +182,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _cancelPendingDeletes();
     _currentEditingState = next;
     _semanticEditingState.value = next;
-    _connection?.setEditingState(next);
+    _setPlatformState(next);
     _syncTerminalText(next.text);
   }
 
@@ -191,7 +195,108 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _semanticEditingState.value = _currentEditingState;
     _terminalText = _currentEditingState.text;
     widget.onComposing(null, 0);
-    _connection?.setEditingState(_currentEditingState);
+    _setPlatformState(_currentEditingState);
+  }
+
+  /// Texts the platform's buffer may still hold, oldest first, while a value the app set is on
+  /// its way to it; the last is the newest the app set. Each carries the number of the app's set
+  /// that gave it (typing keeps the number of the buffer it was typed on). Empty when nothing is
+  /// on its way.
+  ///
+  /// The app sets the buffer after Return, for its own space on macOS, for a delete it answered,
+  /// for another agent's line. The platform takes that value as a message, and a key it takes
+  /// first comes on the buffer it had: under load the line just sent arrived again, then went
+  /// with the next key, that letter with it ([_typedOn]).
+  final _platformTexts = <({String text, int set})>[];
+
+  /// Bounds [_platformTexts]: a platform that never answers cannot grow it.
+  static const _maxPlatformTexts = 8;
+
+  /// Asked of the platform after a set, it answers no platform: the answer, a refusal, still
+  /// comes after everything the platform sent before it took that set ([_heardAfter]).
+  static const _heardMethod = 'TextInput.harnessHeard';
+
+  /// The app's sets so far, numbering [_platformTexts].
+  int _sets = 0;
+
+  /// The platform's buffer as last reported, when nothing the app set is on its way.
+  late String _platformText = _initEditingState.text;
+
+  /// Sets the platform's buffer to [value], remembering what it held until it has taken it.
+  void _setPlatformState(TextEditingValue value) {
+    final connection = _connection;
+    if (connection == null || !connection.attached) return;
+    final before =
+        _platformTexts.isEmpty ? _platformText : _platformTexts.last.text;
+    connection.setEditingState(value);
+    if (value.text == before) return;
+    if (_platformTexts.isEmpty) _platformTexts.add((text: before, set: _sets));
+    final set = ++_sets;
+    _platformTexts.add((text: value.text, set: set));
+    if (_platformTexts.length > _maxPlatformTexts) _platformTexts.removeAt(0);
+    _heardAfter(connection, set);
+  }
+
+  /// Once the platform answers a question asked after [set], it has taken that set: messages to
+  /// it arrive in order, and its answer after everything it sent first. From then on it types on
+  /// that buffer or a later one.
+  void _heardAfter(TextInputConnection connection, int set) {
+    void heard() {
+      if (!identical(connection, _connection)) return;
+      _platformTexts.removeWhere((buffer) => buffer.set < set);
+      if (_platformTexts.length < 2) _platformTexts.clear();
+    }
+
+    SystemChannels.textInput
+        .invokeMethod<void>(_heardMethod)
+        .then((_) => heard(), onError: (Object _) => heard());
+  }
+
+  /// The buffer the platform typed [value] on, when that is an older one than the app set last
+  /// and the platform may not have taken the newer one yet: the one it changes least, the newest
+  /// on a tie. Null when it is the newest one, and then nothing older is on its way any more.
+  ///
+  /// A platform reports a change, so a buffer [value] equals is not the one it typed on.
+  String? _typedOn(TextEditingValue value) {
+    final text = value.text;
+    _platformText = text;
+    if (_platformTexts.isEmpty) return null;
+    final newest = _platformTexts.length - 1;
+    var best = newest;
+    var bestCost = _TextEdit.between(_platformTexts[newest].text, text).size;
+    for (var index = newest - 1; index >= 0; index--) {
+      final base = _platformTexts[index].text;
+      if (base == text) continue;
+      final cost = _TextEdit.between(base, text).size;
+      if (cost < bestCost) {
+        best = index;
+        bestCost = cost;
+      }
+    }
+    if (best == newest) {
+      _platformTexts.clear();
+      return null;
+    }
+    final base = _platformTexts[best];
+    // The platform holds [value] now, and still takes what the app set after [base]. Marked text
+    // reaches the terminal only once committed, so until then [base] stands for it.
+    final held = value.composing.isCollapsed ? text : base.text;
+    _platformTexts.replaceRange(0, best + 1, [(text: held, set: base.set)]);
+    return base.text;
+  }
+
+  /// A value the platform typed on [base], a buffer the app has since set over. What it changed
+  /// there is new typing and goes to the terminal; the platform takes the app's buffer next, so
+  /// the mirror stays on that one.
+  ///
+  /// Marked text there goes nowhere: what the input method commits of it comes on [base] too,
+  /// or on the app's buffer once the platform has taken it.
+  void _applyTypedOn(String base, TextEditingValue value) {
+    _cancelPendingDeletes();
+    if (!value.composing.isCollapsed) return;
+    final edit = _TextEdit.between(base, value.text);
+    if (edit.removed.isNotEmpty) widget.onDelete(edit.removed.runes.length);
+    if (edit.inserted.isNotEmpty) widget.onInsert(edit.inserted);
   }
 
   void setEditableRect(Rect rect, Rect caretRect) {
@@ -283,6 +388,16 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
       // setEditableRect(Rect.zero, Rect.zero);
 
+      // A new client: Flutter drops whatever the platform still sends for the old one. Both sides
+      // start on the same empty buffer: what changed this side while no connection was open (a
+      // space typed as the pane took no keys) never reached the platform, and its next value
+      // read against it deleted a letter nobody deleted.
+      _platformTexts.clear();
+      _platformText = _initEditingState.text;
+      _cancelPendingDeletes();
+      _currentEditingState = _initEditingState.copyWith();
+      _semanticEditingState.value = _currentEditingState;
+      _terminalText = _currentEditingState.text;
       _connection!.setEditingState(_initEditingState);
     }
   }
@@ -292,6 +407,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       _connection!.close();
       _connection = null;
     }
+    _platformTexts.clear();
 
     // An IME can still have a pre-edit string while focus moves to another
     // terminal. That text belongs to the old native input connection and must
@@ -347,7 +463,9 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    final typedOn = _typedOn(value);
     if (_consumeActionEcho(value)) return;
+    if (typedOn != null) return _applyTypedOn(typedOn, value);
     _applyEditingValue(
       value,
       hasTextMutation: value.text != _currentEditingState.text,
@@ -372,7 +490,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
         value.text != '${_initEditingState.text}\n') {
       return false;
     }
-    _connection?.setEditingState(_currentEditingState);
+    _setPlatformState(_currentEditingState);
     return true;
   }
 
@@ -508,7 +626,7 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       );
       _currentEditingState = next;
       _semanticEditingState.value = next;
-      _connection?.setEditingState(next);
+      _setPlatformState(next);
       _syncTerminalText(next.text);
       return;
     }
@@ -608,4 +726,7 @@ class _TextEdit {
 
   final String removed;
   final String inserted;
+
+  /// How much it changes: what it takes away and what it puts in.
+  int get size => removed.length + inserted.length;
 }

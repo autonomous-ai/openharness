@@ -3055,6 +3055,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                                 child: TerminalView(
                                   session.terminal,
                                   key: _terminalViewKey,
+                                  inputOwner: session,
                                   controller: _controller,
                                   autoResize:
                                       widget.visible && !session.readOnly,
