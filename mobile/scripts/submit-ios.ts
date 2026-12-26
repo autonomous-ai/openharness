@@ -300,11 +300,14 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
     }
     return token;
   };
+  const urlOf = (where: string) => (where.startsWith('/') ? `${baseUrl}${where}` : where);
+  // A path holds ids the store sent: it is printed as it was asked for, encoded, never raw.
+  const pathOf = (where: string) => new URL(urlOf(where)).pathname;
   async function call(method: string, where: string, body?: unknown, emptyIf404 = false): Promise<any> {
-    const url = where.startsWith('/') ? `${baseUrl}${where}` : where;
+    const url = urlOf(where);
     // The token goes to the store's own address only, whatever a next link names.
     if (!url.startsWith(`${baseUrl}/`)) stop('the store pointed at another address; not followed');
-    const name = `${method} ${new URL(url).pathname}`;
+    const name = `${method} ${pathOf(url)}`;
     // Each step keeps a dry run from writing; this holds it should one step not.
     if (dry && method !== 'GET') stop(`a dry run went to send ${name}; nothing was sent`);
     let res: Response | undefined;
@@ -350,9 +353,9 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
       const included: Resource[] = [];
       let next: string | undefined = where;
       for (let i = 0; next; i++) {
-        if (i === MAX_PAGES) stop(`more than ${MAX_PAGES} pages at ${where.split('?')[0]}`);
+        if (i === MAX_PAGES) stop(`more than ${MAX_PAGES} pages at ${pathOf(where)}`);
         const doc = await call('GET', next);
-        if (doc.data.length > MAX_PAGE_ROWS || (doc.included?.length ?? 0) > MAX_PAGE_ROWS) stop(`more than ${MAX_PAGE_ROWS} rows in a page at ${where.split('?')[0]}`);
+        if (doc.data.length > MAX_PAGE_ROWS || (doc.included?.length ?? 0) > MAX_PAGE_ROWS) stop(`more than ${MAX_PAGE_ROWS} rows in a page at ${pathOf(where)}`);
         data.push(...doc.data);
         included.push(...(doc.included ?? []));
         next = doc.links?.next;
