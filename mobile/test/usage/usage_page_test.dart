@@ -304,6 +304,11 @@ void main() {
     expect(find.text('Expired. Pull down to refresh.'), findsNothing);
     expect(find.text('8% used'), findsOneWidget);
     expect(find.textContaining('Limited'), findsNothing);
+    // The session's spent figure is from before its reset: no list shows it.
+    await tester.tap(find.text('Claude'));
+    await tester.pumpAndSettle();
+    expect(find.text('Session'), findsNothing);
+    expect(find.text('100% used'), findsNothing);
   });
 
   testWidgets('neutral below 80% used, muted amber to 94%, red at 95%', (
