@@ -953,3 +953,16 @@ shown in full. The talk above is left out.
 A Bash permission whose second choice ends `… commands in <folder>`, captured without its colours, the home folder's name
 made up at the same length. At 80 columns its row breaks before `in`, so Claude Code's own word `commands` stands at the
 pane's edge. At 42, a phone's width, the folder breaks inside its name besides.
+
+## Claude Code 2.1.358's normal screen in a low pane (`low-history-*.txt`, #6258)
+
+A stand-in model, tmux 3.4, `tui: default`, captured with the rows over the pane and without colours, the project's folder
+made up at the same length. There Claude Code draws a row fewer than its pane has, and says how many of a dialog's rows
+stand over it: `↑ 5 more lines`. A pane made lower leaves rows of the drawing before over it, not always all of them.
+
+| File | Shows |
+|---|---|
+| `low-history-2.1.358-42x12.txt` | a permission that came up in a low pane: its five rows are over it |
+| `low-history-2.1.358-100x39.txt` | one of a command of twelve rows, whole in its pane |
+| `low-history-lowered-2.1.358-100x14.txt` | the same, its pane made lower: 14 rows are said to be over it, and seven are there |
+| `low-history-edit-lowered-2.1.358-100x12.txt` | an edit, its pane made lower from 39 rows: 29 are said, 23 are there |

@@ -182,8 +182,18 @@ export function announceNewDevice(events: Pick<GatewayEvents, 'toWindows'>, m: D
 export function reportRemovedDevice(events: Pick<GatewayEvents, 'toWindows'>, n: DeviceRemovalNotice): void {
   if (n.selfRemoved) console.log(`[devlog] ${n.fingerprint} (${n.kind}) signed out of this account`)
   else if (n.signerPending) console.log(`[devlog] ⚠ ${n.fingerprint} (${n.kind}) was removed by a NEW device you have not looked at: ${n.signerFingerprint} — not yours? harness devices remove ${n.signerFingerprint}`)
-  else console.log(`[devlog] ${n.fingerprint} (${n.kind}) was removed from this account by ${n.signerFingerprint}`)
+  else if (n.toldBy?.flagged) console.log(`[devlog] ⚠ ${n.fingerprint} (${n.kind}) was removed from this account by ${n.signerFingerprint}, told by ${n.toldBy.label ? 'a NEW' : 'an unknown'} device${n.toldBy.fingerprint && `: ${n.toldBy.fingerprint}`}${n.toldBy.label && n.toldBy.pub !== n.pub ? ` — not yours? harness devices remove ${n.toldBy.fingerprint}` : ''}`)
+  else console.log(`[devlog] ${n.fingerprint} (${n.kind}) was removed from this account by ${n.signerFingerprint}${n.toldBy ? `, told by ${n.toldBy.fingerprint}` : ''}`)
   events.toWindows({ type: 'device_key_removed', payload: { ...n } })
+}
+
+/** A removal the trust group carried in — typically `harness group remove` on a machine that predates the log — goes into
+ *  the log as well, signed by this machine, so a device that only reads the log stops trusting that key too: at once,
+ *  whoever told it, and naming who did. A key the log no longer has is left alone. */
+export function signDropped(devlog: Pick<DeviceLogSyncer, 'list' | 'remove'>): (pub: string, teller?: string) => void {
+  return (pub, teller) => {
+    if (devlog.list().members.some((m) => m.pub === pub && !m.self)) void devlog.remove(pub, teller)
+  }
 }
 
 /** Pairing errors as `harness pair` maps them to HTTP. */
@@ -385,7 +395,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       return parsedHead ? { head: parsedHead } : null
     },
     adopt: (members) => syncer.adoptFromLog(members),
-    drop: (pub) => { syncer.remove(pub) },
+    drop: (pub, teller) => { syncer.remove(pub, teller) },
     // Snapshotted once, when this machine joins the log: what it already trusts then is never news.
     trustedNow: () => [...new Set([
       ...gateway.pairedPeers().map((p) => p.identityPub),
@@ -393,6 +403,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       ...syncer.roster().members.map((m) => m.pub),
     ])],
     tombstoned: (pub) => !!syncer.tombstoned(pub),
+    teller: (pub) => syncer.teller(pub),
     blocked: (pub) => !!syncer.isBlocked(pub),
     isTrusted: (pub) => gateway.pairedPeers().some((p) => p.identityPub === pub),
     announce: (m) => announceNewDevice(host.events, m),
@@ -427,12 +438,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
   // A removal of another key under this machine id — the earlier install a reinstall waits behind — is
   // not this machine signed out: the log re-read that follows registers this key (deviceLogSyncer).
   gateway.isOwnDeviceKey = (pub) => pub === b64e(relayIdentityStore.getIdentity().pub)
-  // A removal the trust group carried in — typically `harness group remove` on a machine that predates
-  // the log — goes into the log as well, signed by this machine, so a device that only reads the log
-  // stops trusting that key too. A key the log no longer has is left alone.
-  syncer.onDropped = (pub) => {
-    if (devlog.list().members.some((m) => m.pub === pub && !m.self)) void devlog.remove(pub)
-  }
+  syncer.onDropped = signDropped(devlog)
   gateway.onDeviceKeysChanged = () => { void devlog.refresh() }
   // Every time the link comes up: a sign-in from before the log existed joins it with no one doing
   // anything, and one that joined already only reads what it missed while offline. Wired signed out

@@ -20,7 +20,7 @@ import { StateFileUnreadable } from '../secureState.js'
 import type { MachinePeerStore } from './machinePeers.js'
 import type { LinkedPeer } from './manager.js'
 import type { PairedClient } from './store.js'
-import { parseMember, parseRoster, rosterDigest, type GroupMember, type MergeResult, type Roster, type TrustGroupStore } from './trustGroup.js'
+import { parseMember, parseRoster, rosterDigest, wireRoster, type GroupMember, type MergeResult, type Roster, type TrustGroupStore } from './trustGroup.js'
 import { errorKind } from '../log.js'
 
 /** The device key log's side of a `group_sync` (deviceLogSyncer.ts): its head rides every exchange, so
@@ -95,8 +95,9 @@ export class GroupSyncer {
   /** Set once the device key log is wired up; the exchange works without it, as with an older peer. */
   devlog: GroupSyncLogGossip | null = null
   /** A member the GROUP removed (a tombstone that arrived by `group_sync` — from a device that
-   *  predates the device key log, say): the log must hear of it too, or it would trust the key again. */
-  onDropped: ((pub: string) => void) | null = null
+   *  predates the device key log, say): the log must hear of it too, or it would trust the key again. `teller` is the
+   *  member that told it; none for a removal made here. */
+  onDropped: ((pub: string, teller?: string) => void) | null = null
 
   constructor(private readonly deps: GroupSyncerDeps) {
     this.now = deps.now ?? (() => Date.now())
@@ -142,14 +143,15 @@ export class GroupSyncer {
 
   /** Remove a member everywhere (`harness group remove`, `harness link unlink`). Forgotten here first, whether or
    *  not the roster holds it (a link that predates the group): a roster that cannot be written must not leave it
-   *  pinned or trusted, nor stop the caller before it takes the key out of the device log too. */
-  remove(pub: string): boolean {
+   *  pinned or trusted, nor stop the caller before it takes the key out of the device log too. `teller`: the member whose
+   *  word it was, on the log's way to signing it. */
+  remove(pub: string, teller?: string): boolean {
     const known = this.deps.store.read().members.some((m) => m.pub === pub)
     this.forget(pub)
     let dropped = false
     try {
-      const result = this.deps.store.remove(pub, this.selfPub(), this.now())
-      this.apply(result)
+      const result = this.deps.store.remove(pub, this.selfPub(), this.now(), teller)
+      this.apply(result, teller)
       dropped = result.dropped.length > 0
     } catch (err) {
       this.deps.log?.(`[group] ${pub.slice(0, 8)} is removed here, but the group is not told: ${errorKind(err)}`)
@@ -212,6 +214,11 @@ export class GroupSyncer {
     return roster.removed.some((t) => t.pub === pub) && !roster.members.some((m) => m.pub === pub)
   }
 
+  /** The member that told this machine of the removal of `pub`; undefined when it was made here, or is not known. */
+  teller(pub: string): string | undefined {
+    return this.deps.store.read().removed.find((t) => t.pub === pub)?.teller
+  }
+
   /** Whether `pub` is a member of the group. */
   isMember(pub: string): boolean {
     return this.deps.store.read().members.some((m) => m.pub === pub)
@@ -248,14 +255,14 @@ export class GroupSyncer {
     // A peer may describe only itself — its `self` must be the key its session proved.
     if (self && self.pub === peerPub) incoming.members.push(self)
     const before = rosterDigest(this.deps.store.read())
-    const result = this.deps.store.merge(incoming, this.selfPub())
-    this.apply(result)
+    const result = this.deps.store.merge(incoming, this.selfPub(), peerPub)
+    this.apply(result, peerPub)
     // A member that reached us is one we can reach: put back a pin the relay dropped when this machine
     // dialed it before it had heard of us (remoteRelay.ts unlinks a peer that answers e2e_denied).
     this.applyAll()
     if (rosterDigest(result.roster) !== before) this.scheduleFanOut(1_000)
     const devlog = this.devlog?.heard(peerPub, payload.devlog)
-    return { self: this.deps.self(), ...result.roster, digest: rosterDigest(result.roster), ...(devlog ? { devlog } : {}) }
+    return { self: this.deps.self(), ...wireRoster(result.roster), digest: rosterDigest(result.roster), ...(devlog ? { devlog } : {}) }
   }
 
   /** Initiator side: exchange rosters with one machine; true when it answered. Never throws. */
@@ -317,7 +324,7 @@ export class GroupSyncer {
     const reply = await this.deps.request(machineId, {
       type: GROUP_SYNC,
       payload: {
-        requestId: `gs-${this.now()}-${Math.random().toString(36).slice(2, 8)}`, self: this.deps.self(), ...local, digest: rosterDigest(local),
+        requestId: `gs-${this.now()}-${Math.random().toString(36).slice(2, 8)}`, self: this.deps.self(), ...wireRoster(local), digest: rosterDigest(local),
         ...(devlog ? { devlog } : {}),
       },
     }, SYNC_TIMEOUT_MS).catch(() => null)
@@ -333,8 +340,8 @@ export class GroupSyncer {
     if (payload.devlog !== undefined) this.devlog?.heard(pin.pub, payload.devlog)
     // Compared with the roster as it is now, not the one sent: a link can land while this was in flight.
     const before = rosterDigest(this.deps.store.read())
-    const result = this.deps.store.merge(incoming, this.selfPub())
-    this.apply(result)
+    const result = this.deps.store.merge(incoming, this.selfPub(), pin.pub)
+    this.apply(result, pin.pub)
     if (rosterDigest(result.roster) !== before) {
       this.deps.log?.(`[group] ${machineId.slice(0, 8)}: +${result.upserted.length} −${result.dropped.length}`)
       this.scheduleFanOut(1_000)
@@ -392,7 +399,8 @@ export class GroupSyncer {
     this.apply({ roster, upserted: roster.members, dropped: [] })
   }
 
-  private apply(result: MergeResult): void {
+  /** `teller`: the member `result` was merged from, if any. */
+  private apply(result: MergeResult, teller?: string): void {
     const selfMachine = this.deps.self().machineId
     const keptOut = this.keptOut()
     // A machine the backend said was deleted (remoteRelay.ts) stays in other members' rosters; pinning it again is what made
@@ -412,7 +420,7 @@ export class GroupSyncer {
     }
     for (const m of result.dropped) {
       this.forget(m.pub)
-      try { this.onDropped?.(m.pub) } catch { /* the removal here stands */ }
+      try { this.onDropped?.(m.pub, teller) } catch { /* the removal here stands */ }
     }
   }
 

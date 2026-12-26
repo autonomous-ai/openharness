@@ -92,7 +92,7 @@ class FakeBackend {
 /** `signIn`: the sign-in's epoch (one starting ADOPTED_SIGN_IN is adopted), made at `signInAt` (the
  *  clock's 5_000 by default — just now). */
 function setup(opts: {
-  known?: string[]; tombstoned?: string[]; blocked?: string[]; store?: DeviceLogStore; backend?: FakeBackend; signIn?: () => string | null; signInAt?: number | null
+  known?: string[]; tombstoned?: string[]; tellers?: Record<string, string>; blocked?: string[]; store?: DeviceLogStore; backend?: FakeBackend; signIn?: () => string | null; signInAt?: number | null
   isTrusted?: (pub: string) => boolean; signInAcct?: () => string | null; switchAccount?: (from: string, to: string) => void
   now?: () => number; seen?: () => Promise<DeviceKeysSeen | null>; log?: (line: string) => void
   /** Wire the backend's acknowledgements ("It's mine" shared): read and posted. */
@@ -121,9 +121,10 @@ function setup(opts: {
     append: backend.append,
     ...(opts.acks ? { fetchAcks: backend.fetchAcks, postAck: backend.postAck } : {}),
     adopt: calls.adopt,
-    drop: (pub) => { tombstoned.delete(pub); calls.drop(pub) },
+    drop: (pub, teller) => { tombstoned.delete(pub); calls.drop(...(teller ? [pub, teller] : [pub])) },
     trustedNow: () => [...trusted],
     tombstoned: (pub) => tombstoned.has(pub),
+    teller: (pub) => opts.tellers?.[pub],
     blocked: (pub) => (opts.blocked ?? []).includes(pub),
     ...(opts.isTrusted ? { isTrusted: opts.isTrusted } : {}),
     announce: calls.announce,
@@ -2676,7 +2677,7 @@ describe('DeviceLogSyncer — "It\'s mine", once for the account', () => {
         store: new DeviceLogStore(join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')),
         identity: () => box2, signIn: () => null, self: () => ({ machineId: MID2, label: 'box2' }),
         fetch: backend.fetch, append: backend.append, fetchAcks: backend.fetchAcks, postAck: backend.postAck,
-        adopt: () => {}, drop: () => {}, trustedNow: () => [], tombstoned: () => false, blocked: () => false,
+        adopt: () => {}, drop: () => {}, trustedNow: () => [], tombstoned: () => false, teller: () => undefined, blocked: () => false,
         announce: () => {}, signedOut: () => {}, now: () => 6_000, sleep: async () => {},
       })
       // box2 read the log before phone joined: phone is new there too.
@@ -2817,5 +2818,206 @@ describe('DeviceLogSyncer — a log that cannot be read', () => {
     expect(t.calls.drop).toHaveBeenCalledWith(box2.pub)
     expect(t.calls.resume).toHaveBeenCalled()
     expect(t.calls.announce).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub }))
+  })
+})
+
+describe('DeviceLogSyncer: a removal another device told', () => {
+  const told = (k: { pub: string }): string => `told:${k.pub}`
+  const removals = (t: ReturnType<typeof setup>): DevLogEntry[] => t.backend.entries.filter((e) => e.op === 'remove')
+  /** box2 (1), me (2), phone (3) and evil (4) on the log; phone and evil are new here. */
+  const joined = async (opts: Parameters<typeof setup>[0] = {}) => {
+    const t = setup(opts)
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    t.backend.add(phone, 'viewer', '', 'phone')
+    t.backend.add(evil, 'viewer', '', 'evil')
+    await t.syncer.refresh()
+    return t
+  }
+
+  it.each([['a known device', box2], ['a new one', evil], ['one the log does not hold', key(7)]])('is signed at once, naming %s', async (_, teller) => {
+    const t = await joined()
+    const reads = t.backend.fetch.mock.calls.length
+    expect(await t.syncer.remove(phone.pub, teller.pub)).toEqual({ ok: true })
+    // Dropped, then on its way: nothing is read or waited for first.
+    const [dropped, appended, read] = [t.calls.drop.mock.invocationCallOrder[0], t.backend.append.mock.invocationCallOrder[1], t.backend.fetch.mock.invocationCallOrder[reads]]
+    expect(t.calls.drop).toHaveBeenCalledWith(phone.pub, teller.pub)
+    expect(dropped).toBeLessThan(appended)
+    expect(appended).toBeLessThan(read)
+    expect(removals(t)).toEqual([expect.objectContaining({ pub: phone.pub, signer: me.pub, label: told(teller) })])
+  })
+
+  it('carries the removed device\'s own name when the person removes it here', async () => {
+    const t = await joined({ tellers: { [phone.pub]: evil.pub } })
+    await t.syncer.remove(phone.pub)
+    expect(removals(t)[0].label).toBe('phone')
+  })
+
+  it('keeps the teller through an append that lost the race', async () => {
+    const t = await joined()
+    const original = t.backend.append.getMockImplementation()!
+    t.backend.append.mockImplementationOnce(async (e) => { t.backend.add(key(8), 'viewer', '', 'other'); return original(e) })
+    await t.syncer.remove(phone.pub, evil.pub)
+    expect(removals(t)).toEqual([expect.objectContaining({ pub: phone.pub, label: told(evil) })])
+  })
+
+  it('names the teller when it is signed later: the append failed, and the daemon started again', async () => {
+    const first = await joined()
+    first.backend.append.mockImplementationOnce(async () => null)
+    expect(await first.syncer.remove(phone.pub, evil.pub)).toEqual({ ok: false, error: 'UNAVAILABLE' })
+    expect(removals(first)).toEqual([])
+    const t = setup({ store: first.store, backend: first.backend, tombstoned: [phone.pub], tellers: { [phone.pub]: evil.pub } })
+    t.backend.add(key(8), 'viewer', '', 'other')
+    await t.syncer.refresh()
+    await vi.waitFor(() => expect(removals(t)).toHaveLength(1))
+    expect(removals(t)[0]).toMatchObject({ pub: phone.pub, signer: me.pub, label: told(evil) })
+  })
+
+  it('names nobody for a removal kept from before tellers were', async () => {
+    const t = setup({ tombstoned: [box2.pub] })
+    t.backend.add(box2, 'machine', MID2, 'box2')
+    await t.syncer.register()
+    await vi.waitFor(() => expect(removals(t)).toHaveLength(1))
+    expect(removals(t)[0].label).toBe('box2')
+  })
+
+  it.each([
+    ['a known device', box2, { label: 'box2', flagged: false }],
+    ['a new one', evil, { label: 'evil', flagged: true }],
+    ['one the log does not hold', key(7), { label: '', flagged: true }],
+  ])('is said on the computer that signed it, and in its history: %s', async (_, teller, by) => {
+    const t = await joined()
+    await t.syncer.remove(phone.pub, teller.pub)
+    const toldBy = { pub: teller.pub, fingerprint: fingerprint(b64d(teller.pub)), ...by }
+    expect(t.calls.removed).toHaveBeenCalledOnce()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub, label: 'phone', signer: me.pub, signerPending: false, toldBy }))
+    expect((await t.syncer.history()).rows[0]).toMatchObject({ op: 'removed', label: 'phone', by: { pub: me.pub }, toldBy })
+    // It was new here and nobody had looked at it.
+    expect(t.syncer.list().departed).toEqual([expect.objectContaining({ pub: phone.pub, removedBy: me.pub, toldBy })])
+    // Kept over a restart.
+    expect(setup({ store: t.store, backend: t.backend }).syncer.list().departed[0].toldBy).toEqual(toldBy)
+  })
+
+  it('never takes the signer\'s own flag away', async () => {
+    const t = await joined()
+    const target = t.backend.state.active[phone.pub]
+    const e = signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: target.pub, kind: target.kind, machineId: '', label: told(box2), signer: evil.pub }, 2_000), evil.priv)
+    await t.backend.append(e)
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ signer: evil.pub, signerPending: true, toldBy: expect.objectContaining({ pub: box2.pub, flagged: false }) }))
+  })
+
+  it('is nobody for a device that signed itself out, whatever its entry says', async () => {
+    const t = await joined()
+    const target = t.backend.state.active[phone.pub]
+    await t.backend.append(signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: target.pub, kind: target.kind, machineId: '', label: told(evil), signer: phone.pub }, 2_000), phone.priv))
+    await t.syncer.refresh()
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ pub: phone.pub, selfRemoved: true }))
+    expect(t.calls.removed.mock.calls[0][0]).not.toHaveProperty('toldBy')
+    expect(t.syncer.list().departed[0]).not.toHaveProperty('toldBy')
+  })
+
+  it('is said for one applied while the list is frozen too', async () => {
+    const t = await joined()
+    t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    const target = t.backend.state.active[phone.pub]
+    await t.backend.append(signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: target.pub, kind: target.kind, machineId: '', label: told(evil), signer: box2.pub }, 2_000), box2.priv))
+    await t.syncer.refresh()
+    // Not by which: the removed device's name may have changed since the freeze.
+    const toldBy = { pub: '', label: '', fingerprint: '', flagged: true }
+    expect(t.calls.removed).toHaveBeenCalledWith(expect.objectContaining({ signer: box2.pub, toldBy }))
+    expect(t.syncer.list().departed[0].toldBy).toEqual(toldBy)
+  })
+
+  it.each([['a known device', box2, false], ['one still new here', evil, true], ['one the review let in', key(8), true]])('is said for one a review of the list took in: %s', async (_, teller, flagged) => {
+    const t = await joined()
+    t.backend.lie = t.backend.entries.slice(0, 2)
+    await t.syncer.refresh()
+    expect(t.store.read().frozen).not.toBeNull()
+    t.backend.lie = null
+    t.backend.add(key(8), 'viewer', '', 'other')
+    const target = t.backend.state.active[phone.pub]
+    await t.backend.append(signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: target.pub, kind: target.kind, machineId: '', label: told(teller), signer: me.pub }, 2_000), me.priv))
+    await t.syncer.rebaseline(true)
+    expect(t.store.read().departed).toEqual([expect.objectContaining({ pub: phone.pub, removedBy: me.pub, toldBy: expect.objectContaining({ pub: teller.pub, flagged }) })])
+  })
+
+  it('is known to a review when the log held it before, though it was removed while the list was frozen', async () => {
+    const t = await joined()
+    t.syncer.dismiss({ pub: evil.pub })
+    t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    const add = t.backend.add(key(8), 'viewer', '', 'other')
+    await t.backend.append(signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: add.pub, kind: add.kind, machineId: '', label: told(evil), signer: box2.pub }, 2_000), box2.priv))
+    t.backend.removeBy(evil.pub, box2)
+    await t.syncer.refresh()
+    await t.syncer.rebaseline(true)
+    expect(t.store.read().departed).toEqual([expect.objectContaining({ pub: add.pub, toldBy: expect.objectContaining({ pub: evil.pub, label: 'evil', flagged: false }) })])
+  })
+
+  it('is new to a review when it left, nobody having looked at it, while the list was frozen', async () => {
+    const t = await joined()
+    t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    const add = t.backend.add(key(8), 'viewer', '', 'other')
+    await t.backend.append(signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: add.pub, kind: add.kind, machineId: '', label: told(evil), signer: box2.pub }, 2_000), box2.priv))
+    t.backend.removeBy(evil.pub, evil)
+    await t.syncer.refresh()
+    await t.syncer.rebaseline(true)
+    expect(t.syncer.list().departed.find((d) => d.pub === add.pub)?.toldBy).toMatchObject({ pub: evil.pub, label: 'evil', flagged: true })
+  })
+
+  it('is no longer new in the list once it was looked at', async () => {
+    const t = await joined()
+    await t.syncer.remove(phone.pub, evil.pub)
+    expect(t.syncer.list().departed[0].toldBy).toMatchObject({ pub: evil.pub, flagged: true })
+    t.syncer.dismiss({ pub: evil.pub })
+    expect(t.syncer.list().departed[0].toldBy).toMatchObject({ pub: evil.pub, label: 'evil', flagged: false })
+  })
+
+  it('is no longer new in the list once it was confirmed on another device', async () => {
+    const t = await joined({ acks: true })
+    await t.syncer.remove(phone.pub, evil.pub)
+    t.backend.acks.push(t.backend.ack(box2, evil.pub))
+    await t.syncer.refresh()
+    expect(t.syncer.list().pending).toEqual([])
+    expect(t.syncer.list().departed[0].toldBy).toMatchObject({ pub: evil.pub, flagged: false })
+  })
+
+  it('stays new in the list when it was let in by a review and nobody looked, though it is not listed as new', async () => {
+    const t = await joined({ blocked: [key(8).pub] })
+    t.backend.lie = t.backend.entries.slice(0, 2)
+    await t.syncer.refresh()
+    t.backend.lie = null
+    t.backend.add(key(8), 'viewer', '', 'other')
+    const target = t.backend.state.active[phone.pub]
+    await t.backend.append(signDevLogEntry(nextDevLogEntry(t.backend.state, { op: 'remove', pub: target.pub, kind: target.kind, machineId: '', label: told(key(8)), signer: me.pub }, 2_000), me.priv))
+    await t.syncer.rebaseline(true)
+    expect(t.syncer.list().pending).not.toContain(key(8).pub)
+    expect(t.syncer.list().departed[0].toldBy).toMatchObject({ pub: key(8).pub, flagged: true })
+    t.syncer.dismiss({ pub: key(8).pub })
+    expect(t.syncer.list().departed[0].toldBy).toMatchObject({ flagged: false })
+  })
+
+  it('stays new in the list when it left before anyone looked, and one the log never held stays unknown', async () => {
+    const t = await joined()
+    await t.syncer.remove(phone.pub, evil.pub)
+    t.backend.removeBy(evil.pub, evil)
+    await t.syncer.refresh()
+    expect(t.syncer.list().departed.find((d) => d.pub === phone.pub)?.toldBy).toMatchObject({ pub: evil.pub, flagged: true })
+    const u = await joined()
+    await u.syncer.remove(phone.pub, key(7).pub)
+    u.syncer.dismiss({ baseline: true })
+    u.syncer.dismiss({ pub: key(7).pub })
+    expect(u.syncer.list().departed[0].toldBy).toMatchObject({ label: '', flagged: true })
+  })
+
+  it('goes alone when it cannot be read back: the device that left is still listed', async () => {
+    const t = await joined()
+    await t.syncer.remove(phone.pub, evil.pub)
+    const file = t.store.read()
+    for (const toldBy of ['x', null, { ...file.departed![0].toldBy, flagged: 'no' }]) {
+      t.store.write({ ...file, departed: [{ ...file.departed![0], toldBy: toldBy as never }] })
+      const { toldBy: _t, ...rest } = file.departed![0]
+      expect(t.store.read().departed).toEqual([rest])
+    }
   })
 })

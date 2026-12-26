@@ -32,6 +32,7 @@ import {
 import {
   CODEX_0160_ADVANCED, CODEX_0160_ALL_MODELS, CODEX_0160_ALL_MODELS_REFRESHED, CODEX_0160_ALL_MODELS_SPACED, CODEX_0160_COMPOSER, CODEX_0160_QUICK_MENU,
   CODEX_0160_REASONING, CODEX_0160_REASONING_SPACED, CODEX_0160_RESERVE, CODEX_0160_RESERVE_REASONING,
+  CODEX_0180_ALL_MODELS, CODEX_0180_NAMES,
 } from './__fixtures__/codexModelPickers.js'
 
 /** Codex 0.178.0's update prompt, as captured (#5623). */
@@ -861,6 +862,24 @@ describe('RuntimeProfileController', () => {
       await controller.setProfile('s1', target)
 
       expect(keys).toEqual(['2', '1', '1'])
+      expect(manager.selectedModel(value)).toBe(target)
+    })
+
+    // 0.180 draws GPT-6.2-Sol, its catalog's name, as GPT-6.2 Sol (#6279).
+    it.each([['as the row does', 'GPT-6.2 Sol'], ['as the catalog does', 'GPT-6.2-Sol']])('switches on 0.180, its reasoning list naming the model %s', async (_how, title) => {
+      const home = await codexHome(CODEX_0180_NAMES.map(([slug, display_name]) => ({ slug, display_name, visibility: 'list',
+        default_reasoning_level: 'low', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }] })))
+      const { value, manager } = agent('gpt-6.1-terra', 'low', home)
+      const target = encodeRuntimeProfile({ sessionId: 'h1', engine: 'codex', model: 'gpt-6.2-sol', effort: 'high' })
+      const { controller, keys } = drive(manager, value, CODEX_0180_ALL_MODELS, (screen, key) => {
+        if (screen === CODEX_0180_ALL_MODELS && key === '2') return reasoningFor(title)
+        if (screen === reasoningFor(title) && key === '3') { applied(manager, value, 'gpt-6.2-sol', 'high'); return CODEX_0160_COMPOSER }
+        throw new Error(`unexpected ${key}`)
+      })
+
+      await controller.setProfile('s1', target)
+
+      expect(keys).toEqual(['2', '3'])
       expect(manager.selectedModel(value)).toBe(target)
     })
 

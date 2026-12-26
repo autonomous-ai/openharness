@@ -3190,7 +3190,7 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       Object.assign(state, sized('80x14', at('80x14').replace('two made-up', 'two\u00a0made-up')))
       await t.polls(2)
       // Another row drawn: the pane is drawn anew.
-      state.pane += '\n one more row'
+      state.pane = state.pane.replace('tab to amend', 'tab to add more')
       await t.polls(3)
       expect(free(t)).toBeGreaterThan(1)
       expect(t.ids().at(-1)).not.toBe(told)

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { DevLogMember } from '../lib/e2ee/deviceLog.js'
 import type { DeviceRemovalNotice } from '../lib/e2ee/deviceLogSyncer.js'
-import { announceNewDevice, postDeviceAck, reportRemovedDevice } from './start.js'
+import { announceNewDevice, postDeviceAck, reportRemovedDevice, signDropped } from './start.js'
 
 describe('postDeviceAck', () => {
   // The backend's refusal is its own text: a code reads as itself, anything else by its length.
@@ -59,10 +59,33 @@ describe('the device key log\'s news', () => {
     ['removed by a new device', { signerPending: true },
       `[devlog] ⚠ ${FP} (viewer) was removed by a NEW device you have not looked at: ${SIGNER_FP} — not yours? harness devices remove ${SIGNER_FP}`],
     ['removed by another device', {}, `[devlog] ${FP} (viewer) was removed from this account by ${SIGNER_FP}`],
+    ['removed on another device\'s word', { toldBy: { pub: 'k', label: '/Users/sentinel/ipad', fingerprint: 'TOLD', flagged: false } },
+      `[devlog] ${FP} (viewer) was removed from this account by ${SIGNER_FP}, told by TOLD`],
+    ['removed on a new device\'s word', { toldBy: { pub: 'k', label: '/Users/sentinel/ipad', fingerprint: 'TOLD', flagged: true } },
+      `[devlog] ⚠ ${FP} (viewer) was removed from this account by ${SIGNER_FP}, told by a NEW device: TOLD — not yours? harness devices remove TOLD`],
+    ['removed on its own word, new here', { toldBy: { pub: PUB, label: LABEL, fingerprint: FP, flagged: true } },
+      `[devlog] ⚠ ${FP} (viewer) was removed from this account by ${SIGNER_FP}, told by a NEW device: ${FP}`],
+    ['removed on the word of a device the log does not hold', { toldBy: { pub: 'k', label: '', fingerprint: 'TOLD', flagged: true } },
+      `[devlog] ⚠ ${FP} (viewer) was removed from this account by ${SIGNER_FP}, told by an unknown device: TOLD`],
+    ['removed on the word of a device not named', { toldBy: { pub: '', label: '', fingerprint: '', flagged: true } },
+      `[devlog] ⚠ ${FP} (viewer) was removed from this account by ${SIGNER_FP}, told by an unknown device`],
   ])('says a device %s by the fingerprints, and hands the windows the labels', (_, over, line) => {
     const { lines, frames } = heard((events) => reportRemovedDevice(events, notice(over)))
     expect(lines).toEqual([line])
     expect(lines.join('\n')).not.toContain('sentinel')
     expect(frames).toEqual([{ type: 'device_key_removed', payload: notice(over) }])
+  })
+})
+
+describe('a key the trust group dropped', () => {
+  it('is taken out of the log in the name of whoever told it, if the log holds it and it is not this computer', () => {
+    const remove = vi.fn(async () => ({ ok: true as const }))
+    const members = [{ pub: 'held', self: false }, { pub: 'me', self: true }]
+    const drop = signDropped({ list: () => ({ members }), remove } as unknown as Parameters<typeof signDropped>[0])
+    drop('held', 'teller')
+    drop('me', 'teller')
+    drop('gone', 'teller')
+    drop('held')
+    expect(remove.mock.calls).toEqual([['held', 'teller'], ['held', undefined]])
   })
 })

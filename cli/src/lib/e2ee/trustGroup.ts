@@ -20,7 +20,7 @@ import { mkdirSync } from 'fs'
 import { basename, join } from 'path'
 import { env } from '../../config/env.js'
 import { StateFileUnreadable, atomicWriteFile, atomicWriteJson, jsonArray, jsonObject, readState, requireState, type TrustFile } from '../secureState.js'
-import { b64d, fingerprint } from './core.js'
+import { b64d, b64e, fingerprint } from './core.js'
 import type { PeerKind } from './store.js'
 
 export interface GroupMember {
@@ -34,6 +34,9 @@ export interface GroupMember {
 export interface GroupTombstone {
   pub: string
   at: number
+  /** The member whose session told this one of the removal: the key that session proved. Kept here only, never sent
+   *  and never taken from a message; absent for a removal made here. */
+  teller?: string
 }
 
 export interface Roster {
@@ -116,9 +119,10 @@ function sameMember(a: GroupMember, b: GroupMember): boolean {
 /**
  * Fold `incoming` into `local`. Pure. `selfPub` is this device's own identity: it is never taken in as
  * a member (a device does not trust itself through the group) and a tombstone for it is ignored — once
- * removed, the other members stop trusting it, which is what removal has to achieve.
+ * removed, the other members stop trusting it, which is what removal has to achieve. `teller` is the member
+ * `incoming` came from; a removal in force here keeps the one it has.
  */
-export function mergeRoster(local: Roster, incoming: Roster, selfPub: string): MergeResult {
+export function mergeRoster(local: Roster, incoming: Roster, selfPub: string, teller?: string): MergeResult {
   const tombs = new Map<string, number>()
   for (const t of [...local.removed, ...incoming.removed]) {
     if (t.pub === selfPub) continue
@@ -142,7 +146,12 @@ export function mergeRoster(local: Roster, incoming: Roster, selfPub: string): M
     }
   }
   // A tombstone only matters while some entry it beats could still be around; keep the newest ones.
-  const removed = [...tombs].map(([pub, at]) => ({ pub, at })).sort((a, b) => b.at - a.at).slice(0, MAX_TOMBSTONES)
+  const held = new Map(local.removed.map((t) => [t.pub, t.teller]))
+  const told = new Set(incoming.removed.map((t) => t.pub))
+  const removed = [...tombs].map(([pub, at]): GroupTombstone => {
+    const from = told.has(pub) && !(held.has(pub) && !before.has(pub)) ? teller : held.get(pub)
+    return { pub, at, ...(from ? { teller: b64e(b64d(from)) } : {}) }
+  }).sort((a, b) => b.at - a.at).slice(0, MAX_TOMBSTONES)
   const kept = [...members.values()].sort((a, b) => b.at - a.at).slice(0, MAX_MEMBERS)
   const upserted = kept.filter((m) => { const prev = before.get(m.pub); return !prev || !sameMember(prev, m) })
   return { roster: { members: kept, removed }, upserted, dropped }
@@ -155,7 +164,18 @@ export function rosterDigest(roster: Roster): string {
   return createHash('sha256').update(JSON.stringify({ members, removed })).digest('base64')
 }
 
-const parseGroup = (text: string): Roster => parseRoster(jsonObject(text))
+/** What a peer is sent of a roster: everything but who told this machine of each removal. */
+export function wireRoster(roster: Roster): Roster {
+  return { members: roster.members, removed: roster.removed.map(({ pub, at }) => ({ pub, at })) }
+}
+
+function parseGroup(text: string): Roster {
+  const raw = jsonObject(text)
+  const roster = parseRoster(raw)
+  const tellers = new Map((Array.isArray(raw.removed) ? raw.removed as Array<Partial<GroupTombstone> | null> : [])
+    .map((t) => [t?.pub, t?.teller]))
+  return { ...roster, removed: roster.removed.map((t) => { const teller = tellers.get(t.pub); return isPub(teller) ? { ...t, teller } : t }) }
+}
 const parseBlocked = (text: string): Set<string> => new Set(jsonArray(text).filter(isPub))
 
 export class TrustGroupStore {
@@ -178,10 +198,10 @@ export class TrustGroupStore {
   /** Merge and persist; returns what changed so the caller can pin/trust or unpin/untrust. Throws
    *  StateFileUnreadable while group.json cannot be read. A block list that cannot be read does not stop it: the roster
    *  holds no block, so a removal still lands, and GroupSyncer pins and trusts nobody new meanwhile. */
-  merge(incoming: Roster, selfPub: string): MergeResult {
+  merge(incoming: Roster, selfPub: string, teller?: string): MergeResult {
     const local = this.read()
     if (this.unreadable) throw this.unreadable
-    const result = mergeRoster(local, incoming, selfPub)
+    const result = mergeRoster(local, incoming, selfPub, teller)
     if (result.upserted.length || result.dropped.length || rosterDigest(local) !== rosterDigest(result.roster)) this.write(result.roster)
     return result
   }
@@ -192,9 +212,9 @@ export class TrustGroupStore {
   }
 
   /** Remove a member everywhere: a tombstone newer than its current entry. */
-  remove(pub: string, selfPub: string, at = Date.now()): MergeResult {
+  remove(pub: string, selfPub: string, at = Date.now(), teller?: string): MergeResult {
     const current = this.read().members.find((m) => m.pub === pub)
-    return this.merge({ members: [], removed: [{ pub, at: Math.max(at, (current?.at ?? 0) + 1) }] }, selfPub)
+    return this.merge({ members: [], removed: [{ pub, at: Math.max(at, (current?.at ?? 0) + 1) }] }, selfPub, teller)
   }
 
   /** Throws StateFileUnreadable when the list cannot be read: an empty one would un-block every key on it. */

@@ -29,7 +29,7 @@ import {
   DEVLOG_DEPARTED, DEVLOG_RECENT, type DevLogConfirmed, type DevLogConflict, type DevLogDeparted, type DevLogFile, type DevLogFreeze,
   type DeviceLogStore,
 } from './deviceLogStore.js'
-import { devLogHistory, type DevLogHistoryRow } from './deviceHistory.js'
+import { devLogHistory, removalLabel, toldByOf, type DevLogHistoryRow, type DevLogToldBy } from './deviceHistory.js'
 import { b64d, fingerprint, verify } from './core.js'
 import { codeOrLength, errorKind } from '../log.js'
 import { knownCode } from '../knownLine.js'
@@ -87,13 +87,15 @@ export interface DeviceLogSyncerDeps {
   switchAccount?: (from: string, to: string) => void
   /** Trust these keys here (and tell the trust group, so devices that predate the log learn of them). */
   adopt: (members: DevLogMember[]) => void
-  /** Stop trusting a key here (and tombstone it in the trust group). */
-  drop: (pub: string) => void
+  /** Stop trusting a key here (and tombstone it in the trust group, with the device whose word it was). */
+  drop: (pub: string, teller?: string) => void
   /** The keys this machine trusts right now: snapshotted once, when it joins the log (or migrates to
    *  this version), so what it already knew then is never news. */
   trustedNow: () => string[]
   /** Whether the trust group holds a removal for `pub` that predates the log. */
   tombstoned: (pub: string) => boolean
+  /** The device whose word that removal was, when it was not made here. */
+  teller: (pub: string) => string | undefined
   /** Whether this machine's user unpaired `pub` here — a local override the log never beats. */
   blocked: (pub: string) => boolean
   /** Whether `pub` may open a session here right now (it is paired). Given, every read of the log trusts
@@ -162,6 +164,8 @@ export interface DeviceRemovalNotice {
   signerPending: boolean
   /** The device removed itself (signed out). */
   selfRemoved: boolean
+  /** The device the signer was told by (deviceHistory.ts). */
+  toldBy?: DevLogToldBy
   at: number
 }
 
@@ -429,11 +433,17 @@ export class DeviceLogSyncer {
   }
 
   /** `gone`, just taken out by `e`, kept flagged: it was new here and nobody had looked at it yet. */
-  private departedOf(gone: DevLogMember, e: DevLogEntry, signerLabel: string): DevLogDeparted {
+  private departedOf(gone: DevLogMember, e: DevLogEntry, signerLabel: string, toldBy: DevLogToldBy | undefined): DevLogDeparted {
     return {
       pub: gone.pub, label: gone.label, kind: gone.kind, machineId: gone.machineId, fingerprint: fp(gone.pub), addedAt: gone.addedAt,
       removedAt: e.at, removedBy: e.signer, removedByLabel: signerLabel, selfRemoved: e.signer === gone.pub,
+      ...(toldBy ? { toldBy } : {}),
     }
+  }
+
+  /** `departed`, with a named teller that `seen` says was looked at new no longer. */
+  private tellersSeen(departed: readonly DevLogDeparted[], seen: (pub: string) => boolean): DevLogDeparted[] {
+    return departed.map((d) => (d.toldBy?.label && seen(d.toldBy.pub) ? { ...d, toldBy: { ...d.toldBy, flagged: false } } : d))
   }
 
   /** `prev` plus `more` (a key once, at its newest), the oldest dropped past DEVLOG_DEPARTED. */
@@ -470,7 +480,10 @@ export class DeviceLogSyncer {
       const unseen = !was && !!add && verified.hashes[add.seq - 1] !== devLogHash(add) && !preLog.has(e.pub) && !this.deps.blocked(e.pub)
       if ((was && pending.includes(e.pub)) || unseen) {
         const member: DevLogMember = was ?? { pub: e.pub, kind: add!.kind, machineId: add!.machineId, label: label ?? add!.label, addedAt: add!.at, seq: add!.seq }
-        out.set(e.pub, this.departedOf(member, e, known.get(e.signer)?.label ?? ''))
+        // One this review lets in, or that left before anyone looked, is as new as one still new here.
+        const unverified = (pub: string): boolean => { const a = adds.get(pub); return !a || verified.hashes[a.seq - 1] !== devLogHash(a) }
+        const toldBy = toldByOf(e, label, (pub) => known.get(pub)?.label, (pub) => pending.includes(pub) || !!base.departed?.some((d) => d.pub === pub) || unverified(pub))
+        out.set(e.pub, this.departedOf(member, e, known.get(e.signer)?.label ?? '', toldBy))
       }
     }
     // Pending here, and not on the reviewed list at all (a branch the backend no longer serves).
@@ -712,6 +725,7 @@ export class DeviceLogSyncer {
         ...file,
         pending: (file.pending ?? []).filter((k) => !confirmed[k]),
         ...this.keptConfirmed({ ...file.confirmed, ...confirmed }, state),
+        ...(file.departed ? { departed: this.tellersSeen(file.departed, (k) => !!confirmed[k]) } : {}),
       })
       for (const pub of pubs) {
         const c = confirmed[pub]
@@ -735,16 +749,17 @@ export class DeviceLogSyncer {
   }
 
   /** The notice for a `remove` that took `gone` out, or null when there is nothing to say: this
-   *  machine's own removal, this machine's own key, or a removal from before it joined. `known` says
+   *  machine's own removal (one it signed on another device's word is not), its own key, or a removal from before it
+   *  joined. `known` says
    *  what each key was called, and what kind it was, BEFORE this removal — the remove entry's own label
    *  and kind are the signer's to pick, so they are never what the person is told. */
-  private removalNotice(e: DevLogEntry, joinedSeq: number, selfPub: string, pending: readonly string[], known: ReadonlyMap<string, Known>): DeviceRemovalNotice | null {
-    if (e.op !== 'remove' || e.seq <= joinedSeq || e.pub === selfPub || e.signer === selfPub) return null
+  private removalNotice(e: DevLogEntry, joinedSeq: number, selfPub: string, pending: readonly string[], known: ReadonlyMap<string, Known>, toldBy: DevLogToldBy | undefined): DeviceRemovalNotice | null {
+    if (e.op !== 'remove' || e.seq <= joinedSeq || e.pub === selfPub || (e.signer === selfPub && !toldBy)) return null
     const was = known.get(e.pub)
     return {
       pub: e.pub, label: was?.label ?? e.label, kind: was?.kind ?? e.kind, fingerprint: fp(e.pub),
       signer: e.signer, signerLabel: known.get(e.signer)?.label ?? '', signerFingerprint: fp(e.signer),
-      signerPending: pending.includes(e.signer), selfRemoved: e.signer === e.pub, at: this.now(),
+      signerPending: pending.includes(e.signer), selfRemoved: e.signer === e.pub, ...(toldBy ? { toldBy } : {}), at: this.now(),
     }
   }
 
@@ -791,11 +806,12 @@ export class DeviceLogSyncer {
     for (const e of [...parsed].sort((a, b) => a.seq - b.seq)) {
       if (e.op === 'add') known.set(e.pub, { label: e.label, kind: e.kind })
       else {
-        const n = this.removalNotice(e, joinedSeq, selfPub, newHere, known)
+        const toldBy = toldByOf(e, known.get(e.pub)?.label, (pub) => known.get(pub)?.label, (pub) => newHere.includes(pub))
+        const n = this.removalNotice(e, joinedSeq, selfPub, newHere, known, toldBy)
         if (n) notices.push(n)
         // A new key nobody looked at, gone again (even within this page): it stays flagged.
         const member = gone.get(e.pub)
-        if (member && newHere.includes(e.pub) && e.pub !== selfPub) departed.push(this.departedOf(member, e, known.get(e.signer)?.label ?? ''))
+        if (member && newHere.includes(e.pub) && e.pub !== selfPub) departed.push(this.departedOf(member, e, known.get(e.signer)?.label ?? '', toldBy))
         known.delete(e.pub)
       }
     }
@@ -853,7 +869,7 @@ export class DeviceLogSyncer {
     const selfPub = this.deps.identity().pub
     if (!state.active[selfPub]) return
     for (const m of Object.values(state.active)) {
-      if (m.pub !== selfPub && this.deps.tombstoned(m.pub) && !this.removing.has(m.pub)) await this.remove(m.pub)
+      if (m.pub !== selfPub && this.deps.tombstoned(m.pub) && !this.removing.has(m.pub)) await this.remove(m.pub, this.deps.teller(m.pub))
     }
   }
 
@@ -874,8 +890,11 @@ export class DeviceLogSyncer {
       const e = parseDevLogEntry(raw)
       if (!e || e.op !== 'remove' || !state.active[e.signer] || suspended.has(e.signer) || !state.active[e.pub]) continue
       if (!verify(b64d(e.signer), devLogMessage(e), b64d(e.sig))) continue
-      const notice = this.removalNotice(e, joinedSeq, selfPub, file.pending ?? [], known)
-      if ((file.pending ?? []).includes(e.pub) && e.pub !== selfPub) departed.push(this.departedOf(state.active[e.pub], e, known.get(e.signer)?.label ?? ''))
+      // Its name may have changed since the freeze.
+      const name = known.get(e.pub)?.label
+      const toldBy = toldByOf(e, name === e.label ? name : undefined, (pub) => known.get(pub)?.label, (pub) => (file.pending ?? []).includes(pub))
+      const notice = this.removalNotice(e, joinedSeq, selfPub, file.pending ?? [], known, toldBy)
+      if ((file.pending ?? []).includes(e.pub) && e.pub !== selfPub) departed.push(this.departedOf(state.active[e.pub], e, known.get(e.signer)?.label ?? '', toldBy))
       delete state.active[e.pub]
       state.removed.push(e.pub)
       this.deps.drop(e.pub)
@@ -902,8 +921,9 @@ export class DeviceLogSyncer {
     this.deps.changed?.()
   }
 
-  /** Remove a device from the log (and so from every device). Signed by this machine. */
-  remove(pub: string): Promise<DeviceLogRemoveResult> {
+  /** Remove a device from the log (and so from every device). Signed by this machine, whoever asked: the log is all some
+   *  devices read. `teller` is the device whose word it was, which the entry says. */
+  remove(pub: string, teller?: string): Promise<DeviceLogRemoveResult> {
     // One removal per key at a time: taking it out here tombstones it in the trust group, which hands
     // it straight back through `onDropped` — that second ask joins this one.
     const running = this.inFlightRemovals.get(pub)
@@ -912,7 +932,7 @@ export class DeviceLogSyncer {
     // Started a tick later, once it is in the map: `removeOnce` drops the key before its first await, and
     // that drop's `onDropped` asks again at once — begun right away, the second ask found no entry and
     // appended its own removal, and this one came back NOT_IN_LOG for a key it had just taken out.
-    const task = Promise.resolve().then(() => this.removeOnce(pub))
+    const task = Promise.resolve().then(() => this.removeOnce(pub, teller))
       // A log that cannot be read is an answer, not a throw: most callers start a removal and do not wait for it.
       .catch((err: unknown): DeviceLogRemoveResult => {
         // A code, not err.message: the person's line is DEVLOG_LINES' (#5366). The log names the kind alone.
@@ -927,7 +947,7 @@ export class DeviceLogSyncer {
     return task
   }
 
-  private async removeOnce(pub: string): Promise<DeviceLogRemoveResult> {
+  private async removeOnce(pub: string, teller?: string): Promise<DeviceLogRemoveResult> {
     const { pub: selfPub, priv } = this.deps.identity()
     for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
       const file = this.deps.store.read()
@@ -937,9 +957,9 @@ export class DeviceLogSyncer {
       if (!target) return { ok: false, error: 'NOT_IN_LOG' }
       if (!state.active[selfPub]) return { ok: false, error: 'NOT_ACTIVE' }
       // Take effect here at once, whatever the backend does with it.
-      this.deps.drop(pub)
+      this.deps.drop(pub, teller)
       const entry = signDevLogEntry(nextDevLogEntry(state, {
-        op: 'remove', pub, kind: target.kind, machineId: target.machineId, label: target.label, signer: selfPub,
+        op: 'remove', pub, kind: target.kind, machineId: target.machineId, label: teller ? removalLabel(teller) : target.label, signer: selfPub,
       }, this.now()), priv)
       const answer = await this.deps.append(entry)
       if (!answer) return { ok: false, error: 'UNAVAILABLE' }
@@ -1226,7 +1246,7 @@ export class DeviceLogSyncer {
     const gone = new Set([...(opts.pubs ?? []), ...(opts.pub !== undefined ? [opts.pub] : [])])
     const keep = (k: string): boolean => (named ? !gone.has(k) : !!opts.baseline) || (suspended.includes(k) && k !== opts.pub)
     const pending = (file.pending ?? []).filter(keep)
-    const departed = (file.departed ?? []).filter((d) => (named ? !gone.has(d.pub) : !!opts.baseline))
+    const departed = this.tellersSeen((file.departed ?? []).filter((d) => (named ? !gone.has(d.pub) : !!opts.baseline)), (k) => !keep(k))
     const lift = opts.pub !== undefined && suspended.includes(opts.pub)
     // The "already on your account" list was looked at: the first read is over, whatever comes after is
     // news — or a backend that stalls that read could add a key to a list nobody will look at again.
