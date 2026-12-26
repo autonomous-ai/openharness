@@ -517,6 +517,47 @@ void main() {
       await close(tester, rig);
     });
 
+    testWidgets('signed out with Settings open, by hand or from elsewhere, '
+        'and in again as another account: that account’s computer is read as '
+        'Settings first opens, and nothing of the last one is said', (
+      tester,
+    ) async {
+      for (final signOut in <Future<void> Function(AppNotifier)>[
+        (app) => app.logout(),
+        (app) async => app.authFailureForTest('Signed out.'),
+      ]) {
+        final rig = await older(tester, usage(40));
+        await openSettings(tester, rig.app);
+        expect(value(tester), '40% used');
+
+        await tester.runAsync(() => signOut(rig.app));
+        await frames(tester);
+        expect(value(tester), isNull);
+        await tester.pumpWidget(const SizedBox());
+        await frames(tester);
+
+        // The next account's one computer runs a Harness from before accounts too.
+        rig.api.onMachines = () async => [
+          remoteMachine('next', name: 'Next Mac'),
+        ];
+        rig.conn('next').answers['usage_read'] = (_) => usage(70);
+        await tester.runAsync(() async {
+          await rig.app.signInWithCode(email: 'next@example.com', code: '1');
+          await settle();
+          rig.app.connectionStatusForTest('next', ConnectionStatus.connected);
+          await settle();
+        });
+        await openSettings(tester, rig.app);
+        expect(value(tester), '70% used');
+        expect((reads(rig, 'next'), reads(rig, 'old')), (1, 1));
+
+        await openAccounts(tester);
+        expect(find.textContaining('40% used'), findsNothing);
+        expect(find.text('Old Mac'), findsNothing);
+        await close(tester, rig);
+      }
+    });
+
     testWidgets('it is asked nothing in a pocket, or with Settings closed; its '
         'turn ending asks it again, once a minute at most', (tester) async {
       final rig = await older(tester, usage(40));
