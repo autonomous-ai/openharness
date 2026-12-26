@@ -259,11 +259,9 @@ export type CodexRowChoice =
   | { row: CodexPickerRow; opens: 'unknown' }
   | { error: 'MODEL_UNAVAILABLE' | 'EFFORT_UNSUPPORTED' }
 
-/** Whether two spellings are one model's name: a single hyphen and a single space between two words are the
- *  same, nothing else is. */
+/** Whether two spellings are one model's name: a hyphen and a space are the same, one for one; nothing else is. */
 export function sameCodexName(a: string, b: string): boolean {
-  const spaced = (name: string) => name.replace(/(?<=\w)-(?=\w)/g, ' ')
-  return spaced(a) === spaced(b)
+  return a.replaceAll('-', ' ') === b.replaceAll('-', ' ')
 }
 
 function names(row: CodexPickerRow, model: { slug: string; displayName: string }): boolean {
@@ -292,9 +290,8 @@ function appliedAtOnce(entry: CodexCatalogModel, quick: boolean): string | null 
  * Fails closed: a row is chosen only when exactly one row names the target, by its slug or by its
  * catalog display name, and no other model the list could hold carries that name ([sameCodexName], so two
  * that a hyphen alone tells apart are refused, the exact one too). A target the catalog does not describe
- * is only the row that is its slug to the letter. Anything less
- * answers MODEL_UNAVAILABLE and nothing is pressed, because a digit applies the row it lands on and
- * saves it as the person's default model.
+ * is only the row that is its slug to the letter. Anything less answers MODEL_UNAVAILABLE and nothing is
+ * pressed, because a digit applies the row it lands on and saves it as the person's default model.
  */
 export function chooseCodexRow(
   picker: CodexPicker,

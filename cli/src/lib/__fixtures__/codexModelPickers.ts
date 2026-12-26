@@ -1,5 +1,5 @@
 /**
- * Codex's `/model` pickers as 0.145 and 0.160 draw them. Built from Codex's own code, read only, not
+ * Codex's `/model` pickers. 0.180's is captured; 0.145's and 0.160's are built from Codex's own code, read only, not
  * captured (no Codex was run): the insta snapshots and render code at rust-v0.145.0 and rust-v0.160.0
  * (`tui/src/chatwidget/snapshots/`, `chatwidget/model_popups.rs`, `luna_reserve_model.rs`,
  * `bottom_pane/list_selection_view.rs`). The text and layout are theirs; the styling is the one
