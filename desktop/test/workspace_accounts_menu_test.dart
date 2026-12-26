@@ -302,7 +302,6 @@ void main() {
       (80.0, '80%', WorkspaceUsageTone.low),
       (95.0, '95%', WorkspaceUsageTone.exhausted),
       (99.8, '99%', WorkspaceUsageTone.exhausted),
-      (100.0, '100%', WorkspaceUsageTone.exhausted),
     ]) {
       final shown = of(claude, read(used)).accounts.single;
       expect((shown.figure, shown.tone), (figure, tone));
@@ -328,6 +327,25 @@ void main() {
       ('Limited', WorkspaceUsageTone.exhausted),
     );
     expect(limited.detail, contains('Limited · resets in 9m'));
+    // So does one whose week or 5-hour window is spent before any agent stopped at it, until it starts over (#6267).
+    final session = AccountWindow(
+      limit: AccountLimit.fiveHour,
+      label: 'Session',
+      usedPercent: 100,
+      at: now,
+      resetsAt: now.add(const Duration(minutes: 21)),
+    );
+    for (final (usage, line) in [
+      (read(100), 'Limited · resets in 2h 0m'),
+      (AccountUsage([session, ...read(8).windows]), 'Limited · resets in 21m'),
+    ]) {
+      final spent = of(claude, usage).accounts.single;
+      expect(
+        (spent.figure, spent.tone),
+        ('Limited', WorkspaceUsageTone.exhausted),
+      );
+      expect(spent.detail, contains(line));
+    }
     // An old figure says so: in the tooltip alone, then from an hour on in the bar too.
     final old = of(claude, read(30, ago: const Duration(minutes: 12)));
     expect(old.accounts.single.figure, '30%');
@@ -378,20 +396,26 @@ void main() {
       'Account 1',
       'Usage unavailable',
     ]);
-    // A limit stays until it resets, said in place of the week's figure however low that is (#6267); what was read with
-    // it says its age in the tooltip.
+    // A limit stays until it resets, said in place of the week's figure however low that is (#6267): with the week spent
+    // too, until the later reset. What was read with it says its age in the tooltip.
     final untilNine = account(
       AccountEngine.claude,
       limited: now.add(const Duration(minutes: 9)),
     );
-    for (final (used, ago, lines) in [
+    for (final (used, ago, reset, lines) in [
       (
         100.0,
         const Duration(minutes: 12),
+        '2h 0m',
         ['Read 12 min ago', 'Weekly — 100% used · resets in 2h 0m'],
       ),
-      (100.0, hours, ['Weekly — 100% used · 2h ago · resets in 2h 0m']),
-      (8.0, Duration.zero, ['Weekly — 8% used · resets in 2h 0m']),
+      (
+        100.0,
+        hours,
+        '2h 0m',
+        ['Weekly — 100% used · 2h ago · resets in 2h 0m'],
+      ),
+      (8.0, Duration.zero, '9m', ['Weekly — 8% used · resets in 2h 0m']),
     ]) {
       final shown = of(untilNine, read(used, ago: ago)).accounts.single;
       expect(
@@ -399,7 +423,7 @@ void main() {
         ('Limited', WorkspaceUsageTone.exhausted),
       );
       expect(shown.detail.split('\n').skip(2), [
-        'Limited · resets in 9m',
+        'Limited · resets in $reset',
         ...lines,
       ]);
     }

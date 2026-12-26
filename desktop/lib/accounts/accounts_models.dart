@@ -278,7 +278,7 @@ class AccountWindow extends UsageWindow {
     required this.at,
     super.resetsAt,
     this.model,
-  });
+  }) : super(oneModel: limit == AccountLimit.model);
 
   final AccountLimit limit;
   final String? model;
@@ -346,6 +346,9 @@ class AccountUsage {
             .firstOrNull;
     return window == null || window.isOver(now) ? null : window;
   }
+
+  /// Until when its 5-hour window or week stops the account as of [now] ([spentUntil]); null while neither does.
+  DateTime? limitedUntil(DateTime now) => spentUntil(windows, now);
 
   /// Whether one of the account's two limits has been read.
   bool get isOfAccount =>

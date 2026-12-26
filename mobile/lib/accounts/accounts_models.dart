@@ -280,7 +280,7 @@ class AccountWindow extends UsageWindow {
     required this.at,
     super.resetsAt,
     this.model,
-  });
+  }) : super(oneModel: model != null);
 
   final String window;
 
@@ -337,6 +337,9 @@ class AccountUsage {
 
   /// Whether one of them has been read.
   bool get isOfAccount => _limits.isNotEmpty;
+
+  /// Until when its 5-hour window or week stops the account as of [now] ([spentUntil]); null while neither does.
+  DateTime? limitedUntil(DateTime now) => spentUntil(_windows, now);
 
   /// The account's one figure (#6267): its week while that still says what is used [now]. With a week read that is
   /// over, null: the 5-hour figure never stands in for it. Only a plan with no week at all shows its 5-hour window.

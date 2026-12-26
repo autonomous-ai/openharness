@@ -66,8 +66,8 @@ class UsageWindow {
   final DateTime? resetsAt;
 
   /// Whether it limits one model alone (Claude's Fable week) rather than the whole account. Set where the lab's answer
-  /// is read, as only there is it known: a label could say either. A spent one stops that model, never the account, so
-  /// it never makes the account Limited ([ProviderUsage.limitedUntil]).
+  /// or a computer's reading of it is read, as only there is it known: a label could say either. A spent one stops that
+  /// model, never the account, so it never makes the account Limited ([spentUntil]).
   final bool oneModel;
 }
 
@@ -135,6 +135,25 @@ String windowUsedLine(UsageWindow window, DateTime now, {DateTime? at}) {
   );
 }
 
+/// Until when [windows] stop their account as of [now] (#6267): its 5-hour window or its week is spent and starts over
+/// after [now]. With both spent, the later reset, as the account runs again only once both have. Null while it runs. One
+/// model's own window ([UsageWindow.oneModel]) never counts. The lab's answer ([ProviderUsage.limitedUntil]) and the
+/// computers' readings of an account (`AccountUsage.limitedUntil`) both go by it.
+DateTime? spentUntil(Iterable<UsageWindow> windows, DateTime now) {
+  DateTime? until;
+  for (final window in windows) {
+    final resets = window.resetsAt;
+    if (window.oneModel ||
+        window.usedPercent < 100 ||
+        resets == null ||
+        !resets.isAfter(now)) {
+      continue;
+    }
+    if (until == null || resets.isAfter(until)) until = resets;
+  }
+  return until;
+}
+
 /// One account's reading: every window it reports, or why there is none.
 class ProviderUsage {
   const ProviderUsage({
@@ -183,23 +202,8 @@ class ProviderUsage {
       windows.where((each) => each.label == kWeeklyWindowLabel).firstOrNull ??
       windows.firstOrNull;
 
-  /// Until when the account is stopped as of [now] (#6267): its 5-hour window or its week is spent and starts over after
-  /// [now]. With both spent, the later reset, as the account runs again only once both have. Null while it runs. One
-  /// model's own window ([UsageWindow.oneModel]) never counts.
-  DateTime? limitedUntil(DateTime now) {
-    DateTime? until;
-    for (final window in windows) {
-      final resets = window.resetsAt;
-      if (window.oneModel ||
-          window.usedPercent < 100 ||
-          resets == null ||
-          !resets.isAfter(now)) {
-        continue;
-      }
-      if (until == null || resets.isAfter(until)) until = resets;
-    }
-    return until;
-  }
+  /// Until when the account is stopped as of [now] ([spentUntil]). Null while it runs.
+  DateTime? limitedUntil(DateTime now) => spentUntil(windows, now);
 
   /// The words of [figure] as of [now]: `Limited · resets in 21m` while the account is stopped ([limitedUntil]), else
   /// what is used of it ([figureUsed]). Null with no figure. Every screen that prints the lab's answer says it with this,

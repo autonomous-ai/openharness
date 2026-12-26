@@ -1140,6 +1140,36 @@ void main() {
         'Limited · resets in 3h 11m',
       );
       expect(line(const [], limitedUntil: _ago(minute)), isNull);
+      // Its 5-hour window or week spent says it before any agent stopped at it, until the later reset (#6267).
+      final session = windowJson(
+        100,
+        at: _ago(minute),
+        resetsAt: _in(const Duration(minutes: 21, seconds: 30)),
+        window: 'five_hour',
+      );
+      final week = windowJson(
+        8,
+        at: _ago(minute),
+        resetsAt: _in(const Duration(days: 3)),
+      );
+      expect(line([session, week]), 'Limited · resets in 21m');
+      expect(
+        line([
+          session,
+          week,
+        ], limitedUntil: _in(const Duration(hours: 2, minutes: 5))),
+        'Limited · resets in 2h 5m',
+      );
+      expect(
+        line([
+          windowJson(
+            100,
+            at: _ago(minute),
+            resetsAt: _in(const Duration(hours: 3, minutes: 11)),
+          ),
+        ], limitedUntil: _in(const Duration(minutes: 10))),
+        'Limited · resets in 3h 11m',
+      );
       expect(line(const [], state: 'out'), 'Sign in to see usage');
       expect(line(const [], state: 'missing'), 'Folder not found');
       expect(line(const [], state: 'apiKey'), 'Uses an API key');

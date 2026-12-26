@@ -82,7 +82,7 @@ class _AccountRowState extends State<AccountRow> {
       line: usageLine(account, widget.usage, widget.now),
       limited:
           account.state == AccountState.signedIn &&
-          isLimited(account, widget.now),
+          isLimited(account, widget.usage, widget.now),
       used: account.state == AccountState.signedIn
           ? widget.usage?.shown(widget.now)?.usedPercent
           : null,

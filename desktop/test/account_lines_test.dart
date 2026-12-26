@@ -936,7 +936,8 @@ void main() {
     },
   );
 
-  // An account's one figure is its week, on both apps (#6267): the phone's test reads these cases too.
+  // An account's one figure is its week, on both apps (#6267), and it is Limited while an agent was stopped at its limit or its
+  // 5-hour window or week is spent: the phone's test reads these cases too.
   test('the line and the bar of an account say its week', () {
     final file = jsonDecode(
       File('../cli/src/accounts/__fixtures__/lines.json').readAsStringSync(),
@@ -969,6 +970,11 @@ void main() {
       expect(
         account.usage?.shown(now)?.usedPercent,
         (each['bar'] as num?)?.toDouble(),
+        reason: name,
+      );
+      expect(
+        isLimited(account, account.usage, now),
+        each['limited'],
         reason: name,
       );
     }

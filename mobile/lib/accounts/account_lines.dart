@@ -169,7 +169,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
       return account.unknownLine ?? "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
-  if (limitLine(account, now) case final limit?) return limit;
+  if (limitLine(account, usage, now) case final limit?) return limit;
   final shown = usage?.shown(now);
   if (shown == null) {
     return (usage?.isOfAccount ?? false) || account.usageUnavailable
@@ -185,11 +185,27 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
 
 String useOnLabel(String computer) => 'Use on $computer';
 
-/// `Limited · resets in 3h` while [account] is at its limit; null otherwise.
-String? limitLine(EngineAccount account, DateTime now) =>
-    account.limitedUntil?.isAfter(now) ?? false
-    ? withReset('Limited', account.limitedUntil, now)
-    : null;
+/// Until when [account] is Limited as of [now] (#6267): an agent stopped at its limit there ([EngineAccount.limitedUntil]),
+/// or its 5-hour window or week is spent by [usage] ([AccountUsage.limitedUntil]). With both, the later reset, as it runs
+/// again only once both have. Null while neither stands. The Desktop's rule.
+DateTime? limitedUntil(
+  EngineAccount account,
+  AccountUsage? usage,
+  DateTime now,
+) {
+  final recorded = account.limitedUntil, spent = usage?.limitedUntil(now);
+  final until = recorded == null || spent != null && spent.isAfter(recorded)
+      ? spent
+      : recorded;
+  return until != null && until.isAfter(now) ? until : null;
+}
+
+/// `Limited · resets in 3h` while [account] is at its limit ([limitedUntil]); null otherwise.
+String? limitLine(EngineAccount account, AccountUsage? usage, DateTime now) =>
+    switch (limitedUntil(account, usage, now)) {
+      final until? => withReset('Limited', until, now),
+      null => null,
+    };
 
 // Move all (#5820): the running agents go to one account too. The Desktop's words.
 const kNewOnly = 'New only',

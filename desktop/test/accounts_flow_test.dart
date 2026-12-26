@@ -1841,11 +1841,11 @@ void main() {
     },
   );
 
-  // A spent 5-hour window stops the account though its week is low (#6267): the status bar says Limited in place of the
-  // figure, and Settings ▸ Accounts says when it resets, over the week's bar. Set HARNESS_USAGE_CAPTURE_DIR to a folder to
-  // write what it draws.
+  // A spent 5-hour window stops the account though its week is low (#6267), before any agent has stopped at it: the status
+  // bar says Limited in place of the figure, and Settings ▸ Accounts says when it resets in red, over the week's bar. Set
+  // HARNESS_USAGE_CAPTURE_DIR to a folder to write what it draws.
   testWidgets(
-    'a limited account says Limited on the status bar and in Settings ▸ Accounts',
+    'a spent 5-hour window says Limited on the status bar and in Settings ▸ Accounts',
     (tester) async {
       final pictures = Platform.environment['HARNESS_USAGE_CAPTURE_DIR'];
       if (pictures != null) {
@@ -1857,28 +1857,23 @@ void main() {
       final studio = _Computer(
         'studio',
         claude: [
-          {
-            ..._account(
-              'default',
-              usage: [
-                {
-                  'window': 'five_hour',
-                  'usedPercent': 100,
-                  'resetsAt': at(resets),
-                  'at': at(Duration.zero),
-                },
-                {
-                  'window': 'seven_day',
-                  'usedPercent': 8,
-                  'resetsAt': at(
-                    const Duration(days: 3, hours: 9, minutes: 30),
-                  ),
-                  'at': at(Duration.zero),
-                },
-              ],
-            ),
-            'limitedUntil': at(resets),
-          },
+          _account(
+            'default',
+            usage: [
+              {
+                'window': 'five_hour',
+                'usedPercent': 100,
+                'resetsAt': at(resets),
+                'at': at(Duration.zero),
+              },
+              {
+                'window': 'seven_day',
+                'usedPercent': 8,
+                'resetsAt': at(const Duration(days: 3, hours: 9, minutes: 30)),
+                'at': at(Duration.zero),
+              },
+            ],
+          ),
         ],
       );
       final window = _Window(tester, [studio]);
@@ -1899,9 +1894,11 @@ void main() {
       await captureWindow(tester, pictures, 'desktop-status-bar-limited');
 
       await window.openAccounts();
+      final line = window.inRow('default', 'Limited · resets in 21m');
+      expect(line, findsOneWidget);
       expect(
-        window.inRow('default', 'Limited · resets in 21m'),
-        findsOneWidget,
+        tester.widget<Text>(line).style?.color,
+        grid.AppPalette.usageCritical,
       );
       expect(
         find.descendant(

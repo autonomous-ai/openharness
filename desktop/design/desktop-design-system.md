@@ -1835,7 +1835,7 @@ waiting for keychain access. Allow it, then refresh.`, wrapped in the column. On
 0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour: never the 5-hour figure in its place. At any limit, the 5-hour one
-too, the line is `Limited · resets in 21m` in `usageCritical`, over the week's bar, until that reset; then the week's line again. An account with
+too, or its 5-hour window or week is spent, the line is `Limited · resets in 21m` in `usageCritical`, over the week's bar, until the later reset; then the week's line again. An account with
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
@@ -1983,7 +1983,7 @@ reset stay in the tooltip, with the reading's age from 2 minutes. From an hour o
 its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
 80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. An account at any limit, the
-5-hour one too, says `Limited` in place of its percent, in `usageCritical`, until that reset; its tooltip is as
+5-hour one too, or its 5-hour window or week is spent, says `Limited` in place of its percent, in `usageCritical`, until the later reset; its tooltip is as
 above. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
@@ -2005,7 +2005,7 @@ account, the one in use with its folder gone, and a computer that has not told i
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
 its week, in the context's face, ink and joins; Powerline themes give it its own segment, the
 machine's colours turned round. The percent has the footer's colours; with no reading, the name alone; at any
-limit `Work Limited`, in `usageCritical`. The tooltip has the windows and resets, as a subscription icon's has; a
+limit, or its 5-hour window or week is spent, `Work Limited`, in `usageCritical`. The tooltip has the windows and resets, as a subscription icon's has; a
 screen reader hears `Work, 65% used` (`Work, Limited`), then the tooltip.
 A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
 computer has 2 or more accounts of that engine; a Codex one only shows where its computer's list doesn't say its

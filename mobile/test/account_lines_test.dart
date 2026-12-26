@@ -748,6 +748,10 @@ void main() {
           account.usage?.shown(now)?.usedPercent,
           (each['bar'] as num?)?.toDouble(),
         );
+        expect(
+          limitedUntil(account, account.usage, now) != null,
+          each['limited'],
+        );
       });
     }
   });

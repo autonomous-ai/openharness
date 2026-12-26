@@ -40,6 +40,7 @@ _Json _account(
   String? name,
   double? used,
   Duration? limitedFor,
+  Duration? sessionSpentFor,
 }) {
   final now = DateTime.now();
   int at(Duration from) => now.add(from).millisecondsSinceEpoch;
@@ -52,6 +53,13 @@ _Json _account(
     'state': 'in',
     if (limitedFor != null) 'limitedUntil': at(limitedFor),
     'usage': [
+      if (sessionSpentFor != null)
+        {
+          'window': 'five_hour',
+          'usedPercent': 100,
+          'resetsAt': at(sessionSpentFor),
+          'at': at(Duration.zero),
+        },
       if (used != null)
         {
           'window': 'seven_day',
@@ -354,7 +362,10 @@ class _Window {
       find.descendant(of: field, matching: find.byType(RichText)),
     )) {
       text.text.visitChildren((span) {
-        if (span is TextSpan && '${span.text}'.contains('%')) spans.add(span);
+        // A percent, or Limited in its place.
+        if (span is TextSpan && '${span.text}'.contains(RegExp('%|Limited'))) {
+          spans.add(span);
+        }
         return true;
       });
     }
@@ -514,37 +525,52 @@ void main() {
       expect(personal.id, isNot(work.id));
     });
 
-    // A stopped account says so in place of its week's figure (#6267); its tooltip stays as it is.
-    testWidgets('a limited account says Limited ($on)', (tester) async {
-      final studio = _Computer('studio', [
-        _account('default', used: 73),
-        _account(
-          'work',
-          number: 1,
-          name: 'Work',
-          used: 8,
-          limitedFor: const Duration(minutes: 21, seconds: 30),
-        ),
-      ]);
-      final window = _Window(tester, [studio], native: native);
-      await window.openAgent(studio, account: 'work');
-      await window.show();
-      expect(window.shown, 'Work Limited');
-      final tooltip = RegExp(r'^Work\nClaude Code\nLimited · resets in 21m');
-      if (native) {
-        expect(window.nativeField!['label'], 'Work, Limited');
-        expect(window.nativeField!['detail'], matches(tooltip));
-      } else {
-        expect(
-          find.descendant(
-            of: find.byKey(const ValueKey('workspace-pane-context')),
-            matching: find.bySemanticsLabel('Work, Limited'),
+    // A stopped account says so in place of its week's figure (#6267), in red, whether an agent stopped at its limit or
+    // its 5-hour window is spent before any did; its tooltip stays as it is.
+    for (final (why, recorded) in [
+      ('an agent stopped at its limit', true),
+      ('its 5-hour window spent', false),
+    ]) {
+      testWidgets('an account says Limited with $why ($on)', (tester) async {
+        const resets = Duration(minutes: 21, seconds: 30);
+        final studio = _Computer('studio', [
+          _account('default', used: 73),
+          _account(
+            'work',
+            number: 1,
+            name: 'Work',
+            used: 8,
+            limitedFor: recorded ? resets : null,
+            sessionSpentFor: recorded ? null : resets,
           ),
-          findsOneWidget,
+        ]);
+        final window = _Window(tester, [studio], native: native);
+        await window.openAgent(studio, account: 'work');
+        await window.show();
+        expect(window.shown, 'Work Limited');
+        expect(
+          window.figureInk,
+          statusLineInkOnSurface(
+            grid.AppPalette.usageCritical,
+            grid.AppTheme.palette.value.workspace,
+          ),
         );
-        expect(find.byTooltip(tooltip), findsOneWidget);
-      }
-    });
+        final tooltip = RegExp(r'^Work\nClaude Code\nLimited · resets in 21m');
+        if (native) {
+          expect(window.nativeField!['label'], 'Work, Limited');
+          expect(window.nativeField!['detail'], matches(tooltip));
+        } else {
+          expect(
+            find.descendant(
+              of: find.byKey(const ValueKey('workspace-pane-context')),
+              matching: find.bySemanticsLabel('Work, Limited'),
+            ),
+            findsOneWidget,
+          );
+          expect(find.byTooltip(tooltip), findsOneWidget);
+        }
+      });
+    }
 
     testWidgets('a click opens the Models picker for that pane ($on)', (
       tester,
