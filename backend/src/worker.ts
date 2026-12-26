@@ -68,7 +68,7 @@ async function start(): Promise<void> {
 
   machineBillingWorkerService.start()
   productUsagePeopleRollupService.start()
-  // Usage receipts from when they lived 36 days, a few at a time until none are left (lib/productUsageReceiptSweep.ts).
+  // Usage receipts from before their expiry was spread over a day, a few at a time until none are left (lib/productUsageReceiptSweep.ts).
   stopReceiptSweep = startReceiptSweep(prisma)
   // Once after the release that deleted the Swarm (anh Dee, 2026-11-14): everything it stored goes, its files, its shares and its
   // collections, and the job stops once a pass finds nothing left (lib/db/swarmDataRemoval.ts). Irreversible.
