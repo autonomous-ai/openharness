@@ -14,9 +14,10 @@ of that day is refused before its receipt is looked up, so it cannot count again
 a report accepted in the day's last moment and for clocks that differ.
 
 **The one exception: feedback.** An answer to a feedback card keeps its id when it is sent again, but the server gives it the
-day it arrives, so only its receipt stops it counting twice. Until now that held for four days. For the receipts the sweep
-takes it holds for three: an answer counted by the release before, whose reply was lost, counts again if the same card is
-still open and pressed again after three days. For new receipts it holds for four to five days.
+day it arrives, so only its receipt stops it counting twice. Counted from 00:00Z of the answer's day, that held for four days.
+For a receipt the sweep takes it holds for three days and an hour: an answer counted by the release before, whose reply was
+lost, counts again if the same card is still open and pressed again from 01:00Z of the third day after it. For a new receipt
+it holds for four to five days.
 
 **The end.** The sweep logs `done` and stops once no receipt expires at a 00:00Z from the next one to today + 4 days, about
 three days after the last server that writes such receipts is gone. A worker restart checks once more. Take the sweep out
