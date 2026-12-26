@@ -77,6 +77,9 @@ class UsageWindow {
   /// it is open, so a seconds figure would be wrong for most of its life.
   String? resetsInLabel({DateTime? now}) =>
       countdownLabel(resetsAt, now ?? DateTime.now());
+
+  /// `20% used`, as the desktop words it.
+  String get usedLabel => '${percentUsed(usedPercent)} used';
 }
 
 /// The time to [at] as [UsageWindow.resetsInLabel] prints it.

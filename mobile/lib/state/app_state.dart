@@ -98,7 +98,6 @@ import 'session_content_search.dart';
 import 'waiting_messages_store.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
-import '../usage/usage_summary.dart';
 import '../phone/phone_name_store.dart';
 import '../phone/phone_status.dart' show PhoneActivity, phoneActivityOf;
 import '../phone/voice_input_controller.dart';
@@ -2544,8 +2543,6 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.reset();
     _accounts?.reset();
     _automaticSwitch?.reset();
-    // The Settings row's usage figure was this account's — see [lastUsageRead].
-    lastUsageRead.value = null;
     expandedMachines.clear();
     selectedMachineId = null;
     // ⚠️ The saved session goes too. The socket that said so (a refresh refused, 4403) is the only
@@ -2839,10 +2836,8 @@ class AppNotifier extends ChangeNotifier {
     pendingComputerSignIn = null;
     // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
     VoiceInputController.forgetKeptTakes();
-    // The Settings row's usage figure was this account's — see [lastUsageRead]. Here, before the
-    // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
-    lastUsageRead.value = null;
-    // Nor the messages, which that sign-in reads from the phone's disk.
+    // The messages go here, before the awaits below: a sign-in started meanwhile reads them from the
+    // phone's disk.
     sentMessages.clear();
     _closedHistory.clear();
     // Best-effort and fire-and-forget: local state is cleared below regardless, but the saved

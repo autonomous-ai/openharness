@@ -1904,7 +1904,9 @@ void main() {
     ) async {
       final page = await offeredTeam(tester);
       final held = page.conn.held = Completer<void>();
+      // Pulled down: a list read inside the minute is not read again as the page opens.
       page.app.accounts.open();
+      unawaited(page.app.accounts.refresh());
       page.app.accounts.close();
       page.accounts = teamElsewhere();
       await page.tap('Sign in');

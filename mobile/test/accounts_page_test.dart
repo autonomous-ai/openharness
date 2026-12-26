@@ -775,17 +775,18 @@ void main() {
     studio().serve(rig.conn('m'));
     await goes(online: true);
     expect(row('m', 'Work'), findsOneWidget);
-    expect((lists(rig, 'm').length, lists(rig, 'n').length), (2, 1));
+    // Settings, the page as it opened (no list came, so the minute counts for none), and the line back on.
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (3, 1));
     // It says so again: nothing new.
     await goes(online: true);
-    expect(lists(rig, 'm'), hasLength(2));
+    expect(lists(rig, 'm'), hasLength(3));
 
     // Off, and then the line went as well: the new line is one reading.
     await goes(online: false);
     rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await frames(tester);
-    expect(lists(rig, 'm'), hasLength(3));
+    expect(lists(rig, 'm'), hasLength(4));
     await close(tester, rig);
   });
 

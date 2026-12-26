@@ -611,6 +611,9 @@ String _inUse(String name, int count) => switch (count) {
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 
+/// The accounts' page of a person with no computer of their own yet.
+const kLinkComputer = 'Link a computer to see its accounts.';
+
 String? _computerError(Object? error, String computer) => switch (error) {
   'UNREACHABLE' => computerOfflineLine(computer),
   'UNSUPPORTED' => updateLine(computer),

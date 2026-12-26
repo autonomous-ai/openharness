@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness_mobile/usage/usage_pressure.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
 /// The one model both vendors are read into, and the two parsers every figure
@@ -222,42 +221,20 @@ void main() {
     });
   });
 
-  group('usage pressure', () {
-    // The desktop's thresholds: neutral below 80% used, amber from there, red
-    // from 95%.
+  group('used', () {
     UsageWindow used(double percent) =>
         UsageWindow(label: 'Weekly', usedPercent: percent);
 
-    test('calm at 79% used, amber at 80% and at 94%, red at 95%', () {
-      expect(used(0).pressure, UsagePressure.calm);
-      expect(used(79).pressure, UsagePressure.calm);
-      expect(used(kUsageLowUsed.toDouble()).pressure, UsagePressure.warn);
-      expect(used(94).pressure, UsagePressure.warn);
-      expect(
-        used(kUsageCriticalUsed.toDouble()).pressure,
-        UsagePressure.critical,
-      );
-      expect(used(100).pressure, UsagePressure.critical);
-    });
-
-    test('judged on the whole percent it prints, as the desktop judges it', () {
-      // 79.5% prints as 80%, and a figure printed as 80% is amber.
+    test('worded on the whole percent, as the desktop words it, never rounded '
+        'away', () {
       expect(used(79.5).usedLabel, '80% used');
-      expect(used(79.5).pressure, UsagePressure.warn);
       expect(used(79.4).usedLabel, '79% used');
-      expect(used(79.4).pressure, UsagePressure.calm);
-      expect(used(94.5).usedLabel, '95% used');
-      expect(used(94.5).pressure, UsagePressure.critical);
-    });
-
-    test('used is worded as the desktop words it, never rounded away', () {
       expect(used(20).usedLabel, '20% used');
       expect(used(0).usedLabel, '0% used');
       expect(used(100).usedLabel, '100% used');
       // A partly spent window reads neither untouched nor gone.
       expect(used(0.4).usedLabel, '<1% used');
       expect(used(99.6).usedLabel, '99% used');
-      expect(used(double.nan).pressure, UsagePressure.calm);
     });
   });
 }

@@ -12,6 +12,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/usage/usage_window.dart';
 
 import 'phone_header.dart';
 import 'phone_navigation.dart';
@@ -20,16 +21,124 @@ import 'phone_status.dart';
 import 'settings_row.dart';
 import 'tty.dart';
 
-/// The Settings ▸ Accounts row. Null while no computer could show any.
-Widget? buildAccountsSettingsRow(BuildContext context, AppNotifier notifier) =>
-    notifier.accountsMachines.isEmpty
-    ? null
-    : SettingsRow(
-        title: 'Accounts',
-        onTap: () =>
-            Navigator.of(context)
-                .push(phoneRoute((_) => AccountsPage(notifier: notifier))),
-      );
+/// The Settings ▸ Accounts row, in Usage's place (#6278): its value is the account closest to its end, as the page's rows
+/// say it. While Settings is in front it holds each of the person's own computers' lists open, so they are read as it
+/// opens, and not again within a minute; a computer shared with them is never among them.
+class AccountsSettingsRow extends StatefulWidget {
+  const AccountsSettingsRow({super.key, required this.notifier});
+
+  final AppNotifier notifier;
+
+  @override
+  State<AccountsSettingsRow> createState() => _AccountsSettingsRowState();
+}
+
+class _AccountsSettingsRowState extends State<AccountsSettingsRow>
+    with WidgetsBindingObserver {
+  AppNotifier get _notifier => widget.notifier;
+
+  /// The computers whose lists it holds open, each by a form of its own: a form names one computer.
+  final _forms = <String, Object>{};
+
+  /// Settings is in front: not in a pocket.
+  bool _inFront = true;
+
+  /// What it said last while Settings is open: a read that fails or is slow leaves it, rather than a value that comes and
+  /// goes. Nothing of it outlives the page, or the account.
+  String? _said;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _notifier.addListener(_openEach);
+    _openEach();
+  }
+
+  /// Holds open each own computer not held yet: one may be linked, or listed, while Settings is open.
+  void _openEach() {
+    if (!_inFront) return;
+    for (final machine in _notifier.accountsMachines) {
+      final id = machine.machine.machineId;
+      if (_forms.containsKey(id)) continue;
+      _notifier.accounts.openForNames(_forms[id] = Object(), id);
+    }
+  }
+
+  void _closeEach() {
+    for (final form in _forms.values) {
+      _notifier.accounts.closeFor(form);
+    }
+    _forms.clear();
+  }
+
+  /// In a pocket nothing is asked for it; back in front, each list older than a minute is read.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        _inFront = false;
+        _closeEach();
+      case AppLifecycleState.resumed:
+        _inFront = true;
+        _openEach();
+      case AppLifecycleState.inactive || AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notifier.removeListener(_openEach);
+    _closeEach();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Signed out, or none of the person's own: nothing said before stands.
+    if (_notifier.accountsMachines.isEmpty) _said = null;
+    _said = _closestToEnd(DateTime.now()) ?? _said;
+    return SettingsRow(
+      title: 'Accounts',
+      value: _said,
+      onTap: () => Navigator.of(context)
+          .push(phoneRoute((_) => AccountsPage(notifier: _notifier))),
+    );
+  }
+
+  /// Of the accounts signed in on the person's own computers, the one closest to its end as of [now], as its row says it:
+  /// Limited before any that runs, else the fullest week. One account on two computers is one figure, its newest
+  /// ([AccountsController.usageOf]). Null while nothing is read: no figure is never 0%.
+  String? _closestToEnd(DateTime now) {
+    ({bool limited, double used, String line})? closest;
+    void consider(bool limited, double used, String line) {
+      final other = closest;
+      if (other == null ||
+          limited && !other.limited ||
+          limited == other.limited && used > other.used) {
+        closest = (limited: limited, used: used, line: line);
+      }
+    }
+
+    final accounts = _notifier.accounts;
+    for (final machine in _notifier.accountsMachines) {
+      for (final engine in accounts.of(machine.machine.machineId)) {
+        for (final account in engine.accounts) {
+          if (account.state != AccountState.signedIn) continue;
+          final usage = accounts.usageOf(account);
+          if (limitLine(account, usage, now) case final line?) {
+            consider(true, 100, line);
+          } else if (usage?.shown(now) case final shown?) {
+            consider(false, shown.usedPercent, figureUsed(shown));
+          }
+        }
+      }
+    }
+    return closest?.line;
+  }
+}
 
 /// Settings ▸ Accounts: the Claude Code and Codex accounts on each of the person's computers, what is used of them, and
 /// the one new agents start on. An account is added and signed in to as on the Desktop's page: its computer runs the
@@ -284,6 +393,8 @@ class _AccountsPageState extends State<AccountsPage>
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _AutomaticChoice(_automatic),
+                            if (widget.notifier.accountsMachines.isEmpty)
+                              const _Line(kLinkComputer, top: 22),
                             for (final machine
                                 in widget.notifier.accountsMachines)
                               KeyedSubtree(
