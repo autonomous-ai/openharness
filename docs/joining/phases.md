@@ -256,6 +256,12 @@ The leader decides which items go in a batch and which alone (Batch pull request
 - **Checked once, at that SHA,** all at the same time, by the keeper's testers: the local gates
   (`scripts/local-checks.py --run`), one core review of the whole batch when a core file changed, and the checks PR CI
   does not run that its items name. Nothing heavy runs beside the local gates on that machine.
+  - **Form B** is the line hash a core review names its change by: the first 16 characters of the SHA-256 of every added
+    and removed line in the files `cli/src/architecture.coreFiles.txt` lists. A commit that leaves those lines as they
+    are keeps it. `<main>` is the `main` commit joined last:
+    `git diff <main> <head> -- $(git show <head>:cli/src/architecture.coreFiles.txt | grep -vE '^(#|$)' | sed 's#^#cli/src/#') | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' | shasum -a 256 | cut -c1-16`
+  - A batch that adds or changes a saved CLI screen (under a `__fixtures__` folder in `cli/src/`) also runs the whole
+    phone suite, `flutter test` in `mobile/`: its tests read those screens.
 - **A red check.** Find the cause first. An item's fault: the batch is made again without that item, which waits for the
   next. The batch's own fault (a join): fix it in that item's `-joined` branch. Either way there is a new SHA, and the
   checks run again on it.
