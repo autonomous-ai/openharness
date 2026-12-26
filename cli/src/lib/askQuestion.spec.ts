@@ -1225,7 +1225,8 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
 
   it.each([
     ['permission-hermes.txt', 'hermes', 'Deny', '3'],
-    ['permission-muse.txt', 'muse', 'Yes, proceed (y)', '1'],
+    // Muse's yes is the computer's (#6251); its No is the dial's.
+    ['permission-muse.txt', 'muse', 'No, and tell Muse Code what to do differently (esc)', '3'],
     ['question-hermes.txt', 'hermes', 'M', '2'],
   ])('%s: its timer ticks every poll — announced once, and the answer is typed', async (file, engine, answer, key) => {
     const pane = paneOf(file)

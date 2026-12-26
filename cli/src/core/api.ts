@@ -237,8 +237,9 @@ export interface CoreApi {
   turns: {
     /** Deliver text into a live agent. */
     send(agentId: string, text: string): void
-    /** Stop a live agent's turn. */
-    stop(agentId: string): void
+    /** Stop a live agent's turn. False when the Stop failed, up to about 6 s later, so the dial can say so; true too where
+     *  nothing went on (#6216). */
+    stop(agentId: string): Promise<boolean>
     /** A live agent's last `n` completed turns, newest first. A promise, so that the devices in their own
      *  process ask it of the core when they need it. */
     recent(agentId: string, n: number): Promise<RecentTurn[]>

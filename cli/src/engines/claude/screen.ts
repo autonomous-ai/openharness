@@ -1,7 +1,7 @@
-import { activity, backgroundCommands } from './activity.js'
+import { activity, backgroundCommands, ownTurn } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, cells, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { askBar, cells, claudeTop, fileLinks, isApprovalDialog, leastCells, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
@@ -34,6 +34,17 @@ function leadsWidth(capture: string, start: number): number {
   const lines = plainRows(capture), top = ownTop(lines, start)
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
     ? cells(lines[top].trimEnd()) : 0
+}
+
+/** How wide a pane the permission whose first row is at [start] is drawn for, its frame's width, and whether it is still to be
+ *  drawn anew: a letter stands in the last column, which Claude Code leaves free (#6247). Only its frame, its rules and its
+ *  boxes start in the first. Neither where its frame is off the pane. */
+function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'undrawn'> {
+  const lines = plainRows(capture), top = claudeTop(lines, start)
+  if (top < 0) return {}
+  const frame = cells(lines[top].trimEnd())
+  const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(fileLinks(line).row.trimEnd()) >= frame)
+  return { frame, ...(full && { undrawn: true }) }
 }
 
 /** The first row of a heading its pane has no room for (2.1.358 at 43 cells, __fixtures__/permission-subagent-*): in two
@@ -113,10 +124,12 @@ export function questionPane(drawn: string): PaneView {
   // The model's own question has a place, or null, by now.
   if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))) {
     const width = found.start === undefined ? 0 : leadsWidth(capture, found.start)
-    if (!width) return { ...masked, place: null }
+    // As drawn, too: a heading put on one row may reach the last column.
+    const card = { ...masked, ...(first?.start !== undefined && drawnFor(drawn, first.start)) }
+    if (!width) return { ...card, place: null }
     // Nor one the mask changed: its card doesn't show all of it, so at another width it is told anew.
     const hidden = view?.kind !== 'question' || shownWords(view) !== shownWords(read)
-    return hidden || found.drawn === undefined || (count && count.nth > 1) ? masked : { ...masked, drawn: { width, rows: found.drawn } }
+    return hidden || found.drawn === undefined || (count && count.nth > 1) ? card : { ...card, drawn: { width, rows: found.drawn } }
   }
   return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
 }
@@ -414,7 +427,9 @@ export const screen: EngineScreen = {
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
     // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
     const background = reading.busy ? 0 : backgroundCommands(capture)
-    return { ...reading, ...(background > 0 && { background }) }
+    // At a permission over words the turn is what waits, and the dialog tells it: a row of one before it can stand at the edge.
+    const over = overDraft(capture), turn = over === 'form' ? { drawn: true } : over === 'draft' ? undefined : ownTurn(capture)
+    return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }) }
   },
 }
 
@@ -470,18 +485,27 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
 /** As a narrow pane cuts it, never shorter than this says it. */
 const OVER_DRAFT_CUT = /^(Send or clear your message.*)…$/
-function overDraft(capture: string): boolean {
+/** An MCP server's form says more in that sentence, and its last row is this, which an answer that ends with the words under it
+ *  has not. Such a form over words is its turn's, and Esc closes it: the Stop alone goes by that (#6216). */
+const OVER_DRAFT_FORM = `${OVER_DRAFT} · esc to decline`
+const FORM_ENDS = /^\s+(?:❯\s)?Accept\s{2,}(?:❯\s)?Decline\s*$/
+function overDraft(capture: string): 'draft' | 'form' | null {
   const raw = capture.split('\n'), box = claudeBox(raw)
-  if (!box?.typed) return false
+  if (!box?.typed) return null
   const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
   const footer: number[] = []
   for (let index = box.top - 2; index >= 0 && footer.length < 3; index -= 1) {
-    if (!/^ {2}\S/.test(line(index))) return false
+    if (!/^ {2}\S/.test(line(index))) return null
     footer.unshift(index)
-    const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)
-    if (words === OVER_DRAFT || (cut && OVER_DRAFT.startsWith(cut[1]!))) return footer.every((row) => inColour(raw[row]!)) && underDialog(index, line)
+    const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)?.[1]
+    const says = (sentence: string) => words === sentence || (cut !== undefined && sentence.startsWith(cut))
+    // Cut where the two are one still, it is told as a permission, which no key goes into from afar.
+    const over = says(OVER_DRAFT) ? 'draft' : says(OVER_DRAFT_FORM) ? 'form' : null
+    if (!over) continue
+    if (!footer.every((row) => inColour(raw[row]!)) || !underDialog(index, line)) return null
+    return over === 'draft' || FORM_ENDS.test(line(raw.findLastIndex((row, at) => at < index && stripAnsi(row).trim() !== ''))) ? over : null
   }
-  return false
+  return null
 }
 
 /**
@@ -511,7 +535,7 @@ function inColour(row: string): boolean {
 
 function takeover(capture: string): PaneTakeover | null {
   if (scrolledAway(capture)) return 'scrolled'
-  if (overDraft(capture)) return 'draft'
+  if (overDraft(capture) === 'draft') return 'draft'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
@@ -521,7 +545,15 @@ function takeover(capture: string): PaneTakeover | null {
   // quoting a waiting screen's lines read as that screen over the transcript view, the Rewind menu and a live permission
   // prompt, whose rows it then dropped (#5622).
   const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
-  const shown = (...patterns: RegExp[]) => patterns.every(pattern => below.some(line => pattern.test(line)))
+  // A row Claude Code wrapped is read whole: with the one or two rows under it, as 28 columns wrap them (#6250).
+  // Of the last rows only: a dialog is no taller than the pane, and what stands there with no box found may be long.
+  const rows = below.flatMap((line, index) => {
+    const [next, last] = index < below.length - WRAPPED_REACH ? [] : [below[index + 1]?.trim(), below[index + 2]?.trim()]
+    if (!line.trim() || !next) return [line]
+    const two = `${line.trimEnd()} ${next}`
+    return last ? [line, two, `${two} ${last}`] : [line, two]
+  })
+  const shown = (...patterns: RegExp[]) => patterns.every(pattern => rows.some(line => pattern.test(line)))
   const anyTwo = (own: RegExp[]) => own.filter(line => shown(line)).length >= 2
   // The transcript view and the history search first, by their own footer in the screen's last lines: the conversation
   // the view shows may quote any dialog's lines.
@@ -540,8 +572,8 @@ function takeover(capture: string): PaneTakeover | null {
   // Any two of its own lines: under 40 columns its title wraps, and a pane too short cuts it off, and either way the
   // shared parser read its rows as a question, the accounts on them.
   if (anyTwo(ACCOUNT_LINES)) return 'account'
-  // The question's start alone: a pane under 70 columns wraps it after `created or one` (2.1.347 at 60, #5479).
-  if (shown(/^\s*Quick safety check: Is this a project\b/, /^\s*(?:❯\s*)?Yes, I trust this folder\s*$/)) return 'trust'
+  // Its two rows, the screen's last: the title and the lines over them are cut off in a pane too short.
+  if (TRUST_ROWS.test(below.filter(line => line.trim()).slice(-TRUST_ROWS_REACH).join('\n'))) return 'trust'
   // Whether to trust the MCP servers of a `.mcp.json` the folder brings (one, or several to pick from; 2.1.310): its
   // highlighted `❯ Continue without using this MCP server` was read as a draft in the composer, and `harness wait`
   // waited on it as on an agent about to work (2026-10-26). It is the person's to answer, as the folder's trust is.
@@ -569,6 +601,21 @@ function takeover(capture: string): PaneTakeover | null {
   if (anyTwo(BILLING_NOTICE_LINES)) return 'credits'
   return null
 }
+/** How far up from the screen's end a wrapped row is joined. */
+const WRAPPED_REACH = 80
+/** The folder's trust, by its No row and its Yes row right under it, then its footer, at the screen's end (#6250). The
+ *  title and body have been in other words since 2.1.358, and it asks the same of a repository or worktree, of the home
+ *  folder with either, of a folder whose settings an earlier Yes doesn't cover, and of one added to the session, at the
+ *  launch (`--add-dir`) or by `/add-dir`. Neither row is numbered and nothing of a question's stands under them, so the
+ *  agent's own question in the same words, its options' descriptions too, stays a question. The marker is `>` on Windows,
+ *  and a narrow pane wraps a row. */
+const TRUST_ROWS = new RegExp([
+  /(?:^|\n)\s*(?:[❯>]\s*)?No, (?:exit|continue\s+without|start\s+without\s+it|leave\s+it\s+out)\b[^\n]*(?:\n[^\n]*){0,3}/,
+  /\n\s*(?:[❯>]\s*)?Yes, (?:I\s+trust\s+this\s+(?:folder|repository)(?:\s+and\s+(?:its\s+repository|my\s+home\s+folder))?|trust\s+every\s+listed\s+worktree|add\s+it)/,
+  /\s*(?:\n\s*enter\s+to\s+confirm\s+·\s+esc\s+to\s+\w+\s*|\n\s*press\s+\S+\s+again\b[^\n]*(?:\n[^\n]*)?)?$/,
+].map(part => part.source).join(''), 'i')
+/** The most rows it takes: at 28 columns and less, four of No, three of Yes and three of the footer. */
+const TRUST_ROWS_REACH = 10
 /** The account dialog's title, by its start, and its three rows no other dialog draws, numbered or not (#5479). */
 const ACCOUNT_LINES = [
   /^\s*This session belongs\b/,

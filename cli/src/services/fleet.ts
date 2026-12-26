@@ -55,8 +55,8 @@ export interface FleetRouting {
   lastRouted(): RouterContinuity | undefined
   /** Plain words to [agentId] delivered outside sendTurn: who the person is talking to (the router's spokeTo). */
   spokeTo(agentId: string): void
-  /** False when refused: the agent's machine is not known, has no lane, or did not answer its last request. Nothing
-   *  was sent. */
+  /** False when refused (the agent's machine is not known, has no lane, or did not answer its last request: nothing was
+   *  sent), or when it failed on this computer. */
   stopTurn(agentId: string): boolean | Promise<boolean>
   canSpeakQuestion(agentId: string): boolean
   /** [handing]: told as the answer is handed on, never for a refusal (fleetRouter.ts). */

@@ -43,7 +43,7 @@ const CLEARED_MS = 20_000
 const COUNTED_MS = 30_000
 const LINE = dialogLine('trust')
 /** Words of each fake engine's trust screen (harness/fakeEngine.mjs) that the row's line does not have. */
-const MARKER: Record<Engine, string> = { claude: 'Quick safety check', codex: 'subject to your permission settings' }
+const MARKER: Record<Engine, string> = { claude: 'Files here can run code', codex: 'subject to your permission settings' }
 /** The dialog look's bounds (cable/hosts/dialogLook.ts LOOK_READS_MAX, LOOK_MS). */
 const READS_MAX = 8
 const LOOK_BUDGET_MS = 20_000

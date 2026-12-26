@@ -191,7 +191,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     },
     turns: {
       send: (agentId, said) => tell('turn', { agentId, text: said }),
-      stop: (agentId) => tell('stop', { agentId }),
+      // The link sets no time of its own on an ask; one it lost, as the core went, did not stop the turn.
+      stop: async (agentId) => (await ask('stop', { agentId }).catch((): Record<string, unknown> => ({}))).ok === true,
       recent: async (agentId, n) => ((await ask('recent', { agentId, n })).turns ?? []) as RecentTurn[],
       asks: async (agentId) => strings((await ask('asks', { agentId })).asks),
       // A Needs you card's words, and plain words to a Harness agent, go to its pane by delivery under ids of the devices'

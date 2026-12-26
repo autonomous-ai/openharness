@@ -57,7 +57,7 @@ function questionView(value: unknown): value is PaneView {
     && typeof value.submitRow === 'string' && /^(?:[1-9]\d?|Enter)$/.test(value.submitRow)
     && (value.unanswered === undefined || value.unanswered === true)
   // A command card carries its command and whether it is whole together, or neither (#6063).
-  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'unplaced', 'atSubmit'])
+  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'frame', 'undrawn', 'unplaced', 'atSubmit'])
     && flag(value.permission) && flag(value.partial) && flag(value.enterSubmits) && text(value.question)
     && (value.unplaced === undefined || value.unplaced === true) && (value.atSubmit === undefined || value.atSubmit === true)
     && (value.mark === undefined || (typeof value.mark === 'string' && /^[0-9a-f]{8}$/.test(value.mark)))
@@ -65,6 +65,8 @@ function questionView(value: unknown): value is PaneView {
     && (value.waiting === undefined || (Number.isInteger(value.waiting) && Number(value.waiting) >= 2 && Number(value.waiting) <= 99))
     && (value.drawn === undefined || (record(value.drawn) && fields(value.drawn, ['width', 'rows']) && text(value.drawn.rows)
       && Number.isInteger(value.drawn.width) && Number(value.drawn.width) >= 1 && Number(value.drawn.width) <= SCREEN_CAPTURE_BYTES))
+    && (value.frame === undefined || (Number.isInteger(value.frame) && Number(value.frame) >= 1 && Number(value.frame) <= SCREEN_CAPTURE_BYTES))
+    && (value.undrawn === undefined || value.undrawn === true)
     && (value.command === undefined ? value.whole === undefined : text(value.command) && typeof value.whole === 'boolean')
     && Array.isArray(value.rows) && value.rows.length <= 99 && value.rows.every(questionRow)
     && typeof value.multi === 'boolean' && (value.typeRow === null || questionRow(value.typeRow))
@@ -103,7 +105,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued', 'waiting', 'background', 'commandRunning', 'turn']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -127,6 +129,14 @@ export function screenReading(value: unknown): value is ScreenReading {
     && (value.waiting === undefined || value.waiting === true)
     && (value.background === undefined || (Number.isInteger(value.background) && (value.background as number) > 0 && (value.background as number) < 1000))
     && (value.commandRunning === undefined || value.commandRunning === true)
+    // A Stop presses a key on this alone: sub-agents only beside a turn that is over.
+    && (value.turn === undefined || (record(value.turn) && fields(value.turn, ['drawn', 'gone', 'again', 'asks', 'list', 'agents', 'empty'])
+      && (typeof value.turn.drawn === 'boolean' || value.turn.drawn === null || (value.turn.drawn === undefined && value.turn.gone === true))
+      && (value.turn.gone === undefined || (value.turn.gone === true && typeof value.turn.drawn !== 'boolean')) && (value.turn.again === undefined || (value.turn.again === true && value.turn.drawn === true))
+      && (value.turn.asks === undefined || (value.turn.asks === true && value.turn.drawn === true))
+      && (value.turn.list === undefined || value.turn.list === true)
+      && (value.turn.agents === undefined || (value.turn.agents === true && value.turn.drawn === false))
+      && (value.turn.empty === undefined || (value.turn.empty === true && value.turn.drawn === false))))
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)
 }

@@ -183,7 +183,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { claudeDisplay, claudeModelId, claudeReplyModel, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
-import { codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
+import { CLAUDE_AT_WORK, codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -793,8 +793,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // its settings are and saved whole, without one; Codex's
   // `[projects."<folder>"] trust_level = "trusted"` in its CODEX_HOME's config.toml (0.160:
   // onboarding/directory_trust.rs, whatever the permission flags). Codex: Enter or 1 trusts and saves it as it
-  // does; Esc, 2 or ctrl+c quits. Claude Code draws its dialog as recorded (src/lib/__fixtures__/takeoverScreens.ts
-  // CLAUDE_TRUST_PROMPT, 2.1.289), which its screen reader names: `No, exit` first and highlighted, so Enter quits,
+  // does; Esc, 2 or ctrl+c quits. Claude Code draws its dialog as recorded (src/engines/claude/__fixtures__/
+  // trust-2.1.358-*, #6250), which its screen reader names: `No, exit` first and highlighted, so Enter quits,
   // and Down then Enter trusts; Esc or ctrl+c quits. The fake's own numbered rows were read as no dialog (#5624).
   // Off unless a test asks: the real ones also skip folders this models
   // nothing of (Codex a folder outside any project, Claude Code a sandbox), and the daemon answers the
@@ -819,12 +819,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       let yes = false
       const claudeRow = (label, on) => on ? ` \x1b[38;5;153m❯\x1b[39m \x1b[38;5;153m${label}\x1b[39m` : `   ${label}`
       const claudeDialog = () => ['\x1b[H\x1b[2J' + `\x1b[38;5;220m${'─'.repeat(100)}\x1b[39m`,
-        ' \x1b[1m\x1b[38;5;220mAccessing workspace:\x1b[0m', '', ` \x1b[1m${cwd}\x1b[0m`, '',
-        ' Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open',
-        ' source project, or work from your team). If not, take a moment to review what’s in this folder first.', '',
-        ' Claude Code’ll be able to read, edit, and execute files here.', '', ' \x1b[2mSecurity guide\x1b[0m', '',
+        ' \x1b[1m\x1b[38;5;220mTrust this folder?\x1b[0m', '', ` \x1b[1m${cwd}\x1b[0m`, '',
+        ' Files here can run code without asking. \x1b[38;5;248mLearn more\x1b[39m', '',
         claudeRow('No, exit', !yes), claudeRow('Yes, I trust this folder', yes), '',
-        ' \x1b[2m\x1b[3mEnter to confirm · Esc to cancel\x1b[0m', ''].join('\r\n')
+        ' \x1b[38;5;248menter to confirm · esc to cancel\x1b[39m', ''].join('\r\n')
       process.stdout.write(engine === 'claude'
         ? claudeDialog()
         : `\r\n> You are in ${cwd}\r\n\r\n  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings.\r\n\r\n`
@@ -1392,7 +1390,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const rule = `\x1b[38;5;244m${'─'.repeat(columns())}\x1b[39m`
       const input = text ? `\x1b[39m❯ ${first}` : '\x1b[39m❯ \x1b[2mTry "fix lint errors"\x1b[0m'
       const popup = suggestions(text)
-      return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
+      // Its working row, a blank one over the box, gone under an open list, which the app's Stop reads before its key (#6216).
+      const working = open && !popup && !bottom ? CLAUDE_AT_WORK : []
+      if (hidden) return working
+      return [...working, rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
     // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
@@ -1454,10 +1455,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     composerRows = 0
   }
   // `composer.hide` in the test's root: the next paste goes in with the composer not drawn, as one caught between two frames, until
-  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. Codex's working line stays (`composerLines`).
+  // a key that stops the turn, or a Ctrl-C. Harness holds its Enter back meanwhile. The working line stays (`composerLines`).
   let hidden = false
   const drawComposer = () => {
-    if (hidden && engine === 'claude') return
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
     // A dialog takes the composer's place, as the CLIs draw theirs, until it is answered; so does Codex's
     // model picker, until a choice or Esc closes it.
@@ -2531,8 +2531,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     turn++
     open = `turn-${turn}`
     turnEffort = null
-    // Codex draws its working line as the turn starts: on screen by the time the test knows of the turn.
-    if (engine === 'codex') draw()
+    // Each draws its working line as the turn starts: on screen by the time the test knows of the turn.
+    draw()
     if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
     const limit = /^!(?:late)?limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
@@ -2845,8 +2845,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       claude({ type: 'system', subtype: 'informational', content: 'A hook blocked the stop again — pausing the goal.', level: 'notice' })
       claude({ type: 'system', subtype: 'informational', content: 'Goal paused · /goal to resume', level: 'notice' })
       claude({ type: 'system', subtype: 'turn_duration', durationMs: 5_000, messageCount: 6 })
-      say('Goal paused\r\n')
       open = null
+      say('Goal paused\r\n')
       sayStatus('idle')
       return
     }

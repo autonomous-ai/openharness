@@ -67,7 +67,7 @@ export function searchCoreApi(
       summaries: UNASKED.summaries,
     },
     // Search drives no agent: these are never asked of it.
-    turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
+    turns: { send: () => {}, stop: async () => false, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
     questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory, lastTurn: UNASKED.lastTurn },
 

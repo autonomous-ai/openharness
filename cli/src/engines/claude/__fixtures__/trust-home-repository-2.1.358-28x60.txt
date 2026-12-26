@@ -1,0 +1,60 @@
+
+[38;5;220m────────────────────────────
+[39m [1m[38;5;220mTrust[0m [1m[38;5;220mthis[0m [1m[38;5;220mrepository[0m [1m[38;5;220mand
+[0m [1m[38;5;220myour[0m [1m[38;5;220mhome[0m [1m[38;5;220mfolder?
+
+[0m [2m│[0m [1m/tmp/x-homerepo-28x60
+[0m [2m│[0m [38;5;248mOpened[39m [38;5;248mfrom[39m [38;5;248m/tmp/x-homer
+[39m [2m│[0m [38;5;248mepo-28x60/work/shop
+
+[39m Files here can run code
+ without asking.
+ [38;5;248m]8;id=tq3bj3;https://code.claude.com/docs/en/permissions#project-allow-rules-and-workspace-trust\Learn more]8;;\
+
+[39m [38;5;153m❯[39m [38;5;153mNo,[39m [38;5;153mexit
+[39m   Yes, I trust this
+   repository and my home
+   folder
+
+ [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto
+[39m [38;5;248mcancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

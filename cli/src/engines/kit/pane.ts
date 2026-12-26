@@ -128,11 +128,28 @@ function gutterBoxInterior(line: string, markerIndex: number): string {
  * marker was found, and then the placeholder was not recognised as one.
  */
 function hasPlaceholderSgr(value: string): boolean {
-  return [...value.matchAll(/\u001b\[([0-9;:]*)m/g)]
-    .some((match) => {
-      const attributes = sgrAttributes(match[1].split(/[;:]/))
-      return attributes.includes('2') || attributes.includes('3')
-    })
+  return placeholderSgrAt(value) >= 0
+}
+
+/** Where the first of those attributes is set, or -1. */
+function placeholderSgrAt(value: string): number {
+  for (const match of value.matchAll(/\u001b\[([0-9;:]*)m/g)) {
+    const attributes = sgrAttributes(match[1].split(/[;:]/))
+    if (attributes.includes('2') || attributes.includes('3')) return match.index
+  }
+  return -1
+}
+
+/** Whether [value] is a placeholder from its first letter on, but for the one in the cursor's cell, drawn inverse. With words
+ *  before it, what is styled so is an ending offered for them. */
+function placeholderAlone(value: string): boolean {
+  const at = placeholderSgrAt(value)
+  if (at < 0) return false
+  const before = value.slice(0, at).replace(/(?:\u001b\[[0-9;:]*m|\s)+$/, '')
+  if (!stripAnsi(before).trim()) return true
+  if (stripAnsi(before).trim().length > 1) return false
+  const drawn = [...before.matchAll(/\u001b\[([0-9;:]*)m/g)].flatMap((match) => sgrAttributes(match[1].split(/[;:]/)))
+  return drawn.findLast((code) => ['', '0', '7', '27'].includes(code)) === '7'
 }
 
 /**
@@ -397,7 +414,7 @@ export function claudeBox(rawLines: string[]): { top: number; typed: boolean } |
   const prompt = claudePromptRow(rawLines)
   if (prompt >= 1) {
     const row = rawLines[prompt]!, tail = row.slice(row.search(/[❯>]/) + 1)
-    const first = hasPlaceholderSgr(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
+    const first = placeholderAlone(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
     const bottom = rawLines.findIndex((line, index) => index > prompt && ruled(line))
     const more = bottom > prompt && rawLines.slice(prompt + 1, bottom).some((line) => stripAnsi(line).trim())
     return { top: prompt - 1, typed: (first.length > 0 && !IDE_CONTEXT_CHIPS.test(first)) || more }

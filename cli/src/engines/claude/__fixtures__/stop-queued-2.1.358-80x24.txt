@@ -1,0 +1,24 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/work/made-up/projects/real[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 7:23 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mWAIT40 DO:Bash {"command":"true","description":"nothing"}[39m
+
+[38;5;248m❯ the phone's made-up note[39m
+[38;5;248m[49m  ⎿  Queued · ctrl+x ctrl+s to send now[39m
+
+[38;5;174m✽[39m [38;5;174mEmbellishing… [39m
+[38;5;248m  ⎿  Tip: Start small, ask Claude for a plan, and check its edits[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [7m[39mP[0;2mress up to edit queued messages[0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on · esc to interrupt[39m
