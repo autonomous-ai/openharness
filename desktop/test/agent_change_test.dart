@@ -294,6 +294,11 @@ class ProfileConnection extends SwitchConnection {
                           'limit_window_seconds': 18000,
                           'reset_after_seconds': 100,
                         },
+                        'secondary_window': {
+                          'used_percent': 8,
+                          'limit_window_seconds': 604800,
+                          'reset_after_seconds': 100,
+                        },
                       },
                     },
             },
@@ -1700,7 +1705,8 @@ void main() {
         expect(titles, isNot(contains('Codex')));
         expect(search.rows.singleWhere((r) => r.current).title, own);
         final a = search.rows.firstWhere((r) => r.title == 'Codex · A');
-        expect(a.detail, '40% used');
+        // The account's week, its one figure (#6267).
+        expect(a.detail, '8% used');
         expect(a.agentProfile, '/home/me/.codex-a');
       }
     });
@@ -1882,7 +1888,8 @@ void main() {
       search.setAgentSelection('m', 'a0');
       await Future<void>.delayed(const Duration(milliseconds: 50));
       final work = search.rows.firstWhere((r) => r.title == 'Claude · Work');
-      expect(work.detail, '88% used');
+      // A plan with no week says which window its figure is, as Accounts does (#6267).
+      expect(work.detail, 'Session 88% used');
       expect(work.agentProfile, '/home/me/.claude-work');
       expect([
         for (final r in connection.usageReads) (r['profile'] as Map)['id'],
@@ -1901,7 +1908,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(
         search.rows.firstWhere((r) => r.title == 'Codex · A').detail,
-        '40% used',
+        '8% used',
       );
       expect(
         search.rows.firstWhere((r) => r.title == 'Codex · B').detail,

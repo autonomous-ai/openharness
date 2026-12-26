@@ -221,6 +221,34 @@ void main() {
     },
   );
 
+  test('a plan with no week says which window its figure is', () async {
+    final machines = {
+      'local': MachineUsage(
+        machineName: 'This Mac',
+        isLocal: true,
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'aabbccddeeff0011',
+            fetchedAt: instant,
+            windows: const [UsageWindow(label: 'Session', usedPercent: 9)],
+          ),
+        ],
+      ),
+    };
+    final menu = ModelsMenuController(
+      machines: () => machines.keys,
+      readMachine: (id) async => _answered(machines[id]!),
+      now: () => instant,
+    );
+    addTearDown(menu.dispose);
+    await menu.refresh();
+    // As Accounts says it (#6267): the same reading reads the same on every screen.
+    expect(menu.rows.single['status'], 'Session 9% used');
+    expect(menu.rows.single['usedPercent'], 9);
+  });
+
   test(
     'no startup work; opening joins the read under way and reads at most once '
     'a minute',

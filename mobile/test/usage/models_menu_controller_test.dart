@@ -147,7 +147,8 @@ void main() {
         ],
       );
       await controller.refresh();
-      expect(controller.rows.single['status'], '71% used');
+      // A plan with no week says which window its figure is, as Accounts does (#6267).
+      expect(controller.rows.single['status'], 'Session 71% used');
       // The reading is barely a minute old, but the session window reset
       // after it was taken: its 71% describes a window that is gone.
       now = now.add(const Duration(seconds: 45));

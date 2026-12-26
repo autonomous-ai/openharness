@@ -760,6 +760,7 @@ void main() {
   Json claudeAccounts(
     List<(String, String, double)> accounts, {
     DateTime? resetsAt,
+    String window = 'seven_day',
   }) => {
     'engines': [
       {
@@ -770,7 +771,14 @@ void main() {
               id,
               number: i + 1,
               name: name,
-              usage: [windowJson(used, at: DateTime.now(), resetsAt: resetsAt)],
+              usage: [
+                windowJson(
+                  used,
+                  at: DateTime.now(),
+                  resetsAt: resetsAt,
+                  window: window,
+                ),
+              ],
             ),
         ],
         'newAgents': accounts.first.$1,
@@ -813,6 +821,22 @@ void main() {
       await page.close();
     },
   );
+
+  // A plan with no week says which window its figure is, as Accounts does (#6267).
+  testWidgets("the agent's menu says Session for a plan with no week", (
+    tester,
+  ) async {
+    final page = _Page(tester)
+      ..accounts = claudeAccounts([
+        ('id-from', 'Personal', 12),
+        ('id-to', 'Work', 9),
+      ], window: 'five_hour')
+      ..on = 'id-to';
+    await page.open(null);
+    await page.menu();
+    expect(find.text('Work · Session 9% used'), findsOneWidget);
+    await page.close();
+  });
 
   group("from the agent's menu, it goes on with another account (#5897)", () {
     /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,

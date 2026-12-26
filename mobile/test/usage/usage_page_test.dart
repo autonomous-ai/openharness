@@ -151,6 +151,23 @@ void main() {
     expect(find.text('40% used'), findsOneWidget);
   });
 
+  testWidgets('a plan with no week: the Settings row says which window', (
+    tester,
+  ) async {
+    await openPage(tester, [
+      MachineUsage(
+        machineName: 'Studio',
+        readings: [
+          reading(UsageProvider.claude, const [
+            UsageWindow(label: 'Session', usedPercent: 9),
+          ]),
+        ],
+      ),
+    ]);
+    // As Accounts says it (#6267).
+    expect(lastUsageSummary.value, 'Session 9% used');
+  });
+
   testWidgets('neutral below 80% used, muted amber to 94%, red at 95%', (
     tester,
   ) async {
