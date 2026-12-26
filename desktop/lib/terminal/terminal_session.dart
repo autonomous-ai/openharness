@@ -100,6 +100,13 @@ class _ReadingPaste {
   /// [ends]: it sends or ends a line. [again]: it is one more paste. [go] is told whether it goes or is dropped.
   final waiting = <({bool ends, bool again, void Function(bool goes) go})>[];
 
+  /// What waited, to be told once.
+  List<({bool ends, bool again, void Function(bool goes) go})> takeWaiting() {
+    final taken = [...waiting];
+    waiting.clear();
+    return taken;
+  }
+
   /// Its answer comes too late: a key dropped it, or the stream it was for ended.
   bool dropped = false;
 
@@ -1481,14 +1488,19 @@ class TerminalSession extends ChangeNotifier {
           reading.picture = value;
           _readingPaste = reading;
         }
-        final through = await delivered
+        // An upload that breaks is one that failed.
+        final upload = delivered.onError((error, _) {
+          appLog.warn('terminal', 'a paste broke: ${error.runtimeType}');
+          return false;
+        });
+        final through = await upload
             .then<bool?>((through) => through)
             .timeout(_pictureWait, onTimeout: () => null);
         if (reading.dropped || !holds) return;
         if (through == null) {
           _slowPicture = reading..kept = kept;
           if (_letGo(reading, pasted: false, again: true)) kept();
-          pasted = await delivered;
+          pasted = await upload;
           if (!identical(_slowPicture, reading)) return;
           _slowPicture = null;
         } else {
@@ -1504,8 +1516,9 @@ class TerminalSession extends ChangeNotifier {
       if (reading.dropped) return;
       unread(error, _letGo(reading, pasted: false));
     } finally {
-      // Any other error of the read: nothing may wait for ever.
-      if (identical(_readingPaste, reading)) _drop(reading);
+      // Whatever broke: nothing may wait, or be kept back, for ever.
+      _drop(reading);
+      if (identical(_slowPicture, reading)) _slowPicture = null;
     }
   }
 
@@ -1520,7 +1533,7 @@ class TerminalSession extends ChangeNotifier {
   bool _letGo(_ReadingPaste reading, {required bool pasted, bool? again}) {
     _readingPaste = null;
     var goes = true, lost = false;
-    for (final waited in reading.waiting) {
+    for (final waited in reading.takeWaiting()) {
       goes = goes && (pasted || !waited.ends);
       final went = goes && ((again ?? pasted) || !waited.again);
       lost |= !went;
@@ -1534,7 +1547,7 @@ class TerminalSession extends ChangeNotifier {
     if (reading == null) return;
     if (identical(_readingPaste, reading)) _readingPaste = null;
     reading.dropped = true;
-    for (final waited in reading.waiting) {
+    for (final waited in reading.takeWaiting()) {
       waited.go(false);
     }
   }
