@@ -472,6 +472,20 @@ LISTING_FILES = ("server.json", "glama.json", ".claude-plugin/marketplace.json",
                  "cli/src/agentClient/mcp.ts", "cli/docker/harness-mcp/Dockerfile", "cli/src/cli.ts", "README.md",
                  "cli/README.md", "docs/design/2026-10-11-agent-client.md")
 
+# Tim's icon, drawn for the apps and the devices from one master by docs/branding/tim/build_icons.py, which the Pro's
+# test_app_icons.py runs with --check in firmware-checks: its script, its master and every file it writes or reads
+# (paths it builds from parts, which the cross-read scan cannot see). test_ci_plan's
+# test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks fails on one missing here.
+TIM_ICONS = ("desktop/assets/app_icon.png", "desktop/linux/harness.png", "desktop/macos/Runner/AppIcon.icon/",
+             "desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/", "desktop/windows/runner/resources/app_icon.ico",
+             "docs/branding/tim/build_icons.py", "docs/branding/tim/tim-framed.svg", "mobile/assets/app_icon.png",
+             "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/") + tuple(
+    f"mobile/android/app/src/main/res/{path}" for path in (
+        "drawable/ic_launcher_background.xml", "drawable/ic_launcher_foreground.xml",
+        "drawable/ic_launcher_monochrome.xml", "mipmap-anydpi-v26/ic_launcher.xml", "mipmap-hdpi/ic_launcher.png",
+        "mipmap-mdpi/ic_launcher.png", "mipmap-xhdpi/ic_launcher.png", "mipmap-xxhdpi/ic_launcher.png",
+        "mipmap-xxxhdpi/ic_launcher.png"))
+
 # Reuse after Update branch. Reusing an earlier result needs every file a suite may read outside its own directory,
 # because main's commits were never tested together with this PR: these sets are broad on purpose, as the scan misses a
 # path joined from parts, and a miss here would reuse a stale result. "dir/" is a prefix, else a file.
@@ -504,9 +518,10 @@ DEPENDS = {
                 "desktop/lib/daemons/plates.g.dart",
                 "desktop/lib/daemons/roster.g.dart", "mobile/lib/daemons/plates.g.dart", "mobile/lib/daemons/roster.g.dart"),
     # The round's test_upload_flasher.py and the Pro's test_upload_checks.sh and test_flash_checks.sh read the flasher.
+    # TIM_ICONS: above.
     "firmware": ("cli/scripts/", "cli/src/", "daemons/plates/tux.mjs", "daemons/review/traits.html",
                  "daemons/tools/illustrated/daemon_art.py", "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh") + TIM_ICONS,
     # Harness Max still builds Pro sources: a Pro change on main reruns a Max PR's Max jobs rather than reusing them.
     # A Pro-only PR runs them only when it changes a file the Max compiles (PR_READS).
     "max": ("devices/harness-pro/",),
@@ -643,7 +658,7 @@ PR_READS = {
                  "cli/src/services/devices.ts",
                  "daemons/plates/tux.mjs", "daemons/review/traits.html", "daemons/tools/illustrated/daemon_art.py",
                  "daemons/tools/plate.mjs", "desktop/assets/model-icons/claude.png",
-                 "website/src/app/flash-circle.sh/flash-circle.sh"),
+                 "website/src/app/flash-circle.sh/flash-circle.sh") + TIM_ICONS,
     # The Pro files the Max's builds compile, include or bake fonts with (main/CMakeLists.txt,
     # bootloader_components/wdt_pc/CMakeLists.txt, test/run.sh and test/golden.sh; the bootloader compiles the Pro's
     # wdt_pc.c, Talk the Pro's voice files, and the update the Pro's fw_update.c with its test_fw_update.c, on the host
@@ -708,10 +723,10 @@ PR_READS = {
         "test/host_esp/esp_task_wdt.h", "test/host_esp/esp_timer.h", "test/host_esp/freertos/FreeRTOS.h",
         "test/host_esp/freertos/semphr.h",
         "test/host_esp/freertos/task.h", "test/host_esp/mbedtls/sha256.h", "test/host_esp/sdkconfig.h")),
-    # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's P2P and
-    # E2EE files test/p2p/mobile_parity_test.dart compares (its paths are built), the phone's lockfile, store/ (its
-    # agents, branding and hands-on list) and docs/images/ (the Store's example images store_discover_test.dart opens);
-    # the scan skips a path outside every component. Its tools also import the web release scripts.
+    # Its tests run in a sparse checkout (ci.SOURCE_INPUTS["desktop"]) and read these from it. By hand: the phone's
+    # lockfile, store/ (its agents, branding and hands-on list) and docs/images/ (the Store's example images
+    # store_discover_test.dart opens); the scan skips a path outside every component. Its tools also import the web
+    # release scripts.
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
                 # account_lines_test.dart holds an agent at work's line to the dial's (#6005).
                 "cli/src/accounts/__fixtures__/lines.json",
@@ -739,10 +754,7 @@ PR_READS = {
                 "daemons/roster.json", "daemons/tools/illustrated/appearance.py", "daemons/tools/illustrated/daemon_art.py",
                 "daemons/tools/illustrated/generate.py",
                 # tauri_signature_test.dart holds Desktop's pinned update key to the Device app's.
-                "device-app/src-tauri/tauri.conf.json", "mobile/lib/e2ee/relay_session_crypto.dart",
-                "mobile/lib/p2p/terminal_p2p_link.dart", "mobile/lib/p2p/terminal_p2p_plugin.dart",
-                "mobile/lib/p2p/terminal_p2p_policy.dart", "mobile/lib/ws/relay_codec.dart",
-                "mobile/lib/ws/terminal_transport_plugin.dart", "mobile/pubspec.lock", "store/",
+                "device-app/src-tauri/tauri.conf.json", "mobile/pubspec.lock", "store/",
                 "tests/fixtures/shared-pane-layouts.json",
                 # device_app_launcher_test.dart holds the app-list entry Desktop writes to the vectors.
                 "tests/fixtures/app-list-entry-vectors.json",
@@ -868,8 +880,6 @@ NOT_READS = {
     "desktop/tool/test_test_flavor_isolation.py": ("a macOS check run by hand with the CLI's installed packages", {"cli/"}),
     "devices/harness-device/firmware/test/device_release_check.py": ("a release check run by hand that fingerprints the "
                                                                      "CLI's sources", {"cli/"}),
-    "desktop/test/p2p/mobile_parity_test.dart": ("reads ../mobile/<file> only for the phone files desktop-tests' sparse "
-                                                  "checkout holds, each declared in ci.SOURCE_INPUTS", {"mobile/"}),
     "desktop/test/community_publish_test.dart": ("test data: a file in a temporary folder", {"docs/"}),
     "desktop/test/runtime_model_name_test.dart": ("test data: a model name", {"provider/"}),
     "mobile/lib/demo/sample_scripts.dart": ("demo transcript text", {"tests/"}),
