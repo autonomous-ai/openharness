@@ -15,15 +15,18 @@ void showDeviceListReview(BuildContext context, AppNotifier notifier) {
 
 /// The line under a machine's password prompt while this app's device list is frozen — or the backend
 /// refused this app a place on the account for having too many devices: the password is one way in,
-/// the devices list the other. Nothing while neither holds.
+/// the devices list the other. And why [machine] asks for its password, where that is known
+/// ([MachineState.linkAsk]). Nothing while none holds.
 class DeviceListReviewLine extends StatelessWidget {
   const DeviceListReviewLine({
     super.key,
     required this.notifier,
+    this.machine,
     this.center = false,
   });
 
   final AppNotifier notifier;
+  final MachineState? machine;
   final bool center;
 
   // Listens itself: it sits under prompts that do not rebuild when the device list changes.
@@ -35,13 +38,15 @@ class DeviceListReviewLine extends StatelessWidget {
     grid.AppTheme.watch(context);
     final review = notifier.deviceListNeedsReview,
         tooMany = notifier.deviceListTooMany;
-    if (!review && !tooMany) return const SizedBox.shrink();
+    final ask = machine?.linkAskLine;
+    if (!review && !tooMany && ask == null) return const SizedBox.shrink();
     return Wrap(
       alignment: center ? WrapAlignment.center : WrapAlignment.start,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 4,
       children: [
         for (final line in [
+          ?ask,
           if (review) 'Your device list needs a review.',
           if (tooMany) registerRefusalSentence('TOO_MANY'),
         ])
@@ -50,11 +55,12 @@ class DeviceListReviewLine extends StatelessWidget {
             textAlign: center ? TextAlign.center : TextAlign.start,
             style: grid.AppType.body(color: grid.AppPalette.textSecondary),
           ),
-        TextButton(
-          key: const Key('device-list-review'),
-          onPressed: () => showDeviceListReview(context, notifier),
-          child: const Text('Machines'),
-        ),
+        if (review || tooMany || machine?.noRoom == true)
+          TextButton(
+            key: const Key('device-list-review'),
+            onPressed: () => showDeviceListReview(context, notifier),
+            child: const Text('Machines'),
+          ),
       ],
     );
   }

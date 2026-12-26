@@ -1841,6 +1841,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (resources?.memoryUsedBytes != null &&
           resources?.memoryTotalBytes != null)
         'RAM ${(resources!.memoryUsedBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)} / ${(resources.memoryTotalBytes! / (1024 * 1024 * 1024)).toStringAsFixed(0)} GB',
+      ?machine.linkAskLine,
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
       ..._internFacts(machine),
       ..._deviceFacts(_device),

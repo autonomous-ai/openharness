@@ -656,6 +656,25 @@ is the cause nothing is said about the others.
   then the words have gone. Nothing waiting, nothing said; the upload's own
   Cancel is the person's choice and says nothing either.
 
+## A computer that asks for its link
+
+- Its tile says why when this computer's daemon does, as a band over the last
+  screen, which stays, or in the middle of an empty tile:
+  `<computer> was removed from your account.` or
+  `<computer> was set up again. Link it again to open it.`, with **Link…**.
+  No tile closes by itself. A removed computer soon leaves the list: its tiles
+  keep the sentence, without **Link…**, until it is back.
+- The same sentence stands in Machines, on that computer's page, in the link
+  window, over the password, and beside every other password field for it. It
+  goes when the link lands.
+- With no room on the account no link can land, so nothing asks for a
+  password: the band is `Too many devices` · `Remove ones you no longer use.`;
+  an empty tile, the link window and Machines' own form say `Your account has
+  too many devices. Remove ones you no longer use.` Each has **Machines**
+  as its main button. The password comes back by itself once there is room.
+- With no reason given, or by an older daemon, it reads as before:
+  `<computer> is not linked to this computer yet.`
+
 ## Phone
 
 The phone app speaks the same language at a thumb's scale. It uses the same

@@ -581,7 +581,21 @@ class MachineState {
   // `harness link connect <machineId>` (the other machine's remote password) before it can
   // connect. The CLI owns E2EE entirely now; this is just "is trust established yet", not a
   // crypto/pairing state the app has any data for.
-  bool needsLink = false;
+  bool get needsLink => _needsLink;
+  bool _needsLink = false;
+  set needsLink(bool value) {
+    _needsLink = value;
+    if (!value) linkAsk = null;
+  }
+
+  /// Why it [needsLink], where the daemon says so.
+  LinkAsk? linkAsk;
+
+  /// The account has no room for it: until it has, the daemon refuses every link.
+  bool get noRoom => linkAsk == LinkAsk.tooMany;
+
+  /// [linkAsk] in words.
+  String? get linkAskLine => linkAsk?.sentence(machine.displayName);
   List<Agent> _agents = [];
 
   /// This machine's agents. Every change counts in [agentsRevision].
@@ -1850,6 +1864,13 @@ class AppNotifier extends ChangeNotifier {
   /// Who stopped sharing [machineId] with this account, and its name, if they did.
   ({String name, String owner})? sharingEnded(String machineId) =>
       _sharingEnded[machineId];
+
+  /// Computers removed from this account, by id: why, for a tile left on one once it has left the
+  /// list. Forgotten when it is back, and at sign-out.
+  final Map<String, String> _removedMachines = {};
+
+  /// Why [machineId] is not on the list, if it was removed from the account.
+  String? machineRemovedLine(String machineId) => _removedMachines[machineId];
 
   /// The "stopped sharing" message [lastError] shows, and for which machine: taken down once that
   /// machine is shared again, rather than left saying something no longer true.
@@ -8157,6 +8178,7 @@ class AppNotifier extends ChangeNotifier {
     machines = [];
     machinesAreStale = false;
     machineStates.clear();
+    _removedMachines.clear();
     sentMessages.clear();
     sessionPreviews.clear();
     sessionTails.clear();
@@ -9607,15 +9629,16 @@ class AppNotifier extends ChangeNotifier {
     // A machine the account's device key log names may simply not have read it yet: read it again,
     // and the link retry below picks the machine up once it has.
     if (_deviceLog case final log?) unawaited(log.refresh());
-    _markNeedsLink(machineId, machine);
+    _markNeedsLink(machineId, machine, reason);
   }
 
-  void _markNeedsLink(String machineId, MachineState machine) {
+  void _markNeedsLink(String machineId, MachineState machine, String reason) {
     // The local CLI's relay found no linked trust for this machine — it now owns E2EE entirely.
     // A `harness link connect` run in a terminal (or another app instance) has no way to notify
     // this one directly, so poll every few seconds until it's picked up instead of waiting for
     // the user to click back into this machine.
     machine.needsLink = true;
+    machine.linkAsk = LinkAsk.of(reason);
     machine.agentLoadStatus = AgentLoadStatus.needsLink;
     // A 4404 can also arrive MID-SESSION ("peer revoked trust" in the CLI's
     // remoteRelay.ts) with terminals open on this machine. The disconnect
@@ -9626,7 +9649,8 @@ class AppNotifier extends ChangeNotifier {
     // again.
     _markSessionsUnreachable(
       machine,
-      'This machine is no longer linked. Link it again to reconnect.',
+      machine.linkAskLine ??
+          'This machine is no longer linked. Link it again to reconnect.',
     );
     notifyListeners();
     _startLinkRetry(machineId);
@@ -9691,7 +9715,7 @@ class AppNotifier extends ChangeNotifier {
         _endTrustSettle(machineId);
         final machine = machineStates[machineId]!
           ..connectionStatus = ConnectionStatus.disconnected;
-        _markNeedsLink(machineId, machine);
+        _markNeedsLink(machineId, machine, reason);
         return;
       }
       if (registration == DeviceLogRegistration.registered) {
@@ -10449,6 +10473,7 @@ class AppNotifier extends ChangeNotifier {
     }
     final visible = machines.map((machine) => machine.machineId).toSet();
     _sharingEnded.removeWhere((id, _) => visible.contains(id));
+    _removedMachines.removeWhere((id, _) => visible.contains(id));
     // Seen 2026-10-16: "Tuan stopped sharing Mac Auto with you." stayed up after Tuan shared it again.
     final ended = _sharingEndedError;
     if (ended != null &&
@@ -10460,7 +10485,12 @@ class AppNotifier extends ChangeNotifier {
     for (final entry in machineStates.entries) {
       if (!visible.contains(entry.key)) {
         // A shared machine that left the list was taken back by its owner (a fresh list says so).
-        if (!machinesAreStale) _noteSharingEnded(entry.value.machine);
+        if (!machinesAreStale) {
+          _noteSharingEnded(entry.value.machine);
+          if (entry.value.linkAsk == LinkAsk.removed) {
+            _removedMachines[entry.key] = entry.value.linkAskLine!;
+          }
+        }
         _clearMachineActivity(entry.value);
         _stopOfflineRetry(entry.key);
         _endReachHolds(entry.key);
