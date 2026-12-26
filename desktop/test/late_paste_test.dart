@@ -415,6 +415,108 @@ void main() {
     expect(box.attached, [true, false]);
   });
 
+  pane('Enter after a late paste is no attachment of the next message', (
+    tester,
+  ) async {
+    final box = session.sent = _Sent();
+    await paste(tester);
+    await enter(tester);
+    await answer(tester, 'late');
+    await session.sendComposerText('next');
+    expect(box.attached, [false]);
+  });
+
+  pane('Enter in the pane behind a message leaves it its paste', (
+    tester,
+  ) async {
+    link = const Duration(milliseconds: 20);
+    final box = session.sent = _Sent();
+    await paste(tester);
+    await answer(tester, 'quick');
+    session.terminal.textInput('a');
+    final message = session.sendComposerText('hello');
+    await enter(tester);
+    await wait(tester, 200);
+    expect(await message, isTrue);
+    expect(box.attached, [true]);
+  });
+
+  Future<Finder> writeInComposer(WidgetTester tester, String text) async {
+    await mount(tester, app, session, composerVisible: true);
+    final field = find.descendant(
+      of: find.byType(TerminalComposer),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(field, text);
+    return field;
+  }
+
+  String textIn(WidgetTester tester, Finder field) =>
+      tester.widget<TextField>(field).controller!.text;
+
+  pane('a message leaves the box at Enter, however late it goes', (
+    tester,
+  ) async {
+    session.sent = _Sent();
+    await paste(tester);
+    final field = await writeInComposer(tester, 'fix it');
+    await enter(tester);
+    expect(textIn(tester, field), isEmpty);
+    await tester.enterText(field, 'and test');
+    await answer(tester, 'late');
+    expect(sent, ['paste late', 'message fix it']);
+    expect(textIn(tester, field), 'and test');
+    await enter(tester);
+    await wait(tester);
+    expect(sent.last, 'message and test');
+  });
+
+  pane('a message is back in its box when the paste is given up on', (
+    tester,
+  ) async {
+    session.sent = _Sent();
+    await paste(tester);
+    final field = await writeInComposer(tester, 'fix it');
+    await enter(tester);
+    await giveUp(tester);
+    expect(sent, isEmpty);
+    expect(textIn(tester, field), 'fix it');
+  });
+
+  pane('a message is kept when the pane catches up before its turn', (
+    tester,
+  ) async {
+    link = const Duration(milliseconds: 50);
+    await paste(tester);
+    session.terminal.textInput('a');
+    final message = session.sendComposerText('hello');
+    reads.last.complete({'text': 'late'});
+    await tester.pump();
+    session.status = TerminalSessionStatus.resyncing;
+    await wait(tester, 200);
+    expect(await message, isFalse);
+    expect(sent, isNot(contains('message hello')));
+  });
+
+  pane('a read that breaks lets nothing wait for ever', (tester) async {
+    final read = Completer<String?>();
+    final pasted = expectLater(
+      session.readPaste(
+        read: () => read.future,
+        deliver: (_) => true,
+        unread: (_) {},
+      ),
+      throwsStateError,
+    );
+    final message = session.sendComposerText('hello');
+    read.completeError(StateError('broken'));
+    expect(await message, isFalse);
+    await pasted;
+    session.terminal.textInput('a');
+    await wait(tester);
+    expect(sent, ['keys a']);
+  });
+
   pane('a pane that turned read-only gets nothing of it', (tester) async {
     await paste(tester);
     session.terminal.textInput('word');

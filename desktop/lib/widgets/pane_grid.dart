@@ -3407,6 +3407,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     TerminalSession session,
     String streamId,
   ) async {
+    if (!await session.behindPaste()) return;
     if (!_canDeliver(session, streamId)) return;
     // Not "cannot receive a native image paste" — that's a real capability gap, this is just a
     // race between the drop landing and machine state loading. Conflating the two would send the
@@ -3461,6 +3462,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     TerminalSession session,
     String streamId,
   ) async {
+    if (!await session.behindPaste()) return;
     if (!_canDeliver(session, streamId)) return;
     // Same reasoning as _dropImage: null here is a transient race, not "this machine can't do
     // this" — say so distinctly rather than falling through to the remote/upload branch below,

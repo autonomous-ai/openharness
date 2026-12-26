@@ -101,6 +101,14 @@ class _ReadingPaste {
 
   /// Its answer comes too late: a key dropped it, or the stream it was for ended.
   bool dropped = false;
+
+  /// Whether a message sent now takes a paste with it: no line ended since the last one.
+  bool get attached {
+    for (final one in waiting.reversed) {
+      if (one.ends || one.again) return one.again;
+    }
+    return true;
+  }
 }
 
 /// Transient progress for an in-flight [TerminalSession.pasteImage]/[TerminalSession.pasteFile]
@@ -1317,20 +1325,11 @@ class TerminalSession extends ChangeNotifier {
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    for (var reading = _readingPaste; reading != null;) {
-      // Sync: what waited behind it goes behind it.
-      final turn = Completer<bool>.sync();
-      reading.waiting.add((ends: true, again: false, go: turn.complete));
-      if (!await turn.future) return false;
-      reading = _readingPaste;
-    }
-    return _inOrder(() => _sendMessage(content, named));
-  }
-
-  Future<bool> _sendMessage(String content, String? named) async {
-    // Taken now: what lands while this is on its way out goes with the next one.
-    final attached = _attached;
-    _attached = false;
+    // Taken now: what lands while this is on its way out goes with the next one. The box gives the text up now too.
+    final reading = _readingPaste;
+    final attached = reading == null ? _attached : reading.attached;
+    var took = reading == null;
+    if (took) _attached = false;
     final messageId = sent?.begin(
       machineId,
       agentId,
@@ -1339,21 +1338,42 @@ class TerminalSession extends ChangeNotifier {
     );
     var left = false;
     try {
-      left = await send('message', {
-        'content': content,
-        'agentId': agentId,
-        if (named != null && named.isNotEmpty) 'engine': named,
-        'mode': 'auto',
-        if (sent?.answers(machineId) ?? false) 'messageId': messageId,
-        if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
-      });
+      if (reading != null) {
+        if (!await behindPaste(ends: true)) return false;
+        took = true;
+        _attached = false;
+      }
+      left = await _inOrder(
+        () => send('message', {
+          'content': content,
+          'agentId': agentId,
+          if (named != null && named.isNotEmpty) 'engine': named,
+          'mode': 'auto',
+          if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+          if (!kIsWeb && client?.kind == 'desktop')
+            'usageIntent': 'interactive',
+        }),
+      );
     } finally {
       if (!left) {
-        _attached |= attached;
+        if (took) _attached |= attached;
         if (messageId != null) sent?.notSent(messageId);
       }
     }
     return left;
+  }
+
+  /// Waits its turn behind a paste that is being read. False when it is dropped with it, as what [ends] a line is when
+  /// no paste comes.
+  Future<bool> behindPaste({bool ends = false}) async {
+    for (var reading = _readingPaste; reading != null;) {
+      // Sync: what waited behind it goes behind it.
+      final turn = Completer<bool>.sync();
+      reading.waiting.add((ends: ends, again: false, go: turn.complete));
+      if (!await turn.future) return false;
+      reading = _readingPaste;
+    }
+    return true;
   }
 
   /// Keys, pastes and messages leave one after another, in the order they were made: runs [leave] behind all that came
@@ -1481,13 +1501,12 @@ class TerminalSession extends ChangeNotifier {
       bytes: bytes,
       compressed: false,
     );
+    // Now, as Enter clears it now: the paste itself may leave later.
+    _attached = true;
     return _inOrder(() async {
-      if (streamId != currentStreamId) return false;
       _pasteSentLast = true;
       final sent = await sendBinary(frame);
-      if (sent) {
-        _attached = true;
-      } else if (_isCurrent(generation)) {
+      if (!sent && _isCurrent(generation)) {
         transportLost('Terminal paste was not sent');
       }
       return sent;

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/terminal/terminal_session.dart';
 
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -142,6 +143,63 @@ void main() {
       app.dispose();
     });
   }
+
+  testWidgets('a dropped file goes after the words typed behind a late paste', (
+    tester,
+  ) async {
+    final app = createApp(connected: true);
+    app.machineStates['m']!.localOnly = true;
+    final frames = <TerminalBinaryFrame>[];
+    final session =
+        TerminalSession(
+            machineId: 'm',
+            agentId: 'a0',
+            agentName: 'a0',
+            engineId: 'codex',
+            send: (_, _) async => true,
+            sendBinary: (frame) async {
+              frames.add(frame);
+              return true;
+            },
+          )
+          ..status = TerminalSessionStatus.controlling
+          ..streamId = 'stream-a0';
+    final pane = app.adoptSessionForTest(session);
+    await mount(tester, app);
+    final read = Completer<String?>();
+    final pasting = session.readPaste(
+      read: () => read.future,
+      deliver: (text) {
+        unawaited(session.pasteText(text!));
+        return true;
+      },
+      unread: (_) {},
+    );
+    session.terminal.textInput('see ');
+    drop(
+      tester.widget<DropTarget>(
+        find.byKey(ValueKey('pane-file-drop-${pane.id}')),
+      ),
+      DropItemFile.fromData(
+        utf8.encode('notes longer than the head that is read'),
+        name: 'notes.txt',
+        path: '/work/notes.txt',
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+    session.terminal.textInput(' now');
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(frames, isEmpty);
+    read.complete('late ');
+    await pasting;
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(
+      frames.map((frame) => utf8.decode(frame.bytes)).join(),
+      'late see /work/notes.txt now',
+    );
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('zoomed-out panes do not register drop handlers', (tester) async {
     final app = createApp(connected: true);
