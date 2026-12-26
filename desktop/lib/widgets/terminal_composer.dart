@@ -129,8 +129,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
     final text = _controller.text;
     if (text.isEmpty) return;
     final TerminalComposer(:session, :onSubmitted) = widget;
-    // A paste into the pane is the session's to wait for.
-    if (NativeClipboard.reading && !session.readingPaste) return;
+    if (NativeClipboard.reading) return;
     if (session.sent?.justBack(session.machineId, session.agentId) ?? false) {
       return;
     }

@@ -5,7 +5,9 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/terminal/terminal_session.dart';
 
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -34,6 +36,70 @@ void drop(DropTarget target, DropItem file) {
       globalPosition: const Offset(20, 20),
     ),
   );
+}
+
+DropItemFile _file(String path) => DropItemFile.fromData(
+  utf8.encode('longer than the head that is read'),
+  name: path.split('/').last,
+  path: path,
+);
+
+/// A pane on this computer whose paste is still being read.
+class _LatePaste {
+  _LatePaste._(this.app, this._target);
+
+  static Future<_LatePaste> mounted(WidgetTester tester) async {
+    final app = createApp(connected: true);
+    app.machineStates['m']!.localOnly = true;
+    final pane = _LatePaste._(app, tester.widget<DropTarget>);
+    final id = app.adoptSessionForTest(pane.session).id;
+    await mount(tester, app);
+    pane._drop = find.byKey(ValueKey('pane-file-drop-$id'));
+    unawaited(
+      pane.session.readPaste(
+        read: () => pane.read.future,
+        deliver: (text) {
+          unawaited(pane.session.pasteText(text! as String));
+          return true;
+        },
+        unread: (_) {},
+      ),
+    );
+    return pane;
+  }
+
+  final AppNotifier app;
+  final DropTarget Function(Finder) _target;
+  late final Finder _drop;
+  final read = Completer<String?>();
+  var left = '';
+  late final session =
+      TerminalSession(
+          machineId: 'm',
+          agentId: 'a0',
+          agentName: 'a0',
+          engineId: 'codex',
+          send: (_, _) async => true,
+          sendBinary: (frame) async {
+            left += utf8.decode(frame.bytes);
+            return true;
+          },
+        )
+        ..status = TerminalSessionStatus.controlling
+        ..streamId = 'stream-a0';
+
+  void dropAll(List<DropItem> files) => _target(_drop).onDragDone!(
+    DropDoneDetails(
+      files: files,
+      localPosition: const Offset(20, 20),
+      globalPosition: const Offset(20, 20),
+    ),
+  );
+
+  Future<void> close(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  }
 }
 
 void main() {
@@ -142,6 +208,67 @@ void main() {
       app.dispose();
     });
   }
+
+  for (final (name, files, last) in [
+    (
+      'files go',
+      ['/work/one.txt', '/work/two.txt'],
+      '/work/one.txt/work/two.txt',
+    ),
+    ('a picture goes', [null], '\x16'),
+  ]) {
+    testWidgets(
+      'dropped $name between the words around them, late paste or not',
+      (tester) async {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          clipboard,
+          (_) async => true,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            clipboard,
+            null,
+          ),
+        );
+        final pane = await _LatePaste.mounted(tester);
+        pane.session.terminal.textInput('see ');
+        pane.dropAll([
+          for (final path in files)
+            path == null
+                ? DropItemFile.fromData(_png, name: 'fixture.png')
+                : _file(path),
+        ]);
+        await tester.pump(const Duration(milliseconds: 100));
+        pane.session.terminal.textInput(' now');
+        pane.session.terminal.textInput('\r');
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(pane.left, isEmpty);
+        pane.read.complete('late ');
+        for (var turn = 0; turn < 5; turn++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(pane.left, 'late see $last now\r');
+        await pane.close(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  testWidgets('a file dropped behind a line that did not go says so', (
+    tester,
+  ) async {
+    final pane = await _LatePaste.mounted(tester);
+    pane.session.terminal.textInput('see');
+    pane.session.terminal.textInput('\r');
+    pane.dropAll([_file('/work/one.txt'), _file('/work/two.txt')]);
+    await tester.pump(const Duration(milliseconds: 20));
+    pane.read.completeError(PlatformException(code: 'late'));
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(pane.left, 'see');
+    expect(find.text('Nothing was dropped. Try again.'), findsOneWidget);
+    await pane.close(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('zoomed-out panes do not register drop handlers', (tester) async {
     final app = createApp(connected: true);

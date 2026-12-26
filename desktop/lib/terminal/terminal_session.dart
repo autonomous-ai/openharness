@@ -101,6 +101,14 @@ class _ReadingPaste {
 
   /// Its answer comes too late: a key dropped it, or the stream it was for ended.
   bool dropped = false;
+
+  /// Whether a message sent now takes a paste with it: no line ended since the last one.
+  bool get attached {
+    for (final one in waiting.reversed) {
+      if (one.ends || one.again) return one.again;
+    }
+    return true;
+  }
 }
 
 /// Transient progress for an in-flight [TerminalSession.pasteImage]/[TerminalSession.pasteFile]
@@ -469,9 +477,6 @@ class TerminalSession extends ChangeNotifier {
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
   _ReadingPaste? _readingPaste;
-
-  /// Whether input waits behind a paste that is being read.
-  bool get readingPaste => _readingPaste != null;
 
   bool get acceptsInput =>
       !readOnly &&
@@ -1321,9 +1326,11 @@ class TerminalSession extends ChangeNotifier {
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    // Taken now: what lands while this is on its way out goes with the next one.
-    final attached = _attached;
-    _attached = false;
+    // Taken now: what lands while this is on its way out goes with the next one. The box gives the text up now too.
+    final reading = _readingPaste;
+    final attached = reading == null ? _attached : reading.attached;
+    var took = reading == null;
+    if (took) _attached = false;
     final messageId = sent?.begin(
       machineId,
       agentId,
@@ -1331,39 +1338,26 @@ class TerminalSession extends ChangeNotifier {
       attached: attached,
     );
     var left = false;
-    Completer<void>? gone;
     try {
-      if (_readingPaste != null) {
-        final generation = _generation;
-        for (var reading = _readingPaste; reading != null;) {
-          // Sync: what waited behind it goes behind it.
-          final turn = Completer<bool>.sync();
-          reading.waiting.add((ends: true, again: false, go: turn.complete));
-          if (!await turn.future) return false;
-          reading = _readingPaste;
-        }
-        // The keys around it go out one after another: it takes its place among them.
-        unawaited(_flushInput());
-        final ahead = _inputSendTail;
-        gone = Completer();
-        _inputSendTail = gone.future;
-        await ahead;
-        if (!_isCurrent(generation) || !acceptsInput) return false;
+      if (reading != null) {
+        if (!await behindPaste(ends: true)) return false;
+        took = true;
+        _attached = false;
       }
-      final leaving = send('message', {
-        'content': content,
-        'agentId': agentId,
-        if (named != null && named.isNotEmpty) 'engine': named,
-        'mode': 'auto',
-        if (sent?.answers(machineId) ?? false) 'messageId': messageId,
-        if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
-      });
-      gone?.complete();
-      left = await leaving;
+      left = await _inOrder(
+        () => send('message', {
+          'content': content,
+          'agentId': agentId,
+          if (named != null && named.isNotEmpty) 'engine': named,
+          'mode': 'auto',
+          if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+          if (!kIsWeb && client?.kind == 'desktop')
+            'usageIntent': 'interactive',
+        }),
+      );
     } finally {
-      if (gone case final gone? when !gone.isCompleted) gone.complete();
       if (!left) {
-        _attached |= attached;
+        if (took) _attached |= attached;
         if (messageId != null) sent?.notSent(messageId);
       }
     }
@@ -1371,7 +1365,33 @@ class TerminalSession extends ChangeNotifier {
     return left;
   }
 
-  /// Reads a paste, its text or its picture, and hands it to [deliver], which answers whether this pane still took it.
+  /// Waits its turn behind a paste that is being read. False when it is dropped with it, as what [ends] a line is when
+  /// no paste comes.
+  Future<bool> behindPaste({bool ends = false}) async {
+    for (var reading = _readingPaste; reading != null;) {
+      // Sync: what waited behind it goes behind it.
+      final turn = Completer<bool>.sync();
+      reading.waiting.add((ends: ends, again: false, go: turn.complete));
+      if (!await turn.future) return false;
+      reading = _readingPaste;
+    }
+    return true;
+  }
+
+  /// Keys, pastes and messages leave one after another, in the order they were made: runs [leave] behind all that came
+  /// before it, and holds what comes after until it has left. False when the stream ended first.
+  Future<bool> _inOrder(Future<bool> Function() leave) {
+    unawaited(_flushInput());
+    final generation = _generation;
+    final left = _inputSendTail.then(
+      (_) async => _isCurrent(generation) && acceptsInput && await leave(),
+    );
+    _inputSendTail = left.then((_) {}, onError: (_) {});
+    return left;
+  }
+
+  /// Reads a paste, its text or its picture, and hands it to [deliver], which answers whether its pane still takes it. If not, what waited goes
+  /// nowhere either.
   ///
   /// A Mac reads it off the main thread, for up to 2 s when the app that owns the clipboard is late (#6256), and takes
   /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why), what was typed goes up to
@@ -1401,16 +1421,18 @@ class TerminalSession extends ChangeNotifier {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
       _readingPaste = reading;
     }
-    var pasted = false;
     try {
       final value = await read();
       if (reading.dropped) return;
       _readingPaste = null;
-      pasted = deliver(value);
+      deliver(value) ? _letGo(reading, pasted: true) : _drop(reading);
     } on PlatformException catch (error) {
-      if (!reading.dropped) unread(error);
+      if (reading.dropped) return;
+      _letGo(reading, pasted: false);
+      unread(error);
     } finally {
-      if (!reading.dropped) _letGo(reading, pasted: pasted);
+      // Any other error of the read: nothing may wait for ever.
+      if (identical(_readingPaste, reading)) _drop(reading);
     }
   }
 
@@ -1424,11 +1446,10 @@ class TerminalSession extends ChangeNotifier {
     }
   }
 
-  /// The stream a paste was read for is gone, and what waited goes nowhere.
-  void _dropReadingPaste() {
-    final reading = _readingPaste;
+  /// What waited for [reading] goes nowhere, nor does its paste.
+  void _drop(_ReadingPaste? reading) {
     if (reading == null) return;
-    _readingPaste = null;
+    if (identical(_readingPaste, reading)) _readingPaste = null;
     reading.dropped = true;
     for (final waited in reading.waiting) {
       waited.go(false);
@@ -1485,16 +1506,19 @@ class TerminalSession extends ChangeNotifier {
       bytes: bytes,
       compressed: false,
     );
-    _pasteSentLast = true;
-    final sent = await sendBinary(frame);
-    if (sent) {
-      _attached = true;
-      _noteSent(text);
-    } else if (_isCurrent(generation)) {
-      transportLost('Terminal paste was not sent');
-      _noteNotSent(text);
-    }
-    return sent;
+    // Now, as Enter clears it now: the paste itself may leave later.
+    _attached = true;
+    return _inOrder(() async {
+      _pasteSentLast = true;
+      final sent = await sendBinary(frame);
+      if (sent) {
+        _noteSent(text);
+      } else if (_isCurrent(generation)) {
+        transportLost('Terminal paste was not sent');
+        _noteNotSent(text);
+      }
+      return sent;
+    });
   }
 
   /// A clipboard IMAGE paste (raw PNG bytes) made directly into this pane, sent as a chunked
@@ -2406,7 +2430,7 @@ class TerminalSession extends ChangeNotifier {
   /// guest: a pick, a click in another pane or a tab switched to took the
   /// terminal from her (#5348). Only the next open can say who holds it now.
   void _endStream() {
-    _dropReadingPaste();
+    _drop(_readingPaste);
     streamId = null;
     linkMode = null;
     watching = false;
@@ -2455,7 +2479,7 @@ class TerminalSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
-    _dropReadingPaste();
+    _drop(_readingPaste);
     _cancelTimers();
     _typing.reset();
     _remoteCursorVisible.dispose();

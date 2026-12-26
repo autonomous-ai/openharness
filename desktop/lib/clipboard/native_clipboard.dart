@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -44,17 +45,25 @@ class NativeClipboard {
   static Future<String?> readText() =>
       _logTimeout('text', () => _channel.invokeMethod<String>('readText'));
 
-  static var _reads = 0;
+  static var _fieldReads = 0;
+  static final _forPane = Object();
 
-  /// Whether a read that waits for the clipboard's owner is under way. A text field takes keys meanwhile, so Enter
-  /// would send its text without the paste: what sends on Enter asks this first (#6256).
-  static bool get reading => _reads > 0;
+  /// Whether a paste into a text field is being read on a Mac, where the clipboard's owner may be late. The field takes
+  /// keys meanwhile, so Enter would send its text without the paste: what sends on Enter asks this first (#6256).
+  static bool get reading => _fieldReads > 0;
+
+  /// Runs a terminal pane's [read], which [reading] leaves out: a pane holds what comes after its paste itself.
+  static Future<T> forPane<T>(Future<T> Function() read) =>
+      runZoned(read, zoneValues: {_forPane: true});
 
   static Future<T?> _logTimeout<T>(
     String what,
     Future<T?> Function() read,
   ) async {
-    _reads++;
+    final field =
+        defaultTargetPlatform == TargetPlatform.macOS &&
+        Zone.current[_forPane] == null;
+    if (field) _fieldReads++;
     try {
       return await read();
     } on PlatformException catch (error) {
@@ -63,7 +72,7 @@ class NativeClipboard {
       }
       rethrow;
     } finally {
-      _reads--;
+      if (field) _fieldReads--;
     }
   }
 

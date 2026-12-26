@@ -2331,6 +2331,13 @@ class _TerminalPanelState extends State<TerminalPanel>
         target.streamId == streamId;
     if (!stillOwnsPaste()) return;
 
+    // Whoever pasted looks at this pane yet, also while it catches up.
+    bool stillShown() =>
+        mounted && identical(widget.session, target) && !widget.readOnly;
+    void say(String words) =>
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(words)));
+
     final machine = widget.notifier.stateOf(target.machineId);
     final guest = widget.sharedGuest;
     final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
@@ -2363,7 +2370,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Whether it went: reading crosses a platform boundary, and the pane may have changed agents, become read only,
     // closed, or reconnected in that time. Text goes only to the pane that still owns the paste; a picture to the
     // session it was read for, while that stream lives.
-    bool deliver(Object? value) {
+    bool paste(Object? value) {
       if (value is String && value.isNotEmpty) {
         if (!stillOwnsPaste()) return false;
         _controller.clearSelection();
@@ -2404,15 +2411,16 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
 
     await target.readPaste(
-      read: capture,
-      deliver: deliver,
+      // A pane's read, the picture's too: it holds what comes after it itself, so a field's Enter does not wait on it.
+      read: () => NativeClipboard.forPane(capture),
+      deliver: (value) {
+        if (paste(value)) return true;
+        if (stillShown()) say('Nothing was pasted. Try Paste again.');
+        return false;
+      },
       unread: (error) {
-        if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(
-              content: Text('Could not read the clipboard. Try Paste again.'),
-            ),
-          );
+        if (stillShown() && !sayIfClipboardUnread(error)) {
+          say('Could not read the clipboard. Try Paste again.');
         }
       },
     );

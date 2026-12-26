@@ -3429,7 +3429,20 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       }
     }
 
-    // Every non-image file, independently — no shared resource to race over.
+    if (others.isEmpty) return;
+    // The words typed before the drop may wait behind a paste that is being read (#6256).
+    if (!await session.behindPaste()) {
+      _toast('Nothing was dropped. Try again.');
+      return;
+    }
+    // Every non-image file, independently — no shared resource to race over. Paths go all at once, so that nothing
+    // typed after the drop gets between them; a remote pane takes one upload at a time.
+    if (reach?.local ?? false) {
+      await Future.wait([
+        for (final item in others) _dropFile(item, reach, session, streamId),
+      ]);
+      return;
+    }
     for (final item in others) {
       await _dropFile(item, reach, session, streamId);
     }

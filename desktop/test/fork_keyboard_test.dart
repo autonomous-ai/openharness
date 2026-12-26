@@ -188,7 +188,7 @@ void main() {
     connection.forkReplies.single.complete(forkReceipt(getId()));
     await pumpForkReceipt(tester);
     await tester.pumpWidget(const SizedBox());
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a new fork after uncertainty is a separate explicit action', (
     tester,
