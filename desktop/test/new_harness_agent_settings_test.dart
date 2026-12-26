@@ -249,7 +249,7 @@ void main() {
     expect(connection.creates, hasLength(1));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 200));
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('account discovery ignores replies from the previous machine', (
     tester,

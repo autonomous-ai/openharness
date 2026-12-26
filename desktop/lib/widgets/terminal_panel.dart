@@ -2327,22 +2327,30 @@ class _TerminalPanelState extends State<TerminalPanel>
         target.streamId == streamId;
     if (!stillOwnsPaste()) return;
 
+    // Whoever pasted looks at this pane yet, also while it catches up.
+    bool stillShown() =>
+        mounted && identical(widget.session, target) && !widget.readOnly;
+    void say(String words) =>
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(words)));
+
     await target.readPaste(
-      read: () async => (await Clipboard.getData(Clipboard.kTextPlain))?.text,
+      read: () => NativeClipboard.forPane(
+        () async => (await Clipboard.getData(Clipboard.kTextPlain))?.text,
+      ),
       deliver: (text) {
         // Reading the clipboard crosses a platform boundary. The pane may have
         // changed agents, become read only, closed, or reconnected in that time.
-        if (!stillOwnsPaste()) return false;
-        unawaited(_pasteRead(target, text, stillOwnsPaste));
-        return true;
+        if (stillOwnsPaste()) {
+          unawaited(_pasteRead(target, text, stillOwnsPaste));
+          return true;
+        }
+        if (stillShown()) say('Nothing was pasted. Try Paste again.');
+        return false;
       },
       unread: (error) {
-        if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-            const SnackBar(
-              content: Text('Could not read the clipboard. Try Paste again.'),
-            ),
-          );
+        if (stillShown() && !sayIfClipboardUnread(error)) {
+          say('Could not read the clipboard. Try Paste again.');
         }
       },
     );

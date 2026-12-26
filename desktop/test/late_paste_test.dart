@@ -434,6 +434,15 @@ void main() {
     expect(_notPasted, findsOneWidget);
   });
 
+  pane('a paste given up on while the pane catches up says so', (tester) async {
+    await paste(tester);
+    session.terminal.textInput('word');
+    session.status = TerminalSessionStatus.resyncing;
+    await giveUp(tester);
+    expect(sent, isEmpty);
+    expect(_unread, findsOneWidget);
+  });
+
   testWidgets('a message does not wait for ever on a pane that is gone', (
     tester,
   ) async {
@@ -613,7 +622,7 @@ void main() {
       // The pane reads a paste of its own at the same time.
       await tester.tap(find.byType(TerminalView));
       await key(tester, LogicalKeyboardKey.keyV, cmd: true);
-      expect(session.readingPaste, isTrue);
+      expect(reads, hasLength(1));
       await tester.tap(field);
       await key(tester, LogicalKeyboardKey.enter);
       expect(outbound, isEmpty);
@@ -622,7 +631,7 @@ void main() {
       await reading;
       await pane;
       reads.last.complete(null);
-      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 400));
       await key(tester, LogicalKeyboardKey.enter);
       expect(outbound, ['look at']);
       await tester.pumpWidget(const SizedBox());
