@@ -283,22 +283,23 @@ void main() {
       'row and on the page', (tester) async {
     final rig = await phone(
       tester,
+      // The older reading is the fuller: the newest counts, not the fullest.
       first: weeks([
         ('system', 'key-own', null, justNow),
-        ('work', 'key-work', 20, now.subtract(const Duration(hours: 2))),
+        ('work', 'key-work', 70, now.subtract(const Duration(hours: 2))),
       ]),
       second: weeks([
         ('l-system', 'key-other', null, justNow),
-        ('l-work', 'key-work', 70, justNow),
+        ('l-work', 'key-work', 20, justNow),
       ]),
     );
     await openSettings(tester, rig.app);
-    expect(value(tester), '70% used');
+    expect(value(tester), '20% used');
 
     await tapInView(tester, find.text('Accounts'));
     await frames(tester);
-    expect(find.text('70% used · resets in 3d 9h'), findsNWidgets(2));
-    expect(find.textContaining('20% used'), findsNothing);
+    expect(find.text('20% used · resets in 3d 9h'), findsNWidgets(2));
+    expect(find.textContaining('70% used'), findsNothing);
     await close(tester, rig);
   });
 
