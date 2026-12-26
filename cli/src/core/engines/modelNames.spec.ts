@@ -1,0 +1,229 @@
+import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { RuntimeContext, RuntimeRecord } from '../../engines/facets/runtime.js'
+import { runtimeFor } from '../../engines/runtime.js'
+import { runtimeAnswer, RUNTIME_READ, type RuntimeAnswer, type RuntimeOperation } from '../../engines/worker/runtimeProtocol.js'
+import { engineRuntimeRequests } from '../../engines/worker/runtimeRequests.js'
+import type { RegisteredSession } from '../../lib/registry.js'
+import { parseRuntimeProfile } from '../../lib/runtimeProfileWire.js'
+import { createRuntimeSessions, type RuntimeSessions } from './runtimeSessions.js'
+
+// The model's version and effort as an agent's frame names them (#6271): the engine's real reader in its worker's
+// requests, under the core's sessions, so a case here is what a client is told.
+const active: RuntimeSessions[] = [], homes: string[] = []
+afterEach(async () => {
+  active.splice(0).forEach(s => s.stop()); vi.useRealTimers()
+  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true })
+})
+
+function setup(engine: 'claude' | 'codex', over: Partial<RegisteredSession> = {}) {
+  const s = { agentId: 'agent', sessionId: 'session', engine, model: null, cliVersion: engine === 'claude' ? '2.1.357' : '0.180.0',
+    cwd: null, transcriptPath: null, codexHome: null, boundAt: 1, ...over } as RegisteredSession
+  const changed = vi.fn(), worker = engineRuntimeRequests(engine), adapter = runtimeFor(engine)!
+  const read = async (_engine: string, context: RuntimeContext, operation: RuntimeOperation): Promise<RuntimeAnswer> => {
+    const reply = await worker[RUNTIME_READ]({ version: 1, context, operation }, { owner: true, local: true }) as { answer: RuntimeAnswer }
+    expect(runtimeAnswer(reply.answer, context, operation), JSON.stringify(reply)).toBe(true)
+    return reply.answer
+  }
+  const start = () => {
+    const sessions = createRuntimeSessions({ resolve: id => id === s.agentId || id === s.sessionId ? s : undefined,
+      transport: { read, connected: vi.fn(), disconnected: vi.fn() }, changed, saveVersion: vi.fn() })
+    active.push(sessions)
+    return sessions
+  }
+  const records = (raws: Record<string, unknown>[]): RuntimeRecord[] => raws.flatMap(raw => adapter.decode(raw) ?? [])
+  const sessions = start()
+  return { s, changed, sessions, start, records,
+    say: (...raws: Record<string, unknown>[]) => sessions.read(s, { kind: 'records', records: records(raws) }),
+    pane: (text: string) => sessions.read(s, { kind: 'pane', text }),
+    names: () => sessions.modelNames(s),
+    selected: () => { const p = parseRuntimeProfile(sessions.selectedModel(s)); return p && `${p.model}@${p.effort}` } }
+}
+/** Past the 120 ms the core gathers changes for: how many frames went out. */
+async function frames(t: ReturnType<typeof setup>, run: () => Promise<unknown>): Promise<number> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); t.changed.mockClear()
+  await run(); await vi.advanceTimersByTimeAsync(200)
+  vi.useRealTimers()
+  return t.changed.mock.calls.length
+}
+const reply = (model: string, effort?: string, content = 'Done.') => ({ type: 'assistant', version: '2.1.357', ...(effort ? { effort } : {}), message: { model, content } })
+const switched = (words: string) => ({ type: 'user', message: { content: `<local-command-stdout>Set model to ${words}</local-command-stdout>` } })
+const turn = (model: string, effort: string | null = null) => ({ type: 'turn_context', payload: { model, ...(effort ? { effort } : { effort: null }) } })
+async function codexHome(models: unknown): Promise<string> {
+  const home = await mkdtemp(join(tmpdir(), 'codex-names-')); homes.push(home)
+  await writeFile(join(home, 'models_cache.json'), JSON.stringify({ models }))
+  return home
+}
+
+describe('Claude Code: the version its replies name', () => {
+  it('says nothing while nothing has named one, and leaves selectedModel its alias', async () => {
+    const t = setup('claude')
+    expect(t.names()).toEqual({})
+    await t.pane('❯ ')
+    expect(t.names()).toEqual({})
+    const seeded = setup('claude', { model: 'opus' })
+    const staged = seeded.sessions.stage(seeded.s, true, true)
+    await staged.config(); staged.commit()
+    expect(seeded.names()).toEqual({})
+    expect(seeded.selected()).toMatch(/^opus@/)
+  })
+
+  it('names it from a reply, without its date or its context size', async () => {
+    for (const id of ['claude-opus-5-6', 'claude-opus-5-6-20261101', 'claude-opus-5-6[1m]', 'claude-opus-5-6-20261101[1m]']) {
+      const t = setup('claude')
+      await t.say(reply(id, 'high'))
+      expect(t.names(), id).toEqual({ modelId: 'claude-opus-5-6' })
+      expect(t.selected()).toBe('opus@high')
+    }
+    const other = setup('claude')
+    await other.say(reply('us.anthropic.claude-opus-5-6-v1:0', 'high'))
+    expect(other.names()).toEqual({ modelId: 'us.anthropic.claude-opus-5-6-v1:0' })
+  })
+
+  it('names it from the banner alone, and from the id its start gave', async () => {
+    const t = setup('claude')
+    await t.pane('Claude Code v2.1.357\nOpus 5.6 (1M context) · Claude Max\n❯ ')
+    expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
+    const header = setup('claude')
+    await header.pane('Opus 5.6 with high effort\n❯ ')
+    expect(header.names()).toEqual({ modelId: 'claude-opus-5-6' })
+    const started = setup('claude', { model: 'claude-sonnet-5-6[1m]' })
+    const staged = started.sessions.stage(started.s, true, true)
+    await staged.config(); staged.commit()
+    expect(started.names()).toEqual({ modelId: 'claude-sonnet-5-6' })
+  })
+
+  it('drops the version at once on a switch to an alias, until a reply names the new one, whatever an old banner says', async () => {
+    const banner = 'Opus 5.5 with high effort\n❯ '
+    for (const words of ['Opus', '`Default`', 'something new']) {
+      const t = setup('claude')
+      await t.say(reply('claude-opus-5-5', 'high'))
+      expect(await frames(t, () => t.say(switched(words))), words).toBe(1)
+      expect(t.names(), words).toEqual({})
+      await t.pane(banner)
+      expect(t.names(), words).toEqual({})
+      expect(await frames(t, () => t.say(reply('claude-opus-5-6', 'high'))), words).toBe(1)
+      expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
+      await t.pane(banner)
+      expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
+    }
+  })
+
+  it('names the version a switch itself names, and does not change on its first reply', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-5', 'high'))
+    await t.say(switched('`Opus 5.6 (1M context)` and saved as your default for new sessions'))
+    expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
+    expect(await frames(t, () => t.say(reply('claude-opus-5-6-20261101', 'high')))).toBe(0)
+  })
+
+  it('takes a switch Harness made as the engine confirms it', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-5', 'high'))
+    const target = { sessionId: 'agent', engine: 'claude' as const, model: 'sonnet', effort: 'high' }
+    t.sessions.beginControl(t.s, { ...target, id: 'runtime-v1:agent:claude:sonnet@high' })
+    await t.say(switched('Sonnet'))
+    expect(t.names()).toEqual({})
+    t.sessions.finishControl(t.s)
+    await t.say(reply('claude-sonnet-5-6', 'high'))
+    expect(t.names()).toEqual({ modelId: 'claude-sonnet-5-6' })
+  })
+
+  it('is not moved by a reply that only quotes a switch, or by a local error', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-6', 'high'))
+    await t.say(reply('claude-opus-5-6', 'high', 'Set model to Opus 5'))
+    await t.say(reply('<synthetic>', undefined, 'Quota exceeded'))
+    expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
+  })
+
+  it('sends no frame for a turn that changes neither', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-6', 'high'))
+    expect(await frames(t, async () => { await t.say(reply('claude-opus-5-6', 'high')); await t.pane('❯ '); await t.sessions.read(t.s, { kind: 'config' }) })).toBe(0)
+  })
+
+  it('says the same after the daemon restarts, read back from the transcript', async () => {
+    const t = setup('claude', { model: 'claude-opus-5-5' })
+    for (const [raws, wanted] of [
+      [[reply('claude-opus-5-5', 'high'), switched('Opus'), reply('claude-opus-5-6', 'high')], { modelId: 'claude-opus-5-6' }],
+      [[reply('claude-opus-5-5', 'high'), switched('Opus')], {}],
+    ] as const) {
+      const again = t.start(), staged = again.stage(t.s, true, true)
+      await staged.ingest(t.records([...raws])); await staged.config()
+      expect(staged.commit()).toBe(true)
+      expect(again.modelNames(t.s)).toEqual(wanted)
+    }
+  })
+
+  it('never carries an id that is not one plain bounded word', async () => {
+    for (const bad of ['claude-opus-5-6\u0007', 'claude opus 5', 'm5\u202e', `m5${'x'.repeat(256)}`, 'm5\n']) {
+      const t = setup('claude')
+      await t.say(reply('claude-opus-5-5', 'high'), reply(bad, 'high'))
+      expect(t.names(), JSON.stringify(bad)).toEqual({})
+    }
+  })
+
+  it('keeps its names to the bound session', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-6', 'high'))
+    expect(t.sessions.modelNames({ ...t.s, sessionId: '' })).toEqual({})
+    t.s.boundAt = 2
+    expect(t.names()).toEqual({})
+  })
+})
+
+describe('Codex: its model, and its own default effort', () => {
+  const sol = { slug: 'gpt-6.2-sol', visibility: 'list', default_reasoning_level: 'medium', supported_reasoning_levels: [{ effort: 'medium' }] }
+
+  it('names the model, with no effort of its own where selectedModel has one', async () => {
+    const t = setup('codex', { codexHome: await codexHome([sol]) })
+    expect(t.names()).toEqual({})
+    await t.say(turn('gpt-6.2-sol', 'high'))
+    expect(t.names()).toEqual({ modelId: 'gpt-6.2-sol' })
+    expect(t.selected()).toBe('gpt-6.2-sol@high')
+  })
+
+  it('gives the catalog\'s default where the turn or the screen names none', async () => {
+    const t = setup('codex', { codexHome: await codexHome([sol, { ...sol, slug: 'gpt-6.2-luna', default_reasoning_level: 'low' }]) })
+    await t.say(turn('gpt-6.2-sol'))
+    expect(t.names()).toEqual({ modelId: 'gpt-6.2-sol', modelEffort: 'medium' })
+    expect(t.selected()).toBe('gpt-6.2-sol@auto')
+    expect(await frames(t, () => t.say(turn('gpt-6.2-sol')))).toBe(0)
+    expect(await frames(t, () => t.pane('› \ngpt-6.2-luna default · ~/x'))).toBe(1)
+    expect(t.names()).toEqual({ modelId: 'gpt-6.2-luna', modelEffort: 'low' })
+    t.sessions.confirmEffort('session', 'high')
+    expect(t.names()).toEqual({ modelId: 'gpt-6.2-luna' })
+  })
+
+  it('gives none where the catalog has no level for it', async () => {
+    for (const models of [[], 'x', [{ ...sol, slug: 'other' }], [{ ...sol, default_reasoning_level: undefined }],
+      [{ ...sol, default_reasoning_level: 'auto' }], [{ ...sol, default_reasoning_level: 'none' }], [{ ...sol, default_reasoning_level: '<b>' }]]) {
+      const t = setup('codex', { codexHome: await codexHome(models) })
+      await t.say(turn('gpt-6.2-sol'))
+      expect(t.names(), JSON.stringify(models)).toEqual({ modelId: 'gpt-6.2-sol' })
+    }
+    const missing = setup('codex', { codexHome: join(tmpdir(), 'codex-names-not-there') })
+    await missing.say(turn('gpt-6.2-sol'))
+    expect(missing.names()).toEqual({ modelId: 'gpt-6.2-sol' })
+  })
+
+  it('follows a catalog written anew', async () => {
+    const home = await codexHome([sol]), file = join(home, 'models_cache.json'), t = setup('codex', { codexHome: home })
+    await t.say(turn('gpt-6.2-sol'))
+    await writeFile(file, JSON.stringify({ models: [{ ...sol, default_reasoning_level: 'xhigh' }] }))
+    const later = new Date((await stat(file)).mtimeMs + 5_000)
+    await utimes(file, later, later)
+    await t.say(turn('gpt-6.2-sol'))
+    expect(t.names()).toEqual({ modelId: 'gpt-6.2-sol', modelEffort: 'xhigh' })
+  })
+
+  it('forgets both once core confirms another profile', async () => {
+    const t = setup('codex', { codexHome: await codexHome([sol]) })
+    await t.say(turn('gpt-6.2-sol'))
+    t.sessions.confirmControlProfile({ sessionId: 'agent', engine: 'codex', model: 'gpt-6.2-luna', effort: 'auto', id: 'runtime-v1:agent:codex:gpt-6.2-luna@auto' })
+    expect(t.names()).toEqual({})
+  })
+})
