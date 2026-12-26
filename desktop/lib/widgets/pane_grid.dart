@@ -3398,7 +3398,11 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     if (others.isEmpty) return;
     // The words typed before the drop may wait behind a paste that is being read (#6256).
     if (!await session.behindPaste()) {
-      _toast('Nothing was dropped. Try again.');
+      _toast(
+        others.length == 1
+            ? 'Could not attach ${others.single.name}. Drop it again.'
+            : 'Could not attach ${others.length} files. Drop them again.',
+      );
       return;
     }
     // Every non-image file, independently — no shared resource to race over. Paths go all at once, so that nothing
