@@ -91,7 +91,8 @@ void main() {
     await tester.pump();
     await tester.tapAt(tester.getCenter(find.byType(TerminalPanel)));
     await tester.pump(kDoubleTapTimeout);
-    await _menu(tester, 'paste');
+    // Answered once the agent has the picture.
+    final pasted = _menu(tester, 'paste');
     await tester.pump();
     expect(controls, contains('terminal_chunked_upload_begin'));
     await session.handleFrame('terminal_chunked_upload_begin_result', {
@@ -105,6 +106,7 @@ void main() {
       'streamId': session.streamId,
       'outcome': 'clipboard',
     });
+    await pasted;
     await tester.pumpWidget(const SizedBox());
     session.dispose();
     app.dispose();
