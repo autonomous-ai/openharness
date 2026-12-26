@@ -279,7 +279,7 @@ or usage readings.
 With 2 or more accounts of an engine on this computer, its control lists every account's percent after
 the icon, `94% · 65% · 100% · 1%`: the one in use first in the bar's ink, the others quieter in the order
 of Settings ▸ Accounts, amber and red as above, `—` with no reading, at most 4 figures then `+N`. Each
-figure has its own tooltip (`Work · 65% used · resets in 3h 11m`) and semantics node (`Work, 65% used`), the
+figure has its own tooltip (`Work · 65% used · resets in 3h 11m`, `Read 2h ago` under it from 2 minutes) and semantics node (`Work, 65% used`), the
 ` · ` before it with it, `+N`'s listing its accounts; on AppKit a segment's `tooltip` and `label` give a
 tool-tip rect and a VoiceOver element over its figure. The bar has no age there.
 Too narrow for every figure, each engine keeps its first figure alone; then engines go under `+N` as

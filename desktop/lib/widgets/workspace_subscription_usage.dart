@@ -36,6 +36,7 @@ class WorkspaceSubscriptionAccount {
     this.about = const [],
     this.used,
     this.note,
+    this.read,
     this.limits = const [],
     this.perAccount = const [],
     this.unshown = const [],
@@ -58,7 +59,10 @@ class WorkspaceSubscriptionAccount {
   /// What else there is to say of it, or why its usage is not known.
   final String? note;
 
-  /// How old its figure is, then each limit with its reset. With [others], one line for each account.
+  /// How old its figure is, `Read 2h ago`, from 2 minutes: the one place that says it (#6267).
+  final String? read;
+
+  /// How old its figure is, then each limit with its reset. With [others], one line for each account, and its [read].
   final List<String> limits;
 
   /// This computer's accounts of the engine, the one in use first, then in the order of Settings ▸ Accounts; none where
@@ -92,6 +96,7 @@ class WorkspaceSubscriptionAccount {
     final usage = signedIn ? usageOf(account) : null;
     final shown = usage?.shown(now), used = shown?.usedPercent;
     final limited = signedIn && isLimited(account, usage, now);
+    final read = shown == null ? null : readAgeLine(shown.at, now);
     return WorkspaceSubscriptionAccount(
       id: id,
       engine: account.engine.name,
@@ -107,9 +112,9 @@ class WorkspaceSubscriptionAccount {
       note: account.state == AccountState.missing
           ? folderGoneLine(account.name, account.number)
           : usageLine(account, usage, now) ?? kUsageUnavailable,
+      read: read,
       limits: [
-        // How old the figure is, said here alone (#6267).
-        if (shown != null) ?readAgeLine(shown.at, now),
+        ?read,
         for (final window in usage?.current(now) ?? const <AccountWindow>[])
           windowUsedLine(window, now),
       ],
@@ -308,7 +313,7 @@ class WorkspaceSubscriptionUsage {
         tone: each.tone,
         label:
             '${each.name}, ${WorkspaceSubscriptionAccount.isPercent(each.figure) ? '${each.figure} used' : each.note}',
-        tooltip: '${each.name} · ${each.note}',
+        tooltip: ['${each.name} · ${each.note}', ?each.read].join('\n'),
       );
       accounts.add(
         WorkspaceSubscriptionAccount(
@@ -317,7 +322,12 @@ class WorkspaceSubscriptionUsage {
           name: inUse.name,
           figure: inUse.figure,
           tone: inUse.tone,
-          limits: [for (final each in shown) '${each.name} — ${each.note}'],
+          limits: [
+            for (final each in shown) ...[
+              '${each.name} — ${each.note}',
+              ?each.read,
+            ],
+          ],
           perAccount: [
             for (final each in shown.take(
               WorkspaceSubscriptionAccount.maxFigures,

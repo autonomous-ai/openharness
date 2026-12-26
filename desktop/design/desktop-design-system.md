@@ -1995,7 +1995,7 @@ Where this computer has 2 or more accounts of an engine, its control shows each 
 in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading, `Limited`
 for one at its limit, which a screen reader hears with its line, `Work, Limited · resets in 21m`. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
-would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, named as the
+would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, with `Read 2h ago` under it from 2 minutes, named as the
 Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
 lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One

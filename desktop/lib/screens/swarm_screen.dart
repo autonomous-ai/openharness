@@ -1719,7 +1719,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     ],
   ].join('\n');
 
-  /// Its ages move, a figure goes at its reset and a limit lifts, with nothing read.
+  /// A figure goes at its reset, or an hour on where none is named, and a limit lifts, with nothing read.
   void _usageAged() {
     if (_usageWords(_subscriptionUsage, _focusedAccount) == _usageSaid) return;
     _subscriptionUsageChanged();
