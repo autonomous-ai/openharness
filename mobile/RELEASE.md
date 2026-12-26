@@ -315,8 +315,9 @@ release blocks the next one, and only **Developer Reject** on the website frees 
 
 - The build went through TestFlight and was used on a real iPhone, with the checks its issues ask for.
 - It was put over the build the store has now, not only over the last TestFlight one: people come from the store's.
-- The demo account under **App Review Information** signs in, and its computer is online with a live session, until
-  Apple has answered. The computer holds nothing of anybody's: a reviewer can type into what they open.
+- What the review notes promise works, step by step, until Apple has answered: the demo account under **App Review
+  Information** signs in, and whatever the notes say a reviewer will find is there. A computer the notes promise holds
+  nothing of anybody's: a reviewer can type into what they open.
 - The review notes and the pictures still fit the app.
 - The standing review notes: `notes.txt` takes their place and no run saves them, so copy them on the website first if
   you want them kept.
