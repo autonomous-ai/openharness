@@ -1,5 +1,7 @@
+import ast
 import collections
 import copy
+import fnmatch
 import hashlib
 import importlib.util
 import inspect
@@ -407,6 +409,39 @@ def includes(source, folders):
             + [as_named(folder / name) for name in angled for folder in folders if (folder / name).is_file()])
 
 
+TIM_ICONS = "docs/branding/tim/build_icons.py"
+
+
+def tim_icon_paths(root):
+    """The tracked files TIM_ICONS writes or reads, from the paths its source names: a constant, ROOT or HERE joined
+    with /, or an f-string whose other parts stand for any name. It imports Pillow, which this job lacks, so it is read
+    as source, not run."""
+    tree = ast.parse((root / TIM_ICONS).read_text())
+    names = {"ROOT": "", "HERE": posixpath.dirname(TIM_ICONS)}
+    names.update({node.targets[0].id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                  and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                  and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)})
+
+    def path_of(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return names.get(node.id)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(part.value if isinstance(part, ast.Constant) else
+                           (names.get(part.value.id, "*") if isinstance(part.value, ast.Name) else "*")
+                           for part in node.values)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            left, right = path_of(node.left), path_of(node.right)
+            return None if left is None or right is None else "/".join(p for p in (left, right) if p)
+        return None
+
+    patterns = {path for path in map(path_of, ast.walk(tree))
+                if path and re.fullmatch(r"(?:\.github|desktop|docs|mobile)/[\w.*/-]+", path)}
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True).split("\0")
+    return {path for path in tracked if path and any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)}
+
+
 def stale_reads(entries, reads):
     """The entries under devices/ that cover none of a board's reads: PR_READS lines its builds no longer read."""
     return [entry for entry in entries
@@ -659,6 +694,25 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(stale_reads(planner.PR_READS["max"], read | unscanned), [],
                          "PR_READS['max'] lists Pro paths the Max's builds no longer read: drop them, or, for a read the "
                          "scan cannot see, add it to `unscanned` here with its reason")
+
+    def test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks(self):
+        # firmware-checks runs the Pro's test_app_icons.py, which runs build_icons.py --check over every icon it draws
+        # for the apps and the devices from the one master. #6229 took one of them away in a mobile-only PR, its plan
+        # left firmware-checks out, and main's check went red. A deletion selects by these same paths.
+        full_checkout(self, TIM_ICONS, "mobile/android/app/src/main/res", "desktop/macos/Runner")
+        paths = tim_icon_paths(REPOSITORY) | {TIM_ICONS}
+        for path in ("desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json",
+                     "desktop/macos/Runner/AppIcon.icon/icon.json", "desktop/windows/runner/resources/app_icon.ico",
+                     "docs/branding/tim/tim-framed.svg", "mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+                     "mobile/android/app/src/main/res/drawable/ic_launcher_monochrome.xml",
+                     "mobile/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png"):
+            self.assertIn(path, paths)
+        self.assertNotIn("mobile/android/app/src/main/res/values/styles.xml", paths)
+        for path in sorted(paths):
+            with self.subTest(path=path):
+                self.assertIn("firmware", planner.select([path])[0])
+                # Reuse: a change under .github/ already reruns every suite.
+                self.assertTrue(path.startswith(".github/") or planner.reads("firmware", path))
 
     def test_harness_max_adds_jobs_of_its_own_and_leaves_the_dial_and_pro_jobs_as_they_were(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text()
@@ -4058,6 +4112,7 @@ class FullCheckoutTests(unittest.TestCase):
     """The tests ci.yml's cross-read-scan job runs on a full checkout, with CROSS_READ_SCAN_REQUIRED=1."""
     NAMES = ("SelectionTests.test_every_desktop_file_the_phone_tests_read_selects_mobile",
              "SelectionTests.test_every_pro_file_the_max_builds_read_selects_max",
+             "SelectionTests.test_every_file_tims_icon_script_writes_or_reads_runs_the_firmware_checks",
              "SelectionTests.test_every_shared_file_the_eye_builds_read_selects_eye",
              "SelectionTests.test_the_maxs_hello_flip_runs_the_upload_guards_test",
              "SelectionTests.test_every_file_the_pro_sim_build_reads_selects_cli",
