@@ -25,12 +25,27 @@ import { startWindowsDaemon, type WindowsDaemon, type WindowsDaemonOptions } fro
 
 const ASK = `Add-Content answers 'asking'; $a = Read-Host 'Delete the old files? [Y/n]'; Add-Content answers "1=[$a]"; $b = Read-Host 'Really? [Y/n]'; Add-Content answers "2=[$b]"`
 
+/** How long a new PowerShell may take to its first command's end: three start at once on a busy runner. */
+const SHELL_READY_MS = 120_000
+
 it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell is typed with one Enter, does what a paste by hand does, and is refused when meant for an agent that ended or once the shell has ended', async () => {
   const d = await startWindowsDaemon()
   onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-100).join('\n')}`) })
   try {
     const client = await LocalClient.over(openLocalWs(d.dataDir, d.port, (url, headers) => new WebSocket(url, { headers })), readFileSync(join(d.root, 'computer-id'), 'utf8').trim())
     const [asked, byHand, sent] = await Promise.all(['asked', 'by-hand', 'sent'].map((what) => PlainTerminal.open(client, join(d.root, 'work', what), /PS [A-Z]:\\/)))
+
+    // Once the first message ran no command in 30 s on a runner (#6240), likely a new PowerShell slow to run its first one.
+    // So each runs one before, and says how long it took. The first comes as a message, to a PowerShell that has run
+    // nothing: a slow start has its time, and an Enter lost there still fails.
+    const from = Date.now(), first = "Get-Command Read-Host | Out-Null; Add-Content ready 'ready'"
+    await Promise.all([asked, byHand, sent].map(async (terminal, i) => {
+      if (terminal === asked) expect((await terminal.send(first))()).toEqual([['message_outcome', 'sent', undefined]])
+      else terminal.type(`${first}\r`)
+      await until(`PowerShell ${i + 1} to run its first command`, () => terminal.lines('ready').length > 0, SHELL_READY_MS)
+        .catch((error: unknown) => { console.log(`---- PowerShell ${i + 1} shows\n${terminal.shown()}`); throw error })
+      console.log(`[terminal] PowerShell ${i + 1} ran its first command in ${Date.now() - from} ms`)
+    }))
 
     await leavesQuestionsUnanswered(asked, ASK)
 
@@ -49,7 +64,7 @@ it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell
   } finally {
     await d.close()
   }
-}, 180_000)
+}, 180_000 + SHELL_READY_MS)
 
 type Row = Record<string, any>
 const MESSAGE = 'the waiting message'

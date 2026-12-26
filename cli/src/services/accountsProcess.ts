@@ -44,6 +44,11 @@ export function runAccountsService(options: AccountsServiceOptions): ServiceProc
         if (!agents) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
         return agents
       },
+      live: async () => {
+        const agents = agentsIn(await core?.query('live'))
+        if (!agents) throw Object.assign(new Error('the core did not say its agents'), { code: 'AGENTS_UNREAD' })
+        return agents
+      },
     }),
     onEvent: (payload) => { lifecycle.heard(payload) },
     onConnected: (connection) => {

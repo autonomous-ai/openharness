@@ -15,6 +15,8 @@ const ANSWER_MS = 2_000
 const SYSTEM_DEFAULT = 'System default'
 /** The last moment a date can have. */
 const LAST_MS = 8_640_000_000_000_000
+/** What a machine answers while its accounts service can't. */
+const DOWN: ReadonlySet<string> = new Set(['SERVICE_UNAVAILABLE', 'SERVICE_FAILED', 'INTERNAL'])
 /** As many events as a machine keeps (accounts/store.ts). */
 const EVENTS_MAX = 64
 
@@ -44,16 +46,18 @@ export async function agentAccounts(daemon: Pick<Daemon, 'request'>, agents: 'al
 /** The same, with the events after [after], an ask that is held until there is one. */
 export async function accountsAnswer(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms = ANSWER_MS): Promise<AccountsAnswer | null> {
   const answer = await accountsAsked(daemon, ask, ms)
-  return answer === 'unanswered' ? null : answer
+  return typeof answer === 'string' ? null : answer
 }
 
 /** The same, where it matters whether the machine answered at all. `unanswered`: it took longer than [ms], or its line failed, so
- *  nothing is known of the agents, not even that none is at a limit (#5964). Null: it answered, and has nothing to say (an older
- *  Harness, a service that is down). */
-export async function accountsAsked(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms: number): Promise<AccountsAnswer | null | 'unanswered'> {
+ *  nothing is known of the agents, not even that none is at a limit (#5964). `down`: no more is it by a service that is down or
+ *  failed, which can be back in seconds (#6241). Null: it answered, and has nothing to say (an older Harness). */
+export async function accountsAsked(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms: number): Promise<AccountsAnswer | null | 'unanswered' | 'down'> {
   const answer = await daemon.request('accounts_list', { labels: true, ...ask }, ms).catch(() => 'unanswered' as const)
   if (answer === 'unanswered') return answer
-  const { labels, cursor, agents, events, unread } = answer
+  const { labels, cursor, agents, events, unread, error, retryable } = answer
+  // One that is off for good is not back in seconds.
+  if (typeof error === 'string' && DOWN.has(error)) return retryable === false ? 'unanswered' : 'down'
   if (labels !== true || !Array.isArray(agents) || !isNumber(cursor)) return null
   return {
     cursor, agents: new Map(agents.flatMap((row) => agentIn(row) ?? []).map((agent) => [agent.id, agent])),
