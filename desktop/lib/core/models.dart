@@ -590,10 +590,11 @@ class Agent {
   /// of [gridModel], which determines subscription versus local-model routing.
   final String? modelName;
 
-  /// Effort reported with [modelName], never inferred from a model default.
+  /// Effort reported with [modelName], never inferred from a model default: the frame's `modelEffort` where
+  /// `selectedModel` says auto (#6271).
   final String? modelEffort;
 
-  /// [modelName] as the engine names it (`claude-opus-5-5`), for a launch.
+  /// [modelName] as the engine names it (`claude-opus-5-6`): the frame's `modelId`, else `selectedModel`'s (#6271).
   final String? modelId;
 
   /// Where the engine's own tools work when that is not the pane's folder (OpenClaw's workspace),
@@ -928,6 +929,8 @@ class Agent {
       agentId: j['id'] as String,
       engine: _safeEngine(j['engine']),
     );
+    // The full id the engine named (#6271); absent or null, `selectedModel`'s, as an older CLI sends.
+    final modelId = runtimeModelId(j['modelId']) ?? model?.id;
     return Agent(
       activity: AgentActivity.fromJson(j['activity']),
       background: AgentBackground.fromJson(j['background']),
@@ -942,9 +945,11 @@ class Agent {
       claudeHome: j['engine'] == 'claude'
           ? _safeCodexHome(j['claudeHome'])
           : null,
-      modelName: model?.name,
-      modelEffort: model?.effort,
-      modelId: model?.id,
+      modelName: modelId == null ? null : modelDisplayName(modelId),
+      modelEffort: model?.effort == null || model?.effort == 'auto'
+          ? runtimeEffort(j['modelEffort'])
+          : runtimeEffort(model?.effort),
+      modelId: modelId,
       workspace: _safeDetail(j['workspace']),
       namedState: _safeDetail(j['namedState']),
       accountState: AgentAccountState.read(j['accountState']),
