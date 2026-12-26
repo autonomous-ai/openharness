@@ -201,18 +201,11 @@ void main() {
       await settle();
     });
     await openSettings(tester, rig.app);
-    // Right under Usage.
-    final titles = [
-      for (final each in tester.widgetList<SettingsRow>(
-        find.byType(SettingsRow),
-      ))
-        each.title,
-    ];
-    expect(titles[titles.indexOf('Usage') + 1], 'Accounts');
-    expect(lists(rig, 'm'), isEmpty, reason: 'nothing before the page is open');
+    expect(lists(rig, 'm'), [isEmpty], reason: 'read as Settings opens');
 
     await tapInView(tester, find.text('Accounts'));
     await frames(tester);
+    expect(lists(rig, 'm'), hasLength(1), reason: 'not again inside a minute');
     expect(find.text('Mac Studio'), findsOneWidget);
     expect(on('m', find.text('Claude Code')), findsOneWidget);
     expect(on('m', find.text('Codex')), findsOneWidget);
@@ -375,8 +368,8 @@ void main() {
     await close(tester, rig);
   });
 
-  testWidgets('the row is not there with nobody’s own computer, nor in the '
-      'sample', (tester) async {
+  testWidgets('the row is there with nobody’s own computer, whose page says '
+      'to link one, and in the sample', (tester) async {
     setPhone(tester, largePhone);
     final rig = viewerApp();
     rig.api.onMachines = () async => [
@@ -393,8 +386,11 @@ void main() {
       await settle();
     });
     await openSettings(tester, rig.app);
-    expect(find.text('Usage'), findsOneWidget);
-    expect(find.text('Accounts'), findsNothing);
+    expect(find.text('Usage'), findsNothing);
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    expect(find.text('Link a computer to see its accounts.'), findsOneWidget);
+    expect(find.text('Grace’s Mac'), findsNothing);
     await close(tester, rig);
 
     final own = await phone(tester);
@@ -407,8 +403,8 @@ void main() {
       ),
     );
     await frames(tester);
-    expect(find.text('Usage'), findsOneWidget);
-    expect(find.text('Accounts'), findsNothing);
+    expect(find.text('Usage'), findsNothing);
+    expect(find.text('Accounts'), findsOneWidget);
     await close(tester, own);
   });
 
@@ -738,15 +734,19 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     await frames(tester);
-    expect((lists(rig, 'm').length, lists(rig, 'n').length), (4, 3));
+    // Each list was read inside the last minute: nothing is asked again for it.
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (3, 2));
 
+    // Settings, under it, still wants its computers.
     await tester.tap(find.byTooltip('Back'));
     await frames(tester, count: 8);
     expect(find.text('Mac Studio'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await frames(tester);
     rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await tester.pump(const Duration(minutes: 5));
-    expect(lists(rig, 'm'), hasLength(4));
+    expect(lists(rig, 'm'), hasLength(3));
     await close(tester, rig);
   });
 

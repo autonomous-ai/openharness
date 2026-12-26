@@ -1,0 +1,316 @@
+/// Settings ▸ Accounts in Usage's place (#6278): one row, whose value is the account closest to its end, read as Settings
+/// opens from the person's own computers, and tapped as a person does.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/settings_page.dart';
+import 'package:harness_mobile/phone/settings_row.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import 'accounts_list_fixture.dart';
+import 'phone_edge/edge_fixture.dart' hide settle;
+import 'viewer_app_fixture.dart';
+
+void main() {
+  setUpAll(
+    () => PackageInfo.setMockInitialValues(
+      appName: 'Harness',
+      packageName: 'ai.autonomous.harness',
+      version: '1.2.3',
+      buildNumber: '456',
+      buildSignature: '',
+    ),
+  );
+
+  final now = DateTime.now();
+  final justNow = now.subtract(const Duration(minutes: 1));
+  final inThreeHours = now.add(
+    const Duration(hours: 3, minutes: 11, seconds: 50),
+  );
+  final inThreeDays = now.add(const Duration(days: 3, hours: 9, minutes: 50));
+
+  /// Claude Code accounts of one computer, each `(id, key, week used, read at)`; none of them Limited.
+  FakeAccounts weeks(List<(String, String, double?, DateTime)> accounts) =>
+      FakeAccounts({
+        'claude': [
+          for (final (i, (id, key, used, at)) in accounts.indexed)
+            accountJson(
+              id,
+              key: key,
+              number: i == 0 ? null : i,
+              name: id,
+              usage: [
+                if (used != null)
+                  windowJson(used, at: at, resetsAt: inThreeDays),
+              ],
+            ),
+        ],
+      });
+
+  /// Work at 61% of its week, and Side, whose 5-hour window is spent.
+  FakeAccounts studio() => FakeAccounts({
+    'claude': [
+      accountJson('system', name: 'Own'),
+      accountJson(
+        'work',
+        number: 1,
+        name: 'Work',
+        usage: [windowJson(61, at: justNow, resetsAt: inThreeHours)],
+      ),
+      accountJson(
+        'side',
+        number: 2,
+        name: 'Side',
+        usage: [
+          windowJson(
+            100,
+            at: justNow,
+            resetsAt: inThreeHours,
+            window: 'five_hour',
+          ),
+          windowJson(8, at: justNow, resetsAt: inThreeDays),
+        ],
+      ),
+    ],
+  });
+
+  /// A phone with `Mac Studio` and `Laptop` connected, and whatever [more] there is on the account.
+  Future<ViewerRig> phone(
+    WidgetTester tester, {
+    FakeAccounts? first,
+    FakeAccounts? second,
+    List<Machine> more = const [],
+  }) async {
+    setPhone(tester, largePhone);
+    return (await tester.runAsync(() async {
+      final rig = viewerApp();
+      rig.api.onMachines = () async => [
+        remoteMachine('m', name: 'Mac Studio'),
+        remoteMachine('n', name: 'Laptop'),
+        ...more,
+      ];
+      (first ?? studio()).serve(rig.conn('m'));
+      (second ?? weeks([('l-system', 'key-l', null, justNow)])).serve(
+        rig.conn('n'),
+      );
+      await rig.app.bootstrap();
+      await settle();
+      for (final id in ['m', 'n', for (final each in more) each.machineId]) {
+        rig.app.connectionStatusForTest(id, ConnectionStatus.connected);
+      }
+      await settle();
+      return rig;
+    }))!;
+  }
+
+  Future<void> openSettings(
+    WidgetTester tester,
+    AppNotifier app, {
+    double scale = 1,
+  }) async {
+    await tester.pumpWidget(
+      phoneApp(textScale: scale, Scaffold(body: SettingsPage(notifier: app))),
+    );
+    await frames(tester);
+  }
+
+  Future<void> close(WidgetTester tester, ViewerRig rig) async {
+    await tester.pumpWidget(const SizedBox());
+    rig.app.dispose();
+    await tester.pump(const Duration(minutes: 1));
+  }
+
+  Finder accountsRow() => find.ancestor(
+    of: find.text('Accounts'),
+    matching: find.byType(SettingsRow),
+  );
+
+  /// What the Accounts row says at its right.
+  String? value(WidgetTester tester) =>
+      tester.widget<SettingsRow>(accountsRow()).value;
+
+  /// Where each row of Settings is.
+  List<Rect> places(WidgetTester tester) => [
+    for (final row in find.byType(SettingsRow).evaluate())
+      tester.getRect(find.byWidget(row.widget)),
+  ];
+
+  List<Json> lists(ViewerRig rig, String machineId) =>
+      rig.conn(machineId).payloadsOf('accounts_list');
+
+  testWidgets('one Accounts row, in Usage’s place: it stands at once, and its '
+      'value fills in as the lists come, moving no row', (tester) async {
+    final service = studio(), gate = Completer<void>();
+    final rig = await phone(tester, first: service);
+    rig.conn('m').answers['accounts_list'] = (payload) async {
+      await gate.future;
+      return service.answerList(payload);
+    };
+    await openSettings(tester, rig.app);
+    expect(find.text('Usage'), findsNothing);
+    expect(accountsRow(), findsOneWidget);
+    expect(value(tester), isNull, reason: 'nothing read yet');
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (1, 1));
+    final before = places(tester);
+
+    gate.complete();
+    await frames(tester);
+    // Side is Limited: it comes before Work's fuller week.
+    expect(value(tester), 'Limited · resets in 3h 11m');
+    expect(places(tester), before);
+    await close(tester, rig);
+  });
+
+  testWidgets('opened again inside the minute, Settings asks nothing again', (
+    tester,
+  ) async {
+    final rig = await phone(tester);
+    await openSettings(tester, rig.app);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 20));
+
+    await openSettings(tester, rig.app);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (1, 1));
+    await close(tester, rig);
+  });
+
+  testWidgets('a read that fails keeps the value it had', (tester) async {
+    final rig = await phone(tester);
+    await openSettings(tester, rig.app);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+
+    rig.conn('m').answers['accounts_list'] = (_) => throw refusal('INTERNAL');
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await frames(tester);
+    expect(lists(rig, 'm'), hasLength(2));
+    expect(value(tester), 'Limited · resets in 3h 11m');
+    await close(tester, rig);
+  });
+
+  testWidgets('after a sign-out, nothing of that account is said', (
+    tester,
+  ) async {
+    final rig = await phone(tester);
+    await openSettings(tester, rig.app);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+
+    await tester.runAsync(rig.app.logout);
+    await frames(tester);
+    expect(value(tester), isNull);
+    await close(tester, rig);
+  });
+
+  testWidgets('with nobody Limited, the fullest week; with nothing read, or '
+      'only a usage nobody could read, nothing — never 0%', (tester) async {
+    var rig = await phone(
+      tester,
+      first: weeks([
+        ('system', 'key-a', 26, justNow),
+        ('work', 'key-b', 61, justNow),
+      ]),
+      second: weeks([('l-system', 'key-c', 12, justNow)]),
+    );
+    await openSettings(tester, rig.app);
+    expect(value(tester), '61% used');
+    await close(tester, rig);
+
+    rig = await phone(
+      tester,
+      first: FakeAccounts({
+        'claude': [
+          accountJson('system', name: 'Own'),
+          accountJson('work', number: 1, usageUnavailable: true),
+        ],
+      }),
+    );
+    await openSettings(tester, rig.app);
+    expect(lists(rig, 'm'), hasLength(1));
+    expect(value(tester), isNull);
+    expect(find.textContaining('0% used'), findsNothing);
+    await close(tester, rig);
+  });
+
+  testWidgets('one account on two computers is one figure, the newest, in the '
+      'row and on the page', (tester) async {
+    final rig = await phone(
+      tester,
+      first: weeks([
+        ('system', 'key-own', null, justNow),
+        ('work', 'key-work', 20, now.subtract(const Duration(hours: 2))),
+      ]),
+      second: weeks([
+        ('l-system', 'key-other', null, justNow),
+        ('l-work', 'key-work', 70, justNow),
+      ]),
+    );
+    await openSettings(tester, rig.app);
+    expect(value(tester), '70% used');
+
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    expect(find.text('70% used · resets in 3d 9h'), findsNWidgets(2));
+    expect(find.textContaining('20% used'), findsNothing);
+    await close(tester, rig);
+  });
+
+  testWidgets('a computer shared with this person never enters the value', (
+    tester,
+  ) async {
+    final rig = await phone(
+      tester,
+      first: weeks([('system', 'key-a', 26, justNow)]),
+      more: [
+        const Machine(
+          machineId: 'theirs',
+          authMode: MachineAuthMode.remote,
+          name: 'Grace’s Mac',
+          status: 'online',
+          shared: true,
+        ),
+      ],
+    );
+    weeks([('g-system', 'key-g', 99, justNow)]).serve(rig.conn('theirs'));
+    rig.conn('theirs').answers['usage_read'] = (_) => {
+      'providers': [
+        {
+          'provider': 'claude',
+          'outcome': 'answered',
+          'httpStatus': 200,
+          'body': {
+            'seven_day': {'utilization': 100, 'resets_at': null},
+          },
+        },
+      ],
+    };
+    await openSettings(tester, rig.app);
+    expect(value(tester), '26% used');
+    expect(lists(rig, 'theirs'), isEmpty);
+    expect(rig.conn('theirs').payloadsOf('usage_read'), isEmpty);
+    await close(tester, rig);
+  });
+
+  testWidgets('the row holds at the largest text, light and dark, on a small '
+      'phone', (tester) async {
+    final rig = await phone(tester);
+    await expectNoLayoutErrors(tester, (scale, brightness) async {
+      await tester.pumpWidget(
+        phoneApp(
+          textScale: scale,
+          brightness: brightness,
+          Scaffold(body: SettingsPage(notifier: rig.app)),
+        ),
+      );
+      await frames(tester);
+      expect(value(tester), 'Limited · resets in 3h 11m');
+    }, sizes: {'SE': smallPhone});
+    await close(tester, rig);
+  });
+}
