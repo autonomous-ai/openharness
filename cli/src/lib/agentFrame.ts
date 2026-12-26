@@ -99,6 +99,10 @@ export type AgentFrame = {
   terminal: { available: boolean; primary: string; runtimes: RegisteredSession['runtimes'] }
   engine: RegisteredSession['engine']
   selectedModel: string | null
+  /** The model with its version, as the engine last named it (`claude-opus-5-6`); absent while nothing has. */
+  modelId?: string
+  /** The level the agent runs at where `selectedModel` says auto; absent when it is not known. Never `auto`. */
+  modelEffort?: string
   /** The folder the engine's own tools run in when it is not the pane's (OpenClaw's workspace); absent when none. */
   workspace?: string
   grid: GridFrameBlock | null
@@ -202,6 +206,8 @@ export interface AgentFrameContext {
   activity?: () => ActivityFrame | null
   /** The runtime profile's answer for this session, or null when there is none. */
   selectedModel: string | null
+  /** The model's version and level beside it, where the runtime profile knows them. */
+  modelNames?: { modelId?: string; modelEffort?: string }
   /** The engine's own workspace, from its runtime profile; absent or null when it has none. */
   workspace?: string | null
   /** `registry.terminalAvailable(agentId)` — the caller already holds the registry. */
@@ -305,7 +311,7 @@ const NAMED_STATES = new Set<string>([...Object.values(OPENCLAW_STATES), ...Obje
 
 export async function agentFrame(
   s: RegisteredSession,
-  { selectedModel, workspace, terminalAvailable, parts, tokenUsage, activity: contextActivity, gridAnnotation, waitingFor, starting, lastTurnFailed }: AgentFrameContext,
+  { selectedModel, modelNames, workspace, terminalAvailable, parts, tokenUsage, activity: contextActivity, gridAnnotation, waitingFor, starting, lastTurnFailed }: AgentFrameContext,
 ): Promise<AgentFrame> {
   // Fork/Clone need the launch directory even before a service reports. Stopped rows have no
   // publication lease: their directory remains usable, but no stale Git observation is implied.
@@ -348,6 +354,8 @@ export async function agentFrame(
     terminal: { available: terminalAvailable, primary: s.primaryRuntimeKey, runtimes: s.runtimes },
     engine: s.engine,
     selectedModel,
+    ...(modelNames?.modelId ? { modelId: modelNames.modelId } : {}),
+    ...(modelNames?.modelEffort ? { modelEffort: modelNames.modelEffort } : {}),
     // A label for OpenClaw, whose tools run in its own workspace rather than the pane's folder. Absent means no
     // label: no other engine has one, and clients show nothing without it.
     ...(workspace ? { workspace } : {}),

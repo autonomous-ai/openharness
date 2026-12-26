@@ -34,6 +34,13 @@ export const RUNTIME_EFFORTS: ReadonlySet<string> = new Set([
   'auto', 'none', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'ultracode',
 ])
 
+/** A model id a client may be shown: one plain word of bounded length. It comes from an engine's own record or screen. */
+export const isModelId = (value: unknown): value is string => typeof value === 'string' && /^[!-~]{1,256}$/.test(value)
+
+/** An effort that is a level, not the engine's choice of one. */
+export const isKnownEffort = (value: unknown): value is string =>
+  typeof value === 'string' && value !== 'auto' && RUNTIME_EFFORTS.has(value)
+
 export function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }

@@ -2,7 +2,7 @@
 import type { RuntimeProfileState } from '../../lib/runtimeProfileState.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LiveFrame } from '../../engines/worker/liveProtocol.js'
-import type { ProfileEvidence, RuntimeProfile, RuntimeRecord } from '../../engines/facets/runtime.js'
+import type { ProfileEvidence, RuntimeNames, RuntimeProfile, RuntimeRecord } from '../../engines/facets/runtime.js'
 import { EngineReadError } from '../../engines/worker/protocol.js'
 import { createRuntimeSessions } from './runtimeSessions.js'
 import type { RuntimeTransport } from './runtimeTransport.js'
@@ -52,6 +52,8 @@ export function createRuntimeProfiles({ local, handles, resolve, transport, save
     get onChanged() { return changed },
     set onChanged(value: ((id: string) => void) | null) { changed = value },
     selectedModel: (session: RegisteredSession) => forSession(session).selectedModel(session),
+    // Only a worker's engine names them; an inline one's model is whole in `selectedModel`.
+    modelNames: (session: RegisteredSession): RuntimeNames => handles(session.engine) ? remote.modelNames(session) : {},
     // Only an inline reader knows one (OpenClaw's); a worker's engine has none.
     workspace: (session: RegisteredSession): string | null => handles(session.engine) ? null : local.workspace(session),
     getState: (id: string) => forId(id).getState(id),

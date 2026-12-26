@@ -1,7 +1,7 @@
 /** Core-owned profile snapshots and transactions. Vendor interpretation happens only in the worker. */
 import type { RuntimeAnswer, RuntimeOperation } from '../../engines/worker/runtimeProtocol.js'
 import { RUNTIME_RECORDS, RUNTIME_REQUEST_BYTES, RUNTIME_WAIT_MS } from '../../engines/worker/runtimeProtocol.js'
-import type { RuntimeContext, RuntimeControl, RuntimeProfile, RuntimeRecord, RuntimeSession, RuntimeState } from '../../engines/facets/runtime.js'
+import type { RuntimeContext, RuntimeControl, RuntimeNames, RuntimeProfile, RuntimeRecord, RuntimeSession, RuntimeState } from '../../engines/facets/runtime.js'
 import { blankRuntimeState, encodeRuntimeProfile, RUNTIME_EFFORTS } from '../../engines/kit/runtime.js'
 import { EngineReadError } from '../../engines/worker/protocol.js'
 import { launchFlagsOf } from '../../lib/launchFlags.js'
@@ -18,6 +18,7 @@ interface View {
   state: RuntimeState
   control?: RuntimeControl
   selected: string | null
+  names: RuntimeNames
 }
 interface Waiter { check(): boolean; resolve(value: boolean): void; timer: ReturnType<typeof setTimeout> }
 export interface RuntimeSessionDeps {
@@ -45,6 +46,9 @@ const snapshot = (s: RegisteredSession): RuntimeSession => {
     ...(launched ? { launchModel: { model: launched.model, effort: launched.effort } } : {}) }
 }
 const controlCopy = (control: RuntimeControl | undefined): RuntimeControl | undefined => control && { ...control, target: { ...control.target } }
+const namesOf = ({ modelId, modelEffort }: RuntimeNames): RuntimeNames => ({ ...(modelId ? { modelId } : {}), ...(modelEffort ? { modelEffort } : {}) })
+/** What clients are told of a view's model: a change of any of it is announced, once. */
+const told = (view: View): string => JSON.stringify([view.selected, view.names.modelId, view.names.modelEffort])
 const unavailable = (): never => { throw new EngineReadError('ENGINE_STALE_REPLY') }
 
 export function createRuntimeSessions(deps: RuntimeSessionDeps) {
@@ -81,7 +85,7 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     if (stopped || identity !== binding(deps.resolve(s.agentId))) unavailable()
     if (previous?.identity === identity) return previous
     if (previous) forget(previous.agentId)
-    const view: View = { agentId: s.agentId, sessionId: s.sessionId, identity, revision: 0, state: blankRuntimeState(), selected: null }
+    const view: View = { agentId: s.agentId, sessionId: s.sessionId, identity, revision: 0, state: blankRuntimeState(), selected: null, names: {} }
     views.set(s.agentId, view)
     return view
   }
@@ -128,10 +132,11 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
   const contextFor = (s: RegisteredSession, view: View): RuntimeContext => ({ session: snapshot(s), state: { ...view.state },
     ...(view.control ? { control: controlCopy(view.control) } : {}) })
   const accept = (view: View, answer: RuntimeAnswer, silent: boolean): void => {
-    const before = view.selected
+    const before = told(view)
     view.state = view.sessionId ? { ...answer.state } : blankRuntimeState()
     view.control = controlCopy(answer.control ?? undefined)
     view.selected = view.sessionId ? answer.selectedModel : null
+    view.names = view.sessionId ? namesOf(answer) : {}
     view.revision++
     const current = deps.resolve(view.agentId)!
     if (current.cliVersion !== answer.cliVersion) {
@@ -139,7 +144,7 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
       deps.saveVersion()
     }
     wake(view.sessionId)
-    if (!silent && !suppressed && before !== view.selected && !view.control) notify(view)
+    if (!silent && !suppressed && before !== told(view) && !view.control) notify(view)
   }
   const read = (s: RegisteredSession, operation: RuntimeOperation, silent = false, stillCurrent = () => true): Promise<RuntimeAnswer> => {
     const identity = binding(s), view = viewFor(s)
@@ -233,6 +238,9 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     selectedModel(s: RegisteredSession): string | null {
       return s.sessionId && binding(s) === binding(deps.resolve(s.agentId)) ? byId(s.agentId)?.selected ?? null : null
     },
+    modelNames(s: RegisteredSession): RuntimeNames {
+      return s.sessionId && binding(s) === binding(deps.resolve(s.agentId)) ? byId(s.agentId)?.names ?? {} : {}
+    },
     getState(id: string): RuntimeState { return { ...(byId(id)?.state ?? blankRuntimeState()) } },
     async withoutChangeEvents<T>(run: () => Promise<T>): Promise<T> { suppressed++; try { return await run() } finally { suppressed-- } },
     beginControl(s: RegisteredSession, target: RuntimeProfile): boolean {
@@ -266,13 +274,15 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
       const selection = parseRuntimeProfile(view.selected)
       const s = deps.resolve(view.agentId)!
       if (selection) view.selected = encodeRuntimeProfile({ sessionId: s.agentId, engine: s.engine, model: selection.model, effort })
+      view.names = namesOf({ modelId: view.names.modelId })
       if (view.control) view.control.effortConfirmed = view.control.target.effort === effort
       view.revision++; wake(view.sessionId)
     },
     confirmControlProfile(target: RuntimeProfile): void {
       const view = byId(target.sessionId)
       if (!view) return
-      const { settingsEffort: _, ...state } = view.state
+      const { settingsEffort: _, modelId: __, ...state } = view.state
+      view.names = {}
       view.state = { ...state, model: target.model, effort: target.effort, observedAt: Date.now() }
       view.selected = encodeRuntimeProfile({ ...target, sessionId: view.agentId })
       if (view.control?.target.id === target.id) { view.control.modelConfirmed = true; view.control.effortConfirmed = true }
