@@ -40,6 +40,8 @@ const READ_TRIES = 3;
 
 const SIZES: Record<string, [number, number]> = { APP_IPHONE_67: [1290, 2796], APP_IPHONE_61: [1179, 2556] };
 const MAX_PICTURES = 10; // Apple's limit for one display type
+// Apple's ScreenshotDisplayType names 33, and a localization holds one set of each.
+const DISPLAY_TYPES = 33;
 const TEXT_FILES = { description: 'description.txt', keywords: 'keywords.txt', promotionalText: 'promotional.txt', whatsNew: 'whats-new.txt' };
 type TextKey = keyof typeof TEXT_FILES;
 const NOTES_FILE = 'notes.txt';
@@ -738,10 +740,20 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const loc = await localization(ctx, from?.id);
   const pictures: Record<string, string[]> = {};
-  for (const set of loc ? await setsOf(ctx, loc.id) : []) {
+  // Each picture is a download of up to MAX_PICTURE_BYTES: how many there are is held to what Apple
+  // takes before the first is fetched.
+  const sets = loc ? await setsOf(ctx, loc.id) : [];
+  if (sets.length > DISPLAY_TYPES) stop(`the store shows ${sets.length} picture sets; Apple has ${DISPLAY_TYPES} display types`);
+  const listed: [string, Resource[]][] = [];
+  for (const set of sets) {
     const type: string = set.attributes.screenshotDisplayType;
+    const shots = await picturesIn(ctx, set.id);
+    if (shots.length > MAX_PICTURES) stop(`the store shows ${shots.length} pictures in ${type}; a set takes at most ${MAX_PICTURES}`);
+    listed.push([type, shots]);
+  }
+  for (const [type, shots] of listed) {
     const saved: string[] = [];
-    for (const shot of await picturesIn(ctx, set.id)) {
+    for (const shot of shots) {
       const asset = shot.attributes.imageAsset;
       if (!asset) continue;
       const name = `${type}/${String(saved.length + 1).padStart(2, '0')}-${path.basename(shot.attributes.fileName)}`;
