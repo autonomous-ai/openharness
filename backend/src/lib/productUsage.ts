@@ -166,7 +166,10 @@ async function commitReports(reports: QueuedReport[]): Promise<IngestResult[]> {
         if (!fresh.length) return results
         await tx.productUsageReceipt.createMany({ data: fresh.map(r => ({
           // [life]: once the receipt sweep's rule is installed, a server that does not write it cannot count (productUsageReceiptSweep.ts).
-          id: r.id, expiresAt: new Date(Date.parse(r.day) + PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS * DAY), life: PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS })) })
+          // Spread over the day after its life: so many removals at one moment make the secondaries lag. At random, not from the id,
+          // which a client chooses.
+          id: r.id, expiresAt: new Date(Date.parse(r.day) + PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS * DAY + Math.floor(Math.random() * DAY)),
+          life: PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS })) })
         const apart = await apartPrefixes(tx, fresh)
         counted = fresh.flatMap((r, i) => apart[i] ? r.increments.map(inc => ({ ...inc, metric: apart[i] + inc.metric })) : r.increments)
         return results

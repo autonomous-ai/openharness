@@ -10,9 +10,9 @@ import { removeChunk, startChunkSweep } from './chunkSweep.js'
  * them, most of the database's index size), once their new life is over. Mongo's expiry would take 36 days to.
  *
  * A receipt is `{ _id: report id, expiresAt: report day + N days }`, nothing else, so which life it was given shows only in
- * its expiresAt. A new receipt expires by today + 4 days; an old one at day + 36, and its new life ended at day + 4. So an
- * old receipt is removed when its expiresAt is past today + 5 (a day more than any new receipt, for a server clock ahead of
- * this one and a pass across midnight) and at most now + 32 days. Old receipts below that range expire within 5 days.
+ * its expiresAt. A new receipt expires before today + 5 days; an old one at day + 36, and its new life ended at day + 4. So
+ * an old receipt is removed when its expiresAt is past today + 6 (a day more than any new receipt, for a server clock ahead
+ * of this one and a pass across midnight) and at most now + 32 days. Old receipts below that range expire within 6 days.
  *
  * Before any removal, the collection's rule ([RECEIPT_RULE]) refuses every receipt written without its `life`: a server
  * released before 2026-10-29 (a rollout in progress, a rollback) still accepts reports 35 days old, and would count one
@@ -70,8 +70,9 @@ export async function ensureReceiptRule(db: PrismaClient): Promise<void> {
   }
 }
 
-/** Old receipts are those past [PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS] + 1 days from today: no new receipt expires that late. */
-const oldFloor = (now: Date) => date(startOfDay(now) + (PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS + 1) * DAY)
+/** Old receipts are those past [PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS] + 2 days from today: no new receipt expires that late. One of
+ *  today's expires just under + 1, and a pass begun just before midnight still has yesterday's [now]. */
+const oldFloor = (now: Date) => date(startOfDay(now) + (PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS + 2) * DAY)
 /** A date as `$runCommandRaw` answers it (extended JSON), or as a Date. */
 const dateOf = (value: unknown): Date => {
   const raw = value && typeof value === 'object' && '$date' in value ? (value as { $date: unknown }).$date : value
