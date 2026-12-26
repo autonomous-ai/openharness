@@ -1522,9 +1522,14 @@ void main() {
         await tester.runAsync(() => loadCaptureFonts(pictures));
       }
       await openOn(tester, reading(session: 100, week: 8));
-      final status = find.text('Limited · resets in 21m');
-      expect(status, findsOneWidget);
-      expect(tester.widget<Text>(status).style?.color, AppColors.warning);
+      // Its reset under it: the whole line is wider than the row's right-hand column.
+      for (final line in ['Limited', 'resets in 21m']) {
+        expect(find.text(line), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.text(line)).style?.color,
+          AppColors.warning,
+        );
+      }
       expect(find.text('Healthy'), findsNothing);
       expect(find.text('Running low'), findsNothing);
       expect(find.textContaining('% used'), findsNothing);

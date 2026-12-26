@@ -833,6 +833,13 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
     final limited = widget.subscription?['limited'] == true;
     final low = !limited && used is double && used >= _highWater;
     final status = widget.subscription?['status'] as String?;
+    // `Limited · resets in 21m` is wider than the row's right-hand column: its reset goes on the line under it, where
+    // Running low would be.
+    final cut = limited ? status?.indexOf(' · ') ?? -1 : -1;
+    final first = cut < 0 ? status : status!.substring(0, cut);
+    final second = cut < 0
+        ? (low ? 'Running low' : null)
+        : status!.substring(cut + 3);
     final account = (widget.subscription?['account'] as String?) ?? '';
     return ModelPickerRow(
       title:
@@ -856,7 +863,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  status,
+                  first!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.end,
@@ -866,15 +873,16 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
                         : AppColors.textSoft,
                   ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
-                if (low) ...[
+                if (second != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    'Running low',
+                    second,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
-                    style: AppType.body(color: AppColors.muted)
-                        .copyWith(fontSize: 11),
+                    style: AppType.body(
+                      color: limited ? AppColors.warning : AppColors.muted,
+                    ).copyWith(fontSize: 11),
                   ),
                 ],
               ],

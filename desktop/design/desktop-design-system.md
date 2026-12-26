@@ -2061,7 +2061,7 @@ week, `8% used`, its bar at the week: Models' Subscriptions, the pane's model pi
 agent is changed and in New Harness, and on the phone the model sheet, the Usage page's card and the Settings ▸ Usage
 row. While its 5-hour window or its week is spent and resets ahead (one model's own week, as Fable's, never counts), it
 says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
-and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone; `Running low` is under the
+and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
 figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
 heads with `Weekly` and that line; it says `Expired. Pull down to refresh.` only once its week has started over, not a
 shorter window, which is left out of its list until the next read.
