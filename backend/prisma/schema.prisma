@@ -561,13 +561,13 @@ model ProductUsageTotal {
 }
 
 /// Random report receipt, used only to prevent retries counting twice. No identity or report body. Removed at expiresAt by a TTL index
-/// (product_usage_expiry); the old 36-day receipts go by 2026-12-04, sooner if the sweep may install its rule (lib/productUsageReceiptSweep.ts).
+/// (product_usage_expiry), a random moment 4 to 5 days from the report day; those stored before that expire at midnight, and a sweep removes
+/// them during the day before (lib/productUsageReceiptSweep.ts).
 model ProductUsageReceipt {
   id        String   @id @map("_id")
   expiresAt DateTime
-  /// Days the receipt lives past its report day (types/productUsageReceipt.ts). Required by the collection's rule once the
-  /// receipt sweep installs it (lib/productUsageReceiptSweep.ts): a server that writes receipts without it cannot count.
-  /// Absent on receipts written before 2026-10-29.
+  /// Days the receipt lives past its report day (types/productUsageReceipt.ts), before the spread. Always written: some
+  /// databases still have the collection rule an earlier release installed, which refuses a receipt without it.
   life      Int?
 
   @@map("product_usage_receipts")
