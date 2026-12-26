@@ -829,7 +829,9 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
 
   Widget _subscriptionRowWidget() {
     final used = widget.subscription?['usedPercent'];
-    final low = used is double && used >= _highWater;
+    // A stopped account's status stands alone (#6267); Running low is for a high week that stops nothing yet.
+    final limited = widget.subscription?['limited'] == true;
+    final low = !limited && used is double && used >= _highWater;
     final status = widget.subscription?['status'] as String?;
     final account = (widget.subscription?['account'] as String?) ?? '';
     return ModelPickerRow(
@@ -859,13 +861,15 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.end,
                   style: AppType.body(
-                    color: low ? AppColors.warning : AppColors.textSoft,
+                    color: limited || low
+                        ? AppColors.warning
+                        : AppColors.textSoft,
                   ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
-                if (used is double) ...[
+                if (low) ...[
                   const SizedBox(height: 2),
                   Text(
-                    low ? 'Running low' : 'Healthy',
+                    'Running low',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
@@ -876,7 +880,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
               ],
             ),
       meter: used is double ? used / 100 : null,
-      note: low ? AppColors.warning : AppColors.accent,
+      note: limited || low ? AppColors.warning : AppColors.accent,
       onTap: () => widget.close(const _Choice.ownLogin()),
     );
   }

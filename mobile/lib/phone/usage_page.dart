@@ -139,7 +139,10 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
   /// blank and come back.
   void _rememberSummary() {
     if (!_usage.hasAnswer) return;
-    lastUsageSummary.value = usageSummaryLabel(_usage.accounts);
+    lastUsageSummary.value = usageSummaryLabel(
+      _usage.accounts,
+      (widget.now ?? DateTime.now)(),
+    );
   }
 
   @override
@@ -340,23 +343,35 @@ class _AccountCardState extends State<_AccountCard> {
     AppTheme.watch(context);
     final reading = widget.account.reading;
     final now = widget.now;
-    // A window that has started over since this reading makes its figures
-    // untrue — a spent window shown spent after it reset — so none are drawn
-    // until the next read, as the desktop's model menu does.
-    final expired = reading.windows.any(
-      (w) => w.resetsAt != null && !w.resetsAt!.isAfter(now),
-    );
+    bool over(UsageWindow window) =>
+        window.resetsAt != null && !window.resetsAt!.isAfter(now);
     // ⚠️ ONE window in the headline — the week, never all of them: Claude
     // reports three and Codex one, so a headline showing every window would
     // make one account three figures tall and the other one, two cards that
     // read as different KINDS of thing. The week, as on the desktop and on
     // this phone's own model sheet — see [ProviderUsage.figure].
-    final headline = expired ? null : reading.figure;
+    final figure = reading.figure;
+    // The card stands while its week does (#6267): once the week has started
+    // over its figure is untrue, so none is drawn until the next read. A
+    // shorter window that started over leaves the week standing; it is only
+    // left out of the list behind the headline, its spent figure being from
+    // before its reset.
+    final expired = figure != null && over(figure);
+    final headline = expired ? null : figure;
+    // A spent 5-hour window or week whose reset is ahead stops the account:
+    // the headline says so over the week's bar, as everywhere (#6267).
+    final limited = reading.limitedUntil(now) == null
+        ? null
+        : reading.figureLine(now);
     final colour = engineIdentity(reading.provider.engineId).color;
-    // Every window BUT the headline is what expanding adds; a card whose
-    // provider reports only the one has nothing to expand and says so by not
-    // offering the chevron at all.
-    final expandable = !expired && reading.windows.length > 1;
+    // Every standing window BUT the headline is what expanding adds; a card
+    // with only the one has nothing to expand and says so by not offering the
+    // chevron at all.
+    final others = [
+      for (final window in reading.windows)
+        if (!identical(window, headline) && !over(window)) window,
+    ];
+    final expandable = !expired && others.isNotEmpty;
     return Container(
       decoration: BoxDecoration(
         color: AppGlass.rowFill,
@@ -383,7 +398,12 @@ class _AccountCardState extends State<_AccountCard> {
                 ),
                 if (headline != null) ...[
                   const SizedBox(height: 12),
-                  _WindowRow(window: headline, color: colour, now: now),
+                  _WindowRow(
+                    window: headline,
+                    color: colour,
+                    now: now,
+                    limited: limited,
+                  ),
                 ],
                 if (expired) ...[
                   const SizedBox(height: 12),
@@ -396,11 +416,10 @@ class _AccountCardState extends State<_AccountCard> {
                   ),
                 ],
                 if (_expanded && expandable)
-                  for (final window in reading.windows)
-                    if (!identical(window, headline)) ...[
-                      const SizedBox(height: 14),
-                      _WindowRow(window: window, color: colour, now: now),
-                    ],
+                  for (final window in others) ...[
+                    const SizedBox(height: 14),
+                    _WindowRow(window: window, color: colour, now: now),
+                  ],
                 if (reading.fetchedAt != null) ...[
                   const SizedBox(height: 10),
                   Text(
@@ -511,9 +530,14 @@ class _WindowRow extends StatelessWidget {
     required this.window,
     required this.color,
     required this.now,
+    this.limited,
   });
 
   final UsageWindow window;
+
+  /// `Limited · resets in 21m`, said in place of the figure, in the warning
+  /// colour, while a spent limit stops the account (#6267). Null while it runs.
+  final String? limited;
 
   /// The moment the countdown is measured from.
   final DateTime now;
@@ -545,15 +569,14 @@ class _WindowRow extends StatelessWidget {
               ),
             ),
             Text(
-              window.usedLabel,
+              limited ?? window.usedLabel,
               style: TextStyle(
                 // Amber at 80% used, red at 95%. The figure is exact either way,
                 // so the colour is not carrying the number — it is carrying the
                 // moment the number starts to matter.
-                color: usagePressureInk(
-                  window.pressure,
-                  AppPalette.textPrimary,
-                ),
+                color: limited != null
+                    ? AppPalette.warn
+                    : usagePressureInk(window.pressure, AppPalette.textPrimary),
                 fontSize: 13.5,
                 fontWeight: FontWeight.w600,
                 fontFeatures: AppFont.tabularFigures,
@@ -668,19 +691,26 @@ class UsageBar extends StatelessWidget {
 }
 
 /// The summary a settings row prints for the whole page — the headline of the
-/// account whose week is fullest, worded as its card words it, because the one
-/// worth a glance from a list of rows is the account closest to running out.
+/// account closest to running out as of [now], worded as its card words it,
+/// because that is the one worth a glance from a list of rows: one a spent
+/// limit stops ("Limited · resets in 21m", #6267), else the fullest week.
 ///
 /// Null when there is nothing to summarise, which the row leaves blank rather
 /// than printing a figure it never measured.
-String? usageSummaryLabel(List<UsageAccount> accounts) {
-  UsageWindow? worst;
+String? usageSummaryLabel(List<UsageAccount> accounts, DateTime now) {
+  ProviderUsage? worst;
   for (final account in accounts) {
-    final window = account.reading.figure;
-    if (window == null || !account.reading.hasFigures) continue;
-    if (worst == null || window.usedPercent > worst.usedPercent) {
-      worst = window;
+    final reading = account.reading;
+    final window = reading.figure;
+    if (window == null || !reading.hasFigures) continue;
+    final limited = reading.limitedUntil(now) != null;
+    final worstLimited = worst?.limitedUntil(now) != null;
+    if (worst == null ||
+        (limited && !worstLimited) ||
+        (limited == worstLimited &&
+            window.usedPercent > worst.figure!.usedPercent)) {
+      worst = reading;
     }
   }
-  return worst == null ? null : figureUsed(worst);
+  return worst?.figureLine(now);
 }

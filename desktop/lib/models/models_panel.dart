@@ -717,7 +717,7 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
                   '${row['status'] ?? ''}',
                   textAlign: TextAlign.right,
                   style: AppType.monoMeta(
-                    color: used != null && used >= 100
+                    color: row['limited'] == true
                         ? AppColors.warning
                         : AppPalette.textSecondary,
                   ),

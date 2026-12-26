@@ -177,10 +177,12 @@ class PaneAccount {
       ? null
       : usage.figure;
 
-  /// What a screen reader names the field: `Work, 65% used`.
-  String get label => switch (figure) {
+  /// What a screen reader names the field: `Work, 65% used`, or `Work, Limited` (#6267).
+  String get label => switch (figure?.split(' · ').first) {
     null => usage.name,
-    final figure => '${usage.name}, ${figure.split(' · ').first} used',
+    final figure when !WorkspaceSubscriptionAccount.isPercent(figure) =>
+      '${usage.name}, $figure',
+    final figure => '${usage.name}, $figure used',
   };
 
   String get tooltip => usage.detail;

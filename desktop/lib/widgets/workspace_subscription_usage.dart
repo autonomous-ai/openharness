@@ -12,6 +12,9 @@ import 'workspace_bar_control.dart';
 
 enum WorkspaceUsageTone { normal, low, exhausted }
 
+/// What the status bar says of an account a spent limit stops, in place of its figure (#6267).
+const kLimitedFigure = 'Limited';
+
 /// What is used of one account of the engine, in a control of several: its percent and colour, what a screen reader
 /// hears of it, `Work, 61% used`, and its tooltip, `Work · 61% used · resets in 3h`.
 typedef WorkspaceUsageFigure = ({
@@ -94,7 +97,10 @@ class WorkspaceSubscriptionAccount {
       id: id,
       engine: account.engine.name,
       name: name,
-      figure: [WorkspaceSubscriptionUsage._figure(used), ?age].join(' · '),
+      // A stopped account says so in place of its week's figure, however low that is (#6267).
+      figure: limited
+          ? kLimitedFigure
+          : [WorkspaceSubscriptionUsage._figure(used), ?age].join(' · '),
       tone: limited
           ? WorkspaceUsageTone.exhausted
           : WorkspaceSubscriptionUsage._tone(used),
@@ -113,6 +119,10 @@ class WorkspaceSubscriptionAccount {
 
   /// The figure while nothing is read.
   static const unknown = '—';
+
+  /// Whether [figure] is a percent, which a screen reader hears as `65% used`; not [unknown] or [kLimitedFigure].
+  static bool isPercent(String figure) =>
+      figure != unknown && figure != kLimitedFigure;
 
   String get said => [?used, ?note].join(' · ');
   String get detail =>
@@ -301,7 +311,7 @@ class WorkspaceSubscriptionUsage {
         figure: percent(each),
         tone: each.tone,
         label:
-            '${each.name}, ${percent(each) == WorkspaceSubscriptionAccount.unknown ? each.note : '${percent(each)} used'}',
+            '${each.name}, ${WorkspaceSubscriptionAccount.isPercent(percent(each)) ? '${percent(each)} used' : each.note}',
         tooltip: '${each.name} · ${each.note}',
       );
       accounts.add(
@@ -346,7 +356,9 @@ class WorkspaceSubscriptionUsage {
       final used = percent is num && percent.isFinite
           ? percent.clamp(0, 100).toDouble()
           : null;
-      final tone = _tone(used);
+      // A stopped account says so in place of its week's figure (#6267).
+      final limited = row['limited'] == true;
+      final tone = limited ? WorkspaceUsageTone.exhausted : _tone(used);
       final locations = [
         if (row['local'] == true) 'This computer',
         if (row['machines'] case final List machines)
@@ -363,7 +375,7 @@ class WorkspaceSubscriptionUsage {
                   ?.label ??
               row['title'] as String? ??
               'Subscription',
-          figure: _figure(used),
+          figure: limited ? kLimitedFigure : _figure(used),
           tone: tone,
           email: email.isEmpty ? null : email,
           about: [
@@ -371,7 +383,7 @@ class WorkspaceSubscriptionUsage {
             if (locations.isNotEmpty) 'On: ${locations.join(', ')}',
           ],
           used: used == null ? null : '${_figure(used)} used',
-          note: used == null
+          note: used == null || limited
               ? row['status'] as String? ?? kUsageUnavailable
               : used >= 100
               ? 'Limit reached'

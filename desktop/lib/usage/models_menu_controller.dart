@@ -356,10 +356,13 @@ class ModelsMenuController extends ChangeNotifier {
     // sentence is not a figure ("Usage unavailable", "Checking usage…"), so a caller cannot mistake
     // "we could not read it" for "nothing used".
     double? usedPercent;
+    // Whether a spent 5-hour window or week stops the account: its status says so, in the warning colour (#6267).
+    var limited = false;
     if (valid) {
       // The account's week, the one figure on every screen (#6267); each window has its own line.
       final figure = reading.figure!;
-      status = figureUsed(figure);
+      status = reading.figureLine(now)!;
+      limited = reading.limitedUntil(now) != null;
       usedPercent = figure.usedPercent.clamp(0, 100).toDouble();
       if (reading.fetchedAt case final at?) {
         details.addAll([?readAgeLine(at, now)]);
@@ -393,6 +396,7 @@ class ModelsMenuController extends ChangeNotifier {
       'status': status,
       'details': details,
       'usedPercent': usedPercent,
+      'limited': limited,
       'engine': reading.provider.engineId,
       'iconAsset': engineIdentity(reading.provider.engineId).asset,
     };

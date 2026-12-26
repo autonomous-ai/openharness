@@ -1982,7 +1982,9 @@ account the computers report has one instead. The account's name, what is used a
 reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on each window's line says
 its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
-80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. Say a fraction
+80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. An account at any limit, the
+5-hour one too, says `Limited` in place of its percent, in `usageCritical`, until that reset; its tooltip is as
+above. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
@@ -1990,7 +1992,8 @@ and expose overflow through `+N`.
 
 Where this computer has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
 `[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
-in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading. The
+in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading, `Limited`
+for one at its limit, which a screen reader hears with its line, `Work, Limited · resets in 21m`. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
 would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, named as the
 Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
@@ -2001,9 +2004,9 @@ account, the one in use with its folder gone, and a computer that has not told i
 **The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
 its week, in the context's face, ink and joins; Powerline themes give it its own segment, the
-machine's colours turned round. The percent has the footer's colours; with no reading, the name alone. The
-tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
-the tooltip.
+machine's colours turned round. The percent has the footer's colours; with no reading, the name alone; at any
+limit `Work Limited`, in `usageCritical`. The tooltip has the windows and resets, as a subscription icon's has; a
+screen reader hears `Work, 65% used` (`Work, Limited`), then the tooltip.
 A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
 computer has 2 or more accounts of that engine; a Codex one only shows where its computer's list doesn't say its
 Codex agents switch. Nothing
@@ -2052,6 +2055,16 @@ The list opens on the account in use. Where it was open before its computer had 
 is selected as they come, and a press within a double click of it does nothing: it was for what was there
 before. Where the computer's Harness has no accounts, the subscriptions read as Models does, `12% used`
 (`Session 9% used` for a plan with no week).
+
+**Subscription rows** (`ProviderUsage.figureLine`) — where the lab's own answer is printed, an account's figure is its
+week, `8% used`, its bar at the week: Models' Subscriptions, the pane's model picker, the accounts listed where an
+agent is changed and in New Harness, and on the phone the model sheet, the Usage page's card and the Settings ▸ Usage
+row. While its 5-hour window or its week is spent and resets ahead (one model's own week, as Fable's, never counts), it
+says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
+and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone; `Running low` is under the
+figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
+heads with `Weekly` and that line; it says `Expired. Pull down to refresh.` only once its week has started over, not a
+shorter window, which is left out of its list until the next read.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

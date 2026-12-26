@@ -301,7 +301,7 @@ class AgentProfile {
     required this.key,
     required this.label,
     this.path,
-    this.figure,
+    this.usage,
     this.why,
     this.paused = false,
   });
@@ -314,8 +314,9 @@ class AgentProfile {
   final String label;
   final String? path;
 
-  /// Its one figure ([ProviderUsage.figure]). Null when the machine could not read this account's usage, or was not asked.
-  final UsageWindow? figure;
+  /// What the lab said of its usage, whose words are its one figure ([ProviderUsage.figureLine]). Null when the machine
+  /// could not read this account's usage, or was not asked.
+  final ProviderUsage? usage;
 
   /// Why nobody can pick it there ([unusableLine]): its row is greyed with it. Null: it can be.
   final String? why;
@@ -16045,7 +16046,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// What `usage_read` last said per account, kept so opening the picker again does not call the vendors again.
   final _usageCache =
-      <(String, String, String), ({DateTime at, UsageWindow? figure})>{};
+      <(String, String, String), ({DateTime at, ProviderUsage? usage})>{};
   static const _usageFresh = Duration(minutes: 5);
   static const _usageReadsPerEngine = 8;
 
@@ -16142,7 +16143,7 @@ class AppNotifier extends ChangeNotifier {
                   clock.now().difference(cached.at) >= _usageFresh) &&
               budget > 0) {
             budget--;
-            UsageWindow? figure;
+            ProviderUsage? usage;
             try {
               // An old CLI does not know profile reads: its plain read answers both
               // engines' default accounts, so take the one for this engine.
@@ -16157,23 +16158,18 @@ class AppNotifier extends ChangeNotifier {
                   timeout: const Duration(seconds: 10),
                 ),
               );
-              // The account's week, its one figure on every screen (#6267).
-              figure =
-                  (p.legacy
-                          ? read
-                                .where((u) => u.provider.name == engine)
-                                .firstOrNull
-                          : read.firstOrNull)
-                      ?.figure;
+              usage = p.legacy
+                  ? read.where((u) => u.provider.name == engine).firstOrNull
+                  : read.firstOrNull;
             } catch (_) {}
-            cached = _usageCache[key] = (at: clock.now(), figure: figure);
+            cached = _usageCache[key] = (at: clock.now(), usage: usage);
           }
           return AgentProfile(
             id: p.id,
             key: p.isDefault ? 'default' : p.path,
             label: label,
             path: p.path,
-            figure: cached?.figure,
+            usage: cached?.usage,
             why: why,
             paused: paused,
           );

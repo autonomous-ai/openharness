@@ -17,7 +17,8 @@ import 'usage_page.dart';
 /// says.
 ///
 /// The value is what the account closest to running out has used of its
-/// week, worded as the Usage page heads its card — the one worth a
+/// week, or "Limited · resets in …" while a spent limit stops it (#6267),
+/// worded as the Usage page heads its card — the one worth a
 /// glance from a list of rows, since that account is the one that will stop
 /// the work. Nothing when nothing has been read yet, never a zero — `0% used`
 /// is a measurement, and this has none.

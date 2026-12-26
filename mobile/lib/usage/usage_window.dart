@@ -49,6 +49,7 @@ class UsageWindow {
     required this.label,
     required this.usedPercent,
     this.resetsAt,
+    this.oneModel = false,
   });
 
   /// What the window is called on screen — `Session`, `Weekly`, `Fable`.
@@ -63,6 +64,11 @@ class UsageWindow {
   /// countdown; printing "resets in 0m" for an answer we never got would be a
   /// measurement invented out of a silence.
   final DateTime? resetsAt;
+
+  /// Whether it limits one model alone (Claude's Fable week) rather than the whole account. Set where the lab's answer
+  /// is read, as only there is it known: a label could say either. A spent one stops that model, never the account, so
+  /// it never makes the account Limited ([ProviderUsage.limitedUntil]).
+  final bool oneModel;
 
   /// The countdown as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null
   /// when there is no reset time or it has already passed.
@@ -166,6 +172,36 @@ class ProviderUsage {
   UsageWindow? get figure =>
       windows.where((each) => each.label == kWeeklyWindowLabel).firstOrNull ??
       windows.firstOrNull;
+
+  /// Until when the account is stopped as of [now] (#6267): its 5-hour window or its week is spent and starts over after
+  /// [now]. With both spent, the later reset, as the account runs again only once both have. Null while it runs. One
+  /// model's own window ([UsageWindow.oneModel]) never counts.
+  DateTime? limitedUntil(DateTime now) {
+    DateTime? until;
+    for (final window in windows) {
+      final resets = window.resetsAt;
+      if (window.oneModel ||
+          window.usedPercent < 100 ||
+          resets == null ||
+          !resets.isAfter(now)) {
+        continue;
+      }
+      if (until == null || resets.isAfter(until)) until = resets;
+    }
+    return until;
+  }
+
+  /// The words of [figure] as of [now]: `Limited · resets in 21m` while the account is stopped ([limitedUntil]), else
+  /// what is used of it ([figureUsed]). Null with no figure. Every screen that prints the lab's answer says it with this,
+  /// so none can say `8% used` of an account that cannot run.
+  String? figureLine(DateTime now) {
+    final figure = this.figure;
+    if (figure == null) return null;
+    final until = limitedUntil(now);
+    return until == null
+        ? figureUsed(figure)
+        : withReset('Limited', until, now);
+  }
 }
 
 /// Reads a vendor's reset timestamp, which arrives as an ISO string, epoch
