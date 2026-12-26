@@ -46,7 +46,8 @@ export function engineRuntimeRequests(engine: ReaderEngine, deps: RuntimeRequest
         else if (operation.kind === 'effort') extra.effortAllowed = adapter.effortAllowed?.(operation.model, operation.effort, operation.listed) ?? false
         if (closed?.aborted) return failure('ENGINE_UNAVAILABLE')
         const answer: RuntimeAnswer = { state, cliVersion: session.cliVersion, control: control ?? null,
-          selectedModel: adapter.selectedModel(session, state), supportsControl: adapter.supportsControl(session), ...extra }
+          selectedModel: adapter.selectedModel(session, state), supportsControl: adapter.supportsControl(session),
+          ...await adapter.names?.(session, state), ...extra }
         const reply = { version: RUNTIME_VERSION, answer }
         return Buffer.byteLength(JSON.stringify(reply)) <= RUNTIME_REPLY_BYTES ? reply : failure('ENGINE_REPLY_TOO_LARGE')
       })()])

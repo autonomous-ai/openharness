@@ -22,7 +22,14 @@ export interface RuntimeState {
   /** The effort a configuration read last filled in, the launch flag's or the settings'. While [effort] is still that one,
    * the session has shown none of its own, and a later read may change it; an effort the session showed is never replaced. */
   settingsEffort?: string
+  /** The model id the session last named with its version; null once it switched to one it has not named. Absent, nothing
+   * named one yet. Kept by an engine whose [model] can be an alias (Claude Code). */
+  modelId?: string | null
 }
+
+/** What a client may show beside `selectedModel` (#6271), each absent while nothing is known: the model with its version,
+ * and the level the session runs at where `selectedModel` says auto. Never a guess. */
+export interface RuntimeNames { modelId?: string; modelEffort?: string }
 
 export type RuntimeField = 'model' | 'effort' | 'mode'
 export type RuntimeSession = Pick<RegisteredSession, 'agentId' | 'sessionId' | 'engine' | 'model'
@@ -82,6 +89,7 @@ export interface EngineRuntime {
    * session has not shown and never replaces one it has (a reply's, a pane's), as `fillConfiguredEffort` applies it. */
   configuredEffort?(session: RuntimeSession): Promise<string>
   selectedModel(session: RuntimeSession, state: RuntimeState): string | null
+  names?(session: RuntimeSession, state: RuntimeState): RuntimeNames | Promise<RuntimeNames>
   models(session: RuntimeSession, state: RuntimeState | undefined): Promise<RuntimeModelOption[]>
   supportsControl(session: RuntimeSession): boolean
   catalog?(session: RuntimeSession): Promise<RuntimeCatalogModel[]>

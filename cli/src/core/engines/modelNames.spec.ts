@@ -33,7 +33,7 @@ function setup(engine: 'claude' | 'codex', over: Partial<RegisteredSession> = {}
     active.push(sessions)
     return sessions
   }
-  const records = (raws: Record<string, unknown>[]): RuntimeRecord[] => raws.flatMap(raw => adapter.decode(raw) ?? [])
+  const records = (raws: Record<string, unknown>[]): RuntimeRecord[] => raws.map(raw => adapter.decode(raw)).filter(r => r !== null)
   const sessions = start()
   return { s, changed, sessions, start, records,
     say: (...raws: Record<string, unknown>[]) => sessions.read(s, { kind: 'records', records: records(raws) }),

@@ -5,7 +5,7 @@ import { checkFolder, checkFolderAgain, type FolderAnswer } from '../../lib/fold
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
 import { CLAUDE_EFFORTS } from './launch.js'
 import { listClaudeModels, type ClaudeListedModel } from './lists.js'
-import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVersion, readJson, record, showEffort, text, versionAtLeast } from '../kit/runtime.js'
+import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, isModelId, parseVersion, readJson, record, showEffort, text, versionAtLeast } from '../kit/runtime.js'
 import { stripAnsi } from '../kit/pane.js'
 
 const BASIC_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -46,6 +46,13 @@ function claudeAliasForModel(model: string): string | null {
   const normalized = model.toLowerCase()
   if ((CLAUDE_ALIASES as readonly string[]).includes(normalized)) return normalized
   return /^claude-(opus|fable|sonnet|haiku)(?:-|$)/.exec(normalized)?.[1] ?? null
+}
+
+/** [model] with its version, as people know it: no date, no context size, so a reply and a banner name one model alike.
+ * Null for an alias ("opus", "default"), which names no version. */
+function versionedId(model: string | null): string | null {
+  const id = model?.replace(/\[1m\]$/i, '').replace(/^(claude-[a-z]+-\d[\d-]*?)-\d{8}$/i, '$1')
+  return id && /\d/.test(id) ? id : null
 }
 
 function claudeEfforts(model: string, cliVersion: string | null = null): string[] {
@@ -160,9 +167,13 @@ function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRe
   const model = text(evidence.model)
   if (model) {
     state.model = model
+    state.modelId = versionedId(model)
     state.observedAt = Date.now()
   }
   if (evidence.setModel === true) {
+    // The version goes with the model it belonged to, also when the words name a model this does not know. A reply that
+    // only quotes such words ran the model it names.
+    if (!model) state.modelId = versionedId(text(evidence.nextModel))
     const nextModel = control?.target.model ?? (text(evidence.nextModel) || state.model)
     state.model = nextModel
     if (!control && nextModel && state.effort && !claudeEfforts(nextModel, session.cliVersion).includes(state.effort)) {
@@ -184,11 +195,14 @@ function transcript(context: RuntimeContext, raw: Record<string, unknown>): void
 }
 
 function pane({ state }: RuntimeContext, paneText: string): void {
+  // A banner stays on the screen after a switch, so it names the version only until the session itself has.
+  const drawn = (model: string): void => { if (state.modelId === undefined) state.modelId = versionedId(model) }
   paneText = stripAnsi(paneText)
   const currentUi = currentPaneUi(paneText)
   const banner = !state.model ? claudeStartupBanner(paneText) : null
   if (banner) {
     state.model = banner.model
+    drawn(banner.model)
     if (banner.effort) showEffort(state, banner.effort)
     state.observedAt = Date.now()
   }
@@ -197,6 +211,7 @@ function pane({ state }: RuntimeContext, paneText: string): void {
   const latest = matches[matches.length - 1]
   if (latest) {
     state.model = `claude-${latest[1].toLowerCase()}-${latest[2].replace(/\./g, '-')}${latest[3] ? '[1m]' : ''}`
+    drawn(state.model)
     showEffort(state, latest[4].toLowerCase())
   }
   const footer = paneText.split('\n').slice(-8).join('\n')
@@ -263,5 +278,10 @@ export const runtime: EngineRuntime = {
     const model = claudeAliasForModel(state.model) ?? state.model
     const effort = state.effort ?? (claudeEfforts(model).length === 0 ? 'auto' : null)
     return effort ? encodeRuntimeProfile({ sessionId: session.agentId, engine: session.engine, model, effort }) : null
+  },
+  // No effort of its own: a reply records the level it ran at, and `selectedModel` then says it.
+  names(_session, state) {
+    const id = state.modelId === undefined ? versionedId(state.model) : state.modelId
+    return isModelId(id) ? { modelId: id } : {}
   },
 }

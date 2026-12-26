@@ -1,11 +1,11 @@
 /** Codex runtime metadata and model policy. Model catalogs stay scoped to the bound engine home. */
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { sessionCodexHome } from '../../lib/engineHomes.js'
 import { CODEX_EFFORTS } from './launch.js'
 import { parseCodexCatalog, type CodexCatalogModel } from './modelPicker.js'
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
-import { addOption, currentPaneUi, encodeRuntimeProfile, parseVersion, record, runtimeModelLabel, text, versionAtLeast } from '../kit/runtime.js'
+import { addOption, currentPaneUi, encodeRuntimeProfile, isKnownEffort, isModelId, parseVersion, record, runtimeModelLabel, text, versionAtLeast } from '../kit/runtime.js'
 import { stripAnsi } from '../kit/pane.js'
 
 const CODEX_CONTROL_MIN_VERSION: [number, number, number] = [0, 144, 0]
@@ -97,6 +97,28 @@ export async function codexCatalog(session: RuntimeSession): Promise<CodexCatalo
   return parseCodexCatalog(await readCodexCache(session))
 }
 
+const MAX_CATALOGS = 32
+const defaults = new Map<string, { stamp: string; efforts: Map<string, string> }>()
+
+/** The level Codex runs [model] at when none was chosen, as its catalog says; null when it says none. Asked with every
+ * record of a session at its default, so the catalog, hundreds of KB, is parsed again only once its file changed. */
+async function defaultEffort(session: RuntimeSession, model: string): Promise<string | null> {
+  const home = sessionCodexHome(session)
+  const file = await stat(join(home, 'models_cache.json')).catch(() => null)
+  if (!file) return null
+  const stamp = `${file.mtimeMs}:${file.size}`
+  let kept = defaults.get(home)
+  if (kept?.stamp !== stamp) {
+    kept = { stamp, efforts: new Map((await codexCatalog(session)).map(entry => [entry.slug, entry.defaultEffort])) }
+    defaults.delete(home)
+    if (defaults.size >= MAX_CATALOGS) defaults.delete(defaults.keys().next().value!)
+    defaults.set(home, kept)
+  }
+  const effort = kept.efforts.get(model)
+  // The catalog's reader gives `none` for a model without a level.
+  return effort !== 'none' && isKnownEffort(effort) ? effort : null
+}
+
 async function models(session: RuntimeSession, state: RuntimeState | undefined): Promise<RuntimeModelOption[]> {
   const output: RuntimeModelOption[] = []
   const seen = new Set<string>()
@@ -129,5 +151,9 @@ export const runtime: EngineRuntime = {
   supportsControl: session => versionAtLeast(session.cliVersion, CODEX_CONTROL_MIN_VERSION),
   selectedModel(session, state) {
     return state.model && state.effort ? encodeRuntimeProfile({ sessionId: session.agentId, engine: session.engine, model: state.model, effort: state.effort }) : null
+  },
+  async names(session, state) {
+    const effort = state.model && state.effort === 'auto' ? await defaultEffort(session, state.model) : null
+    return { ...(isModelId(state.model) ? { modelId: state.model } : {}), ...(effort ? { modelEffort: effort } : {}) }
   },
 }
