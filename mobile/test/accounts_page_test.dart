@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'accounts_list_fixture.dart';
 import 'phone_edge/edge_fixture.dart' hide settle;
+import 'support/window_picture.dart';
 import 'viewer_app_fixture.dart';
 
 void main() {
@@ -267,6 +268,50 @@ void main() {
       'Work | Usage unavailable | Active',
       'Side',
     ]);
+    await close(tester, rig);
+  });
+
+  // An account's one figure is its week, however full its 5-hour window is (#6267). Set HARNESS_PHONE_PICTURES to a
+  // folder to write what it draws.
+  testWidgets('an account says what is used of its week', (tester) async {
+    await loadPictureFonts(tester);
+    final rig = await phone(
+      tester,
+      first: FakeAccounts(
+        {
+          'claude': [
+            accountJson('system', name: 'Own'),
+            accountJson(
+              'work',
+              number: 1,
+              name: 'Work',
+              usage: [
+                windowJson(
+                  90,
+                  at: justNow,
+                  resetsAt: now.add(const Duration(minutes: 21, seconds: 50)),
+                  window: 'five_hour',
+                ),
+                windowJson(
+                  8,
+                  at: justNow,
+                  resetsAt: now.add(
+                    const Duration(days: 3, hours: 9, minutes: 50),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        },
+        newAgents: {'claude': 'work'},
+      ),
+    );
+    await openAccounts(tester, rig.app);
+    expect(rows(tester, 'm'), [
+      'System default · Own',
+      'Work | 8% used · resets in 3d 9h | Active',
+    ]);
+    await takePicture(tester, 'phone-accounts');
     await close(tester, rig);
   });
 

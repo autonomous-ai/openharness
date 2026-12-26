@@ -36,6 +36,7 @@ import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'notification_inbox_test.dart' show entryWords;
+import 'support/capture.dart';
 import 'swarm_interactions_test.dart' show chord;
 
 typedef _Json = Map<String, dynamic>;
@@ -43,21 +44,29 @@ typedef _Json = Map<String, dynamic>;
 const _state = 'the-state';
 const _oneTimeCode = 'ABCD-12345';
 
-_Json _account(String id, {int? number, String? name, double? used}) => {
+_Json _account(
+  String id, {
+  int? number,
+  String? name,
+  double? used,
+  List<_Json>? usage,
+}) => {
   'id': id,
   'key': id,
   'number': number,
   'name': name,
   'email': '$id@example.invalid',
   'state': 'in',
-  'usage': [
-    if (used != null)
-      {
-        'window': 'five_hour',
-        'usedPercent': used,
-        'at': DateTime.now().millisecondsSinceEpoch,
-      },
-  ],
+  'usage':
+      usage ??
+      [
+        if (used != null)
+          {
+            'window': 'seven_day',
+            'usedPercent': used,
+            'at': DateTime.now().millisecondsSinceEpoch,
+          },
+      ],
 };
 
 /// A folder nobody has signed in to yet.
@@ -1770,4 +1779,64 @@ void main() {
       },
     );
   }
+
+  // An account's one figure is its week, however full its 5-hour window is (#6267). Set HARNESS_USAGE_CAPTURE_DIR to a
+  // folder to write what it draws.
+  testWidgets(
+    "an account's figure is its week, on the status bar and in Settings ▸ Accounts",
+    (tester) async {
+      final pictures = Platform.environment['HARNESS_USAGE_CAPTURE_DIR'];
+      if (pictures != null) {
+        await tester.runAsync(() => loadCaptureFonts(pictures));
+      }
+      final now = DateTime.now();
+      int at(Duration later) => now.add(later).millisecondsSinceEpoch;
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account(
+            'default',
+            usage: [
+              {
+                'window': 'five_hour',
+                'usedPercent': 90,
+                'resetsAt': at(const Duration(minutes: 21, seconds: 30)),
+                'at': at(Duration.zero),
+              },
+              {
+                'window': 'seven_day',
+                'usedPercent': 8,
+                'resetsAt': at(const Duration(days: 3, hours: 9, minutes: 30)),
+                'at': at(Duration.zero),
+              },
+            ],
+          ),
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      await window.show();
+      expect(window.onStrip('8%'), findsOneWidget);
+      expect(window.onStrip('90%'), findsNothing);
+      // Its tooltip heads with the same week, as what is used.
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Tooltip &&
+              (widget.message ?? '').startsWith(
+                'Claude Code\nSystem default\n8% used · resets in 3d 9h',
+              ),
+        ),
+        findsOneWidget,
+      );
+      await captureWindow(tester, pictures, 'desktop-status-bar');
+
+      await window.openAccounts();
+      expect(
+        window.inRow('default', '8% used · resets in 3d 9h'),
+        findsOneWidget,
+      );
+      expect(window.inRow('default', '90%'), findsNothing);
+      await captureWindow(tester, pictures, 'desktop-settings-accounts');
+    },
+  );
 }

@@ -1080,19 +1080,19 @@ void main() {
 
     const minute = Duration(minutes: 1);
 
-    test('says what is used of the fuller limit, and when it resets', () {
+    test('says what is used of the week, and when it resets', () {
       expect(
         line([
+          windowJson(61, at: _ago(minute), window: 'five_hour'),
           windowJson(
-            61,
+            20,
             at: _ago(minute),
             resetsAt: _in(const Duration(hours: 3, minutes: 11)),
           ),
-          windowJson(20, at: _ago(minute), window: 'seven_day'),
           // One model's week leaves the account its other models.
           windowJson(99, at: _ago(minute), window: 'model', model: 'Fable'),
         ]),
-        '61% used · resets in 3h 11m',
+        '20% used · resets in 3h 11m',
       );
       expect(line([windowJson(0.4, at: _ago(minute))]), '<1% used');
       expect(line([windowJson(99.6, at: _ago(minute))]), '99% used');

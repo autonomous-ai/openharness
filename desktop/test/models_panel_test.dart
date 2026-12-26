@@ -26,7 +26,7 @@ import 'support/model_manager.dart';
 import 'support/real_fonts.dart';
 import 'swarm_screen_test.dart' show terminal;
 
-/// One Codex subscription, as this computer's daemon reports it.
+/// One Codex subscription, as this computer's daemon reports it: its session fuller than its week.
 ModelsMenuController _subscription() => ModelsMenuController(
   machines: () => const ['local'],
   readMachine: (_) async => MachineUsageRead(
@@ -40,7 +40,10 @@ ModelsMenuController _subscription() => ModelsMenuController(
           status: UsageStatus.ok,
           account: 'aabbccddeeff0011',
           fetchedAt: DateTime.now(),
-          windows: const [UsageWindow(label: 'Session', usedPercent: 24)],
+          windows: const [
+            UsageWindow(label: 'Session', usedPercent: 90),
+            UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+          ],
         ),
       ],
     ),
@@ -53,8 +56,8 @@ class _SubscriptionRows extends ModelsMenuController {
       {
         'title': 'OpenAI',
         'account': 'abc123',
-        'status': '0% remaining',
-        'remainingPercent': 0.0,
+        'status': '100% used',
+        'usedPercent': 100.0,
       },
       {'title': 'OpenAI', 'account': 'def456', 'status': 'Usage unavailable'},
     ],
@@ -119,7 +122,7 @@ void main() {
       expect(find.textContaining('Running '), findsNothing);
       expect(find.text('Account abc123'), findsOneWidget);
       expect(find.text('Account def456'), findsOneWidget);
-      expect(find.text('0% left'), findsOneWidget);
+      expect(find.text('100% used'), findsOneWidget);
       expect(find.text('This computer'), findsNothing);
       final search = find.byKey(const ValueKey('models-search'));
       await tester.enterText(search, 'ABC123');
@@ -683,7 +686,17 @@ void main() {
           await tester.tap(find.text('Subscriptions 1'));
           await tester.pump();
           expect(find.text('OpenAI'), findsOneWidget);
-          expect(find.text('76% left'), findsOneWidget);
+          // The week, as used: the word, the number and the bar say the same, never the session's 90 or a 92 left
+          // (#6267).
+          expect(find.text('8% used'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is LinearProgressIndicator && widget.value == .08,
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining(RegExp('90|92|left')), findsNothing);
           expect(find.text('Qwen3.8-27B'), findsNothing);
           expect(find.text('gemma-4-12B'), findsNothing);
         }

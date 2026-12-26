@@ -5,12 +5,12 @@ import 'viewer_app_fixture.dart';
 
 typedef Json = Map<String, dynamic>;
 
-/// A reading of one window, as a computer lists it.
+/// A reading of one window, as a computer lists it: the week, an account's one figure, unless [window] says another.
 Json windowJson(
   double used, {
   required DateTime at,
   DateTime? resetsAt,
-  String window = 'five_hour',
+  String window = 'seven_day',
   String? model,
 }) => {
   'window': window,

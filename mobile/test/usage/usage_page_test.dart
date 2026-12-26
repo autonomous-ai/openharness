@@ -10,6 +10,8 @@ import 'package:harness_mobile/usage/usage_accounts.dart';
 import 'package:harness_mobile/usage/usage_summary.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
+import '../support/window_picture.dart';
+
 /// A phone whose linked machines, one per entry of [answer] and named for it,
 /// answer `usage_read` with it.
 class _Usage extends AppNotifier {
@@ -50,9 +52,9 @@ class _Usage extends AppNotifier {
   }
 }
 
-/// The Usage page's headline and the Settings row it feeds: the tightest
-/// window, as what is LEFT of it — the figure the model sheet and the desktop
-/// print — never the weekly one as what is spent.
+/// The Usage page's headline and the Settings row it feeds: an account's week,
+/// as what is used of it — the figure the model sheet and the desktop print
+/// (#6267).
 void main() {
   setUp(() => lastUsageSummary.value = null);
   tearDown(() => lastUsageSummary.value = null);
@@ -92,9 +94,9 @@ void main() {
     return tester.getSize(boxes.last).width / tester.getSize(bar).width;
   }
 
-  testWidgets('each card heads with its tightest window, as what is used', (
-    tester,
-  ) async {
+  // Set HARNESS_PHONE_PICTURES to a folder to write what it draws.
+  testWidgets('each card heads with its week, as what is used', (tester) async {
+    await loadPictureFonts(tester);
     await openPage(tester, [
       MachineUsage(
         machineName: 'Studio',
@@ -115,23 +117,25 @@ void main() {
       ),
     ]);
 
-    // Claude's session window is the one about to stop the work, though its
-    // week looks healthy.
-    expect(find.text('Session'), findsOneWidget);
-    expect(find.text('85% used'), findsOneWidget);
+    // Claude's week heads its card, however full its session is.
+    expect(find.text(kWeeklyWindowLabel), findsNWidgets(2));
+    expect(find.text('40% used'), findsOneWidget);
     expect(find.text('10% used'), findsOneWidget);
     expect(find.textContaining('remaining'), findsNothing);
     // The bar fills with the same figure the words give.
-    expect(filled(tester, 0), moreOrLessEquals(0.85, epsilon: 0.001));
+    expect(filled(tester, 0), moreOrLessEquals(0.40, epsilon: 0.001));
     expect(filled(tester, 1), moreOrLessEquals(0.10, epsilon: 0.001));
-    // The week is detail, behind a tap.
-    expect(find.text('40% used'), findsNothing);
+    await takePicture(tester, 'phone-usage');
+    // The session is detail, behind a tap.
+    expect(find.text('85% used'), findsNothing);
     await tester.tap(find.text('Claude'));
     await tester.pumpAndSettle();
-    expect(find.text('40% used'), findsOneWidget);
+    expect(find.text('Session'), findsOneWidget);
+    expect(find.text('85% used'), findsOneWidget);
+    await takePicture(tester, 'phone-usage-open');
 
     // The Settings row prints the same words, for the account closest to its limit.
-    expect(lastUsageSummary.value, '85% used');
+    expect(lastUsageSummary.value, '40% used');
     final settings = _Usage(const []);
     addTearDown(settings.dispose);
     await tester.pumpWidget(
@@ -144,7 +148,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('85% used'), findsOneWidget);
+    expect(find.text('40% used'), findsOneWidget);
   });
 
   testWidgets('neutral below 80% used, muted amber to 94%, red at 95%', (
@@ -177,7 +181,7 @@ void main() {
     expect(inkOf(tester, '80% used'), AppPalette.usageLow);
     expect(inkOf(tester, '94% used'), AppPalette.usageLow);
     expect(inkOf(tester, '95% used'), AppPalette.usageCritical);
-    // Claude's headline is its 94% window; Codex's 95% is the most used.
+    // Claude's headline is its 80% week; Codex's 95% is the most used.
     expect(lastUsageSummary.value, '95% used');
   });
 
@@ -189,8 +193,8 @@ void main() {
         machineName: 'Studio',
         readings: [
           reading(UsageProvider.claude, const [
-            UsageWindow(label: 'Session', usedPercent: 100),
-            UsageWindow(label: kWeeklyWindowLabel, usedPercent: 0),
+            UsageWindow(label: 'Session', usedPercent: 0),
+            UsageWindow(label: kWeeklyWindowLabel, usedPercent: 100),
           ]),
         ],
       ),
@@ -262,8 +266,8 @@ void main() {
   });
 
   group('an open page with nothing new to read', () {
-    /// Studio's Claude account, read at [at]: a session window [used] spent that starts over
-    /// [resets] after it, and a week with no reset time.
+    /// Studio's Claude account, read at [at]: a week [used] spent that starts over [resets] after
+    /// it, and a session with no reset time.
     List<MachineUsage> studio(
       DateTime at, {
       double used = 30,
@@ -278,12 +282,12 @@ void main() {
             account: 'claude',
             fetchedAt: at,
             windows: [
+              const UsageWindow(label: 'Session', usedPercent: 10),
               UsageWindow(
-                label: 'Session',
+                label: kWeeklyWindowLabel,
                 usedPercent: used,
                 resetsAt: resets == null ? null : at.add(resets),
               ),
-              const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 10),
             ],
           ),
         ],

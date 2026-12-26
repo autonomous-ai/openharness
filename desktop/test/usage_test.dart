@@ -73,16 +73,19 @@ void main() {
     );
   });
 
-  test('the tightest window is the one closest to stopping the work', () {
-    const reading = ProviderUsage(
+  // An account's one figure is its week, however full its 5-hour window is (#6267).
+  test("an account's figure is its week, else the one window there is", () {
+    ProviderUsage reading(List<UsageWindow> windows) => ProviderUsage(
       provider: UsageProvider.claude,
       status: UsageStatus.ok,
-      windows: [
-        UsageWindow(label: 'Session', usedPercent: 2),
-        UsageWindow(label: 'Weekly', usedPercent: 16),
-      ],
+      windows: windows,
     );
-    expect(reading.tightest?.label, 'Weekly');
+    const session = UsageWindow(label: 'Session', usedPercent: 90);
+    const week = UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8);
+    const fable = UsageWindow(label: 'Fable', usedPercent: 95);
+    expect(reading(const [session, week, fable]).figure, same(week));
+    expect(reading(const [session]).figure, same(session));
+    expect(reading(const []).figure, isNull);
   });
 
   group('CLI-reported windows', () {

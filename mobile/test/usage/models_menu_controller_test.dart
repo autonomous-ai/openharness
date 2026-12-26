@@ -60,26 +60,21 @@ void main() {
     expect(menu(() => [reading()]).rows, isEmpty);
   });
 
-  test(
-    'a live figure: what is used of the limiting window, then each one',
-    () async {
-      final controller = menu(() => [reading(account: '0123456789abcdef')]);
-      await controller.refresh();
-      final row = controller.rows.single;
-      expect(row['title'], 'Anthropic');
-      expect(row['engine'], 'claude');
-      // The opaque account key, shortened — never an email.
-      expect(row['account'], '012345');
-      // The SESSION window: the weekly one reads healthier while the shorter
-      // window is what stops work first.
-      expect(row['status'], '71% used');
-      expect(row['details'], [
-        'Limiting window: Session',
-        'Session — 71% used · resets in 2h 5m',
-        'Weekly — 40% used',
-      ]);
-    },
-  );
+  test("a live figure: what is used of the account's week, then each window", () async {
+    final controller = menu(() => [reading(account: '0123456789abcdef')]);
+    await controller.refresh();
+    final row = controller.rows.single;
+    expect(row['title'], 'Anthropic');
+    expect(row['engine'], 'claude');
+    // The opaque account key, shortened — never an email.
+    expect(row['account'], '012345');
+    // The week, an account's one figure, though the session is fuller (#6267).
+    expect(row['status'], '40% used');
+    expect(row['details'], [
+      'Session — 71% used · resets in 2h 5m',
+      'Weekly — 40% used',
+    ]);
+  });
 
   test(
     'Codex rows are OpenAI\'s, and a key that is not ours shows nothing',
@@ -121,7 +116,6 @@ void main() {
     );
     await controller.refresh();
     expect(controller.rows.single['details'], [
-      'Limiting window: Session',
       'Session — 100% used',
       'Weekly — <1% used',
     ]);

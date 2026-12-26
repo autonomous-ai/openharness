@@ -715,4 +715,38 @@ void main() {
       });
     }
   });
+
+  // The Desktop's cases (#6267): an account's one figure is its week.
+  group('the line and the bar of an account say its week:', () {
+    final file = jsonDecode(
+      File('../cli/src/accounts/__fixtures__/lines.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final now = DateTime.fromMillisecondsSinceEpoch(file['now'] as int);
+    final cases = file['usage'] as List<dynamic>;
+    test('the table has cases', () => expect(cases, isNotEmpty));
+    for (final each in cases.cast<Map<String, dynamic>>()) {
+      test(each['name'], () {
+        final account = EngineAccounts.listFrom({
+          'engines': [
+            {
+              'engine': 'claude',
+              'accounts': [
+                {
+                  'id': 'default',
+                  'state': 'in',
+                  'limitedUntil': each['limitedUntil'],
+                  'usage': each['windows'],
+                },
+              ],
+            },
+          ],
+        }, now)!.single.accounts.single;
+        expect(usageLine(account, account.usage, now), each['line']);
+        expect(
+          account.usage?.shown(now)?.usedPercent,
+          (each['bar'] as num?)?.toDouble(),
+        );
+      });
+    }
+  });
 }
