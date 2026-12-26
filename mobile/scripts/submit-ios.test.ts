@@ -2012,3 +2012,33 @@ test('a picture reserved with more upload parts than any picture needs stops the
   assert.equal(count(res, 'PUT', /./), 0);
   assert.equal(count(res, 'DELETE', /./), 0);
 });
+
+test("the store's text is printed without control characters, its spaces kept: Apple's error, a version's name, a text that stands", async (t) => {
+  // C0 but the line ends the script itself prints, DEL and C1: ESC and CSI start a terminal's commands.
+  const control = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+  const error = await rig(t);
+  error.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/appStoreVersionLocalizations/')
+    ? { status: 409, body: { errors: [{ id: 'e-1', status: '409', code: 'ENTITY_ERROR\u001b[2J', title: '\u001b[31mAn attribute value is invalid.\u001b[0m\u009b2J', detail: '' }] } }
+    : null);
+  const refused = await go(error, args(error));
+  assert.equal(refused.code, 1, refused.out);
+  assert.ok(refused.out.includes('code ENTITY_ERROR[2J, title [31mAn attribute value is invalid.[0m2J'), refused.out);
+  assert.doesNotMatch(refused.out, control);
+
+  const named = await rig(t, (s) => { s.versions.push({ id: 'ver-other', versionString: '1.0.20\u001b]0;owned\u0007', state: 'WAITING_FOR_REVIEW', releaseType: 'MANUAL', buildId: 'build-107' }); });
+  const busy = await go(named, args(named));
+  assert.equal(busy.code, 1, busy.out);
+  assert.match(busy.out, /stopped at 3 in flight: 1\.0\.20\]0;owned is WAITING_FOR_REVIEW/);
+  assert.doesNotMatch(busy.out, control);
+
+  const standing = await rig(t, (s) => {
+    prepared(s);
+    const l = s.localizations.find((x) => x.id === 'loc-1016');
+    assert.ok(l);
+    l.description = 'Prepared \u009b2J\u0085description.';
+  });
+  const dry = await go(standing, args(standing, '--dry-run'));
+  assert.equal(dry.code, 0, dry.out);
+  assert.ok(dry.out.includes('"Prepared 2Jdescription."'), dry.out);
+  assert.doesNotMatch(dry.out, control);
+});
