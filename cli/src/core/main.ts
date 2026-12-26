@@ -30,7 +30,7 @@ import { createSnapshotTransport } from './engines/snapshotTransport.js'
 import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
   RESTART_VERSION, RESTART_WAIT_MS } from '../engines/worker/restartProtocol.js'
 import { masterRunsEngineResumeRepair } from '../harnessd/services.js'
-import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { seesTurns, stopPolicy, submissionPolicy } from '../engines/submissionPolicies.js'
 import { createSubmissionTransport } from './engines/submissionTransport.js'
 import { masterRunsEngineSubmission } from '../harnessd/services.js'
 /**
@@ -803,7 +803,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
-  const submissions = createSubmissions({ policy: submissionPolicy, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
+  const submissions = createSubmissions({ policy: submissionPolicy, stop: stopPolicy, seesTurns, handles: isolatedSubmission, transport: submissionTransport, resolve: id => registry.resolve(id),
     inline: engine => readerEngine(engine) ? inline?.submissionFor(engine) : inProcessSubmission(engine) })
   // Codex's shared app-server, spoken to from its worker: core identifies the conversation and decides.
   const nativeControls = createNativeControls({
@@ -1104,7 +1104,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     turns: {
       send: (agentId, text) => backendRef?.onMessage?.(agentId, text),
-      stop: (agentId) => backendRef?.onCancel?.(agentId),
+      stop: (agentId) => backendRef?.onCancel?.(agentId) ?? Promise.resolve(false),
       recent: async (agentId, n) => cloudAgents?.recent(agentId) ?? mirror.recent(registry.resolve(agentId)?.sessionId || agentId, n),
       asks: async (agentId) => mirror.recentAsks(registry.resolve(agentId)?.sessionId || agentId),
       ...deliveries.turns,
@@ -1512,9 +1512,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
   // (core/turns/cancel.ts), made further down.
-  let cancelLate: ((id: string) => Promise<boolean>) | undefined
+  let cancelLate: ((id: string, confirmed?: boolean, ended?: boolean) => Promise<boolean>) | undefined
   const inputs = createInput({
-    restop: (sessionId) => { void cancelLate?.(sessionId) },
+    restop: (sessionId, ended) => { void cancelLate?.(sessionId, false, ended) },
+    drain: (sessionId) => watcher.pollSession(sessionId),
+    sessionTurnOpen,
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
@@ -2713,9 +2715,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     cwd: accountHome(),
     label: (engine) => buildHarnessSessionLabel(engine),
   })
-  // The receipts of creates asked with a creationId: the launches write them, a restore reads a held first launch's
+  // Receipts of caller and computer launches: the launches write them, a restore reads a held first launch's
   // task from them, a purge scrubs a deleted harness's request.
-  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
+  const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'), () => registry.list())
   const restoreLaunch = createRestoreLaunch({
     checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
@@ -2924,6 +2926,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     resolve: (id) => registry.resolve(id),
     normalizers,
     input,
+    drain: (sessionId) => watcher.pollSession(sessionId),
+    emit: emitSessionEvents,
     device: () => wifiCore.feed,
     stopHeartbeat,
     questionWatcher,
@@ -2933,7 +2937,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tell: turnBeats.tell,
   })
   cancelLate = cancelAgent
-  backend.onCancel = id => { void cancelAgent(id) }
+  backend.onCancel = id => cancelAgent(id)
   backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
 
   /**
@@ -2976,6 +2980,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Creating an agent (core/agents/create.ts).
   const creator = createAgentCreator({
+    receipts,
     publishConfig: publishGridConfigDir,
     native: prepareNativeLaunch,
     dshLaunch,
@@ -3007,6 +3012,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
   // Forking an agent (core/agents/fork.ts).
   backend.onForkAgent = createAgentForker({
+    receipts,
     native: prepareNativeLaunch,
     prepareNative: launchOverridesDeps.prepareNative,
     authority: launchAuthority,

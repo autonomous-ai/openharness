@@ -17,6 +17,9 @@ class CommandList extends StatelessWidget {
   /// Five rows and a half show, the half saying there are more.
   static const double maxHeight = 300;
 
+  /// Its title and the first command's name, at the largest text.
+  static const double minHeight = 72;
+
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);

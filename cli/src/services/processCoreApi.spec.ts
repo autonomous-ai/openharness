@@ -265,7 +265,7 @@ describe('the core API a light service runs on in its own process', () => {
 
   it('acts on the core for an experiment: agents made, turns stopped and delivered, windows told, each asked', async () => {
     const answers: Record<string, Record<string, unknown> | Error> = {
-      create: { ok: true, agentId: 'made' }, stop_turn: {}, windows: {}, deliver: {}, cancel_delivery: { cancelled: true },
+      create: { ok: true, agentId: 'made' }, stop_turn: { ok: true }, windows: {}, deliver: {}, cancel_delivery: { cancelled: true },
     }
     const ask = vi.fn(async (query: string) => {
       const answer = answers[query]
@@ -290,11 +290,11 @@ describe('the core API a light service runs on in its own process', () => {
     expect(api.agents.terminalAvailable('a1')).toBe(true)
     expect(api.agents.terminalAvailable('a2')).toBe(false)
     expect(api.agents.dsh(shown)).toEqual({ viewerUrl: 'http://127.0.0.1:1/', viewerName: 'CAD' })
-    api.turns.stop('a1')
+    expect(await api.turns.stop('a1')).toBe(true)
     api.clients.windows({ type: 'orchestrator_changed', payload: { id: 'p' } })
     answers.stop_turn = new Error('gone')
     answers.windows = new Error('gone')
-    api.turns.stop('a1')
+    expect(await api.turns.stop('a1')).toBe(false)
     api.clients.windows({ type: 'orchestrator_changed', payload: { id: 'p' } })
     api.turns.deliver('a1', 'go', 'd1')
     await new Promise((settle) => setTimeout(settle, 0))

@@ -148,7 +148,7 @@ void main() {
   test('read only: no paste, upload, message, scroll, Esc or ⌃C; the lease is kept', () {
     fakeAsync((async) {
       final s = liveReadOnly(async, engine: 'grok');
-      final answers = <bool>[];
+      final answers = <Object>[];
 
       s.pasteText('y').then(answers.add);
       s.pasteImage(Uint8List.fromList([1, 2, 3])).then(answers.add);
@@ -161,7 +161,10 @@ void main() {
       // Past the scroll's window, the screen's ack and a heartbeat.
       async.elapse(const Duration(seconds: 6));
 
-      expect(answers, [false, false, false, false]);
+      expect(
+        answers,
+        unorderedEquals([false, false, UploadEnd.notSent, UploadEnd.notSent]),
+      );
       expect(binaries, isEmpty);
       expect(
         {for (final (type, _) in frames) type},
@@ -345,20 +348,19 @@ void main() {
         expect(chunksSent(), hasLength(ahead));
 
         // One progress acknowledges every byte so far: the window moves on all of them.
-        await answer(s, streamId, 'terminal_chunked_upload_progress', {
-          'bytesWritten': terminalUploadChunkBytes * 20,
-          'totalBytes': image.length,
-        });
-        expect(chunksSent(), hasLength(min(20 + ahead, 41)));
-        expect(s.uploadProgress!.bytesWritten, terminalUploadChunkBytes * 20);
-
-        await answer(s, streamId, 'terminal_chunked_upload_progress', {
-          'bytesWritten': image.length,
-          'totalBytes': image.length,
-        });
+        for (var there = 0; there < 41;) {
+          there = chunksSent().length;
+          final bytes = min(terminalUploadChunkBytes * there, image.length);
+          await answer(s, streamId, 'terminal_chunked_upload_progress', {
+            'bytesWritten': bytes,
+            'totalBytes': image.length,
+          });
+          expect(chunksSent(), hasLength(min(there + ahead, 41)));
+          expect(s.uploadProgress!.bytesWritten, bytes);
+        }
         expect(chunksSent(), [for (var seq = 0; seq < 41; seq++) seq]);
         await answer(s, streamId, 'terminal_paste_image_result');
-        expect(await pasting, isTrue);
+        expect(await pasting, UploadEnd.pasted);
         expect(sent('terminal_chunked_upload_cancel'), isEmpty);
       });
     }
@@ -375,7 +377,7 @@ void main() {
         });
         expect(chunksSent(), hasLength(24));
         await answer(s, streamId, 'terminal_paste_image_result');
-        expect(await pasting, isTrue);
+        expect(await pasting, UploadEnd.pasted);
         expect(s.uploadProgress, isNull);
         expect(sent('terminal_chunked_upload_cancel'), isEmpty);
       },
@@ -390,7 +392,7 @@ void main() {
           async.flushMicrotasks();
           final (s, streamId) = opened;
           final image = Uint8List(terminalUploadChunkBytes * 40);
-          bool? result;
+          UploadEnd? result;
           s.pasteImage(image).then((value) => result = value);
           async.flushMicrotasks();
           s.handleFrame('terminal_chunked_upload_begin_result', {
@@ -403,7 +405,7 @@ void main() {
           async.elapse(const Duration(seconds: 29, milliseconds: 999));
           expect(result, isNull);
           async.elapse(const Duration(milliseconds: 1));
-          expect(result, isFalse);
+          expect(result, UploadEnd.notSent);
           expect(s.lastStalledUpload!.bytesWritten, 0);
           expect(sent('terminal_chunked_upload_cancel'), [
             {'streamId': streamId},

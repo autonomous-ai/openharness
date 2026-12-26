@@ -1029,6 +1029,7 @@ class TerminalSession extends ChangeNotifier {
             _resyncTimer?.cancel();
             _resyncTimer = null;
             status = TerminalSessionStatus.controlling;
+            _noteGapEnded();
             _lastStreamActivityAt = _now();
             _inputAnswered('keyframe');
             // A fresh screen is no key's echo: the keys in flight are lost.
@@ -1331,6 +1332,7 @@ class TerminalSession extends ChangeNotifier {
         if (messageId != null) sent?.notSent(messageId);
       }
     }
+    if (left) _endNotSent();
     return left;
   }
 
@@ -1352,7 +1354,10 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteRawAvailable] first: an older CLI does not know
   /// this binary kind at all, so sending it there would silently go nowhere.
   Future<bool> pasteText(String text) async {
-    if (!acceptsInput) return false;
+    if (!acceptsInput) {
+      _noteNotSent(text);
+      return false;
+    }
     // Forwarded verbatim, including a stray 0x03 — same as _onTerminalOutput/sendComposerText.
     if (text.isEmpty) return false;
     final currentStreamId = streamId;
@@ -1378,8 +1383,10 @@ class TerminalSession extends ChangeNotifier {
     final sent = await sendBinary(frame);
     if (sent) {
       _attached = true;
+      _noteSent(text);
     } else if (_isCurrent(generation)) {
       transportLost('Terminal paste was not sent');
+      _noteNotSent(text);
     }
     return sent;
   }
@@ -1401,6 +1408,7 @@ class TerminalSession extends ChangeNotifier {
       binaryKind: TerminalBinaryKind.imagePaste,
     );
     if (pasted) _attached = true;
+    if (pasted) _endNotSent();
     return pasted;
   }
 
@@ -1428,6 +1436,7 @@ class TerminalSession extends ChangeNotifier {
       binaryKind: TerminalBinaryKind.pasteFile,
     );
     if (pasted) _attached = true;
+    if (pasted) _endNotSent();
     return pasted;
   }
 
@@ -1639,8 +1648,69 @@ class TerminalSession extends ChangeNotifier {
   /// inputs.
   String? _waitingMotion;
 
+  /// A key or a paste the person made while this terminal could not send it: its link was down, or it was reopening.
+  /// Nothing typed then is kept or sent later, since a question may have opened meanwhile and a held Enter would answer
+  /// it (#6196); the pane says Not sent, once, until the next key that is sent.
+  bool get inputNotSent => _inputNotSent;
+  bool _inputNotSent = false;
+
+  /// When the first key of this gap was not sent; the gap's measure line is written when the terminal is back.
+  DateTime? _notSentSince;
+
+  /// A click or a focus change is the terminal's own report, not something the person typed.
+  bool _isKey(String data) =>
+      data.isNotEmpty &&
+      !_isMouseReport(data) &&
+      data != '\x1b[I' &&
+      data != '\x1b[O';
+
+  void _noteNotSent(String data) {
+    if (_inputNotSent || readOnly || watching || _drawing || !_isKey(data)) {
+      return;
+    }
+    final gap = switch (status) {
+      TerminalSessionStatus.opening ||
+      TerminalSessionStatus.resyncing ||
+      TerminalSessionStatus.error => true,
+      _ => false,
+    };
+    if (!gap) return;
+    _inputNotSent = true;
+    _notSentSince ??= _now();
+    notifyListeners();
+  }
+
+  static String _typed(List<int> bytes) =>
+      utf8.decode(bytes, allowMalformed: true);
+
+  void _noteSent(String data) {
+    if (_isKey(data)) _endNotSent();
+  }
+
+  /// Something of the person's went: a key, a paste, a message, a file. Not sent is over.
+  void _endNotSent() {
+    if (!_inputNotSent) return;
+    _inputNotSent = false;
+    notifyListeners();
+  }
+
+  /// One line per gap in which something typed was not sent: how long until the terminal was back. No content, no id.
+  void _noteGapEnded() {
+    final since = _notSentSince;
+    if (since == null) return;
+    _notSentSince = null;
+    appLog.info(
+      'terminal',
+      'keys not sent in a gap: back ${_now().difference(since).inMilliseconds} ms after the first',
+    );
+  }
+
   void _onTerminalOutput(String data) {
-    if (!acceptsInput || data.isEmpty) return;
+    if (!acceptsInput || data.isEmpty) {
+      _noteNotSent(data);
+      return;
+    }
+    _noteSent(data);
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
     // motion that waited goes first.
@@ -1728,6 +1798,8 @@ class TerminalSession extends ChangeNotifier {
     _inputTimer?.cancel();
     _inputTimer = null;
     if (!acceptsInput || _inputBytes.isEmpty) {
+      // Typed while it could, framed once it couldn't: not sent either.
+      if (_inputBytes.isNotEmpty) _noteNotSent(_typed(_inputBytes));
       _inputBytes.clear();
       return;
     }
@@ -1742,6 +1814,7 @@ class TerminalSession extends ChangeNotifier {
       if (!_isCurrent(generation) ||
           !acceptsInput ||
           streamId != currentStreamId) {
+        if (_isCurrent(generation)) _noteNotSent(_typed(bytes));
         return;
       }
       // Numbered HERE, on the tail, not when the flush was asked for. A frame
@@ -1773,6 +1846,7 @@ class TerminalSession extends ChangeNotifier {
       if (!_isCurrent(generation)) return;
       if (!sent) {
         transportLost('Terminal input was not sent');
+        _noteNotSent(_typed(bytes));
         return;
       }
       _inputUnansweredSince ??= sendStartedAt;
@@ -2143,6 +2217,9 @@ class TerminalSession extends ChangeNotifier {
     _typing.reset();
     _endStream();
     status = TerminalSessionStatus.closed;
+    // Closed by the person: its gap is over with nothing to say, and is no part of a later one.
+    _inputNotSent = false;
+    _notSentSince = null;
     _abortActiveUpload();
     notifyListeners();
     if (closingStream != null) {

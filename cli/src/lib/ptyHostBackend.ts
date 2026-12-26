@@ -735,7 +735,9 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       ...(visible ? {} : { historyLines: Math.max(20, Math.min(300, Math.floor(options.historyLines ?? 100))) }),
       ansi: options.ansi !== false,
     })
-    return result.state === 'ok' ? { state: 'succeeded', value: result.value.text } : { state: 'failed', reason: result.reason }
+    if (result.state !== 'ok') return { state: 'failed', reason: result.reason }
+    const { text, cols, rows, alternate } = result.value
+    return { state: 'succeeded', value: text, ...(cols !== undefined && rows !== undefined && alternate !== undefined && { pane: { cols, rows, alternate } }) }
   }
 
   /** Typed as `tmux paste-buffer` without `-p` types it (sendLiteralToTmux): each newline a carriage return. */

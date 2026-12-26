@@ -110,6 +110,13 @@ describe('read-only engine screen workers', () => {
     for (const value of [null, 0, 1, 2.5, 100, '2']) expect(screenReading(asked(value)), String(value)).toBe(false)
   })
   // A permission as its pane draws it, to be known again at another width (#6172): how wide and its rows, together.
+  it('accepts the width a permission is drawn for only as a width, and that it is still to be drawn anew only as that (#6247)', () => {
+    const asked = (more: object) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
+      multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, ...more } })
+    for (const more of [{}, { frame: 43 }, { frame: 43, undrawn: true }]) expect(screenReading(asked(more))).toBe(true)
+    for (const more of [{ frame: 0 }, { frame: 4.5 }, { frame: '43' }, { undrawn: false }, { undrawn: 1 }]) expect(screenReading(asked(more))).toBe(false)
+  })
+
   it('accepts a permission as drawn only with its width and its rows', () => {
     const asked = (drawn: unknown) => ({ ...answer, messageHold: 'permission_open', question: { kind: 'question', permission: true, question: 'Approve Bash command: ls',
       multi: false, rows: [{ number: '1', label: 'Yes', checked: false }], typeRow: null, drawn } })
@@ -189,6 +196,15 @@ describe('read-only engine screen workers', () => {
 it('takes a reading with messages waiting, and refuses any other value there', () => {
   expect(screenReading({ ...answer, waiting: true })).toBe(true)
   for (const waiting of [false, null, 'yes', 1, {}]) expect(screenReading({ ...answer, waiting })).toBe(false)
+})
+
+// A Stop presses its key on this alone (#6216).
+it('takes what a reader tells a Stop of the turn, and refuses any other shape of it', () => {
+  for (const turn of [{ drawn: true }, { drawn: true, asks: true }, { drawn: null }, { drawn: true, again: true }, { drawn: false, list: true }, { drawn: false, agents: true }, { drawn: false, agents: true, empty: true }, { drawn: false, empty: true }, { drawn: null, gone: true }, { gone: true }]) {
+    expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(true)
+  }
+  for (const turn of [null, true, {}, { drawn: 'yes' }, { drawn: true, agents: true }, { drawn: true, empty: true }, { drawn: true, gone: true }, { gone: false }, { drawn: null, empty: true }, { drawn: false, list: false },
+    { drawn: false, agents: true, empty: 1 }, { drawn: false, again: true }, { drawn: false, asks: true }, { drawn: true, asks: 1 }, { drawn: null, again: true }, { drawn: null, agents: true }, { drawn: true, more: 1 }]) expect(screenReading({ ...answer, turn }), JSON.stringify(turn)).toBe(false)
 })
 
 // Codex at work on a command: its Stop types /stop only for the command it waits on, and says how many it leaves running

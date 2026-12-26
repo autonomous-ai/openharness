@@ -13,8 +13,8 @@ import 'viewer_app_fixture.dart';
 import 'voice_fakes.dart' show MemoryKeyValueStore;
 
 /// The default notifier's account lifecycle must not reach the retired remote
-/// notification channel or registration API. Local notice behavior is covered
-/// by local_system_notices_test and the phone shell notice navigation tests.
+/// notification channel or registration API. The phone posts no local notices
+/// either (#6195).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 

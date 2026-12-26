@@ -292,7 +292,7 @@ void main() {
       await app.handleEventForTest('m', {
         'type': 'turn_ended',
         'agentId': 'a0',
-        'error': 'Test failure',
+        'payload': {'error': true},
       });
       expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.failed);
       app.markAgentSeen('m', 'a0');
@@ -456,7 +456,7 @@ void main() {
       await app.handleEventForTest('m', {
         'type': 'turn_ended',
         'agentId': 'a0',
-        'error': 'Failed',
+        'payload': {'error': true},
       });
       await tester.pump();
       // A failed turn is the triangle, never an X beside the pane's close.

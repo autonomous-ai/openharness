@@ -1015,13 +1015,13 @@ void main() {
     });
 
     // An agent whose turn failed rests, and its computer lists it as any that rests
-    // (cli/src/lib/turnActivity.ts): only work says that another turn came.
+    // (cli/src/lib/turnActivity.ts), its last turn failed: only work says that another turn came.
     for (final state in ['idle', 'unknown', null]) {
       test('stands where that list says $state', () {
         onPhone((phone) {
           phone
             ..fails()
-            ..lists(state)
+            ..lists(state, 'm', true)
             ..dialledAnew();
           expect(phone.app.workKnown('m'), isTrue);
           expect(phone.failed, isTrue);
@@ -1565,12 +1565,14 @@ void main() {
 }
 
 /// A computer's list: agent `a`, whose row says [state], or no activity at all.
-Map<String, dynamic> _agents(String? state) => {
+/// The computer's list: `a` at [state], its last turn [failed] or not (#6170).
+Map<String, dynamic> _agents(String? state, {bool failed = false}) => {
   'agents': [
     agentJson(
       'a',
       extra: {
         'activity': state == null ? null : {'state': state},
+        if (failed) 'lastTurn': 'failed',
       },
     ),
   ],
@@ -1676,8 +1678,8 @@ class _Phone {
         throw WsRequestTimeout(type);
       };
 
-  void lists(String? state, [String id = 'm']) =>
-      line(id).answers['agents_list'] = (_) => _agents(state);
+  void lists(String? state, [String id = 'm', bool failed = false]) =>
+      line(id).answers['agents_list'] = (_) => _agents(state, failed: failed);
 
   void says(String type, [Map<String, dynamic> payload = const {}]) {
     unawaited(push(rig, 'm', type, {'agentId': 'a', ...payload}));
@@ -1687,7 +1689,7 @@ class _Phone {
   /// A turn that ends in an error.
   void fails() {
     says('turn_started');
-    says('turn_ended', {'error': 'x'});
+    says('turn_ended', {'error': true});
   }
 
   /// A beat of a turn, which the relay carries as any frame of the computer's.

@@ -4351,6 +4351,95 @@ describe('an agent that stops at its limit', () => {
         expect(await ask({ after: 0 })).toMatchObject({ cursor: 2, agents: [{ id: 'one', account: 'Account 2' }], events: [{ seq: 1 }, { seq: 2 }] })
       })
 
+      // The core tells a row again at its next look at every agent alone, seconds after a hook said the agent's conversation (#6241).
+      it.each<[string, () => AgentView]>([
+        ['none yet', () => row({ sessionId: '', transcriptPath: null })],
+        ['the one before', () => row({ sessionId: OTHER_SESSION, transcriptPath: join(dirname(path), `${OTHER_SESSION}.jsonl`) })],
+        ['its file before', () => row({ transcriptPath: join(dirname(path), `${OTHER_SESSION}.jsonl`) })],
+        ['a shell', () => row({ engine: 'terminal', sessionId: '', transcriptPath: null })],
+      ])('one that stopped in a conversation the service has not been told of, but %s, is answered with its limit', async (_, was) => {
+        begin({ live: async () => [agent] })
+        writeFileSync(join(dirname(path), `${OTHER_SESSION}.jsonl`), '')
+        writeFileSync(path, refused(at))
+        service.tell({ kind: 'running', session: was() })
+        const answer = await ask()
+        expect(answer).toMatchObject({ agents: [{ id: 'one', account: 'Account 1', limit: { ...LIMIT, next: 'Account 2' } }] })
+        expect(answer).not.toHaveProperty('unread')
+      })
+
+      it.each<[string, () => Promise<AgentView[]>]>([
+        ['does not say', async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) }],
+        ['does not answer about', () => new Promise(() => {})],
+      ])('one whose conversation the core %s is not answered as one at no limit', async (_, live) => {
+        begin({ live })
+        service.tell({ kind: 'running', session: row({ sessionId: '', transcriptPath: null }) })
+        expect(await ask()).toMatchObject({ agents: [{ id: 'one', account: 'Account 1' }], unread: true })
+        // What it was told of before is read all the same.
+        writeFileSync(path, '')
+        service.tell({ kind: 'running', session: agent })
+        await ask()
+        appendFileSync(path, refused(at))
+        expect(await ask()).toMatchObject({ agents: [{ id: 'one', limit: LIMIT }] })
+      })
+
+      it('one the service has not been told of at all, as it has just started, is answered with its limit', async () => {
+        begin({ live: async () => [agent] })
+        writeFileSync(path, refused(at))
+        expect(await ask()).toMatchObject({ agents: [{ id: 'one', limit: LIMIT }] })
+      })
+
+      describe('whose conversation the core said just before the service was told more of it', () => {
+        /** Asked for by its id, with [was] the core's answer; [told] comes with it, and is handled before it. */
+        const askedWhile = async (was: AgentView, told: AgentLife): Promise<void> => {
+          let say: ((rows: AgentView[]) => void) | undefined
+          begin({ live: () => say ? Promise.resolve([]) : new Promise((resolve) => { say = resolve }) })
+          service.tell({ kind: 'running', session: was })
+          const asked = ask()
+          await soon(() => { expect(say).toBeDefined() })
+          say!([{ ...was, model: 'as the core had it' }])
+          service.tell(told)
+          await asked
+        }
+
+        it('is in the newer one: its stop there has its choice', async () => {
+          const old = row({ sessionId: OTHER_SESSION, transcriptPath: join(dirname(path), `${OTHER_SESSION}.jsonl`) })
+          writeFileSync(old.transcriptPath!, '')
+          writeFileSync(path, '')
+          await askedWhile(old, { kind: 'running', session: agent })
+          appendFileSync(path, refused(Date.now()))
+          await soon(() => { expect(last()).toMatchObject({ show: 'choice' }) })
+        })
+
+        it('has ended: it is not there again', async () => {
+          writeFileSync(path, '')
+          await askedWhile(agent, { kind: 'ended', agentId: 'one' })
+          expect((await ask()).agents).toEqual([])
+        })
+      })
+
+      it('its choice is on the row of the run it was offered in, also where the core said its conversation first', async () => {
+        const put = vi.fn()
+        service = started({ now: Date.now, live: async () => [agent], door: door({ look: async () => IDLE, settled: async () => IDLE }) }, '', put)
+        writeFileSync(path, refused(Date.now()))
+        service.tell({ kind: 'running', session: { ...row({ sessionId: '', transcriptPath: null }), frameEpoch: 'core:7' } })
+        await ask()
+        expect(put.mock.calls.map(([session]) => (session as AgentView).frameEpoch)).toEqual(put.mock.calls.map(() => 'core:7'))
+      })
+
+      it('one the core says as the service was told it is not told of again', async () => {
+        const put = vi.fn(), live = vi.fn(async () => [agent])
+        service = started({ now: Date.now, live, door: door({ look: async () => IDLE, settled: async () => IDLE }) }, '', put)
+        writeFileSync(path, refused(Date.now()))
+        service.tell({ kind: 'running', session: agent })
+        await soon(() => { expect(last()).toMatchObject({ show: 'choice' }) })
+        const told = put.mock.calls.length
+        const answer = await ask()
+        expect(answer).toMatchObject({ agents: [{ id: 'one', limit: LIMIT }] })
+        expect(answer).not.toHaveProperty('unread')
+        expect(live).toHaveBeenCalledOnce()
+        expect(put.mock.calls).toHaveLength(told)
+      })
+
       it('its switch says who asked for it while it is under way', async () => {
         begin()
         writeFileSync(path, '')

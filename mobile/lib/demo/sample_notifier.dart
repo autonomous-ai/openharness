@@ -7,7 +7,6 @@ import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/phone/voice_stream.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/stats/harness_stats.dart';
@@ -120,9 +119,7 @@ class SampleApiClient extends ApiClient {
 ///
 /// ⚠️ **No `paneLayoutStore`, on purpose.** It is what gives a notifier its files — the last
 /// agent opened, the project history, search history, the machine cache — and its absence makes
-/// every one of them a store that remembers for this run only. It is also what would put the
-/// sample's notices in the phone's notification centre; [SilentSystemNotices] keeps them in the
-/// app, as unread marks.
+/// every one of them a store that remembers for this run only.
 class SampleNotifier extends AppNotifier {
   SampleNotifier._({
     required AuthSession session,
@@ -134,7 +131,6 @@ class SampleNotifier extends AppNotifier {
          authSession: session,
          configStore: null,
          viewer: viewer,
-         systemNotices: SilentSystemNotices(),
          connectionForTest: connections,
        );
 
@@ -178,6 +174,10 @@ class SampleNotifier extends AppNotifier {
 
   /// Tells every screen the sample's state moved.
   void changed() => notifyListeners();
+
+  /// What a sample computer tells, heard as a real computer's frames are.
+  Future<void> told(String machineId, Map<String, dynamic> event) =>
+      machineEvent(machineId, event);
 
   // Everything below would start real work — a sign-in, a sign-out, a fetch of the account's
   // machines, a link with a password — and the sample has none of it to do.

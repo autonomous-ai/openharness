@@ -29,38 +29,41 @@ export interface SubmissionPolicy {
    * would take instead of sending. Such a message is typed with one space after it, which keeps the list shut.
    */
   readonly opensList?: RegExp
-  /** How the app's Stop ends a turn, where Ctrl-C does not; absent, Ctrl-C, whatever the screen shows. */
-  readonly stop?: StopPolicy
-  /** Without [stop], the key that ends a turn whose permission or question is open, its view scrolled over it or not
-   *  (#6144), where Ctrl-C leaves it asking: the screen is read once for it first. Only an engine measured so declares
-   *  it; absent, Ctrl-C there too. */
-  readonly askedKey?: 'Escape'
   /** A turn that a No or an Esc to what it asked ends puts a message typed into it, and not yet read, back in its box, unsent. */
   readonly abortGivesBack?: true
 }
 
 /**
- * The app's Stop as a key pressed only while the screen reads a turn going on (`busy`), or one of [over] open, which the
- * key ends with the turn. A hold in [closes] takes the key for itself: pressed once for it, then the screen is read again.
- * While messages wait for the turn's next step (`waiting`), [waitingKey] in its place, which gives them back to the box;
- * with words in the box as well, where it would only clear them, nothing, and the person reads [unsentText].
- * After the key the screen is read until it shows the turn ended; where it doesn't, the person reads [notStoppedText].
- * Where only the command the turn waited on is left running, with an empty box and nothing asked, [endsBackground] ends
- * it; any other left running, the person reads [leftRunning].
+ * The app's Stop as a key pressed only while the screen shows the turn going on (ScreenReading.turn, else `busy`), or one of
+ * [over] open, which the key ends with the turn. A list open over the box takes the key for itself, a hold in [closes] or one
+ * the reader names: pressed once for it, then the screen is read again. After the key the screen is read until it shows the
+ * turn ended; still going on, the key is pressed again, as one can go to a mode of the box's (Vim's), three times in all;
+ * then the person reads [notStoppedText]. What only some engines need is optional, as measured on each.
  */
 export interface StopPolicy {
   readonly key: 'Escape'
-  readonly waitingKey: 'C-c'
-  readonly unsentText: string
   readonly over: readonly MessageHold[]
   readonly closes: readonly MessageHold[]
+  /** Its reader tells no turn of its own (ScreenReading.turn): it goes by `busy`, not working being over. */
+  readonly byBusy?: true
   /** What the person reads when the screen still shows the turn going on after the key. */
   readonly notStoppedText: string
-  /** The engine's command that ends what it runs in the background, typed into its empty box. */
-  readonly endsBackground: string
+  /** While messages wait for the turn's next step (`waiting`), this key in [key]'s place, which gives them back to the box. */
+  readonly waitingKey?: 'C-c'
+  /** What the person reads with messages waiting and words in the box as well, where no key is pressed: it would only clear
+   *  the words, or put the messages over them. */
+  readonly unsentText?: string
+  /** At a dialog of its own that [key] doesn't end (ScreenReading.turn, `asks`), this key in its place, once a Stop. */
+  readonly asksKey?: 'C-c'
+  /** Its turn over and sub-agents of it at work (ScreenReading.turn): [key] ends them all, pressed once a Stop and only into
+   *  a box that is surely empty. Where it is not, or no key ends them, none is pressed and the person reads [text]. */
+  readonly agents?: { readonly key?: 'C-c', readonly text: string }
+  /** The engine's command that ends what it runs in the background, typed into its empty box where only the command the turn
+   *  waited on is left running, with nothing asked; any other left running, the person reads [leftRunning]. */
+  readonly endsBackground?: string
   /** What the person reads of a command left running that the app does not end: one from before the turn runs too
    *  ([others]), the box holds their words ([unsent]), or both. */
-  readonly leftRunning: { readonly others: string, readonly unsent: string, readonly both: string }
+  readonly leftRunning?: { readonly others: string, readonly unsent: string, readonly both: string }
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */

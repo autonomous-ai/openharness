@@ -165,8 +165,11 @@ async function commitReports(reports: QueuedReport[]): Promise<IngestResult[]> {
         for (const r of permitted) if (!received.has(r.id)) { received.add(r.id); fresh.push(r) }
         if (!fresh.length) return results
         await tx.productUsageReceipt.createMany({ data: fresh.map(r => ({
-          // [life]: once the receipt sweep's rule is installed, a server that does not write it cannot count (productUsageReceiptSweep.ts).
-          id: r.id, expiresAt: new Date(Date.parse(r.day) + PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS * DAY), life: PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS })) })
+          // [life]: some databases still have the rule an earlier release installed, which refuses a receipt without one.
+          // Spread over the day after its life: so many removals at one moment make the secondaries lag. At random, not from the id,
+          // which a client chooses.
+          id: r.id, expiresAt: new Date(Date.parse(r.day) + PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS * DAY + Math.floor(Math.random() * DAY)),
+          life: PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS })) })
         const apart = await apartPrefixes(tx, fresh)
         counted = fresh.flatMap((r, i) => apart[i] ? r.increments.map(inc => ({ ...inc, metric: apart[i] + inc.metric })) : r.increments)
         return results
@@ -257,7 +260,7 @@ async function writeRelayBatch(id: string, increments: UsageIncrement[]): Promis
     try {
       return await prisma.$transaction(async tx => {
         if ((await tx.productUsageReceipt.findMany({ where: { id: { in: [receipt] } }, select: { id: true } })).length) return
-        // [life]: the receipt rule (productUsageReceiptSweep.ts) refuses a receipt without one; this one lives 2 days.
+        // [life]: written for the same rule as a report's receipt ([commitReports]); this one lives 2 days.
         await tx.productUsageReceipt.createMany({ data: [{ id: receipt, expiresAt: new Date(Date.now() + 2 * DAY), life: 2 }] })
         await incrementUsageTotals(tx, increments)
       })

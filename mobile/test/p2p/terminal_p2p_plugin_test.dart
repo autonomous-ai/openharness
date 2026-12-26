@@ -175,6 +175,7 @@ void main() {
         async.elapse(const Duration(seconds: 5));
         expect(b.links.created, hasLength(1));
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         b.plugin.dispose();
       });
@@ -190,6 +191,7 @@ void main() {
         expect(b.links.created, hasLength(1));
 
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         b.plugin.dispose();
       });
@@ -206,6 +208,7 @@ void main() {
         expect(b.links.created, hasLength(1));
 
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         b.plugin.dispose();
       });
@@ -733,10 +736,12 @@ void main() {
         async.elapse(const Duration(seconds: 5));
         expect(b.links.created, hasLength(1));
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         expect(b.links.last.upgrade, isTrue);
         // Not twice while that trial is still running.
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         b.plugin.dispose();
       });
@@ -753,6 +758,7 @@ void main() {
         expect(b.links.created, hasLength(1));
 
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         expect(b.links.last.upgrade, isTrue);
         b.plugin.dispose();
@@ -771,6 +777,7 @@ void main() {
 
         // Under a minute since the last trial: none now, and the next one still comes.
         b.plugin.kickRetry();
+        async.flushMicrotasks();
         expect(b.links.created, hasLength(2));
         async.elapse(const Duration(seconds: 60));
         expect(b.links.created, hasLength(3));

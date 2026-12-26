@@ -1179,6 +1179,17 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('session variables on a real tmux 
     expect(await showing(token)).toEqual([])
   })
 
+  it('says how a pane is drawn, of the text\'s own moment, where asked', async () => {
+    const backend = new TmuxBackend(undefined, () => 'daemon-a', () => {})
+    const created = await backend.create({ label: 'harness-sized', command: ['/bin/sh', '-c', `printf '\\033[?1049hready'; exec sleep 300`] })
+    if (created.state !== 'succeeded') throw new Error(created.reason)
+    await tmux.run('resize-window', '-t', created.runtime.paneId, '-x', '43', '-y', '17')
+    await vi.waitFor(async () => expect(await backend.capture(created.runtime, { sized: true, ansi: false }))
+      .toEqual({ state: 'succeeded', value: expect.stringMatching(/^ready\n+$/), pane: { cols: 43, rows: 17, alternate: true } }), { timeout: 10_000 })
+    expect(await backend.capture(created.runtime, { ansi: false })).toEqual({ state: 'succeeded', value: expect.stringMatching(/^ready\n+$/) })
+    expect(await backend.capture({ ...created.runtime, paneId: '%99' }, { sized: true })).toMatchObject({ state: 'failed' })
+  })
+
   it('gives its options to the new session, never to another already on the server', async () => {
     // A person's own session, or another daemon's, with its own pane options.
     await tmux.run('new-session', '-d', '-s', 'theirs', '/bin/sleep', '300')

@@ -173,9 +173,11 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.16 (101)` | 2026-12-24 | TestFlight only, no App Store submission. The same code as 100. Accounts on the phone: pause an account, and the next one goes in your order (#5904); Move all agents here, and Use asks whether running agents go too (#5820); Remove takes an account's agents back to System default and its folder leaves the lists (#5895, #5896); a second account with the same login is refused (#5899); History and Find name each agent's account (#5901, #5962); a switch that can't go on says why (#5993, #6006, #6018, #6023); Sign in on an account whose login no longer works (#6030). Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `414e27c617`, with `+101` set only in the release worktree |
 | `1.0.16 (102)` | 2026-12-24 | TestFlight only, no App Store submission. A message its agent didn't get comes back into the box with the reason (#6057, #6124); in the chat, the place you read stays, a question stands over the box and the keyboard goes at a drag, a tap or a send (#6101); typed words stay while you look at the terminal or another agent (#6133). Signed, validated and uploaded with an App Store Connect key from the MacBook; processed `VALID`. Built from `main` at `0173abd61d`, with `+102` set only in the release worktree |
 | `1.0.16 (103)` | 2026-12-25 | TestFlight only, no App Store submission. A chat opened while the agent works shows Working and Stop until the turn is over (#6134); an agent's chat follows Light and Dark (#6151); a Claude Code question's card begins with the question (#6161); Background where an agent's commands still run after its turn (#6127, needs CLI 0.7.94); lists name an account only when it isn't System default (#6156); a new person's first task stands ready, and the mic listens (#6137); the app's own folder stays on its phone (#6160). Signed, validated and uploaded with an App Store Connect key from the MacBook; VALID, in internal testing 2 minutes after the upload. Built from `main` at `e59ce2dd06`, with `+103` set only in the release worktree |
+| `1.0.16 (104)` | 2026-12-25 | TestFlight only, no App Store submission. Back in the app, an open chat catches up by itself, every message once and in order (#6179); a message sent while the agent works shows at once with Waiting (#6149, needs CLI 0.7.95); tools fold into one line, long messages fold, code wraps and copies, a finished command shows its check mark (#6163); a command Claude Code asks to run shows the computer's own card (#6150); a teammate's message stands on the left under its sender's name (#6168, needs CLI 0.7.95); an answer that can't be drawn shows its plain words (#6174); each agent in a list shows its engine's mark (#6164); a computer that doesn't answer is "X is offline." (#6188). Processed `VALID` at 06:21Z. Built from `main` at `e08b01709a` |
+| `1.0.16 (105)` | 2026-12-26 | TestFlight; meant for the App Store as 1.0.16. The phone posts no notices of its own (#6195); a removed device's band stays until it is seen (#6200); Failed reads as on the Desktop (#6170, needs the computer's half); a link through TURN outlives its credential (#6191); Claude Code's text stays whole after the keyboard or a scroll (#6203); in the sample a tap on the box raises the keyboard (#6226), and it offers no chat until it has one (#6230). App Privacy: voice. On TestFlight at 07:35 VN (00:35Z), sent by the PM. Built from `main` at `3b8239be0f` |
 
-`pubspec.yaml` is at `1.0.16+103`, the last build in App Store Connect: **bump the `+N` past 103 before the next upload.**
-Do not upload 103 or anything below it again; 90 was used outside this record. Check App Store Connect
+`pubspec.yaml` is at `1.0.17+106`, the build after 105, the last in App Store Connect: **bump the `+N` past 106 once 106 is uploaded.** 106 goes to TestFlight only; the App Store waits until 105 is live.
+Do not upload 105 or anything below it again; 90 was used outside this record. Check App Store Connect
 before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
@@ -242,7 +244,7 @@ terminal,tmux,ssh,claude,codex,cursor,coding,agent,developer,remote,shell,devops
 
 Answer these from what the code actually does, not from habit. Swarm remote notifications have
 been removed: the app no longer registers APNs or FCM tokens and Android no longer bundles the
-Firebase Messaging SDK. Local agent and device notifications remain. Analytics go to Autonomous's own
+Firebase Messaging SDK. The app posts no notifications of its own either (#6195). Analytics go to Autonomous's own
 `event_tracking` endpoint (`lib/analytics/`), and crash records are written to a local `errors.log`
 and never leave the device (`lib/core/crash_log.dart`).
 
@@ -251,8 +253,22 @@ and never leave the device (`lib/core/crash_log.dart`).
 | Contact Info ▸ Email Address | Yes | Yes | App Functionality, Analytics |
 | Identifiers ▸ User ID | Yes | Yes | App Functionality, Analytics |
 | Identifiers ▸ Device ID | Yes | Yes | App Functionality: the device public key identifies an authorized app in the account device log (`lib/viewer/device_log_sync.dart`) |
+| User Content ▸ Audio Data | Yes | Yes | App Functionality: what is said into the mic is turned into the message for the agent |
+| Usage Data ▸ Other Usage Data | Yes | Yes | App Functionality: seconds of voice used each day, by account, for the daily voice limit, kept 35 days |
 | Usage Data ▸ Product Interaction | Yes | Yes | Analytics |
 | Diagnostics | No | — | crash log stays on device |
+
+**Voice.** Only a take the person records with the mic is sent, as audio, over TLS with the account's sign-in, to
+Autonomous's backend, which passes it to a speech service and hands back the words. There are two: Deepgram, and
+ElevenLabs through OpenRouter when Deepgram gives no words or no answer (`backend/src/routes/voice.ts`,
+`backend/src/lib/fallbackStt.ts`). Both get the audio and its language, never the account. Each request asks them not to
+train on it and to keep it no longer than the request needs (`mip_opt_out` at Deepgram, `zdr` and `data_collection:
+deny` at OpenRouter). The backend holds the audio in memory while it is written down and stores neither it nor the
+words; its log has the account, the length and the language. Apple counts data as collected only when it can be read
+for longer than the request needs, so the Audio Data row is the careful answer, not a sign that recordings are kept. The
+words then go to the person's own computer as any message does. The phone sends voice to two routes only,
+`/api/voice-stream-ws` while it is spoken and `/api/voice/stt` for the whole take (`lib/phone/voice_stream.dart`,
+`lib/api/api_client.dart`).
 
 **Tracking: No.** Nothing here follows a person across other companies' apps or goes to a data
 broker, so the app needs no App Tracking Transparency prompt.
@@ -437,11 +453,9 @@ team's password manager.**
      (app functionality, analytics), app interactions (analytics), device or other IDs (the device
      public key: app functionality); all encrypted in transit; no data shared with third parties;
      crash logs stay on the device.
-     ⚠️ **Plus Audio ▸ Voice or sound recordings (app functionality)**, which that table leaves out:
-     voice input uploads the recording to the backend's `/api/voice/stt` to be transcribed. Declare it
-     *processed ephemerally* only if the backend keeps nothing — TODO(BE): confirm. The same gap is on
-     the iOS side (App Privacy ▸ Audio Data). Pictures sent to an agent are not collected: they go end
-     to end to the user's own machine, where we cannot read them.
+     Plus Audio ▸ Voice or sound recordings (app functionality), processed ephemerally: the backend
+     stores neither the audio nor its words (**Voice**, under the table). Pictures and files sent to an
+     agent are not collected: they go end to end to the user's own machine, where we cannot read them.
 3. **Store listing**: the same as the App Store's ([Metadata](#metadata--what-goes-in-each-field)): its name, its
    subtitle as the short description (80 max), its description as the full one (4000 max). Plus the 512×512 icon and
    the 1024×500 feature graphic in `store/google-play/`, which `scripts/build_play_graphics.py` draws, and at least

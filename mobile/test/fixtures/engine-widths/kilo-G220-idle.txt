@@ -1,0 +1,48 @@
+┃                                                                                                                                                                                 Done.
+  ┃  hello there
+  ┃
+                                                                                                                                                                                    ▼ Context
+     Done.                                                                                                                                                                          15 tokens
+                                                                                                                                                                                    0% used
+     ▣  Code · Stub Model · 733ms                                                                                                                                                   $0.00 spent
+
+  ┃                                                                                                                                                                                 ▼ Token Usage
+  ┃  hello there                                                                                                                                                                    Loading usage...
+  ┃
+                                                                                                                                                                                    Code Indexing
+     Done.                                                                                                                                                                          • Disabled
+
+     ▣  Code · Stub Model · 244ms                                                                                                                                                   LSP
+                                                                                                                                                                                    LSPs are disabled
+
+                                                                                                                                                                                    Memory
+                                                                                                                                                                                    • Loading
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Code  · Stub Model Stub                                                                                                                                                        /tmp/htmux-pT6oPB/projects/real
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                                                                                                                        15 (0%)  ctrl+p commands    • Kilo 7.11.3

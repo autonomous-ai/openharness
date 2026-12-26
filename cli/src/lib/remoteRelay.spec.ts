@@ -84,7 +84,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
     // The data channel is up either way; what differs is which candidate pair ICE nominated. A relay
     // pair means every byte is going through Cloudflare TURN, which is the state that costs money —
     // and the one the badge could not tell apart before. A null pair keeps the pre-TURN optimism.
-    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-turn']), p2p: { transport } })
+    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-turn']), p2p: { transport, watch: vi.fn(), asked: vi.fn() } })
     pool.noteTerminalResponse(entry, { type: 'terminal_ready', payload: { requestId: 'req-turn', streamId: 'stream-turn' } }, 'p2p')
 
     expect(entry.p2pStreams.has('stream-turn')).toBe(true)
@@ -97,7 +97,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
   it('a stream with no data channel stays mode:relay however the ICE pair reads', () => {
     // Guards the additive rename: 'relay' must keep meaning "on the backend WebSocket" so an older
     // Desktop build can never read a TURN session as a WS one.
-    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-ws']), p2p: { transport: 'relay' } })
+    const entry = fakeEntry({ p2pPendingOpens: new Set(['req-ws']), p2p: { transport: 'relay', watch: vi.fn(), asked: vi.fn() } })
     pool.noteTerminalResponse(entry, { type: 'terminal_ready', payload: { requestId: 'req-ws', streamId: 'stream-ws' } }, 'relay')
 
     expect(entry.sink.sendFrame).toHaveBeenCalledWith({
@@ -214,18 +214,20 @@ describe('RemoteRelayPool p2p retry policy', () => {
 
   // Seen 2026-10-16: one failed negotiation left a shared machine's terminal on the ws relay — every
   // keystroke through the backend — for a whole minute before the first retry.
-  it('retries after 5s first, then backs off through 15s and 30s to every minute', () => {
+  it('retries after 5s first, then backs off through 15s and 30s to every minute', async () => {
     vi.useFakeTimers()
     const start = vi.spyOn(TerminalP2pInitiator.prototype, 'start').mockImplementation(() => {})
     try {
-      const entry = fakeEntry({ p2pPolicy: { enabled: true, protocolVersion: 1, stunUrls: [], openWaitMs: 1500 } })
+      // A backend that refused the ask for a newer policy (#6191): the retry starts at its timer, as it did before
+      // the ask. The ask itself, and its 3 s, are remoteRelayTurnRenew.spec.ts's.
+      const entry = fakeEntry({ p2pPolicy: { enabled: true, protocolVersion: 1, stunUrls: [], openWaitMs: 1500 }, policyRefused: true })
       ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('machine-1', entry)
       for (const seconds of [5, 15, 30, 60, 60]) {
         pool.scheduleP2pRetry('machine-1', entry)
         expect(logSpy).toHaveBeenLastCalledWith(expect.stringContaining(`[p2p] retry scheduled · machine=machine- in ${seconds}s`))
-        vi.advanceTimersByTime(seconds * 1000 - 1)
+        await vi.advanceTimersByTimeAsync(seconds * 1000 - 1)
         expect(entry.p2p, `not before ${seconds}s`).toBeNull()
-        vi.advanceTimersByTime(1)
+        await vi.advanceTimersByTimeAsync(1)
         expect(entry.p2p, `at ${seconds}s`).not.toBeNull()
         entry.p2p = null
       }
@@ -330,7 +332,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
     const entry = fakeEntry({
       streams: new Set(['s1']),
       p2pMigrating: new Map([['s1', Date.now()]]),
-      p2p: { isReady: true, send: p2pSend },
+      p2p: { isReady: true, send: p2pSend, watch: vi.fn(), asked: vi.fn() },
     })
     pool.commitMigration('machine-1', entry, 's1')
 
@@ -369,7 +371,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
   })
 })
 
-/** Minimal fake of the TerminalP2pInitiator surface promoteToDirect()/scheduleUpgradeAttempt() touch —
+/** Minimal fake of the TerminalP2pInitiator surface promoteShadow()/scheduleUpgradeAttempt() touch —
  *  a real one requires a live WebRTC negotiation, exactly why startP2p() itself has no dedicated test at
  *  this level either; this mirrors that existing limit rather than trying to route around it. */
 function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
@@ -380,6 +382,7 @@ function fakeP2p(overrides: Partial<Record<string, unknown>> = {}) {
     send: vi.fn(() => true),
     sendWithBackpressureRetry: vi.fn(async () => true),
     stop: vi.fn(async () => {}),
+    watch: vi.fn(), asked: vi.fn(),
     ...overrides,
   }
 }
@@ -393,9 +396,9 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
   ) as unknown as {
     scheduleUpgradeAttempt: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     finishUpgradeAttempt: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
-    promoteToDirect: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
+    promoteShadow: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
-    // promoteToDirect() re-checks `this.entries.get(machineId) === entry` after every await (the same
+    // promoteShadow() re-checks `this.entries.get(machineId) === entry` after every await (the same
     // liveness guard scheduleP2pRetry's timer callback uses) — these tests register the fake entry here
     // directly rather than going through a real dial(), the same shortcut fakeEntry() already takes.
     entries: Map<string, ReturnType<typeof fakeEntry>>
@@ -436,7 +439,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
     const entry = fakeEntry({ p2p: old, upgradeShadow: shadow })
     pool.entries.set('machine-1', entry)
 
-    const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+    const promoted = pool.promoteShadow('machine-1', entry, shadow)
     // No streams means no drain wait — only the promote-ack wait is outstanding.
     expect(entry.upgradeWaitResolve).not.toBeNull()
     expect(entry.p2p).toBe(shadow) // cutover already happened, ack notwithstanding
@@ -454,14 +457,14 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
     const entry = fakeEntry({ p2p: old, upgradeShadow: shadow, p2pStreams: new Set(['s1']) })
     pool.entries.set('machine-1', entry)
 
-    const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+    const promoted = pool.promoteShadow('machine-1', entry, shadow)
     // Drain resync went out over the OLD connection — cutover has NOT happened yet.
     expect(old.send).toHaveBeenCalledWith(JSON.stringify({ type: 'terminal_resync', payload: { streamId: 's1' } }))
     expect(entry.p2p).toBe(old)
     expect(entry.upgradeDraining.has('s1')).toBe(true)
 
     entry.upgradeWaitResolve!() // simulate the drain-confirmation keyframe arriving
-    await Promise.resolve() // let promoteToDirect's await settle onto phase 2
+    await Promise.resolve() // let promoteShadow's await settle onto phase 2
     await Promise.resolve()
 
     expect(entry.p2p).toBe(shadow) // NOW cut over
@@ -482,7 +485,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
       const entry = fakeEntry({ p2p: old, upgradeShadow: shadow, p2pStreams: new Set(['s1']) })
       pool.entries.set('machine-1', entry)
 
-      const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+      const promoted = pool.promoteShadow('machine-1', entry, shadow)
       await vi.advanceTimersByTimeAsync(5_000)
       await promoted
 
@@ -504,7 +507,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
       const entry = fakeEntry({ p2p: old, upgradeShadow: shadow })
       pool.entries.set('machine-1', entry)
 
-      const promoted = pool.promoteToDirect('machine-1', entry, shadow)
+      const promoted = pool.promoteShadow('machine-1', entry, shadow)
       await vi.advanceTimersByTimeAsync(5_000)
       await promoted
 
@@ -603,7 +606,7 @@ function poolWithEntry() {
     lingerTimer: ReturnType<typeof setTimeout> | null
     viewers: { reset: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
     ws: { send: ReturnType<typeof vi.fn> }
-    p2p: { isReady: boolean; send: ReturnType<typeof vi.fn> } | null
+    p2p: { isReady: boolean; send: ReturnType<typeof vi.fn>; watch: ReturnType<typeof vi.fn>; asked: ReturnType<typeof vi.fn> } | null
     replies: ReplyRoutes<unknown>
   }
   ;(pool as unknown as { entries: Map<string, unknown> }).entries.set('m1', entry)
@@ -614,7 +617,7 @@ const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true
 describe('RemoteRelayPool shares one upstream between every local client selected onto a machine', () => {
   it.each(['relay', 'p2p'])('preserves distinct view ownership on terminal opens over %s', async (transport) => {
     const { pool, entry } = poolWithEntry()
-    if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true) }
+    if (transport === 'p2p') entry.p2p = { isReady: true, send: vi.fn(() => true), watch: vi.fn(), asked: vi.fn() }
     const a = await pool.acquire('m1', 'env', { type: 'machine_select', payload: {} }, sink(), vi.fn())
     const b = await pool.acquire('m1', 'env', { type: 'machine_select', payload: {} }, sink(), vi.fn())
     const open = { type: 'terminal_open', payload: { requestId: 'one', agentId: 'agent-1', takeover: false, viewId: 'caller-value' } }
@@ -1108,7 +1111,7 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
     noteBrowserResponse: (entry: ReturnType<typeof fakeEntry>, frame: Record<string, unknown>) => void
     handleP2pData: (entry: ReturnType<typeof fakeEntry>, data: unknown) => void
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
-    promoteToDirect: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
+    promoteShadow: (machineId: string, entry: ReturnType<typeof fakeEntry>, shadow: ReturnType<typeof fakeP2p>) => Promise<void>
     promoteOpenStreams: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     entries: Map<string, ReturnType<typeof fakeEntry>>
   }
@@ -1192,7 +1195,7 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
       const abandoned = fakeEntry({ p2p: old, upgradeShadow: shadow, p2pStreams: new Set(['terminal-1']) })
       pool.entries.set('m1', abandoned)
       await opened(abandoned)
-      const giveUp = pool.promoteToDirect('m1', abandoned, shadow)
+      const giveUp = pool.promoteShadow('m1', abandoned, shadow)
       await vi.advanceTimersByTimeAsync(5_000)
       await giveUp
       expect(abandoned.sink.sendFrame).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'agent_browser_close' }))
@@ -1201,7 +1204,7 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
       const entry = fakeEntry({ p2p: old, upgradeShadow: shadow })
       pool.entries.set('m1', entry)
       await opened(entry)
-      const promoted = pool.promoteToDirect('m1', entry, shadow)
+      const promoted = pool.promoteShadow('m1', entry, shadow)
       expect(entry.sink.sendFrame).toHaveBeenCalledWith({ type: 'agent_browser_close', payload: { streamId: STREAM, reason: 'route' } })
       const relayed = sent(entry.ws.send).map(frame => frame.type)
       expect(relayed.indexOf('agent_browser_close')).toBeLessThan(relayed.indexOf('p2p_promote'))

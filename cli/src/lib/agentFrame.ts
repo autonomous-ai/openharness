@@ -73,6 +73,9 @@ export type AgentFrame = {
   title: string | null
   status: string
   activity: ActivityFrame | null
+  /** How its last live turn ended, until its next turn: present only when it failed (#6170). An app that was away reads
+   *  it from the list as one that was there read it from the turn's end. */
+  lastTurn?: 'failed'
   closePlan: { state: 'waiting' | 'failed'; detail?: string } | null
   closeSupported: boolean
   launch: NonNullable<RegisteredSession['launch']>
@@ -213,6 +216,8 @@ export interface AgentFrameContext {
   waitingFor?: () => 'engine' | null
   /** Whether the agent is starting now ({@link agentStarting}); absent, it is not. Read as the frame is built. */
   starting?: () => boolean
+  /** Whether its last live turn failed, until its next (lib/harnessMonitor.ts); absent, it did not. */
+  lastTurnFailed?: () => boolean
 }
 
 /** How long from its launch an OpenClaw with no session bound reads as starting ({@link agentStarting}). */
@@ -300,7 +305,7 @@ const NAMED_STATES = new Set<string>([...Object.values(OPENCLAW_STATES), ...Obje
 
 export async function agentFrame(
   s: RegisteredSession,
-  { selectedModel, workspace, terminalAvailable, parts, tokenUsage, activity: contextActivity, gridAnnotation, waitingFor, starting }: AgentFrameContext,
+  { selectedModel, workspace, terminalAvailable, parts, tokenUsage, activity: contextActivity, gridAnnotation, waitingFor, starting, lastTurnFailed }: AgentFrameContext,
 ): Promise<AgentFrame> {
   // Fork/Clone need the launch directory even before a service reports. Stopped rows have no
   // publication lease: their directory remains usable, but no stale Git observation is implied.
@@ -321,6 +326,7 @@ export async function agentFrame(
     title: frameTitle(s),
     status: shown.active ? 'active' : 'offline',
     activity: contextActivity?.() ?? null,
+    ...(lastTurnFailed?.() ? { lastTurn: 'failed' as const } : {}),
     closePlan: s.closePlan ? { state: s.closePlan.state, ...(s.closePlan.detail ? { detail: s.closePlan.detail } : {}) } : null,
     closeSupported: true,
     launch: shown.launch ?? { state: 'ready' },

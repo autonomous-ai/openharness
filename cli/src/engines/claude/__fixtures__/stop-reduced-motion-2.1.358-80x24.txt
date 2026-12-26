@@ -1,0 +1,23 @@
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 9:54 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mhello there[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mCrunched for 0s · done 9:54 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Bash {"command":"sleep 90","description":"wait"}[39m
+
+[38;5;231m[49m●[39m Waiting[38;5;248m · 3s[39m
+[38;5;248m  ⎿  $ sleep 90 (4s)
+[39m     [38;5;248m(ctrl+b twice to run in background)[39m
+
+[38;5;174m●[39m [38;5;174mWorking… [38;5;248m(3s · ↓[39m [38;5;248m5 tokens)[39m
+[38;5;248m  ⎿  Tip: Use plan mode to prepare for a complex request before making changes ·
+[39m     [38;5;248mshift+tab to cycle to plan mode[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [39mhalf a made-up sentence[7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+
+[39m  [38;5;248m⏸ manual mode on[39m

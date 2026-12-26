@@ -1,4 +1,5 @@
-import type { PaneInspection } from '../facets/screen.js'
+import type { PaneInspection, ScreenReading } from '../facets/screen.js'
+import { ALLOWS, footerTurn } from '../kit/footerTurn.js'
 import { inspectPane, stripAnsi } from '../kit/pane.js'
 
 /** The placeholder of Kilo's empty box, by its words and the colour it is drawn in. */
@@ -18,4 +19,11 @@ export function inspectKiloPane(capture: string): PaneInspection {
   const bottom = rows.findLastIndex((row) => row.includes('╹'))
   const working = /\besc\b[^]*\binterrupt\b/.test(stripAnsi(rows.slice(bottom + 1, bottom + 4).join('\n')))
   return { ...pane, idle: pane.idle && !working }
+}
+
+/** Kilo's own turn as a Stop reads it: OpenCode's, but that `asks` is its permission, or what it asks once that is rejected
+ *  (`Reject permission`, with a box for words), which Esc doesn't end (KILO_STOP). */
+export function kiloTurn(capture: string): ScreenReading['turn'] {
+  return footerTurn(capture, false, (rows) => ALLOWS.test(rows.at(-2)!)
+    || (/ enter confirm {2,}esc cancel(?: {4}|$)/.test(rows.at(-2)!) && /^ *┃ {2}△ Reject permission(?: {4}|$)/.test(rows.find((row) => /^ *┃ {1,3}\S/.test(row)) ?? '')))
 }

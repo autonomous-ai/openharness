@@ -17,6 +17,7 @@ import 'sample_harness.dart';
 import 'sample_notifier.dart';
 import 'sample_screen.dart';
 import 'sample_scripts.dart';
+import 'sample_session.dart';
 import 'sample_text.dart';
 import 'sample_voice.dart';
 
@@ -56,6 +57,7 @@ class SampleRuntime implements SampleHarnessHost {
   final Set<Timer> _timers = {};
   final Random _random = Random();
   int _created = 0;
+  int _owned = 0;
   int _questions = 0;
   bool _disposed = false;
 
@@ -134,7 +136,8 @@ class SampleRuntime implements SampleHarnessHost {
         ..terminalCapabilityLoaded = true
         ..terminalCapabilityAvailable = true
         ..terminalNoTakeoverAvailable = true
-        ..projectFolderAvailable = true;
+        ..projectFolderAvailable = true
+        ..messageOutcomeAvailable = true;
     }
     final seeds = sampleSeeds(now);
     for (final seed in seeds) {
@@ -171,10 +174,35 @@ class SampleRuntime implements SampleHarnessHost {
 
   // ── what the harnesses report ─────────────────────────────────────────────────────────────
 
+  /// [entries] drawn on [harness]'s terminals, and told to its chat as the session events
+  /// `session_get` reads them as.
+  ///
+  /// Only what was said and done is told, never a turn's start or end: the sample says it works
+  /// and that a turn ended directly ([workingChanged], [turnEnded]). Told as turns too, every end
+  /// would be announced twice, and the app's turn watchdog would wait for heartbeats.
   @override
   void appended(SampleHarness harness, List<SampleEntry> entries) {
     for (final stream in _streamsOf(harness)) {
       _write(stream, entries);
+    }
+    final agentId = harness.agentId;
+    final sessionId = harness.agent['sessionId'];
+    final connection = _connectionFor(harness.machineId);
+    final first =
+        harness.firstNumber + harness.transcript.length - entries.length;
+    for (final (i, entry) in entries.indexed) {
+      for (final event in sampleEventsOf(entry, first + i)) {
+        connection.tell({
+          'type': event['type'],
+          'agentId': agentId,
+          'dbSessionId': sessionId,
+          'payload': {
+            ...event['payload'] as Map<String, dynamic>,
+            'agentId': agentId,
+            'sessionId': sessionId,
+          },
+        });
+      }
     }
   }
 
@@ -205,7 +233,16 @@ class SampleRuntime implements SampleHarnessHost {
     if (machine == null) return;
     final ref = (machineId: harness.machineId, agentId: harness.agentId);
     if (ask == null) {
-      machine.blockedAgents.remove(harness.agentId);
+      final closed = machine.blockedAgents.remove(harness.agentId);
+      // As the daemon says it, for the line of a message refused under it to go.
+      if (closed != null) {
+        _connectionFor(harness.machineId).tell({
+          'type': 'commander_question_close',
+          'agentId': harness.agentId,
+          'dbSessionId': harness.agent['sessionId'],
+          'payload': {'requestId': closed.requestId},
+        });
+      }
       notifier.agentNotices.unread.clear(ref, kind: NoticeKind.question);
     } else {
       machine.blockedAgents[harness.agentId] = PendingQuestion(
@@ -231,21 +268,13 @@ class SampleRuntime implements SampleHarnessHost {
     final machine = notifier.stateOf(harness.machineId);
     if (reply != null && machine != null) {
       final ref = (machineId: harness.machineId, agentId: harness.agentId);
-      notifier.agentNotices.turnEnded(
-        (
-          ref: ref,
-          name: harness.agent['name'] as String? ?? 'harness',
-          machine: machine.machine.displayName,
-        ),
-        (
-          aborted: false,
-          replay: false,
-          subagent: false,
-          reply: reply,
-          tier: null,
-        ),
-        watching: () => _watching(ref),
-      );
+      notifier.agentNotices.turnEnded(ref, (
+        aborted: false,
+        replay: false,
+        subagent: false,
+        reply: reply,
+        tier: null,
+      ), watching: () => _watching(ref));
     }
     notifier.changed();
   }
@@ -253,6 +282,14 @@ class SampleRuntime implements SampleHarnessHost {
   @override
   List<SampleStep> replyTo(SampleHarness harness, String text) =>
       sampleReply(harness, text);
+
+  /// The daemon's words for a message sent while its permission question is up
+  /// (cli/src/lib/messageHolds.ts `messageHoldText`, `permission_open`): every sample question
+  /// is one, as `SampleAsk.announced` says.
+  static String _permissionOpenText(SampleHarness harness) =>
+      '${harness.engine == 'codex' ? 'Codex' : 'Claude Code'} is asking for '
+      'permission. Answer it first, in the app or in its terminal, then send '
+      'the message again.';
 
   bool _watching(({String machineId, String agentId}) ref) {
     final pane = notifier.focusedPane;
@@ -313,7 +350,11 @@ class SampleRuntime implements SampleHarnessHost {
           'protocolVersion': TerminalSession.protocolVersion,
           'backend': 'tmux',
           'available': true,
-          'features': {'noTakeover': true, 'projectFolder': true},
+          'features': {
+            'noTakeover': true,
+            'projectFolder': true,
+            'messageOutcome': true,
+          },
         };
       case 'engines_probe':
         final asked = payload['engines'];
@@ -385,6 +426,23 @@ class SampleRuntime implements SampleHarnessHost {
               {'kind': 'summary', 'text': reply},
           ],
         };
+      case 'session_get':
+        final session = payload['sessionId'];
+        for (final harness in _harnesses.values) {
+          if (harness.machineId == machineId &&
+              harness.agent['sessionId'] == session) {
+            return sampleSessionPage(
+              harness,
+              limit: payload['limit'] as int? ?? 80,
+              before: payload['before'] as String?,
+            );
+          }
+        }
+        throw const WsRequestFailure(
+          responseType: 'session_get_result',
+          code: 'SESSION_NOT_FOUND',
+          detail: 'No sample harness has that session.',
+        );
       case 'usage_read':
         return {};
       case 'grid_models_list':
@@ -446,8 +504,9 @@ class SampleRuntime implements SampleHarnessHost {
     final task = (payload['prompt'] as String?)?.trim();
     final agent = sampleAgentJson(
       id: 'sample-new-$number',
-      // Named for its task the way the others are named — `dark-mode-toggle` — or numbered.
-      name: (task == null ? null : sampleSlug(task)) ?? 'harness-${number + 5}',
+      // Named for its task the way the others are named — `dark-mode-toggle`. With none to name
+      // it by it is one's own: a numbered `harness-6` reads as "Untitled Pane" on every screen.
+      name: (task == null ? null : sampleSlug(task)) ?? _ownName(),
       engine: engine,
       project: project,
       branch: branch,
@@ -480,6 +539,9 @@ class SampleRuntime implements SampleHarnessHost {
     if (creationId is String) _creations[creationId] = reply;
     return reply;
   }
+
+  /// 'your own', then 'your own 2', 'your own 3' for each later one in this sample.
+  String _ownName() => ++_owned == 1 ? 'your own' : 'your own $_owned';
 
   String _cwdFor(Map<String, dynamic> payload, int number) {
     final cwd = payload['cwd'];
@@ -580,9 +642,35 @@ class SampleRuntime implements SampleHarnessHost {
       case 'message':
         final agentId = payload['agentId'];
         final content = payload['content'];
-        if (agentId is String && content is String) {
-          harnessOf(machineId, agentId)?.submit(content);
-        }
+        final harness = agentId is String
+            ? harnessOf(machineId, agentId)
+            : null;
+        if (harness == null || content is! String) break;
+        final asking = harness.asking;
+        if (!asking) harness.submit(content);
+        // What became of it, as the daemon tells it (cli/src/core/input.ts `told`): `sent`, or
+        // `refused` under its permission question, which is not typed into, and is named so that
+        // the line goes once it is answered (cli/src/lib/sessionInput.ts, `held`).
+        _connectionFor(machineId).tell({
+          'type': 'message_outcome',
+          'agentId': agentId,
+          'dbSessionId': harness.agent['sessionId'],
+          'payload': {
+            'messageId': payload['messageId'],
+            if (!asking)
+              'state': 'sent'
+            else ...{
+              'state': 'refused',
+              'message': _permissionOpenText(harness),
+              'question': {
+                'id': ?notifier
+                    .stateOf(machineId)
+                    ?.blockedAgents[agentId]
+                    ?.requestId,
+              },
+            },
+          },
+        });
     }
     return true;
   }
@@ -663,7 +751,7 @@ class SampleRuntime implements SampleHarnessHost {
     _send(
       stream,
       TerminalBinaryKind.keyframe,
-      '\x1b[?25l\x1b[?2004h${lines.join('\r\n')}',
+      '\x1b[?25l\x1b[?2004h${lines.join('\r\n')}${_toCaret(stream, width)}',
     );
   }
 
@@ -684,13 +772,25 @@ class SampleRuntime implements SampleHarnessHost {
       for (final entry in entries) ...[...harness.look.entry(entry, width), ''],
       ...live,
     ];
-    final back = stream.live > 1 ? '\x1b[${stream.live - 1}A' : '';
+    // From the caret, where the last redraw left the cursor, back to the live region's first line.
+    final up = stream.live - 1 - stream.caretUp;
+    final back = up > 0 ? '\x1b[${up}A' : '';
     stream.live = live.length;
     _send(
       stream,
       TerminalBinaryKind.output,
-      '\r$back\x1b[J${lines.join('\r\n')}',
+      '\r$back\x1b[J${lines.join('\r\n')}${_toCaret(stream, width)}',
     );
+  }
+
+  /// The cursor from the end of the live region onto its prompt's caret, where both CLIs keep it
+  /// ([SampleLook.caret]); how far up it went is kept for the next redraw's walk back.
+  String _toCaret(_Stream stream, int width) {
+    final harness = stream.harness;
+    final caret = harness.look.caret(harness.live, width);
+    stream.caretUp = caret?.up ?? 0;
+    if (caret == null) return '';
+    return '${caret.up > 0 ? '\x1b[${caret.up}A' : ''}\x1b[${caret.column}G';
   }
 
   void _send(_Stream stream, TerminalBinaryKind kind, String text) {
@@ -760,6 +860,9 @@ class _Stream {
 
   /// How many lines of live region the pane is showing — how far a redraw walks back up.
   int live = 0;
+
+  /// How many rows above the live region's last line the cursor was left, on the prompt's caret.
+  int caretUp = 0;
 }
 
 /// One sample computer's end of the wire: everything the app sends a machine is answered here,
@@ -772,7 +875,7 @@ class SampleConnection extends WsConn {
         machineId: machineId,
         accessTokenProvider: (_, _) async => '',
         onAuthFailure: (_) {},
-        onEvent: (_) {},
+        onEvent: (event) => _runtime.notifier.told(machineId, event),
         onStatus: (_) {},
       );
 
@@ -797,6 +900,12 @@ class SampleConnection extends WsConn {
   // always arrives after the send returns, and the app is written for that: an answer given
   // synchronously lands in the middle of whatever asked — a widget's `initState`, a build — and
   // its notification rebuilds a tree that is still being built.
+
+  /// [event] to the app, as a machine's frame arrives: on a later microtask, and not once the
+  /// sample is left.
+  void tell(Map<String, dynamic> event) => scheduleMicrotask(() {
+    if (!_runtime._disposed) unawaited(Future.value(onEvent(event)));
+  });
 
   @override
   Future<Map<String, dynamic>> request(

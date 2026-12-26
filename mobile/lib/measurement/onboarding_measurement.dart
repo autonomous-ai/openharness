@@ -58,7 +58,7 @@ enum OnboardingMark {
 }
 
 /// The phone's onboarding after sign-in, as fixed flows that hand over to each other: waiting for a
-/// computer → opening its session → the first message sent there → the notification prompt.
+/// computer → opening its session → the first message sent there.
 ///
 /// Counts and duration buckets only, through [ProductMeasurement]: no account, computer, session,
 /// message or answer text, and nothing at all unless the account shares product usage.
@@ -229,18 +229,6 @@ class OnboardingMeasurement {
     if (!_marked.add((flow, what))) return;
     _marks.add((flow, what));
     _admit();
-  }
-
-  /// Asks the OS for notifications through [ask], counting the answer: allowed is `ok`, refused is
-  /// `cancelled`, no answer is `unknown`.
-  Future<void> askNotifications(Future<bool?> Function() ask) async {
-    start(ProductFlow.notifyPermission);
-    final allowed = await ask();
-    end(ProductFlow.notifyPermission, switch (allowed) {
-      true => ProductOutcome.ok,
-      false => ProductOutcome.cancelled,
-      null => ProductOutcome.unknown,
-    });
   }
 
   /// Signed out: whatever was still running was abandoned, and the next sign-in starts afresh.

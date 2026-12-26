@@ -8,6 +8,7 @@ import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { Watcher, type TailHold } from '../../watcher/watcher.js'
 import { createIngest } from './ingest.js'
 import { createCancel } from '../turns/cancel.js'
+import type { StopOver } from '../../lib/sessionInput.js'
 import { createAttach, type AttachDeps } from './attach.js'
 import { loadEngine } from '../../engines/inProcess.js'
 import { createSessionNormalizers } from './normalizers.js'
@@ -23,6 +24,9 @@ import { createDiscoveryHandlers, type DiscoveryDeps } from '../agents/discovery
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import { findLiveSession } from '../../lib/sessionRepair.js'
 import { transcriptRealpath } from '../../engines/kit/transcriptOpen.js'
+
+/** A Stop that pressed its key and read nothing of the screen. */
+const stopOver = async (_id: string, over?: (stop: StopOver) => Promise<void>): Promise<boolean> => { await over?.({ read: false }); return true }
 
 vi.mock('../../lib/deletedSessions.js', () => ({ isRecentlyDeleted: () => false }))
 // The repair's look for a process's conversation, which binding asks (agents/bind.ts).
@@ -1220,7 +1224,7 @@ describe('attaching a session', () => {
       }
       await vi.waitFor(() => expect(vi.mocked(run.deps.emit).mock.calls.map((call) => call[0])).toEqual(['opencode-s', 'kilo-s', 'hermes-s', 'devin-s', 'devin-s']))
       expect(warn).toHaveBeenCalledTimes(4)
-      expect(run.deps.emit).toHaveBeenLastCalledWith('devin-s', [{ type: 'turn_ended', payload: {} }])
+      expect(run.deps.emit).toHaveBeenLastCalledWith('devin-s', [{ type: 'turn_ended', payload: { error: true } }])
       devin.opts.onEvents([started('too late')])
       devin.opts.onTurnAborted('too late')
       await run.others.streams.drainAll()
@@ -2126,9 +2130,9 @@ it.each(['inline', 'worker'] as const)('preserves eager cancel while the %s reco
   const pending = run.attach.attachSession(row)
   await vi.waitFor(() => expect(run.deps.watcher.addSession).toHaveBeenCalledOnce())
   const cancel = createCancel({ resolve: () => row, normalizers: run.normalizers,
-    input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false },
+    input: { cancel: vi.fn(stopOver), cancelConfirmed: vi.fn(stopOver) },
     device: () => undefined, stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn(), linger: vi.fn() }, mirror: { cancel: vi.fn() },
-    turnActivity: { observe: vi.fn() }, turnStartedAt: new Map(), tell: vi.fn(),
+    turnActivity: { observe: vi.fn() }, turnStartedAt: new Map(), tell: vi.fn(), drain: async () => {}, emit: run.deps.emit,
   })
   await cancel(row.agentId)
   finish(); await pending

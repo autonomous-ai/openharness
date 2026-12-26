@@ -1,0 +1,58 @@
+Worked for <1s • 13:03
+
+• Model changed to stub-
+model medium for Plan mode.
+
+
+› DO:request_user_input
+  {"questions":
+  [{"id":"c","header":"Page
+  ","question":"Which
+  colour should the page
+  header have from now
+  on?","options":
+  [{"label":"Keep the one
+  we have
+  now","description":"made
+  up: keep the one we have
+  now"},{"label":"A dark
+  blue, as in the logo of
+  the
+  page","description":"made
+  up: a dark blue, as in
+  the logo of the page"},
+  {"label":"No colour at
+  all","description":"made
+  up: no colour at
+  all"}]}]}
+
+
+
+  Question 1/1 (1 unanswer
+  Which colour should the
+  page header have from
+  now on?
+
+  › 1. Keep the   made up:
+       one we     keep the
+       have now   one we
+                  have now
+    2. A dark     made up:
+       blue, as   a dark
+       in the     blue, as
+       logo of    in the
+       the page   logo of
+                  the page
+    3. No colour  made up:
+       at all     no
+                  colour
+                  at all
+    4. None of    Optional
+       the above  ly, add
+                  details
+                  in notes
+                  (tab)
+
+  tab to add notes
+  enter to submit answer
+  esc to interrupt

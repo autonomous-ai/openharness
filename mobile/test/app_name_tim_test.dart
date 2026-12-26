@@ -109,7 +109,7 @@ void main() {
     }
   });
 
-  test('Android has an adaptive icon with a monochrome layer, and a small notification icon', () {
+  test('Android has an adaptive icon with a monochrome layer', () {
     const res = 'android/app/src/main/res';
     final adaptive = _read('$res/mipmap-anydpi-v26/ic_launcher.xml');
     expect(
@@ -141,12 +141,6 @@ void main() {
     expect(
       _read('$res/drawable/ic_launcher_monochrome.xml'),
       isNot(contains('#14223C')),
-    );
-    expect(_read('$res/drawable/ic_stat_tim.xml'), contains('#FFFFFFFF'));
-    // The status bar draws the small icon as a silhouette: the white T, never the navy launcher tile.
-    expect(
-      _read('lib/notify/system_notices.dart'),
-      contains("AndroidInitializationSettings('@drawable/ic_stat_tim')"),
     );
     for (final (density, size) in [
       ('mdpi', 48),

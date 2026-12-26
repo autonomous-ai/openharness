@@ -17,7 +17,7 @@ import type { LiveStamp } from '../worker/liveProtocol.js'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProfileEvidence } from '../facets/runtime.js'
-import type { LiveEvent } from '../kit/events.js'
+import { failedEnds, type LiveEvent } from '../kit/events.js'
 import { foldTranscript } from '../kit/transcriptFold.js'
 import { openTranscript } from '../kit/transcriptOpen.js'
 import { loadEngine, type InProcessModules } from '../inProcess.js'
@@ -285,7 +285,8 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     // ahead of the turn closing.
     const commandcode = stream.engine === 'commandcode' ? stream.code as InProcessModules['commandcode'] : null
     const runError = commandcode?.commandCodeRunError(text) ?? null
-    return { events, ...(runError !== null ? { failure: runError, failureSummary: commandcode!.commandCodeRunErrorSummary(runError) } : {}),
+    return { events: runError === null ? events : failedEnds(events),
+      ...(runError !== null ? { failure: runError, failureSummary: commandcode!.commandCodeRunErrorSummary(runError) } : {}),
       ...(evidence ? { evidence } : {}) }
   }
   const current = (evt: { sessionId: string; engine: string }): Stream | undefined => {
@@ -368,7 +369,7 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
         dbPath, devinHome: env.DEVIN_HOME, sessionId: session.sessionId, onEvents,
         // Devin has no StopFailure: a turn that dies on a provider error writes no assistant row and fires no Stop hook,
         // so the failure is said and the turn closed here — otherwise the web sits on the typing indicator forever.
-        onTurnAborted: (message) => { stream.push({ events: [{ type: 'turn_ended', payload: {} }], failure: message }) },
+        onTurnAborted: (message) => { stream.push({ events: [{ type: 'turn_ended', payload: { error: true } }], failure: message }) },
         onFatal: fatal('devin'),
       })
       default: {

@@ -415,10 +415,8 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     expect(await consoleWindowsDuring(a.dir, async () => {
       const waiting = harness(lead.pane, 'wait', 'stops', '--timeout', '50s')
       client.send('message', { agentId: agent.id, content: '!limit five_hour' })
-      const { code, out, err } = await waiting
-      expect([code, err]).toEqual([3, ''])
-      expect(out).toMatch(/^stops: needs the person · at its 5-hour limit on System default, resets \S/)
-      expect(out).toMatch(/\nNext: harness switch stops --account /)
+      // Whole, so that an end that isn't the one expected shows what `wait` said (#6241).
+      expect(await waiting).toEqual({ code: 3, out: expect.stringMatching(/^stops: needs the person · at its 5-hour limit on System default, resets \S[^]*\nNext: harness switch stops --account /), err: '' })
     })).toBe('')
   })
 })

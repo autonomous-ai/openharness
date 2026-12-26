@@ -17,7 +17,7 @@ import { isStub } from './codexFlags.js'
 import { changedFault, folded, foreignFault, homeFiles, IN_SESSIONS, inSessions, SESSIONS, UNREADABLE, type HomeFiles } from './codexForeign.js'
 import type { Staged } from './stage.js'
 
-export const CODEX_VERSION = '0.172.0'
+export const CODEX_VERSION = '0.180.0'
 
 /** Where a Codex runs: every path real and absolute. */
 export interface Place {
@@ -35,6 +35,8 @@ export interface Place {
   /** What the runner put in CODEX_HOME: homeFiles, once it had. A place with none is asked only what changed as a run went
    *  on, and no run without a stub starts there. */
   staged?: HomeFiles
+  /** The dial skill's name, its folder's in the home's skills (Staged.skillName). */
+  skillName?: string
 }
 
 /** http://127.0.0.1:<port>, nothing else. `oauth`: it answers the refresh of a dummy login too. */
@@ -61,7 +63,11 @@ export class CodexChanged extends Refused {
 }
 
 const HOST = 'codex-code-mode-host'
-const HELPERS = [HOST, 'codex-exec-server']
+/** What 0.180.0's package keeps beside bin/, as codex-package.json names it (install-context/src/lib.rs:273 at rust-v0.180.0).
+ *  Codex puts codex-path first on its own PATH and on each command's (arg0/src/lib.rs:487, core/src/tools/runtimes/mod.rs:128)
+ *  and runs its rg (install-context/src/lib.rs:151); it starts a helper from codex-resources before the one beside it (:175). */
+const PACKAGE = ['codex-package.json', 'codex-path', 'codex-resources']
+const RG = 'codex-path/rg'
 
 /** No such port is served, so nothing but loopback answers. */
 const DEAD = 'http://127.0.0.1:9'
@@ -257,15 +263,17 @@ export function doorEnv(p: Place, stub: Stub | null): NodeJS.ProcessEnv {
   if (!stub) return env
   if (!isStub(stub.base)) throw new Refused(2, 'a stub is at http://127.0.0.1:<port>')
   Object.assign(env, { HTTPS_PROXY: DEAD, HTTP_PROXY: DEAD, ALL_PROXY: DEAD, NO_PROXY: '127.0.0.1,localhost' })
-  // Codex 0.172 has no other way to send a refresh to a stub.
+  // Where Codex sends a refresh before the issuer a login names, or else OpenAI's (login/src/auth/manager.rs:2031 at
+  // rust-v0.180.0): a dummy login names none.
   if (stub.oauth) env.CODEX_REFRESH_TOKEN_URL_OVERRIDE = `${stub.base}/oauth/token`
   return env
 }
 
-/** Each file of the folder the pinned binary lies in, by name. `sha` is null for what is no file. */
+/** Each file of the folder the pinned binary lies in, by name, or of its package, by its path there. `sha` is null for what is no
+ *  file. */
 type Pinned = Record<string, { real: string; sha: string | null }>
 
-let pin: { path: string; files: Pinned } | null = null
+let pin: { path: string; files: Pinned; parts: Pinned } | null = null
 
 /** Finds codex on the runner's PATH and pins it, with the helpers beside it, by real path and SHA-256. Once: a pin taken
  *  again would take a changed binary for the first. */
@@ -281,21 +289,24 @@ export function pinCodex(): void {
   if (files === null) throw new Refused(2, 'the folder codex lies in cannot be read whole')
   // What Codex starts is the one beside it.
   if (!files[HOST]?.sha) throw new Refused(2, `${HOST} is not beside codex`)
-  pin = { path, files }
+  const parts = readPackage(dirname(dirname(path)))
+  if (parts === null) throw new Refused(2, "codex's package cannot be read whole")
+  pin = { path, files, parts }
 }
 
 /** Throws when anything in the pinned folder is not what it was: a file's bytes or real path, one added or gone. `did` is what a
  *  run did, as of homeNow. */
 export function checkPin(did?: unknown): void {
-  const { path, files } = thePin()
-  if (JSON.stringify(readPinned(dirname(path))) !== JSON.stringify(files)) throw new CodexChanged(did)
+  const { path, files, parts } = thePin()
+  const now = [readPinned(dirname(path)), readPackage(dirname(dirname(path)))]
+  if (JSON.stringify(now) !== JSON.stringify([files, parts])) throw new CodexChanged(did)
 }
 
 /** Of codex and its own helpers. Whatever else lies in its folder is pinned too, and may be the person's: no word of it is kept. */
 export function codexShas(): Record<string, string> {
-  const { path, files } = thePin()
-  const shas = [...HELPERS, basename(path)].map((name): [string, string | null] => [name, files[name]?.sha ?? null])
-  return Object.fromEntries(shas.flatMap(([name, sha]) => sha === null ? [] : [[name, sha]]))
+  const { path, files, parts } = thePin()
+  const shas: [string, string | null | undefined][] = [[HOST, files[HOST]?.sha], [RG, parts[RG]?.sha], [basename(path), files[basename(path)]?.sha]]
+  return Object.fromEntries(shas.flatMap(([name, sha]) => sha ? [[name, sha]] : []))
 }
 
 /** The folder Codex was installed in, which a profile that denies Homebrew opens again. */
@@ -308,7 +319,7 @@ export function linkPinned(dir: string): void {
   symlinkSync(thePin().path, join(dir, 'codex'))
 }
 
-function thePin(): { path: string; files: Pinned } {
+function thePin(): { path: string; files: Pinned; parts: Pinned } {
   if (!pin) throw new Refused(2, 'codex is not pinned')
   return pin
 }
@@ -331,16 +342,37 @@ function onPath(): string | null {
 
 /** Null when the folder cannot be read whole, or a file in it leads into the account's own folders, which nothing reads. */
 function readPinned(folder: string): Pinned | null {
-  const account = userInfo().homedir
-  const files: Pinned = {}
   try {
-    for (const name of readdirSync(folder).sort()) {
-      const real = realOf(join(folder, name), account)
-      if (real === null) return null
-      files[name] = { real, sha: statSync(real).isFile() ? sha256(real) : null }
-    }
+    return pinOf(folder, readdirSync(folder).sort(), false)
   } catch {
     return null
+  }
+}
+
+/** The package's parts beside bin/, whole: one that is not there is named by nothing, so one put there later is a change. Null as
+ *  readPinned. */
+function readPackage(folder: string): Pinned | null {
+  try {
+    return pinOf(folder, PACKAGE.filter((name) => lstatSync(join(folder, name), { throwIfNoEntry: false })), true)
+  } catch {
+    return null
+  }
+}
+
+/** Each of `names` in a folder, by its path there, and with `deep` what is in each of them that is a folder: a link to one has its
+ *  path alone. */
+function pinOf(folder: string, names: string[], deep: boolean): Pinned | null {
+  const account = userInfo().homedir
+  const files: Pinned = {}
+  for (const name of names) {
+    const real = realOf(join(folder, name), account)
+    if (real === null) return null
+    const stat = statSync(real)
+    files[name] = { real, sha: stat.isFile() ? sha256(real) : null }
+    if (!deep || !stat.isDirectory() || lstatSync(join(folder, name)).isSymbolicLink()) continue
+    const inner = pinOf(folder, readdirSync(join(folder, name)).sort().map((one) => join(name, one)), true)
+    if (inner === null) return null
+    Object.assign(files, inner)
   }
   return files
 }
@@ -544,7 +576,7 @@ async function lookedAt<T>(run: Promise<T>, look: (did: T | undefined) => void):
 /** The home's files as they are. Refused when one is not the runner's, or not as it was: a home is used by one runner alone.
  *  `did` is what the run did, where that is known, which a refusal after it keeps. */
 function homeNow(p: Place, before?: HomeFiles, did?: unknown): HomeFiles {
-  const foreign = p.staged ? foreignFault(p.codexHome, p.staged) : null
+  const foreign = p.staged ? foreignFault(p.codexHome, p.staged, p.skillName) : null
   if (foreign !== null) throw new Refused(6, foreign, { cause: did })
   let now: HomeFiles
   try {
@@ -552,7 +584,7 @@ function homeNow(p: Place, before?: HomeFiles, did?: unknown): HomeFiles {
   } catch {
     throw new Refused(6, UNREADABLE, { cause: did })
   }
-  const changed = before ? changedFault(before, now) : null
+  const changed = before ? changedFault(before, now, p.skillName) : null
   if (changed !== null) throw new Refused(6, changed, { cause: did })
   return now
 }

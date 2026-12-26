@@ -75,8 +75,8 @@ open or the screen cannot be read, that message is refused with the reason, as w
 teammate's message never waits behind words that only the person can send or clear: it goes back to its mailbox. The
 person's own words, a program's `harness reply` included, stay stopped.
 
-A Stop may stop nothing: on Codex with nothing going on, with messages waiting and words in the box, or with its screen not
-read (#6069), and on any engine whose terminal refuses its key. Nothing moved then, so what the engine queued stays there,
+A Stop may stop nothing: on Claude Code, Antigravity and Codex with nothing going on or their screen not read (#6069, #6216), on
+Codex with messages waiting and words in the box too, and on any engine whose terminal refuses its key. Nothing moved then, so what the engine queued stays there,
 for a later Stop to find, and a teammate's words alone in the box are kept in the same way, to go first.
 
 **Dropping one.** Clear the box in the terminal, or Stop. Once typed, a message is not taken back with Cancel, on the dial's

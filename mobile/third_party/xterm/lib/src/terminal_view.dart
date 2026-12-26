@@ -463,6 +463,7 @@ class TerminalViewState extends State<TerminalView> {
           onRemoteScrollShift: widget.onAltBufferScrollShift,
           mirrorRemoteScroll: widget.altBufferScrollMirror,
           mirrorPageKeys: widget.altBufferScrollPageKeys,
+          readOnly: widget.readOnly,
           remoteScrollMemory: widget.altBufferScrollMemory,
           remoteScrollLink: _remoteScrollLink,
         );
@@ -1187,6 +1188,7 @@ class _TerminalView extends LeafRenderObjectWidget {
     this.onRemoteScrollShift,
     this.mirrorRemoteScroll = false,
     this.mirrorPageKeys = false,
+    this.readOnly = false,
     this.remoteScrollMemory,
     this.remoteScrollLink,
   });
@@ -1231,6 +1233,8 @@ class _TerminalView extends LeafRenderObjectWidget {
 
   final bool mirrorPageKeys;
 
+  final bool readOnly;
+
   final RemoteScrollMemory? remoteScrollMemory;
 
   final RemoteScrollLink? remoteScrollLink;
@@ -1260,6 +1264,7 @@ class _TerminalView extends LeafRenderObjectWidget {
       onRemoteScrollShift: onRemoteScrollShift,
       mirrorRemoteScroll: mirrorRemoteScroll,
       mirrorPageKeys: mirrorPageKeys,
+      readOnly: readOnly,
       remoteScrollMemory: remoteScrollMemory,
       remoteScrollLink: remoteScrollLink,
     );
@@ -1290,6 +1295,7 @@ class _TerminalView extends LeafRenderObjectWidget {
       ..onRemoteScrollShift = onRemoteScrollShift
       ..mirrorRemoteScroll = mirrorRemoteScroll
       ..mirrorPageKeys = mirrorPageKeys
+      ..readOnly = readOnly
       ..remoteScrollMemory = remoteScrollMemory
       ..remoteScrollLink = remoteScrollLink;
   }

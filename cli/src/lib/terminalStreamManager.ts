@@ -296,6 +296,8 @@ function loggedExtension(filename: string | undefined): { ext?: string } {
 
 export class TerminalStreamManager {
   private readonly streams = new Map<string, ActiveStream>()
+  /** The opens still on their way, each `gone` once its connection closes: what they open is then for nobody. */
+  private readonly opening = new Set<{ connId: string; gone: boolean }>()
   private readonly controllerByAgent = new Map<string, string>()
   private readonly controllerByPlacement = new Map<string, string>()
   // Terminal opens from different backend connections can arrive concurrently. Serialize opens for
@@ -369,9 +371,12 @@ export class TerminalStreamManager {
       case 'terminal_capabilities':
         this.capabilities(connId, payload.requestId)
         return true
-      case 'terminal_open':
-        await this.open(connId, payload)
+      case 'terminal_open': {
+        const asking = { connId, gone: false }
+        this.opening.add(asking)
+        try { await this.open(connId, payload, asking) } finally { this.opening.delete(asking) }
         return true
+      }
       case 'terminal_alive':
         this.alive(connId, payload)
         return true
@@ -501,7 +506,7 @@ export class TerminalStreamManager {
     })
   }
 
-  private async open(connId: string, payload: FramePayload): Promise<void> {
+  private async open(connId: string, payload: FramePayload, asking: { gone: boolean }): Promise<void> {
     const requestId = payload.requestId
     if (payload.protocolVersion !== PROTOCOL_VERSION) {
       this.sendError(connId, 'TERMINAL_PROTOCOL_UNSUPPORTED', { requestId })
@@ -558,6 +563,8 @@ export class TerminalStreamManager {
     // this module's to trust with the wire shape either.
     const client = clientDescriptorFrom(payload.client) ?? clientDescriptorFrom(this.deps.describeClient?.(connId))
     await this.withLeaseLock(reservedPlacement, async () => {
+      // Gone while it waited: nobody loses the terminal to it.
+      if (asking.gone) return
       const incumbents = this.incumbentsFor(session.agentId, reservedPlacement, ownerId)
       // Inside the lock, so the answer cannot go stale against an open racing this one for the
       // same placement.
@@ -630,11 +637,12 @@ export class TerminalStreamManager {
 
       const placementKey = terminalPlacementKey(opened.value.runtime)
       const actualController = this.controllerByPlacement.get(placementKey)
-      if (!this.deps.readOnly && !watching && actualController && actualController !== ownerId) {
+      const lost = !this.deps.readOnly && !watching && !!actualController && actualController !== ownerId
+      if (lost || asking.gone) {
         if (this.controllerByAgent.get(session.agentId) === ownerId) this.controllerByAgent.delete(session.agentId)
         if (this.controllerByPlacement.get(reservedPlacement) === ownerId) this.controllerByPlacement.delete(reservedPlacement)
         await opened.value.close().catch(() => { /* best effort */ })
-        this.sendError(connId, 'CONTROL_LEASE_HELD', { requestId })
+        if (!asking.gone) this.sendError(connId, 'CONTROL_LEASE_HELD', { requestId })
         return
       }
       if (reservedPlacement !== placementKey && this.controllerByPlacement.get(reservedPlacement) === ownerId) {
@@ -1902,8 +1910,7 @@ export class TerminalStreamManager {
   async closeConnection(connId: string, reason = 'connection closed', notify = false): Promise<void> {
     this.focusByConn.delete(connId)
     this.visibleByConn.delete(connId)
-    const states = [...this.streams.values()].filter((state) => state.connId === connId)
-    await Promise.all(states.map((state) => this.closeStream(state, reason, notify)))
+    await this.closeConnectionsWhere((id) => id === connId, reason, notify)
   }
 
   /** Close one transport class without disturbing streams owned by another transport. */
@@ -1912,6 +1919,7 @@ export class TerminalStreamManager {
     reason: string,
     notify = false,
   ): Promise<void> {
+    for (const asking of this.opening) if (predicate(asking.connId)) asking.gone = true
     const states = [...this.streams.values()].filter((state) => predicate(state.connId))
     await Promise.all(states.map((state) => this.closeStream(state, reason, notify)))
   }

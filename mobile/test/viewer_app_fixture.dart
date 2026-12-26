@@ -14,7 +14,6 @@ import 'package:harness_mobile/core/machine_cache.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
-import 'package:harness_mobile/notify/system_notices.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
@@ -565,7 +564,6 @@ ViewerRig viewerApp({
   SharedWindowDial? sharedWindowDial,
   KeptScreenStore? keptScreenStore,
   WaitingMessagesStore? waitingMessages,
-  SystemNotices? systemNotices,
 }) {
   final session = AuthSession(storage: MemoryKeyValueStore());
   final viewer = FakeViewer(session);
@@ -581,7 +579,6 @@ ViewerRig viewerApp({
     peerLinks: links,
     viewer: viewer,
     paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
-    systemNotices: systemNotices ?? SilentSystemNotices(),
     machineCache:
         machineCache ??
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),

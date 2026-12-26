@@ -33,13 +33,11 @@ export interface ChunkSweep {
   /** Logged after the label once a pass is done. */
   doneMessage?: string
   log: Pick<typeof logger, 'info' | 'warn'>
-  /** True when the caller dealt with a pass's error itself, which is then not logged as a failed pass. */
-  handle?: (error: unknown) => boolean
 }
 
 /** Runs [ChunkSweep.pass] now and every [ChunkSweep.everyMs] in the singleton worker until a pass is done; a pass still running
  *  when the next is due skips it, and a failed pass is logged and the next one carries on. Answers its stop. */
-export function startChunkSweep({ label, everyMs, pass, doneMessage = 'done', log, handle }: ChunkSweep): () => void {
+export function startChunkSweep({ label, everyMs, pass, doneMessage = 'done', log }: ChunkSweep): () => void {
   let running = false, total = 0
   const run = async () => {
     if (running) return
@@ -53,7 +51,6 @@ export function startChunkSweep({ label, everyMs, pass, doneMessage = 'done', lo
         log.info(`${label} ${doneMessage}`, { removedSinceStart: total })
       }
     } catch (error) {
-      if (handle?.(error)) return
       log.warn(`${label} pass failed; retrying next pass`, { error: error instanceof Error ? error.message : String(error) })
     } finally {
       running = false

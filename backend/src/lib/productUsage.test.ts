@@ -325,7 +325,7 @@ describe('aggregate ingestion', () => {
     expect(await ingestProductUsage('private-account', report, now)).toEqual({ accepted: true })
     expect(db.$transaction).toHaveBeenCalledOnce()
     expect(db.productUsageReceipt.createMany).toHaveBeenCalledExactlyOnceWith({ data: [
-      { id: report.id, expiresAt: new Date('2026-10-17T00:00:00.000Z'), life: 4 }] })
+      { id: report.id, expiresAt: expect.any(Date), life: 4 }] })
     expect(db.$runCommandRaw).not.toHaveBeenCalled()
     await flushRelayUsage()
     expect(db.$runCommandRaw).toHaveBeenCalledOnce()
@@ -353,11 +353,15 @@ describe('aggregate ingestion', () => {
     expect(await ingestProductUsage('a', { ...report, day }, now)).toEqual({ accepted: false, reason: 'EXPIRED' })
     expect(db.$transaction).not.toHaveBeenCalled()
   })
-  it('accepts the last day of the 3-day window, its receipt kept a day past the window', async () => {
-    expect(await ingestProductUsage('a', { ...report, day: '2026-10-11' }, now)).toEqual({ accepted: true })
-    expect(db.productUsageReceipt.createMany).toHaveBeenCalledExactlyOnceWith({ data: [
-      { id: report.id, expiresAt: new Date('2026-10-15T00:00:00.000Z'), life: 4 }] })
-  })
+  it.each([[0, '2026-10-15T00:00:00.000Z'], [1 - Number.EPSILON, '2026-10-15T23:59:59.999Z']])(
+    'accepts the last day of the 3-day window, its receipt kept a day past the window and a part of the next (%d of it)', async (part, expiresAt) => {
+      const random = vi.spyOn(Math, 'random').mockReturnValue(part)
+      try {
+        expect(await ingestProductUsage('a', { ...report, day: '2026-10-11' }, now)).toEqual({ accepted: true })
+      } finally { random.mockRestore() }
+      expect(db.productUsageReceipt.createMany).toHaveBeenCalledExactlyOnceWith({ data: [
+        { id: report.id, expiresAt: new Date(expiresAt), life: 4 }] })
+    })
   it('accepts a previously committed receipt without incrementing again', async () => {
     db.productUsageReceipt.findMany.mockResolvedValue([{ id: report.id }])
     expect(await ingestProductUsage('a', report, now)).toEqual({ accepted: true })
@@ -387,7 +391,7 @@ describe('aggregate ingestion', () => {
     expect(await ingestProductUsage('private-account', report, now)).toEqual({ accepted: true })
     expect(db.$transaction).toHaveBeenCalledTimes(2)
     expect(db.productUsagePreference.findMany).toHaveBeenCalledTimes(2)
-    expect(db.productUsageReceipt.createMany.mock.calls[0]).toEqual(db.productUsageReceipt.createMany.mock.calls[1])
+    expect(receipts()).toEqual([report.id, report.id])
     expect(delay).toHaveBeenCalledExactlyOnceWith(expect.any(Number))
     expect(vi.mocked(delay).mock.calls[0][0]).toBeGreaterThanOrEqual(25)
     expect(vi.mocked(delay).mock.calls[0][0]).toBeLessThan(75)
@@ -396,7 +400,7 @@ describe('aggregate ingestion', () => {
     db.productUsageReceipt.createMany.mockRejectedValueOnce(new Error('Error code 24 (LockTimeout): Unable to acquire IX lock, labels: {"TransientTransactionError"}'))
     expect(await ingestProductUsage('a', report, now)).toEqual({ accepted: true })
     expect(db.$transaction).toHaveBeenCalledTimes(2)
-    expect(db.productUsageReceipt.createMany.mock.calls[0]).toEqual(db.productUsageReceipt.createMany.mock.calls[1])
+    expect(receipts()).toEqual([report.id, report.id])
     expect(delay).toHaveBeenCalledOnce()
   })
   it('rechecks a sharing-off choice before retrying the transaction', async () => {

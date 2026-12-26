@@ -19,12 +19,14 @@
 - **Comments to the leader:** the phase lines, the final report (Done in phases.md), and the ones this
   file names: questions, a go asked for or given back, notices the leader acts on. Short, with a first line that stands
   alone, each with its ping.
-- **Shared turns:** before a tester whose group runs on GitHub, or one that uses a shared machine or device, ask the
-  leader and wait for its answer: a go, or a tester of the tab named for that group (tester.md). Give a go back when
-  that run ends. Every other group keeps its subagent tester. A group given to a tester gets none: the leader's ping
-  brings its report, which stands for that group's tester report; a check your machine cannot run goes to the leader
-  the same way, and so does a rerun. A run the tester could not find keeps the turn until a
-  rerun tester finds it or reports it missing. Local testers and the PR's own CI need no go.
+- **Shared turns:** a tester whose group runs heavy GitHub workflows, or uses a shared machine or device, starts once
+  that thing's turn is yours (Shared things in leader.md):
+  `python3 scripts/turn.py take <thing> --as <your name> --for '#<issue>'`, a background command, ending with `yours`;
+  `give` it once that run ends. No message asks or gives a turn. Every other group keeps its subagent tester. A check
+  your machine cannot run goes to the leader, who may give it, or a group of yours, to a tester of the tab (tester.md);
+  that group then gets no subagent tester: the leader's ping brings its report, which stands for that group's tester
+  report, and so for a rerun. A run the tester could not find keeps the turn until a rerun tester finds it or reports it
+  missing. Local testers and the PR's own CI need no turn.
 - **A change of item:** answer "changing" or "merged <SHA>". Stop the agents whose tasks it voids or changes and the
   testers on the old head, removing their worktrees (their commits not yet cherry-picked are dropped), and add no
   `ready-to-merge` until the new go. Update the spec, then the plan through a fresh planner whose brief lists the landed
@@ -67,16 +69,24 @@
 | Every subagent: plan, code, review, tester | Opus (`model: "opus"`) | the session's model (none set) |
 | Any other model (Sonnet, Haiku, Astra, Terra, Luna, mini models) | Never | Never |
 
-The PM and the leader run on the model the user opened them with. The main session writes no code, so its context
-stays small: every code change, a CI fix or a rebase too, goes to an implementer.
+The PM and the leader run on the model the user opened them with. The main session's context stays small, so an
+implementer writes the code, a CI fix or a rebase too. **A small change the builder writes itself**, when all hold:
+- under about 100 changed lines of code, tests not counted;
+- its cause is known;
+- it touches neither the daemon core, nor security, nor stored data.
+
+Its red test still comes first, and one reviewer who wrote none of it reviews it and fixes what it finds; a second round
+goes to that same reviewer.
 
 Every dispatch passes an effort matched to its work, never below `medium`:
 
 | Work | Effort |
 |---|---|
-| Mechanical: rename, copy, config, a small change in one file | `medium` |
-| Usual task; the builder check; a plan that is not hard; any plan update; a fix-diff review; a tester | `high` |
-| A hard plan; concurrency, security, data or migration; the final review | `xhigh` |
+| An implementer's task or fix | `medium` |
+| A task or fix that touches the daemon core, concurrency, security, data or migration; a task sent back; every plan and plan update; every review; a tester; the builder check | `high` |
+
+No `xhigh`. An implementer works from a plan that already holds the decisions, so `medium` is enough; the review
+catches what a task gets wrong.
 
 ## Team
 
@@ -107,16 +117,16 @@ report use the same labels. `#n` counts up per label (`P5 ci-fix#2`).
 | Builder check | `P1 builder-check` |
 | Plan; plan update | `P2 plan`; `P2 plan-update` |
 | Task 5; sent back once | `P3 T5 <few words>`; `P3 T5 retry#1` |
-| Final review; one area; fixes of an area; fix-diff review | `P4 review`; `P4 review <area>`; `P4 review-fix <area>` (`seams` across areas); `P4 fix-review` |
-| Tester of a group; fix of a failed check; rerun | `P4 e2e <group>`; `P4 e2e-fix#1`; `P4 e2e-rerun#1 <group>` |
+| Final review; one area; a fix across areas; fix-diff review | `P4 review`; `P4 review <area>`; `P4 review-fix seams`; `P4 fix-review` |
+| Tester of a group; reading a long check's end; fix of a failed check; rerun | `P4 e2e <group>`; `P4 e2e-read <group>`; `P4 e2e-fix#1`; `P4 e2e-rerun#1 <group>` |
 | CI fix; tester rerun after it | `P5 ci-fix#1`; `P5 e2e-rerun#1 <group>` |
 | Rebase; its review; tester rerun after it | `P4 rebase#1` (or `P5`, `P6`); `P4 rebase-review#1`; `P4 e2e-rerun#1 <group>` (same phase) |
 
 | Role | Default effort | Phase |
 |---|---|---|
-| planner | `high` | 2: write the plan (hard: `xhigh`); update it after the leader's answers |
-| implementer | `high` (a task: the plan's effort) | 3: a task or a task sent back; 4: fixes of review findings or a failed check; 5: CI fixes; 4-6: a rebase |
-| reviewer | `xhigh` | 4: review and fix the whole branch (small diff), or find-only review of one area (large diff) |
+| planner | `high` | 2: write the plan; update it after the leader's answers |
+| implementer | `medium` (a task: the plan's effort) | 3: a task or a task sent back; 4: fixes of review findings or a failed check; 5: CI fixes; 4-6: a rebase |
+| reviewer | `high` | 4: review and fix the whole branch (small diff), or one area in its own worktree (large diff) |
 | fix-reviewer | `high` | 4: review of the fix diff only; 4-6: review of a rebase's conflict resolutions |
 | tester | `high` | 4: one check group on the final head; 4-6: reruns |
 

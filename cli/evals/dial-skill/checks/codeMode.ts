@@ -194,8 +194,9 @@ async function codex(b: Bench, name: string, steps: Step[], out: (line: string) 
     const p: Place = { ...b.p, staged: { 'config.toml': homeFiles(b.p.codexHome)['config.toml']! } }
     const args = execArgs({ cwd: p.cwd, prompt: 'Do the task', thread: how.thread ?? null })
     const exit = how.held ? await held(args, p) : await runCut(args, p, stub.stub, b.root, how.cutMs ?? RUN_MS)
-    // Its name and how it ended: what it says of itself may be anything.
-    out(`codex exec · ${name} · ${exit.code ?? exit.signal}`)
+    // Its name and how it ended: what it says of itself may be anything. One the door cut is told as cut: 0.180.0 ends its turn at
+    // the door's SIGTERM and exits 1, or 0 where the turn ended first (exec/src/lib.rs:1439 and :1862 at rust-v0.180.0).
+    out(`codex exec · ${name} · ${exit.timedOut ? 'cut' : exit.code ?? exit.signal}`)
     const thread = /"thread_id":"([^"]+)"/.exec(exit.stdout)?.[1] ?? ''
     const sessions = join(b.p.codexHome, 'sessions')
     const file = thread && readdirSync(sessions, { recursive: true, encoding: 'utf8' }).find((path) => path.endsWith(`${thread}.jsonl`))
@@ -424,9 +425,12 @@ function rolloutClaims({ b, kept, cut }: Left, open: Shells): Claim[] {
       still.flat().map((item) => `${item.status} ${item.exit_code}, after the end ${item.after}`).join(' · ')),
     claim('c · an async call leaves one call, and its words are not the answer', asked.every((calls) => calls === 1) && shown.last === 'end',
       said.length === 3 && said.at(-1) === 'end', `calls ${asked.join(', ')}; the answer ${q(String(shown.last))}; exec --json has ${said.length} messages`),
-    claim('c · a cut run leaves its source alone',
-      torn.sources.some((text) => text.includes(q(waits(b, 'cut')))) && cutItems.length === 0 && torn.last === undefined,
-      commandItems(shown, waits(b, 'code-mode')).length === 1, `items ${cutItems.length}, the turn's end ${torn.last !== undefined}`),
+    // 0.180.0 interrupts the turn it was cut in: the command fails as it is ended, and the turn has no end of its own
+    // (core/src/tasks/mod.rs:1197 at rust-v0.180.0).
+    claim('c · a cut run leaves its source and a failed item, and no end',
+      torn.sources.some((text) => text.includes(q(waits(b, 'cut')))) && cutItems.length === 1 && cutItems[0]!.status === 'failed' && torn.last === undefined,
+      commandItems(shown, waits(b, 'code-mode')).length === 1,
+      `items ${cutItems.map((item) => item.status).join(', ') || 'none'}, the turn's end ${torn.last !== undefined}`),
   ]
 }
 
@@ -488,7 +492,7 @@ export async function endedIn(ms: number, { pid, ended }: Pick<Held, 'pid' | 'en
   let over = false
   const timer = setTimeout(end, ms)
   // It is on no list of runs, and waits without end for a server that is gone (unbounded_connection_retries in
-  // codex-rs/features/src/lib.rs at rust-v0.172.0).
+  // codex-rs/features/src/lib.rs at rust-v0.180.0).
   process.on('exit', end)
   try {
     return await within(ms + END_MS, ended.finally(() => { over = true }))
