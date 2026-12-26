@@ -10,3 +10,6 @@ Panes of OpenCode 1.19.6 in 80 columns, captured with `tmux capture-pane -e` as 
 with the column it draws beside the box past 120, and those of 45, whose footer wraps in columns: `stopped` is `stopped-draft` with the box empty.
 
 The folder's path was written over with one of the same length. Every escape sequence, blank row and word of OpenCode's is as captured.
+
+`question-yes-no` is its own question with the choices Yes and No (`two` with two questions, `multi` with boxes to tick), and
+`permission-rows` its permission for a command of many rows, taken the same way in a container with no network (#6251).

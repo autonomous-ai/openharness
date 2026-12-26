@@ -10,6 +10,8 @@ const sized = (name: string): Capture[] =>
   ['100x30', '80x24', '60x20'].map((size) => ({ file: `${ENG}/${name}-0.178.0-${size}.txt`, version: '0.178.0' }))
 // #5623's from-source files: the vendor's own strings laid out as Codex draws them, where no fake account reaches.
 const fromSource = (name: string): Capture => ({ file: `${ENG}/${name}-0.178.0-from-source.txt`, version: '0.178.0' })
+// #6258's: real Codex 0.180.0 panes.
+const low = (names: readonly string[]): Capture[] => names.map((name) => ({ file: `${ENG}/low-${name}.txt`, version: '0.180.0' }))
 
 export const CODEX_SCREENS: readonly Screen[] = [
   {
@@ -22,6 +24,9 @@ export const CODEX_SCREENS: readonly Screen[] = [
         // 0.147.0: its version banner.
         { file: 'lib/__fixtures__/permission-codex.txt', version: '0.147.0' },
         { file: `${ENG}/codex-0.172.0-approval-100x30.txt`, version: '0.172.0' },
+        // Wide, and as a phone opens it: its own words wrap there (#6253).
+        { file: `${ENG}/approval-command-ordinary-0.180.0-100x30.txt`, version: '0.180.0' },
+        { file: `${ENG}/approval-command-narrow-0.180.0-48x45.txt`, version: '0.180.0' },
       ],
     },
   },
@@ -306,6 +311,19 @@ export const CODEX_SCREENS: readonly Screen[] = [
       fromSource: 'codex-rs/tui/src/chatwidget/reconnect.rs',
       captures: [fromSource('reconnect')],
     },
+  },
+  // A question and an approval in a pane too low for their answers (#6258), told with none of them.
+  {
+    id: 'question-answers-hidden',
+    since: '0.180.0',
+    sources: [],
+    outcome: { read: 'question', captures: low(['three-0.180.0-80x10', 'three-0.180.0-42x12', 'four-0.180.0-80x24', 'four-0.180.0-80x8']) },
+  },
+  {
+    id: 'approval-answers-hidden',
+    since: '0.180.0',
+    sources: [],
+    outcome: { read: 'permission', captures: low(['command-0.180.0-42x12']) },
   },
   {
     id: 'cloud-plugins',

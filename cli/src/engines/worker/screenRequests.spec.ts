@@ -43,6 +43,23 @@ describe('read-only engine screen workers', () => {
     expect(await send()).toEqual({ version: 1, answer })
     expect(load).toHaveBeenCalledOnce()
   })
+  // A line its terminal wrapped is one, wider than the pane: the pane's columns say where its rows end (#6253).
+  it.each(['claude', 'codex'] as const)('%s reads a pane by its columns, and refuses what is none', async engine => {
+    const words = Array.from({ length: 6 }, (_, i) => `MadeUpValue${i}`).join('')
+    const text = [`${'made up words '.repeat(9)}`, ...engine === 'claude'
+      ? ['─'.repeat(40), ' Bash command', ' Look', '╌'.repeat(40), ` │ curl --made-up-x${words.slice(0, 20)}`, ` │ ${words.slice(20, 56)}`, ` │ ${words.slice(56)}@a.invalid`,
+        '╌'.repeat(40), ' This command requires approval', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel']
+      : ['  Would you like to run the following', '  command?', '', '  Environment: local', '', `  $ curl --made-up-x${words.slice(0, 18)}`, `  ${words.slice(18, 54)}`, `  ${words.slice(54)}@a.invalid`,
+        '', '› 1. Yes, proceed (y)', '  2. No, and tell Codex what to do', '     differently (esc)', '', '  Press enter to confirm or esc to', '  cancel']].join('\n')
+    const send = (cols?: unknown) => engineScreenRequests(engine)[SCREEN_READ]({ version: 1, capture: text, ...cols === undefined ? {} : { cols } }, who)
+    const narrow = screenFor(engine).inspect(text, 40)
+    expect(narrow.question).toMatchObject({ whole: false, command: expect.not.stringContaining('MadeUp') })
+    expect(narrow).not.toEqual(screenFor(engine).inspect(text))
+    expect(await send(40)).toEqual({ version: 1, answer: narrow })
+    expect(await send()).toEqual({ version: 1, answer: screenFor(engine).inspect(text) })
+    expect(await send(SCREEN_CAPTURE_BYTES)).toEqual({ version: 1, answer: screenFor(engine).inspect(text) })
+    for (const wrong of [0, -1, 40.5, NaN, Infinity, '40', null, true, {}, SCREEN_CAPTURE_BYTES + 1]) expect(await send(wrong)).toEqual(fail('ENGINE_INVALID_REQUEST'))
+  })
   it('bounds concurrent loads and contains a stopped or failed parser', async () => {
     vi.useFakeTimers()
     const recycle = vi.fn()

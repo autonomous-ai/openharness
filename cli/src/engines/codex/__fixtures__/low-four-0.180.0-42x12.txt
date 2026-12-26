@@ -1,0 +1,34 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol.
+  Try it on complex work for near-Astra
+  performance at a lower cost.
+
+[2m• [0mModel changed to stub-model medium for
+Plan mode.
+
+
+[1;2m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237mDO:request_user_input {"questions":
+  [{"id":"beds","header":"Beds","question
+  ":"Where should the tomatoes go this
+  spring?","options":[{"label":"Along the
+  south wall, next to the old shed
+  (Recommended)","description":"Most sun
+  of all the beds, and close to the
+  water, but the wall is to be painted in
+  the first week of June."},{"label":"In
+  the greenhouse, on the long shelf by
+  the door","description":"Warm and dry,
+  and safe from the birds, but somebody
+[39m[49m                              
+[48;5;236m                                          
+  [2mpage 1/2 · Q1/1[0m[48;5;236m                         
+  [38;5;75mWhere should the tomatoes go this     [39m  
+                                          
+  [1m[38;5;232m[48;5;75m› 1. Along the south      [0m[38;5;232m[48;5;75mMost sun of[1m [0m[48;5;236m  
+                                          
+  [1m[38;5;255malt+pgup/alt+pgdn[0m[38;5;247m[48;5;236m to page[39m               
+  [2moption 1/5 | [0;1m[38;5;255m[48;5;236mtab[0m[38;5;247m[48;5;236m to add notes[39m           
+  [1m[38;5;255menter[0m[38;5;247m[48;5;236m to submit answer[39m                  
+  [1m[38;5;255mesc[0m[38;5;247m[48;5;236m to interrupt[39m

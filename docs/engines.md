@@ -51,8 +51,11 @@ else.
    `npx vitest run src/engines/waitingScreens`. Its problems are the new sources.
 3. Give each new source a screen in `cli/src/engines/waitingScreens/<engine>.ts`:
    - capture it in a throwaway home with fakes, never a real account (the capture rules of #5622), and give it a reader;
+     Codex's approvals at 100, 48 and 42 columns too, as its own words wrap there;
    - or take it from source, when no fake reaches it;
    - or mark it `notAWait`, with the reason.
+   Capture a question and a permission at 80x12, 80x10 and 42x9 for every version too, and read them: an engine that hides
+   some of its answers in a low pane has no line a source lists (`*-answers-hidden`, #6258).
 4. For Codex, check the hook hash scheme as before
    ([Codex 0.174 hook trust](plans/2026-12-07-codex-0174-hook-trust-design.md)), and start one **Codex hook trust** run
    ([validation and release](validation-and-release.md)).

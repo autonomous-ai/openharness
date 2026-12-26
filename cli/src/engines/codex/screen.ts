@@ -1,8 +1,8 @@
 import { stoppedGoal } from './stoppedGoal.js'
 import { activity, backgroundCommands, commandRunning, messagesWaiting } from './activity.js'
-import type { EngineScreen, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
+import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
-import { locateQuestionPane } from '../kit/questionPane.js'
+import { CODEX_ALWAYS, heldCard, locateQuestionPane, readWhole } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { maskPaneView, questionCounter } from '../../lib/paneQuestionMask.js'
 import { composerState } from './composer.js'
@@ -16,13 +16,27 @@ import { policy } from './submissionPolicy.js'
 // on under it, and it is read as the queued question it is.
 // Codex's usage upsell ends in a footer the kit reads as a question's, but its rows buy credits or upgrade, never a
 // dial's to pick: it is no question, and a message is still held under it (#5653).
-export function questionPane(capture: string): PaneView {
+export function questionPane(capture: string, cols?: number): PaneView {
   const found = locateQuestionPane(capture, 'codex')
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
   if (isUpsell(paneLines(capture))) return null
-  const view = withCodexLabels(found.view)
-  return maskPaneView(view, capture, questionCounter(capture, view))
+  const masked = ({ view: read, spaced, at }: FoundDialog): PaneView => {
+    const view = withCodexLabels(read)
+    if (view?.kind === 'question' && view.enterSubmits && NOTE_OPEN.test(paneLines(capture)[at])) view.partial = true
+    return maskPaneView(view, capture, questionCounter(capture, view), spaced, cols)
+  }
+  const view = masked(found)
+  // A card whole as it is drawn stays so; any other is read on one row, where its rows settle every break, and masked as one (#6253).
+  const once = found.once && view?.kind === 'question' && !readWhole(view) ? masked(found.once) : view
+  // Held last: how its words are read and masked is the same with a link and without.
+  const held = (card: PaneView): PaneView => found.linked !== undefined && card?.kind === 'question' ? heldCard(card, found.linked) : card
+  if (once === view || once?.kind !== 'question' || !once.whole || !once.command?.includes('\n')) return held(once)
+  return held({ ...once, rows: once.rows.map((row) => row.label.startsWith(CODEX_ALWAYS) ? { ...row, onComputer: true } : row) })
 }
+/** The footer of a form with a note open under its choices: the note takes every key, a number too, so it is a question that
+ *  is open and takes none from afar, as one cut at its top, till the note is closed (#6262). */
+const NOTE_OPEN = /\bto clear notes\b/
+
 export function inspectRuntimePane(capture: string) {
   const pane = inspectPane('codex', capture, takeover, /\bplan mode\b/i)
   return pane.idle && startingUp(paneLines(capture)) ? { ...pane, idle: false } : pane
@@ -34,7 +48,7 @@ function background(capture: string): Pick<ScreenReading, 'background' | 'comman
   return { ...(count > 0 && { background: count }), ...(commandRunning(capture) && { commandRunning: true as const }) }
 }
 export const screen: EngineScreen = {
-  inspect(capture) {
+  inspect(capture, cols) {
     const pane = inspectRuntimePane(capture)
     const queued = readQueued(capture)
     const modal = paneModal(capture)
@@ -44,7 +58,7 @@ export const screen: EngineScreen = {
     // only the computer can give (#5623). The safety recourse's rows are the server's own words, a `Yes, …` among
     // them, each forking the chat (#5653).
     return {
-      ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
+      ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture, cols), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
       ...(queued && { queued }),
       ...(messagesWaiting(capture) && { waiting: true as const }),

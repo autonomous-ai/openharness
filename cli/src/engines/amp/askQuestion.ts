@@ -35,15 +35,20 @@
  */
 
 import type { PaneView, QuestionRow } from '../../lib/askQuestion.js'
-import { earlierDialogEnd } from '../../lib/dialogEnd.js'
-import { walkKeys } from '../kit/questionPane.js'
+import { stripAnsi } from '../kit/pane.js'
+import { cells, walkKeys } from '../kit/questionPane.js'
 import { contract } from './contract.js'
 
-/** The dialog's own footer. `Enter select` is the stable half; a narrow pane truncates from the end. */
+/** The dialog's own keys, on its box's bottom edge. `Enter select` is the stable half; a narrow pane truncates from the end. */
 const FOOTER_RE = /enter select|↑\/↓\/j\/k move/i
-const TITLE_RE = /Approval Required/i
+/** The title on the box's top edge, from its left corner to its right one, which a narrow pane may cut. */
+const TITLE_RE = /╭─+ Approval Required\b[^╭╮\n]*╮?/gi
+/** How many columns off a box's edge may be read: a pane draws some signs wider or narrower than they are counted. */
+const SLACK = 8
+/** The most titles looked under. */
+const MOST_TITLES = 32
 /** `‣` marks the highlighted row; the rest are indented by the same amount. */
-const ROW_RE = /^\s*[‣>›]?\s{0,3}([A-Z][\w ]{2,60}?)\s*$/
+const ROW_RE = /^\s*([‣>›])?\s{0,3}([A-Z][\w ]{2,60}?)\s*$/
 /** `"command": "echo hi"` — one complete pair on one line. A wrapped value simply does not match. */
 const ARG_RE = /"(?:command|path|file_path|name|query|url)"\s*:\s*"([^"]{1,120})"/
 
@@ -58,10 +63,6 @@ const ARG_RE = /"(?:command|path|file_path|name|query|url)"\s*:\s*"([^"]{1,120})
  * The same commit that introduced this regex added the same note in `lib/askQuestion.ts` `unframe`, where
  * a missing strip left hermes reading as "no dialog open" with its dialog plainly on screen.
  */
-function stripAnsi(text: string): string {
-  return text.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
-}
-
 /**
  * Peel the box border AND the scrollbar column so the contents read as plain lines.
  *
@@ -70,17 +71,54 @@ function stripAnsi(text: string): string {
  * nothing and cost the dialog its question text.
  */
 function unbox(line: string): string {
-  return line
-    .replace(/^[^│┃|]*[│┃|]/, '')
-    .replace(/[│┃|█▌▐▁▂▃▄▅▆▇]+\s*$/, '')
-    .replace(/[│┃|█▌▐]+\s*$/, '')
-    .trimEnd()
+  const inside = line.replace(/^[^│┃|]*[│┃|]/, '').trimEnd()
+  // Walked from the end: a regex for it tries again at every glyph of a line full of them.
+  let end = inside.length
+  while (end > 0 && '│┃|█▌▐▁▂▃▄▅▆▇ '.includes(inside[end - 1])) end--
+  return inside.slice(0, end)
+}
+
+/** The columns [text] takes: a mark over a letter, or a joiner, takes none. */
+const width = (text: string): number => cells(text.replace(/[\p{M}\u200d]/gu, ''))
+
+/** Where on a pane a box's title stands: its line, and the columns of its corners. */
+type Title = { top: number; left: number; right: number }
+
+/** What [line] draws of the box under [title], from its left edge to its right one, each the edge glyph nearest its
+ *  column within [slack]; null where its left edge is not there. */
+function between(line: string, title: Title, slack: number): string | null {
+  let at = 0, index = 0, start = -1, off = slack + 1
+  const edges: Array<{ at: number; index: number }> = []
+  for (const char of line) {
+    if ('│╰╯'.includes(char)) edges.push({ at, index })
+    at += width(char)
+    index += char.length
+  }
+  for (const edge of edges) if (Math.abs(edge.at - title.left) < off) { off = Math.abs(edge.at - title.left); start = edge.index }
+  if (start < 0) return null
+  let end = line.length
+  off = slack + 1
+  for (const edge of edges) if (edge.index > start && Math.abs(edge.at - title.right + 1) < off) { off = Math.abs(edge.at - title.right + 1); end = edge.index + 1 }
+  return line.slice(start, end)
+}
+
+/** The lines of the box under [title], to its bottom edge, or null where no box with the dialog's keys is there. */
+function insideBox(raw: string[], title: Title, slack: number): string[] | null {
+  const lines: string[] = []
+  for (const line of raw.slice(title.top + 1, title.top + 60)) {
+    const inside = between(line, title, slack)
+    if (inside?.startsWith('╰')) return FOOTER_RE.test(inside) ? lines : null
+    if (!inside?.startsWith('│')) return null
+    lines.push(unbox(inside))
+  }
+  return null
 }
 
 /**
  * The keystrokes that select one row: walk down to it, then commit.
  *
- * Amp's list always opens on the first row, so the walk is the row's index. The walk is the kit's, and Amp
+ * The walk is the row's index from the first row, where the reader saw the highlight (else its rows are answered on
+ * the computer). The walk is the kit's, and Amp
  * declares its direction (contract.ts), so that answering its dialog loads none of this file.
  */
 export function ampSelectionKeys(row: QuestionRow): string[] {
@@ -89,41 +127,40 @@ export function ampSelectionKeys(row: QuestionRow): string[] {
 
 export function parseAmpQuestionPane(capture: string): PaneView {
   const raw = stripAnsi(capture).split('\n')
-  // Anchor on the LAST dialog: an approval already answered stays in the scrollback above the live one.
-  let footer = -1
-  for (let i = raw.length - 1; i >= 0; i--) {
-    if (FOOTER_RE.test(raw[i])) { footer = i; break }
-  }
-  if (footer < 0) return null
-  // The footer regex alone is not enough — the title is what proves this is an approval and not some
-  // other box that happens to explain its own key bindings. It is this prompt's own title: never one from
-  // above an earlier dialog's end.
-  const floor = earlierDialogEnd(raw, footer, 60)
-  let title = -1
-  for (let i = footer - 1; i > floor && footer - i < 60; i--) {
-    if (TITLE_RE.test(raw[i])) { title = i; break }
-  }
-  if (title < 0) return null
-
-  const lines = raw.slice(title, footer).map(unbox)
+  // The dialog is a box Amp lays over its talk, which may stand on every side of it: only what is between its corners'
+  // columns is the dialog's. Its title is one with an edge under it, unbroken down to its keys. The LAST such box: an
+  // approval already answered stays in the scrollback above it.
+  const titles = raw.flatMap((line, i) => [...line.matchAll(TITLE_RE)].map((title) => {
+    const left = width(line.slice(0, title.index))
+    return { top: i, left, right: title[0].endsWith('╮') ? left + width(title[0]) : Infinity }
+  })).slice(-MOST_TITLES)
+  const box = (slack: number) => titles.reduce<string[] | null>((last, title) => insideBox(raw, title, slack) ?? last, null)
+  // A box found only near its columns is the dialog all the same, and is answered on the computer.
+  const exact = box(0), lines = exact ?? box(SLACK)
+  if (!lines) return null
 
   // Options are the LAST run of label lines before the footer. Walking up from the bottom stops at the
   // JSON body, whose lines are punctuation-led (`{`, `"command": …`, `}`) and never match a label.
   const labels: string[] = []
+  const marked: boolean[] = []
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
     if (!line.trim()) { if (labels.length) break; continue }
     const match = ROW_RE.exec(line)
     if (!match) break
-    labels.unshift(match[1].trim())
+    labels.unshift(match[2].trim())
+    marked.unshift(!!match[1])
   }
   if (labels.length < 2) return null
+  // A walk starts where the highlight is: from afar only with it seen on the first row alone, under the one title there is (#6251).
+  const fromFirst = !!exact && titles.length === 1 && marked[0] && marked.filter(Boolean).length === 1
 
   const rows: QuestionRow[] = labels.map((label, index) => ({
     number: String(index),
     label,
     checked: false,
     walk: 'down' as const,
+    ...!fromFirst && { onComputer: true as const },
   }))
 
   // What is being approved. The tool is the line ending in `:` above the JSON; the argument preview is

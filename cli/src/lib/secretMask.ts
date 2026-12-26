@@ -6,7 +6,8 @@
 const MASK = '[secret]'
 
 // Known shapes, masked wherever they stand. A private key (PEM, or PGP's `PRIVATE KEY BLOCK`) runs to its END line, or
-// to the end of a text that cut it. A GitHub token is 36 characters after its prefix today, and GitHub says it may grow.
+// to the end of a text that cut it, over any rows. A GitHub token is 36 characters after its prefix today, and GitHub
+// says it may grow.
 // A prefixed key starts after any character but a letter or digit: `\b` wanted no `_` beside it, and missed
 // `KEY_AKIA…`. An AWS key is all capitals and digits, so it may follow a lowercase letter and is its own 20 characters.
 // A JWT starts where a run starts or after `_` (`ID_TOKEN_eyJ…`), and its header holds no `_eyJ`, so the scan from one
@@ -14,7 +15,7 @@ const MASK = '[secret]'
 // for 200 KB of `eyJ-` on a Mac, and a start after `_` with any header took as long on 200 KB of `_eyJ`.
 // Stripe's secret (`sk_`) and restricted (`rk_`) keys are masked; its publishable `pk_` key is meant to be public.
 const SHAPES = new RegExp([
-  /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
+  /-----BEGIN[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----[\s\S]*?(?:-----END[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----|$)/,
   /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
   /(?<![A-Za-z0-9])gh[opsur]_[A-Za-z0-9]{36,}/,
   /(?<![A-Za-z0-9])github_pat_\w{22,}/,

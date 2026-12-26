@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { stripAnsi } from '../engines/kit/questionPane.js'
+import { stripAnsi } from '../engines/kit/pane.js'
 import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LAUNCH_READ_MS, questionRequestId, type QuestionView } from '../lib/questionController.js'
@@ -346,9 +346,9 @@ describe('questions', () => {
     const readQuestion = vi.fn(async () => pane)
     const { asking } = setup({ readQuestion })
     const row = agents.get('s1')!
-    expect(await given(asking.questions).readQuestion(row, 'pane')).toBeNull()
-    expect(await given(asking.questionWatcher).readPane(row, 'pane')).toBe(pane)
-    expect(readQuestion.mock.calls).toEqual([[row, 'pane'], [row, 'pane']])
+    expect(await given(asking.questions).readQuestion(row, 'pane', 43)).toBeNull()
+    expect(await given(asking.questionWatcher).readPane(row, 'pane', 43)).toBe(pane)
+    expect(readQuestion.mock.calls).toEqual([[row, 'pane', 43], [row, 'pane', 43]])
   })
 
   // Claude Code's view scrolled up over its dialog (#6144): the drive is told so, and types nothing there.
@@ -420,6 +420,9 @@ describe('questions', () => {
     const words = vi.spyOn(asking.questionWatcher, 'heldQuestion').mockReturnValue('Which drink, then?')
     expect(given(asking.questions).heldQuestion('s1', 'r1', view)).toBe('Which drink, then?')
     expect(words).toHaveBeenCalledWith('s1', 'r1', view)
+    const choices = vi.spyOn(asking.questionWatcher, 'toldChoices').mockReturnValue(true)
+    expect(given(asking.questions).toldChoices('s1', 'r1', ['Tea'])).toBe(true)
+    expect(choices).toHaveBeenCalledWith('s1', 'r1', ['Tea'])
   })
 
   // A Claude Code dialog taller than its pane has lost its question off the top (#4874): the words its

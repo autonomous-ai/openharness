@@ -5,7 +5,8 @@
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
 import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
-import { offersApproval, parseRow, recardCommand, stripAnsi } from '../engines/kit/questionPane.js'
+import { offersApproval, parseRow, recardCommand, shownLetters } from '../engines/kit/questionPane.js'
+import { stripAnsi } from '../engines/kit/pane.js'
 import { requestMark } from '../engines/kit/requestMark.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
@@ -54,10 +55,12 @@ const FRAGMENT = 8
  * their right (Codex wraps a 48-column pane at 47, Claude Code its prompt on 120 at 117).
  */
 const EDGE = 3
+/** No pane a person reads a card's command on is narrower. */
+const NARROWEST = 30
 
-/** The capture's lines as shown: no escape sequences (an OSC 8 link's address is not on screen), no trailing spaces. */
+/** The capture's lines as shown: no escape sequences, no trailing spaces. */
 function screenLines(capture: string): string[] {
-  return stripAnsi(capture).replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '').replace(/\u00a0/g, ' ').split('\n')
+  return stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
     .map((line) => line.trimEnd())
 }
 
@@ -78,6 +81,31 @@ function lastRun(line: string): string {
   let start = line.length
   while (start > 0 && !/\s/.test(line[start - 1])) start--
   return line.slice(start)
+}
+
+const oneRun = (row: string) => !/\s/.test(row.trim())
+/** How many letters under a row its last run is read on for: enough for the mask to know it by, so that a command of many
+ *  full rows takes no longer for each. */
+const RUN_REACH = 256
+/** An address whose name goes on with `:` and more, no `@` yet (lib/secretMask.ts `URL_PASSWORD`). */
+const OPEN_ADDRESS = /:\/\/[^\s:/?#]*:[^\s/?#]+$/
+
+/** Whether the last run of row [k] and the first of the row under it are one to the mask, on their own or read as one text
+ *  with the two rows before them. A row between that is one run may be its middle: in a command, whose rows may be lines
+ *  of their own, only one that [fills] the pane. The run may end where any of these rows does, so each row is asked. An
+ *  address still open as far as it is read is one too. */
+function oneText(rows: string[], k: number, fills = (_k: number) => true): boolean {
+  const own = lastRun(rows[k])
+  const text = rows.slice(Math.max(0, k - 2), k + 1).join('\n')
+  const over = text.slice(0, text.length - own.length)
+  const before = maskSecrets(over).count
+  let run = own
+  for (let i = k + 1; i < rows.length && run.length < own.length + RUN_REACH; i++) {
+    run += /^\S*/.exec(rows[i].trim())![0]
+    if (maskSecrets(run).count > 0 || maskSecrets(`${over}${run}`).count > before) return true
+    if (!oneRun(rows[i]) || !fills(i)) return false
+  }
+  return run.length >= own.length + RUN_REACH && OPEN_ADDRESS.test(run)
 }
 
 /**
@@ -116,11 +144,20 @@ const ROW_START = /^\s*(?:[❯›>↑↓]\s*)?\d+\.\s/
  */
 function cutAtBreak(own: string[], width: number): string | null {
   for (let k = 0; k + 1 < own.length; k++) {
-    const run = lastRun(own[k])
-    const next = /\S+/.exec(own[k + 1])![0]
-    if (brokenAtEnd(own[k], width) || maskSecrets(`${run}${next}`).count > 0) {
+    if (brokenAtEnd(own[k], width) || oneText(own, k)) {
       return [parseRow(own[0])!.label, ...own.slice(1, k + 1).map((line) => line.trim())].join(' ')
     }
+  }
+  return null
+}
+
+/** The lines [rows], a command's, were read from: one block, the lowest over the choice numbered [first]. Null where none
+ *  is all of them. A card writes some letters as their number (engines/kit/questionPane.ts `shownLetters`). */
+function commandLines(lines: string[], rows: string[], first: string | undefined): string[] | null {
+  const text = rows.map((row) => row.replaceAll('<U+00A0>', ' ').trimEnd())
+  const choice = lines.findLastIndex((line) => ROW_START.test(line) && parseRow(line)?.number === first)
+  for (let top = (choice < 0 ? lines.length : choice) - rows.length; top >= 0; top--) {
+    if (text.every((row, k) => shownLetters(lines[top + k]).endsWith(row))) return lines.slice(top, top + rows.length)
   }
   return null
 }
@@ -143,7 +180,7 @@ function gutterCut(lines: string[], question: string): string | null {
     const shown = question.endsWith('\u2026') ? question.slice(0, -1) : question
     if (rows.length < 2 || (rows.join(' ') !== question && !(shown !== question && rows.join(' ').startsWith(shown)))) { end = start; continue }
     for (let k = 0, at = rows[0].length; k + 1 < rows.length && at <= shown.length; at += 1 + rows[++k].length) {
-      if (maskSecrets(`${lastRun(rows[k])}${/^\S*/.exec(rows[k + 1])![0]}`).count === 0) continue
+      if (!oneText(rows, k)) continue
       const words = rows.slice(0, k + 1).join(' ')
       return `${words.slice(0, Math.max(0, words.lastIndexOf(' ')))}\u2026`
     }
@@ -182,28 +219,35 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  * label to 80 bytes and answers by its start. A question the mask changed gains [place], its place among its dialog's
  * questions (Claude Code's tab, or `questionCounter`): the core keys an answer to a question by its words, and the
  * reading sees one question at a time, so two masked alike would read as one. 0, a call's only question, gains none. One
- * named by its asking carries [place] besides, masked or not (#6153).
+ * named by its asking carries [place] besides, masked or not (#6153). [cols]: how wide the pane is, where its terminal
+ * said it.
  */
-export function maskPaneView(view: PaneView, capture: string, place: number | null, spaced: ReadonlySet<string> = new Set()): PaneView {
+export function maskPaneView(view: PaneView, capture: string, place: number | null, spaced: ReadonlySet<string> = new Set(), cols?: number): PaneView {
   if (view?.kind !== 'question') return view
-  const shown = { ...maskQuestion(view, capture, place, spaced), ...(view.place === undefined ? {} : { place }) }
+  const shown = { ...maskQuestion(view, capture, place, spaced, cols), ...(view.place === undefined ? {} : { place }) }
   if (!view.permission && !offersApproval(view.rows)) return shown
   return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
 }
 
-function maskQuestion(view: QuestionView, capture: string, place: number | null, spaced: ReadonlySet<string>): QuestionView {
+function maskQuestion(view: QuestionView, capture: string, place: number | null, spaced: ReadonlySet<string>, cols = Infinity): QuestionView {
   const lines = screenLines(capture)
-  const width = lines.reduce((widest, line) => Math.max(widest, line.length), 0)
+  // The widest line, or the pane where that is narrower: tmux gives a line it wrapped itself as one.
+  const width = Math.min(cols, lines.reduce((widest, line) => Math.max(widest, line.length), 0))
   // The line a text ends on, as the reading took it: an option's row, a question's line, a title's argument.
-  const endsBroken = (text: string) => text !== '' && brokenAtEnd(lines.findLast((line) => line.trim() !== ''
-    && (line.endsWith(text) || text.endsWith(line.trim()))), width)
-  // A question is its line's whole text: the line above it ends in the run the pane broke.
-  const startsBroken = (text: string) => text !== ''
-    && brokenAtEnd(lines[lines.findLastIndex((line) => line.trim() === text) - 1], width)
+  const lineOf = (text: string) => lines.findLast((line) => line.trim() !== '' && (line.endsWith(text) || text.endsWith(line.trim())))
+  const endsBroken = (text: string) => text !== '' && brokenAtEnd(lineOf(text), width)
+  // A question is its line's whole text, the last of the lines it wraps onto: the line above it may end in the run the pane
+  // broke, so it is read as one text with the lines over it.
+  const at = view.question === '' ? -1 : lines.findLastIndex((line) => line.trim() === view.question)
+  let top = at
+  while (top > 0 && at - top < COUNTER_REACH && lines[top - 1].trim()) top--
+  const asked = lines.slice(top, at + 1)
+  const startsBroken = brokenAtEnd(asked.at(-2), width)
+    || asked.slice(0, -1).some((_line, k) => asked.slice(k + 1, -1).every(oneRun) && oneText(asked, k))
   // A label starts after its number on its own line, so only its end can be broken. One the reading joined over lines
   // the pane wrapped ends, as one screen line did, at the first of its own lines the pane may have broken a key at: past
-  // it is the rest of a run, which no shape matches apart. A row its reader proved broke at spaces alone ([spaced]) is
-  // its words as they are: no run of it is cut (#6166).
+  // it is the rest of a run, which no shape matches apart. A row its reader joined for certain ([spaced]) is its
+  // words as they are: no run of it is cut (#6166, #6253).
   const masked = view.rows.map((row) => {
     if (spaced.has(row.number)) return maskBroken(row.label, false, false)
     const own = wrappedLines(lines, row)
@@ -215,21 +259,38 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null,
   const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
   const guttered = gutterCut(lines, view.question)
   const question = guttered !== null ? maskSecrets(guttered).text
-    : maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
+    : maskBroken(at < 0 ? view.question : maskSecrets(asked.join('\n')).text.split('\n').at(-1)!.trim(), startsBroken, cut || endsBroken(view.question))
   if (view.command !== undefined) {
-    // A command card's words are its command's: masked a row at a time, a key the pane broke at a row's end (or over two
-    // rows) dropped for `…`, and then not whole, as the reader can't be sure of that row. Claude Code wraps a long row at
-    // a space it carries to the next row, so a row that goes on with one was not broken at its end.
+    // A command card's words are its command's, a key the pane broke at a row's end (or over two rows) dropped for `…`,
+    // and then not whole, as the reader can't be sure of that row. Claude Code wraps a long row at a space it carries to
+    // the next row, so a row that goes on with one was not broken at its end. A row that is one run, broken before it, may
+    // go on in the next too.
     const rows = view.command.split('\n')
-    const broken = rows.map((row, k) => k + 1 < rows.length && row !== '' && ((endsBroken(row) && !/^\s/.test(rows[k + 1]))
-      || maskSecrets(`${lastRun(row)}${/\S*/.exec(rows[k + 1].trimStart())![0]}`).count > 0))
-    const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
+    const own = commandLines(lines, rows, view.rows[0]?.number)
+    const drawn = own ?? rows.map((row) => row === '' ? undefined : lineOf(row))
+    // A command over rows was drawn no narrower than its longest: a pane made wider since, or a longer line over it, says
+    // nothing of where they ended. Lines shorter than any pane is wide are the command's own. Where its lines can't be
+    // told, any row may fill the pane.
+    const edge = own && Math.min(width, Math.max(NARROWEST, ...own.map((line) => line.length)))
+    const fills = (k: number) => edge === null || own![k].length >= edge - EDGE
+    const broken: boolean[] = []
+    for (const [k, row] of rows.entries()) {
+      if (k + 1 === rows.length || row === '') broken.push(false)
+      // A row with no line on the pane (agy's, whose capture is left out) is a line of its own: only the next is read with it.
+      else if (drawn[k] === undefined) broken.push(oneText([row, rows[k + 1]], 0))
+      else broken.push(((brokenAtEnd(drawn[k], width) || (broken[k - 1] && oneRun(row))) && !/^\s/.test(rows[k + 1])) || oneText(rows, k, fills))
+    }
+    // A card's rows are read as one text (#6253). `\f`, which no row holds, stands for a break the pane made in a run: the
+    // mask reads it as a blank. Once masked, the first row gets a break too, so that each is told by the one it begins with:
+    // the command itself may begin with one.
+    const command = `\n${maskSecrets(rows.map((row, k) => `${k === 0 ? '' : broken[k - 1] ? '\f' : '\n'}${row}`).join('')).text}`
+      .split(/(?=[\f\n])/).map((row, k, all) => maskBroken(row.replace(/^[\f\n]/, ''), row.startsWith('\f'), all[k + 1]?.startsWith('\f') === true)).join('\n')
     // What a mask hides is not seen, and may be more than a key (`rm -rf basic ~/Documents/x` shows `rm -rf basic
     // [secret]`): a card whose command or rows lost anything to it, a row at a time or as one text as the dial masks it,
     // is not whole (#6063). A row answered on the computer gives nothing from afar, whatever it lost (#6166).
     const hid = command !== view.command || maskSecrets(view.command).count > 0
       || view.rows.some((row, i) => !row.onComputer && (masked[i] !== row.label || maskSecrets(row.label).count > 0))
-    return recardCommand({ ...view, command: view.command, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
+    return recardCommand({ ...view, command: view.command, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, !broken.includes(true) && !hid)
   }
   return {
     ...view,

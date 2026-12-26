@@ -69,7 +69,7 @@ describe('a Claude Code question dialog, cut or whole', () => {
   it.each(DIALOG_CAPTURES)('reads no description into an option of %s', (name) => {
     const view = screen.inspect(own(name)).question
     for (const label of view?.kind === 'question' ? view.rows.map(row => row.label) : []) {
-      expect(['Redis', 'Postgres', 'In-process', 'Measure first', 'please look at the logs first']).toContain(label)
+      expect(['Redis', 'Postgres', 'In-process', 'Measure first', 'please look at the logs first', 'Choose']).toContain(label)
     }
   })
 })
@@ -297,7 +297,8 @@ describe('whose permission it is', () => {
     'Bash command': ['autoblock-2.1.347-100x30', 'autoblock-2.1.347-60x30', 'autoblock-2.1.351-100x30', 'autoblock-2.1.351-60x20', 'autoblock-2.1.351-60x30',
       'autoblock-2.1.351-80x24', 'autoblock-ticked-2.1.347-100x30', 'autoblock-ticked-2.1.351-100x30', 'permission-breaks-2.1.357-100x30',
       'permission-described-2.1.357-100x30', 'permission-described-2.1.357-80x24', 'permission-first-drawn-2.1.358-80x24', 'permission-long-2.1.357-100x30',
-      'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-ordinary-2.1.209-100x40', 'permission-reason-braces-2.1.357-100x30',
+      'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-ordinary-2.1.209-100x40', 'permission-wrapped-again-2.1.357-43x37',
+      'permission-wrapped-variable-2.1.357-43x45', 'permission-wrapped-variable-2.1.357-80x23', 'permission-reason-braces-2.1.357-100x30',
       'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
       'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24',
       'permission-one-row-2.1.358-120x30', 'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40', 'permission-redraw-row-2.1.358-120to43x40', 'permission-redraw-rows-2.1.358-100to43x40',
@@ -305,7 +306,7 @@ describe('whose permission it is', () => {
         'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`),
       ...['in', 'ls'].map(name => `permission-long-folder-${name}-2.1.358-43x70`),
       ...['user', 'project', 'local', 'managed'].flatMap(name => ['43x30', '80x30', '120x30'].map(size => `permission-ask-rule-${name}-2.1.358-${size}`)),
-      'permission-ask-rule-user-light-2.1.358-80x30'],
+      'permission-ask-rule-user-light-2.1.358-80x30', 'permission-command-unshown-2.1.357-90x34'],
     'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-ask-rule-edit-2.1.358-80x30', 'permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
@@ -332,7 +333,7 @@ describe('whose permission it is', () => {
 
   it('knows every permission of the lead\'s recorded here with its heading on the pane', () => {
     const names = readdirSync(new URL('./__fixtures__/', import.meta.url))
-      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|long-folder-agent-|count-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-|sweep-)/.test(name))
+      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|long-folder-agent-|count-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-|sweep-|boxes-)/.test(name))
     expect(LEAD.map(([name]) => name).sort()).toEqual(names.sort())
   })
 
@@ -464,7 +465,7 @@ describe('the width a permission is drawn at', () => {
  * teammate waits at `Initializing…`. Real captures (__fixtures__/README.md). Its rows are Claude Code's own words,
  * stacked and numbered by nothing, each over a description of its own, so the answer walks to a row with Down from the
  * first, then Enter: a row's `number` is its index from 0, as every row walked to is numbered, and the worker's
- * protocols carry it (a reading's rows and an answer's step). Read only with its cursor on the first row, where the walk
+ * protocols carry it (a reading's rows and an answer's step). Answered only with its cursor on the first row, where the walk
  * starts. Before, the `❯` row read as a draft and nothing rang.
  */
 describe('the teammate setup in the lead\'s pane', () => {
@@ -518,11 +519,11 @@ describe('the teammate setup in the lead\'s pane', () => {
 
   // The walk counts from the first row: with the cursor moved, an answer would land on another row, `Install it2 now`
   // among them, so the screen reads as it did before, held and asked of no one.
-  it.each(['Use tmux instead', 'Cancel'])('reads no question with the cursor on %s', (label) => {
+  it.each(['Use tmux instead', 'Cancel'])('reads a question open, not to be answered from there, with the cursor on %s', (label) => {
     const moved = own('teammate-setup-2.1.351-100x30.txt').split('\n')
       .map(line => line.includes('Install') ? line.replace('❯', ' ') : line.replace(`    ${label}`, `  ❯ ${label}`)).join('\n')
     expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null, messageHold: 'prompt_hidden' })
+    stands(moved)
   })
 })
 
@@ -689,6 +690,12 @@ describe('the session goal proposal', () => {
 const cursorOn = (capture: string, first: string, label: string) => capture.split('\n')
   .map(line => stripVTControlCharacters(line).includes(first) ? line.replace('❯', ' ') : line.replace(`    ${label}`, `  ❯ ${label}`)).join('\n')
 
+/** [capture], its cursor moved by hand off its first row (#6250): the same question open still, told as one not whole in
+ *  view, so no answer walks from there, and it holds every message. */
+const stands = (capture: string) => {
+  expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: 'question_open', question: { kind: 'question', partial: true } })
+}
+
 /** The keys the worker's control and the core's own path send for [row], each checked against the protocol first. */
 const keysFor = async (row: QuestionRow) => {
   const step = { kind: 'select' as const, row }
@@ -728,7 +735,7 @@ const walkedQuestion = (question: string, rows: QuestionRow[]) => ({ dialog: nul
  * Claude Code 2.1.351's auto mode setup review (#5640), real captures (__fixtures__/README.md): after `/auto-mode-setup`
  * the scan's proposal replaces the prompt box in two steps, `Review proposed auto-mode setup` and, when the proposal
  * removes allow rules, `Review rules that skip checks`. Each a question of Claude Code's own unnumbered rows, walked to
- * with Down from the first, read only with the cursor there. Before, the `❯` row read as a draft, every message was held
+ * with Down from the first, answered only with the cursor there. Before, the `❯` row read as a draft, every message was held
  * as a hidden prompt, or at 80 × 24 and 60 × 20 as a cut question with no rows, and nothing rang. The question is each
  * step's own title, fixed, as a long proposal pushes it out of the pane; the body, the model's proposal or the person's
  * allow rules, is never in the reading.
@@ -794,10 +801,10 @@ describe('auto mode\'s setup review', () => {
     ['auto-mode-setup-review-2.1.351-100x30.txt', 'Looks good', 'Discard and exit'],
     ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Remove them all', 'Pick which to remove'],
     ['auto-mode-setup-review-flagged-2.1.351-100x30.txt', 'Remove them all', 'Leave them'],
-  ])('reads %s with no question with the cursor moved from %s to %s', (name, first, label) => {
+  ])('reads %s as open, not to be answered from there, with the cursor moved from %s to %s', (name, first, label) => {
     const moved = cursorOn(own(name), first, label)
     expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+    stands(moved)
   })
 })
 
@@ -814,8 +821,12 @@ describe('the offer to make auto mode the default', () => {
   const TITLE = 'Make auto mode your default permission mode?'
   const YES = 'Yes, set auto mode as my default permission mode'
   const ROWS = walked(YES, 'No, keep current mode')
+  // At a phone's width (#6250): the title and the first row over two lines, and under 40 columns, or once a paste is
+  // dropped, the footer too.
+  const NARROW = ['42x39', '36x30', '30x40'].map(size => `auto-mode-default-offer-2.1.358-${size}.txt`)
+    .concat('auto-mode-default-offer-paste-2.1.358-42x20.txt')
   const OFFERS = [...['100x30', '80x24', '60x20'].map(size => `auto-mode-default-offer-2.1.351-${size}.txt`),
-    'auto-mode-default-offer-paste-2.1.351-100x30.txt']
+    'auto-mode-default-offer-paste-2.1.351-100x30.txt', ...NARROW]
 
   it('reads every default offer capture here', () => {
     expect([...OFFERS].sort())
@@ -854,10 +865,24 @@ describe('the offer to make auto mode the default', () => {
     refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
   })
 
-  it('reads no question with the cursor on its No row', () => {
+  it('reads a question open, not to be answered from there, with the cursor on its No row', () => {
     const moved = cursorOn(own('auto-mode-default-offer-2.1.351-100x30.txt'), YES, 'No, keep manual mode')
     expect(stripVTControlCharacters(moved)).toContain('  ❯ No, keep manual mode')
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+    stands(moved)
+  })
+
+  // A row over two lines is that row only whole, and only with nothing else in its block.
+  it.each([
+    ['its first row\'s second line gone', (line: string) => !/^\s*permission mode\s*$/.test(line), (text: string) => text],
+    ['another line between its rows', () => true, (text: string) => text.replace(/^(\s*permission mode)\s*$/m, '$1\n    Another row')],
+    ['another row under its last', () => true, (text: string) => text.replace(/^(\s*No, keep manual mode)\s*$/m, '$1\n    Another choice')],
+    // As a draft of the same words stands under its box's top rule, its bottom one not drawn yet.
+    ['its rows right under the rule', () => true, (text: string) => text.replace(/(─\s*\n)[^]*?(?=\s{2}❯ Yes)/, '$1')],
+  ])('reads no question with %s', (_name, keep, change) => {
+    const capture = stripVTControlCharacters(own(NARROW[0])), changed = change(capture.split('\n').filter(keep).join('\n'))
+    expect(asking(capture)).toEqual(walkedQuestion(TITLE, ROWS))
+    expect(changed).not.toBe(capture)
+    expect(screen.inspect(changed).question).toBeNull()
   })
 
   // Drawn at the launch, before any turn: the watch an attach opens reads it and rings it once, its title and rows offered.
@@ -899,7 +924,7 @@ const titleOut = (capture: string, title: string) => {
 /**
  * Claude Code 2.1.351's approval for a computer-use action (#5640), from source (computer-use-approval-2.1.351-from-source
  * .txt, __fixtures__/README.md): the `request_access` tool call's permission, drawn in the pane during the turn. Its
- * rows are Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor there;
+ * rows are Claude Code's own words, unnumbered, walked to with Down from the first and answered only with the cursor there;
  * its body names the person's apps and the grants asked for, never read. The question is the dialog's own title, fixed,
  * so a request for more apps than the pane holds still rings. Before, the `❯` row read as a draft, every message was held
  * as a hidden prompt and nothing rang. Its neighbour `Take over the screen?` may wait behind the same line; no fixture
@@ -935,10 +960,10 @@ describe('computer use\'s approval', () => {
     expect(await keysFor(view?.kind === 'question' ? view.rows[index] : ROWS[0])).toEqual(keys)
   })
 
-  it('reads no question with the cursor on Deny', () => {
+  it('reads a question open, not to be answered from there, with the cursor on Deny', () => {
     const moved = cursorOn(own(NAME), 'Allow for this session', 'Deny, and tell Claude what to do differently')
     expect(stripVTControlCharacters(moved)).toContain('  ❯ Deny, and tell Claude what to do differently')
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+    stands(moved)
   })
 })
 
@@ -946,7 +971,7 @@ describe('computer use\'s approval', () => {
  * Claude Code 2.1.351's question before a cloud session starts (#5640), from source (cloud-launch-question-2.1.351-from
  * -source.txt, __fixtures__/README.md): `claude --cloud` asks it in the local pane, and the cloud session waits for its
  * answer. The fixture is the hooks question, whose body lists the person's hook commands, never read. Its rows are
- * Claude Code's own words, unnumbered, walked to with Down from the first and read only with the cursor there; the
+ * Claude Code's own words, unnumbered, walked to with Down from the first and answered only with the cursor there; the
  * question is its own title, fixed. The other launch questions (the MCP servers, plugins, settings, a folder) share its
  * shape with rows of their own: no fixture shows them, and nothing reads them.
  */
@@ -988,10 +1013,10 @@ describe('the cloud session\'s launch question', () => {
     refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
   })
 
-  it.each(['No, don\'t run hooks for cloud sessions', 'Not now'])('reads no question with the cursor on %s', (label) => {
+  it.each(['No, don\'t run hooks for cloud sessions', 'Not now'])('reads a question open, not to be answered from there, with the cursor on %s', (label) => {
     const moved = cursorOn(own(NAME), 'Yes, run hooks for cloud sessions', label)
     expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+    stands(moved)
   })
 
   // Asked at the launch, before the cloud session's first turn: the watch an attach opens rings it once.
@@ -1049,10 +1074,10 @@ describe('computer use\'s on/off choice', () => {
     refusedByProtocol(view?.kind === 'question' ? view.rows[index] : ROWS[0])
   })
 
-  it.each(['Turn off computer use in all projects', 'Not now'])('reads no question with the cursor on %s', (label) => {
+  it.each(['Turn off computer use in all projects', 'Not now'])('reads a question open, not to be answered from there, with the cursor on %s', (label) => {
     const moved = cursorOn(own(NAME), 'Turn on', label)
     expect(stripVTControlCharacters(moved)).toContain(`  ❯ ${label}`)
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+    stands(moved)
   })
 })
 
@@ -1113,10 +1138,10 @@ describe('Remote Control\'s send', () => {
     refusedByProtocol(view?.kind === 'question' ? view.rows[0] : ROWS[0])
   })
 
-  it('reads no question with the cursor on Not now', () => {
+  it('reads a question open, not to be answered from there, with the cursor on Not now', () => {
     const moved = cursorOn(own(NAME), 'Turn on Remote Control and send', 'Not now')
     expect(stripVTControlCharacters(moved)).toContain('  ❯ Not now')
-    expect(screen.inspect(moved)).toMatchObject({ dialog: null, question: null })
+    stands(moved)
   })
 })
 

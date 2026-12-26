@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { runInNewContext } from 'node:vm'
 import {
   opencodeMessagesToEvents,
   lastOpencodeTurnText,
@@ -90,6 +91,21 @@ describe('opencode normalizer — replay', () => {
     expect(extractTaskResult('<task_result>\n42\n</task_result>')).toBe('42')
     expect(extractTaskResult('plain output')).toBe('plain output')
   })
+
+  it.each([
+    ['an empty body', '<task_result> \n </task_result>', ''],
+    ['two results: the first', '<task_result>1</task_result><task_result>2</task_result>', '1'],
+    ['a second opening tag, which is text', '<task_result>1<task_result>2</task_result>', '1<task_result>2'],
+    ['a closing tag before the opening one', '</task_result><task_result>1</task_result>', '1'],
+    ['no closing tag: the raw text', ' <task_result> 1 ', '<task_result> 1'],
+    ['an attribute on the tag: the raw text', '<task_result id="1">1</task_result>', '<task_result id="1">1</task_result>'],
+  ])('extractTaskResult: %s', (_name, output, result) => { expect(extractTaskResult(output)).toBe(result) })
+
+  it('extractTaskResult answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const output = `<task_result>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => extractTaskResult(output) }, { timeout: 5_000 }) === output).toBe(true)
+  }, 30_000)
 
   it('an in-flight tool part emits only tool_start', () => {
     const events = opencodeMessagesToEvents([

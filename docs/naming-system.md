@@ -120,8 +120,9 @@ Done becomes Idle by being seen, never by time: the agent's pane comes on screen
 is read. Each app keeps what it has seen by itself.
 
 The words are one list, `cli/src/lib/__fixtures__/state-words.json`, which the Desktop's and the phone's tests read: a
-word changes there first. Values in the CLI's JSON, events and measures keep their names, and so does Android's
-channel id.
+word changes there first. What `harness send` adds for a receiver whose last turn failed ("its last turn failed: signed
+out, run /login") is in it too, as `lastTurn`. Values in the CLI's JSON, events and measures keep their names, and so
+does Android's channel id.
 
 `harness watch` keeps its own printed words, `needs person` among them: its reader is often another agent, which
 would read `needs you` as meaning itself.

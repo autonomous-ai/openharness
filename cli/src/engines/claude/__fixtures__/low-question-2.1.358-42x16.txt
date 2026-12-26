@@ -1,0 +1,15 @@
+──────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mBeds
+
+  [2m│[0m Where should the tomatoes go this
+  [2m│[0m spring?
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mIn the greenhouse
+[39m       [38;5;248mWarm and dry
+[39m    [38;5;248m2.[39m Plant the tomatoes along the
+       south wall, next to the old shed
+       [38;5;248mMost sun, and close to the water
+[39m    [38;5;248m3.[39m In pots by the door
+       [38;5;248mEasy to move
+[39m    [38;5;248m4. Type something else
+
+[39m  [38;5;248menter to select · esc to cancel

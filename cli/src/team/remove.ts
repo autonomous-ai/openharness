@@ -149,7 +149,7 @@ export async function removeTeamAccount(deps: TeamRemovalDeps): Promise<TeamRemo
     if (platform === 'win32') run = await runOnWindows(deps, target)
     else if (platform === 'darwin') run = await runAsRoot(deps, buildRemoveScript(target))
     else if (platform === 'linux') {
-      if (!deps.graphical()) return { ok: false, code: 'NO_PROMPT', message: 'No administrator prompt can be shown here: open Harness on this computer\'s desktop.' }
+      if (!deps.graphical()) return { ok: false, code: 'NO_PROMPT', message: 'No administrator prompt can be shown here: open Tim on this computer.' }
       run = await runAsRoot(deps, buildLinuxRemoveScript(target))
     } else return { ok: true, removed: false }
   } catch (error) {

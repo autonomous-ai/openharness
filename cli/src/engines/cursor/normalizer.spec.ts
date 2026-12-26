@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { runInNewContext } from 'node:vm'
 import {
   CursorNormalizer,
   cursorMessagesToEvents,
@@ -20,6 +21,33 @@ describe('CursorNormalizer', () => {
     expect(cursorUserText('<timestamp>x</timestamp><user_query>hello <tag>x</tag></user_query>'))
       .toBe('hello <tag>x</tag>')
   })
+
+  it.each([
+    ['an empty query', '<timestamp>x</timestamp> <user_query>\n</user_query>', ''],
+    ['space around it all', ' \n<timestamp>x</timestamp>\n<user_query> hello </user_query>\n ', 'hello'],
+    ['the wrapper\'s tags inside the query', '<timestamp>x</timestamp><user_query>a</user_query> <user_query>b</user_query>',
+      'a</user_query> <user_query>b'],
+    ['a second wrapper inside the query', '<timestamp>x</timestamp><user_query>a</timestamp><user_query>b</user_query>',
+      'a</timestamp><user_query>b'],
+    ['a closing tag inside the timestamp', '<timestamp>x</timestamp>y</timestamp><user_query>a</user_query>', 'a'],
+  ])('reads the query past %s', (_name, raw, text) => { expect(cursorUserText(raw)).toBe(text) })
+
+  it.each([
+    ['no timestamp', '<user_query>a</user_query>'],
+    ['text before the timestamp', 'b <timestamp>x</timestamp><user_query>a</user_query>'],
+    ['text between the two', '<timestamp>x</timestamp> b <user_query>a</user_query>'],
+    ['text after the query', '<timestamp>x</timestamp><user_query>a</user_query> b'],
+    ['no closing tag', '<timestamp>x</timestamp><user_query>a'],
+    ['no opening tag', '<timestamp>x</timestamp></user_query>'],
+  ])('leaves a text with %s as it is', (_name, raw) => { expect(cursorUserText(` ${raw}\n`)).toBe(raw) })
+
+  it('has no text for a prompt of space alone', () => { expect(cursorUserText(' \n ')).toBeNull() })
+
+  it('answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const raw = `<timestamp>x</timestamp><user_query>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => cursorUserText(raw) }, { timeout: 5_000 }) === raw).toBe(true)
+  }, 30_000)
 
   it('folds TodoWrite deltas into full snapshots', () => {
     const events = cursorMessagesToEvents([

@@ -107,6 +107,20 @@ export function endedInError(engine: AccountEngine, lines: readonly string[]): b
   return object(object(record(lines.findLast((line) => codexTaskBoundary(line) === 'ends') ?? '')?.payload)?.error) !== null
 }
 
+/** Why a turn failed, where Harness has words for it (messages/lastTurn.ts). */
+export type FailReason = 'signed_out' | 'overloaded'
+
+/** Why the last turn in [lines] failed. Undefined where Harness has no words for it, and once it is no more the last, as after
+ *  the person's next message. */
+export function failReason(engine: AccountEngine, lines: readonly string[]): FailReason | undefined {
+  if (engine === 'codex') return object(object(record(lines[codexEnd(lines)])?.payload)?.error)?.codex_error_info === 'unauthorized' ? 'signed_out' : undefined
+  const row = record(lines[claudeEnd(lines)])
+  if (row?.isApiErrorMessage !== true) return undefined
+  // With the server's status the login is good, and its renewal failed for a moment ([isLoginExpired]).
+  if (row.error === 'authentication_failed' && row.apiErrorStatus === undefined) return 'signed_out'
+  return row.error === 'server_error' ? 'overloaded' : undefined
+}
+
 /** Whether Claude Code was refused its last turn as the conversation is of an organization that lets no other account have it. */
 export const isOrganizations = (lines: readonly string[]): boolean => record(lines[claudeEnd(lines)])?.error === 'oauth_org_not_allowed'
 
@@ -124,6 +138,10 @@ export function isLoginExpired(lines: readonly string[], since?: number): boolea
 /** The line that a turn's end is told by: the last that is the agent's or the person's. */
 const claudeEnd = (lines: readonly string[]): number =>
   lines.findLastIndex((line) => asks('claude', line) || ofAgent(record(line))?.type === 'assistant')
+
+/** The same of Codex: its last task's beginning or end, or the person's message since. */
+const codexEnd = (lines: readonly string[]): number =>
+  lines.findLastIndex((line) => asks('codex', line) || codexTaskBoundary(line) !== null)
 
 /** Claude Code ends a refused turn with a line of its own in the assistant's name, marked `isApiErrorMessage`. 2.1.351
  *  adds the limit's type and reset. */
@@ -157,7 +175,7 @@ function claudeModel(lines: readonly string[]): string | null {
 
 /** Codex ends a refused turn with the error on its `task_complete`; the windows are in the `token_count` before it. */
 function codexStop(lines: readonly string[], rowModel: string | null): Read | null {
-  const end = lines.findLastIndex((line) => asks('codex', line) || codexTaskBoundary(line) !== null)
+  const end = codexEnd(lines)
   const row = record(lines[end]), ended = object(row?.payload), error = object(ended?.error)
   if (!error) return null
   // A fork that copies its history writes each line again, with the time of the copy. The turn keeps its own end, in seconds.

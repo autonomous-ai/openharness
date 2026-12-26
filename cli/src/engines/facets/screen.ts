@@ -41,6 +41,7 @@ export interface QuestionView {
    * (Codex's request_user_input keeps the footer anchored and lets a short pane cut the top off; measured
    * in a four-pane window: rows 3–5 and the footer visible, "1." and the question gone). Enough to know a
    * dialog is STILL OPEN — the watcher must not close it — and not enough to announce as a question.
+   * With its question and rows walked to, Claude Code's own: whole, its cursor off the row a walk starts from (#6250).
    */
   partial?: boolean
   /** An approval the reader doesn't know (kit/questionPane.ts `placeApproval`, and every other engine's at
@@ -75,8 +76,8 @@ export interface QuestionView {
   /** Its pane is not drawn anew for its width yet, by a sign of its engine's own (#6247). For the watcher and the answer
    *  alone (lib/questionController.ts `isDrawn`): no client is sent it. */
   undrawn?: true
-  /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
-   *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
+  /** A question of Codex's request_user_input form, by its footer (`enter to submit answer`, the last one's `enter to submit
+   *  all`). Its number answers as every other dialog's does: no Enter goes after it (#6262). */
   enterSubmits?: boolean
   /** A question with boxes to tick, asked alone, its cursor on its own unnumbered Submit row: Enter there sends the boxes
    *  as they stand (Claude Code 2.1.339 on, #6158). */
@@ -170,9 +171,11 @@ export interface QueuedReading {
   sent: string[]
 }
 /** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. `spaced`: the
- *  rows whose every wrap its reader proved was at a space, so none broke a word, a key's neither (lib/paneQuestionMask.ts,
- *  #6166). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`). */
-export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string }
+ *  rows its reader joined for certain, at a space or in a word, so no part of a key stands alone (lib/paneQuestionMask.ts,
+ *  #6166, #6253). `drawn`: an approval's rows, to compare with those of a pane of another width (QuestionView `drawn`).
+ *  `once`: the same dialog with its command on one row, where Codex's rows settle every break of it, or as it was drawn (#6253).
+ *  `linked`: an approval's own rows that hold a link, so its yes is the computer's (engines/kit/questionPane.ts `heldCard`). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number; spaced?: ReadonlySet<string>; drawn?: string; once?: FoundDialog; linked?: string }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean
@@ -219,5 +222,6 @@ export interface ScreenReading {
  *  a question queued while the turn goes on (#5520). */
 export type PaneAsk = Pick<ScreenReading, 'question' | 'dialog' | 'queued'>
 export interface EngineScreen {
-  inspect(capture: string): ScreenReading
+  /** [cols]: how wide the pane is, where its terminal said it with the text: a question's reader alone is told. */
+  inspect(capture: string, cols?: number): ScreenReading
 }

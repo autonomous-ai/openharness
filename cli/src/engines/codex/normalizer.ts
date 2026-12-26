@@ -2,6 +2,7 @@ import type { EngineNormalizer } from '../types.js'
 import type { LastTurnText, LiveEvent, SessionEvent } from '../../lib/normalize.js'
 import { quotaStop } from '../../cable/quotaStop.js'
 import { literalToolCall } from '../../lib/literalToolCall.js'
+import { taggedText } from '../kit/taggedText.js'
 import { TurnAsking } from '../kit/turnAsking.js'
 import {
   codexToolDescriptor,
@@ -263,15 +264,12 @@ function goalObjective(item: JsonObject): string | null {
   const content = Array.isArray(item.content) ? item.content : []
   const text = content.map((part) => string(object(part)?.text)).filter(Boolean).join('\n')
   if (!text.includes('<codex_internal_context source="goal">')) return null
-  return text.match(/<objective>\s*([\s\S]*?)\s*<\/objective>/)?.[1]?.trim() || null
+  return taggedText(text, 'objective') || null
 }
 
 function subagentNotification(item: JsonObject): { childId: string; result: ChildResult } | null {
   if (item.role !== 'user') return null
-  const content = textContent(item)
-  const match = /<subagent_notification>\s*([\s\S]*?)\s*<\/subagent_notification>/.exec(content)
-  if (!match) return null
-  const parsed = parseObject(match[1])
+  const parsed = parseObject(taggedText(textContent(item), 'subagent_notification'))
   const childId = string(parsed?.agent_path) || string(parsed?.agent_id)
   const status = object(parsed?.status)
   if (!childId || !status) return null

@@ -1049,6 +1049,89 @@ void main() {
       await tester.pump();
     }
 
+    // #6228: agents wrote for 75 minutes to one that Tab Activity called idle.
+    testWidgets(
+      'an agent whose turn fails is failed in Tab Activity and in People, also '
+      'with a command running, until its next turn starts',
+      (tester) async {
+        final (app, d, tab) = await _started(tester, panes: ['m/a0', 'm2/b0']);
+        d.harnesses = [_row('m', 'a0', summary: 'built it'), _row('m2', 'b0')];
+        app.machineStates['m2']!.agents = [
+          agentFrame('b0', background: {'count': 1}),
+        ];
+        await mount(tester, app);
+        await tester.tap(_key('swarm-tab-activity-button'));
+        await tester.pump();
+        await tester.pump();
+        void says(String harness, String mark, String line) {
+          expect(
+            tester.widget<Text>(_key('tab-activity-state:$harness')).data,
+            mark,
+            reason: harness,
+          );
+          expect(
+            find.descendant(
+              of: _key('tab-activity-harness:$harness'),
+              matching: find.text(line),
+            ),
+            findsOneWidget,
+            reason: harness,
+          );
+        }
+
+        Future<void> turn(String type, {bool error = false}) async {
+          for (final (machine, agent) in [('m', 'a0'), ('m2', 'b0')]) {
+            await app.handleEventForTest(machine, {
+              'type': type,
+              'agentId': agent,
+              'payload': {if (error) 'error': true},
+            });
+          }
+          await tester.pump();
+          await tester.pump();
+        }
+
+        says('m/a0', '○', 'idle · built it');
+        says('m2/b0', '○', 'background');
+        await turn('turn_started');
+        await turn('turn_ended', error: true);
+        says('m/a0', '○', 'failed · built it');
+        says('m2/b0', '○', 'failed');
+
+        // The same tab's People, from its log.
+        await search(tester, '> show agent messages');
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(_key('agent-messages-tab:people'));
+        await tester.pump();
+        await tester.pump();
+        for (final harness in ['m/a0', 'm2/b0']) {
+          expect(
+            find.descendant(
+              of: _key('people-harness:$harness'),
+              matching: find.textContaining(RegExp(r' · failed$')),
+            ),
+            findsOneWidget,
+            reason: harness,
+          );
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        await turn('turn_started');
+        says('m/a0', '●', 'built it');
+        says('m2/b0', '●', 'working');
+        await turn('turn_ended');
+        says('m/a0', '○', 'idle · built it');
+        says('m2/b0', '○', 'background');
+        await tester.pumpWidget(const SizedBox());
+        // The turns' previews are told 80 ms later.
+        await tester.pump(const Duration(milliseconds: 100));
+      },
+    );
+
     // Final review I1: support alone is not the account's switch.
     testWidgets(
       'with the account\'s Agent Messages switch off, no tab bar button and no palette command; on, both',

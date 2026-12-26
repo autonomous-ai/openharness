@@ -14,7 +14,7 @@
  *   hears it, from the core's start, for each service its process says hears that kind (harnessd/services.ts `hears`),
  *   as each was held before this shape (core/serviceLinks.ts `untilDelivered`).
  *
- * `running` is said at every look at an agent: a create, a fork, a resume, a start's restore, every discovery pass. A
+ * `running` is said at every look at an agent: a create, a fork, a restart, a resume, a start's restore, every discovery pass. A
  * follower that asks for each (`each`) of every agent (the workspaces) hears a look whose view differs from the one it
  * was last told: at 128 harnesses a frame of every agent at every pass was most of the idle daemon's per-harness cost
  * (#5674). One that asks for each and narrows it with `having` to the agents whose row has those fields set (the
@@ -153,7 +153,7 @@ export function createAgentLife(deps: AgentLifeDeps) {
 
   return {
     frameEpoch: (agentId: string): string | undefined => frameEpochs.get(agentId),
-    /** A look at a live agent: a create, a fork, a resume, a start's restore, a discovery pass (every agent it sees). */
+    /** A look at a live agent: a create, a fork, a restart, a resume, a start's restore, a discovery pass (every agent it sees). */
     running(session: RegisteredSession): void {
       let key: string | undefined
       for (const follower of listeners) key = look(follower, session, key)

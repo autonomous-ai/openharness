@@ -8,7 +8,7 @@ import { createQuestionControls } from './questionControls.js'
 
 const denied = { version: 1, error: 'ANSWER_FAILED' }
 const row = { number: '2', label: 'Coffee', checked: false }
-const step: QuestionStep = { kind: 'select', row, enterSubmits: true }
+const step: QuestionStep = { kind: 'select', row }
 const deferred = <T>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r }); return { promise, resolve } }
 function setup(engine: 'claude' | 'codex' = 'claude', isolated = true, connected = true) {
   let session = { agentId: 'agent', sessionId: 'session', engine, active: true, boundAt: 1, tmuxPane: '%1' } as RegisteredSession

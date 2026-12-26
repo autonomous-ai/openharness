@@ -86,6 +86,21 @@ describe('the account\'s routes, answered by the gateway', () => {
     expect(await routes('POST', '/api/product-usage/settings', '{"enabled":false}')).toEqual({ status: 200, body: { method: 'POST', path: '/api/product-usage/settings', body: { enabled: false } } })
   })
 
+  it('forwards macOS Desktop stalls through the signed-in route and counts unknown names once', async () => {
+    const backend = vi.fn<AccountBackend>(async () => ({ status: 200, body: { success: true } }))
+    const routes = accountRoutes(backend)
+    const path = '/api/product-usage/report'
+    const desktop = JSON.parse(readFileSync(new URL('../../../tests/fixtures/desktop-product-usage-report.json', import.meta.url), 'utf8'))
+    const counters = { health_desktop_stall_watched: 1, health_desktop_stall_day_over_1s: 1,
+      health_desktop_stall_file_io_1s_to_5s: 2, health_desktop_stall_dart_over_5s: 1 }
+    const report = { ...desktop, counters }
+    expect(await routes('POST', path, JSON.stringify(report))).toEqual({ status: 200, body: { success: true } })
+    expect(backend).toHaveBeenLastCalledWith('POST', path, report)
+    const mixed = { ...report, counters: { ...counters, health_desktop_stall_future_over_5s: 1, unknown: 1 } }
+    expect(await routes('POST', path, JSON.stringify(mixed))).toEqual({ status: 200, body: { success: true } })
+    expect(backend).toHaveBeenLastCalledWith('POST', path, { ...report, counters: { ...counters, health_desktop_report_unknown_metric: 1 } })
+  })
+
   it('forwards an app\'s usage report without the names it does not know, bounded, with a busy answer\'s Retry-After', async () => {
     const backend = vi.fn<AccountBackend>(async () => ({ status: 200, body: { success: true } }))
     const routes = accountRoutes(backend)

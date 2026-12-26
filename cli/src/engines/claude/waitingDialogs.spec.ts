@@ -84,10 +84,15 @@ describe('Claude Code\'s permission or question over a draft', () => {
     // A notice on the row between that sentence and the box, the sentence cut to one row on a narrow pane (#6218): read
     // as no dialog, a message from an app was typed onto the draft and sent with it, the permission still waiting.
     'permission-effort-2.1.358-80x24', 'permission-effort-2.1.358-50x24', 'permission-effort-2.1.358-40x24', 'permission-effort-2.1.358-30x24',
+    // Narrower still, cut within `message` (#6222).
+    'permission-effort-2.1.358-28x24', 'permission-effort-2.1.358-24x24',
     'question-effort-2.1.358-80x24', 'question-effort-2.1.358-40x24', 'permission-ultracode-2.1.358-80x24', 'permission-ultracode-2.1.358-40x24',
     'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
     // Other dialogs: a notebook's cell, an edit whose foot is out of sight, a tool of a server, a question's tabs.
     'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24',
+    // An MCP server's form or URL to open, whose sentence ends on one key more (#6222).
+    'form-2.1.358-80x24', 'form-effort-2.1.358-80x24', 'form-effort-2.1.358-64x24', 'form-effort-2.1.358-40x24', 'form-effort-2.1.358-28x24',
+    'url-effort-2.1.358-80x24', 'url-effort-2.1.358-40x24',
     // The draft says the same words itself.
     'typed-both-asked-2.1.358-80x24', 'typed-rows-asked-2.1.358-80x24']
   const draft = (name: string) => own(`draft-${name}.txt`)
@@ -101,6 +106,20 @@ describe('Claude Code\'s permission or question over a draft', () => {
     ['permission-cleared-2.1.358-80x24', 'permission_open'], ['question-cleared-2.1.358-80x24', 'question_open'],
   ] as const)('reads draft-%s, the box cleared, as its own %s', (name, hold) => {
     expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  it.each(['form', 'url'])('reads draft-%s, the box cleared, as the server\'s own', (name) => {
+    expectWaiting(draft(`${name}-cleared-2.1.358-80x24`), 'mcp_input', 'mcp_input_open')
+  })
+  // Its longer ending counts whole or cut, under a dialog alone.
+  it.each<[string, (rows: string[], at: number) => string[]]>([
+    ['another key at its end', (rows, at) => rows.with(at, rows[at]!.replace('esc to decline', 'esc to leave'))],
+    ['a word more', (rows, at) => rows.with(at, rows[at]!.replace('esc to decline', 'esc to decline now'))],
+    ['no dialog over it', (rows, at) => rows.map((row, index) => (index < at && /^─{6}/.test(plain(row)) ? '' : row))],
+  ])('does not read a form\'s sentence with %s', (_what, change) => {
+    const form = draft('form-effort-2.1.358-80x24').split('\n'), changed = change(form, form.findIndex((row) => plain(row).includes('esc to decline')))
+    expect(changed).not.toEqual(form)
+    expect(screen.inspect(changed.join('\n')).dialog).toBeNull()
   })
 
   // It is read by the rows at the box alone, so what the dialog's heading holds changes nothing: a count of what waits, or
@@ -176,7 +195,7 @@ describe('Claude Code\'s permission or question over a draft', () => {
 
     it.each([
       ['two rows between it and the box', [...noted.slice(0, notice), noted[notice]!, ...noted.slice(notice)]],
-      ['the sentence cut before `message`', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your …')],
+      ['the sentence cut before `clear`', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or …')],
       ['another sentence, cut', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your messages …')],
       ['words behind the cut', noted.with(notice - 1, '\u001b[39m  \u001b[38;5;248mSend or clear your message … now')],
     ])('reads no dialog over a draft: %s', (_what, changed) => {
@@ -255,19 +274,87 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(read(tall.with(mark, ` ${tall[mark]}`).slice(dashed + 1))).not.toBe('draft')
   })
 
-  // Made from the capture. An MCP server's form says more in that sentence: it is no dialog of this kind but its turn's (#6216),
-  // whatever its notice row says and wherever a narrow pane cuts it, until the cut leaves the two one.
-  it('reads an MCP server\'s form over a draft as its turn\'s, by the same rows', () => {
+  // Made from the capture. An MCP server's form says more in that sentence: told as the others are (#6222), whatever its notice
+  // row says and wherever a narrow pane cuts it.
+  it('reads an MCP server\'s form over a draft by the same rows', () => {
     const form = own('draft-mcp-form-2.1.358-80x24.txt').split('\n'), foot = form.findIndex((row) => plain(row).includes('Send or clear your message'))
     const says = (words: string, notice = form[foot + 1]!) => screen.inspect(form.with(foot, `\u001b[39m  \u001b[38;5;248m${words}`).with(foot + 1, notice).join('\n'))
     const whole = `${WORDS.trim()} · esc to decline`, effort = `\u001b[39m${' '.repeat(60)}\u001b[38;5;248m◐ medium · /effort`
     expect(foot).toBeGreaterThan(0)
-    for (const read of [says(whole), says(whole, effort), says(`${whole.slice(0, -4)}…`, effort)]) expect(read).toMatchObject({ dialog: null, turn: { drawn: true } })
-    expect(says(`${WORDS.trim().slice(0, -3)}…`, effort).dialog).toBe('draft')
-    // With no rule at the pane's edge over it, as a reply sets its rows in, it is neither.
+    for (const read of [says(whole), says(whole, effort), says(`${whole.slice(0, -4)}…`, effort), says(`${WORDS.trim().slice(0, -3)}…`, effort)]) {
+      expect(read).toMatchObject({ dialog: 'draft', messageHold: 'draft_open' })
+      expect(read.turn).toBeUndefined()
+    }
+    // With no rule at the pane's edge over it, as a reply sets its rows in, it is none.
     const reply = form.map((row, index) => index < foot && /^─{6,}/.test(plain(row)) ? '● made-up words' : row).join('\n')
     expect(screen.inspect(reply)).toMatchObject({ dialog: null })
     expect(screen.inspect(reply).turn?.drawn).not.toBe(true)
+  })
+
+  // A plan to approve is not drawn at all while a draft stands in the box: one sentence over the notice row says that it waits
+  // (#6222). Read as no dialog, its hook's wait was taken back, and a message from an app was sent with the draft.
+  describe('a plan that waits behind it', () => {
+    const PLAN = ['plan-2.1.358-80x24', 'plan-effort-2.1.358-160x50', 'plan-effort-2.1.358-80x24', 'plan-effort-2.1.358-40x24', 'plan-effort-2.1.358-28x24',
+      'plan-effort-2.1.358-24x24', 'plan-two-rows-2.1.358-80x24',
+      // A message queued before it, and a conversation longer than the pane: no blank row over the sentence.
+      'plan-queued-2.1.358-80x24', 'plan-long-2.1.358-80x24',
+      // A mod's band between the sentence and the notice row, of one row and as tall as Claude Code draws one.
+      'plan-band-2.1.358-80x24', 'plan-band-tall-2.1.358-80x24', 'plan-band-tall-2.1.358-40x24']
+    it.each(PLAN)('reads draft-%s as the dialog over a draft, held, and no question', (name) => {
+      expectWaiting(draft(name), 'draft', 'draft_open')
+      expect(JSON.stringify(screen.inspect(draft(name)))).not.toContain('made-up sentence')
+    })
+
+    it.each(['cleared', 'sent'])('reads the plan itself once the draft is %s', (how) => {
+      expect(screen.inspect(draft(`plan-${how}-2.1.358-80x24`))).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { permission: true } })
+    })
+
+    // A reply's rows are set in by two, the person's words stand in the box, and a band is drawn at any time.
+    it.each(['reply-line-plain', 'reply-line-span', 'typed-line', 'typed-line-rows', 'band', 'band-working'])('is not said by %s', (name) => {
+      expect(screen.inspect(draft(`${name}-2.1.358-80x24`))).toMatchObject({ dialog: null, messageHold: null })
+    })
+
+    const drawn = draft('plan-effort-2.1.358-80x24').split('\n')
+    const first = drawn.findIndex((row) => plain(row).startsWith('Claude has a question for you.'))
+    it.each<[string, (row: string) => string]>([
+      ['set in by two, as a reply is', (row) => `  ${row}`],
+      ['behind a reply\'s mark', (row) => (row.includes('Claude has') ? `● ${row}` : row)],
+      // Claude Code has this one too, for what stops no turn.
+      ['of a suggestion', (row) => row.replace('a question', 'a suggestion')],
+      ['with a word more', (row) => row.replace('typing.', 'typing. Now')],
+      ['cut short', (row) => row.replace('typing.', '')],
+    ])('is not said by the sentence %s', (_what, change) => {
+      expect(first).toBeGreaterThan(0)
+      const changed = drawn.with(first, change(drawn[first]!)).with(first + 1, change(drawn[first + 1]!))
+      expect(changed).not.toEqual(drawn)
+      expect(screen.inspect(changed.join('\n'))).toMatchObject({ dialog: null, messageHold: null })
+    })
+    it('is not said over an empty box', () => {
+      const box = drawn.findIndex((row) => plain(row).startsWith('❯ half'))
+      expect(screen.inspect(drawn.with(box, '\u001b[38;5;248m❯\u00a0\u001b[39m\u001b[7m \u001b[0m').join('\n')).dialog).toBeNull()
+    })
+    // With an IDE connected (#6246): its label alone is no draft, so nothing waits behind it, over one row or two.
+    it.each(['80x24', '40x24', '28x24'])('is not said over the label of what an IDE has open: %s', (size) => {
+      const said = draft(`plan-effort-2.1.358-${size}`).split('\n'), empty = own(`ide-long-box-empty-2.1.358-${size}.txt`).split('\n')
+      const box = (rows: string[]) => rows.findLastIndex((row) => plain(row).startsWith('❯')) - 1
+      expect(plain(empty[box(empty) + 1]!)).toContain('[⧉ In made-up')
+      expect(screen.inspect([...said.slice(0, box(said)), ...empty.slice(box(empty))].join('\n'))).toMatchObject({ dialog: null, messageHold: null, pane: { draft: false } })
+    })
+    // What stands over the box, a band with it, takes half of the pane at most.
+    it('is not said higher than half the pane', () => {
+      const [head, tail] = [drawn.slice(0, first + 2), drawn.slice(first + 2)]
+      expect(screen.inspect([...head, ...Array.from({ length: 20 }, () => ''), ...tail].join('\n')).dialog).toBeNull()
+    })
+  })
+
+  // Beside the label of what an IDE has open it is a draft as any; with the label alone Claude Code draws the dialog itself.
+  it.each(['80x24', '40x24'])('reads a plan and a permission beside an IDE\'s label: %s', (size) => {
+    for (const asked of ['plan', 'permission']) {
+      const over = own(`ide-${asked}-draft-2.1.358-${size}.txt`)
+      expectWaiting(over, 'draft', 'draft_open')
+      expect(JSON.stringify(screen.inspect(over))).not.toMatch(/notes|made-up/)
+      expect(screen.inspect(own(`ide-${asked}-box-empty-2.1.358-${size}.txt`))).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { permission: true } })
+    }
   })
 
   it.each(['typed-both-2.1.358-80x24', 'typed-rows-2.1.358-80x24'])('reads the same words typed into an idle box as a draft: %s', (name) => {

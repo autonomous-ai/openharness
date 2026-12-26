@@ -29,6 +29,9 @@ import { AuthSessionError } from './lib/authSession.js'
 import type { AuthSessionManager } from './lib/authRefresh.js'
 import { WS_IDLE_DEADLINE_MS as IDLE_DEADLINE_MS } from './lib/wsLiveness.js'
 import { TerminalStreamManager } from './lib/terminalStreamManager.js'
+import { AskQuestionController, questionRequestId, type QuestionView } from './lib/questionController.js'
+import { screenFor } from './engines/screens.js'
+import { createQuestionControl } from './engines/codex/questionControl.js'
 import type { TerminalBackendCoordinator } from './lib/terminalBackendCoordinator.js'
 import { decodeTerminalLocal, encodeTerminalLocal, TerminalBinaryKind } from './lib/terminalBinary.js'
 import { registry, type RegisteredSession } from './lib/registry.js'
@@ -4384,6 +4387,65 @@ describe('question_response reports what became of the answer', () => {
       })])
     })
     await socket.stop()
+  })
+
+  // A client may only watch its agent's terminal (`terminal_open` with `watch: true`) and still answer. In a Codex
+  // form a number answers the question it stands on and goes to the next: an Enter after it answered that next one too (#6262).
+  it('a client that only watches answers Codex\'s form by the number alone', async () => {
+    const pane = (name: string) => readFileSync(new URL(`./engines/codex/__fixtures__/form-${name}-0.180.0-80x30.txt`, import.meta.url), 'utf8')
+    const panes = [pane('1-of-2'), pane('2-of-2')]
+    const read = (capture: string) => screenFor('codex').inspect(capture).question as QuestionView
+    const session = { agentId: 'a-form', sessionId: 's-form', engine: 'codex', active: true, registeredAt: Date.now(),
+      runtimes: [{ backend: 'tmux', paneId: '%7303' }], primaryRuntimeKey: 'tmux:default:%7303' } as unknown as RegisteredSession
+    const socket = relaySocket('token')
+    const frames: Array<{ type: string; payload: Record<string, unknown> }> = []
+    socket.registerLocalClient('local:phone', { sendFrame: (frame) => { frames.push(frame as typeof frames[number]); return true }, sendBinary: () => true })
+    const terminals = new TerminalStreamManager({
+      terminals: { openStream: async () => ({ state: 'succeeded', value: {
+        runtime: { backend: 'tmux', paneId: '%7303' }, beginSnapshot: () => {}, endSnapshot: () => {}, close: async () => {},
+        snapshot: async () => ({ state: 'succeeded', value: { bytes: Buffer.from(panes[0]), cols: 80, rows: 30 } }),
+      } }) } as unknown as TerminalBackendCoordinator,
+      resolveAgent: (id) => id === session.agentId ? session : undefined,
+      sendTarget: (_connId, type, payload) => { frames.push({ type, payload }); return true },
+      sendBinaryTarget: () => true,
+      streamingAvailable: true,
+    })
+    socket.setTerminalStreamManager(terminals)
+    // Codex as measured: a number answers its question and moves on; Enter answers the one it stands on by its first row.
+    let at = 0
+    const keys: string[] = [], answered: string[] = []
+    const controller = new AskQuestionController({
+      getSession: () => session, asking: () => 'turn|', acquireControl: () => () => {}, wait: async () => {},
+      sendText: async () => false, sendKey: async () => false,
+      capture: async () => panes[at] ?? '› Ask Codex to do anything\n',
+      readQuestion: async (_, capture) => read(capture),
+      questionControlFor: () => ({ apply: (step) => createQuestionControl(async () => {}).apply(step, {
+        text: async () => false,
+        key: async (key) => {
+          keys.push(key)
+          const row = at < panes.length ? read(panes[at]).rows.find(({ number }) => number === (key === 'Enter' ? '1' : key)) : undefined
+          if (row) { answered.push(row.label); at++ }
+          return true
+        },
+      }) }),
+    })
+    bindQuestionResponse(socket, (payload) => controller.answer(payload))
+    try {
+      await terminals.handleFrame('local:phone', 'terminal_open', {
+        requestId: 'chat', protocolVersion: 3, agentId: session.agentId, cols: 80, rows: 30, takeover: false, watch: true,
+      })
+      expect(frames.find((f) => f.type === 'terminal_ready')?.payload).toMatchObject({ readOnly: true })
+      const requestId = questionRequestId(session.sessionId, read(panes[0]), 'turn|')
+      await dispatchDown(socket, { type: 'question_response', payload: {
+        agentId: session.agentId, requestId, answers: { 'Where should the tomatoes go?': 'South wall' } } }, 'local:phone', 'local')
+      await vi.waitFor(() => expect(frames.find((f) => f.type === 'question_response_result')?.payload).toEqual({ requestId, ok: true }))
+      expect(keys).toEqual(['2'])
+      // The second question is still the person's to answer.
+      expect(answered).toEqual(['South wall'])
+    } finally {
+      await socket.unregisterLocalClient('local:phone')
+      await socket.stop()
+    }
   })
 })
 

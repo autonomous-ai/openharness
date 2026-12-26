@@ -1449,7 +1449,7 @@ describe('every captured dialog keeps its requestId', () => {
     'permission-muse.txt': 'q_2d480eba',
     'permission-opencode.txt': 'q_0f7b7b0e',
     'question-agy.txt': 'q_c81fea46',
-    'question-codex.txt': 'q_f50314d5',
+    'question-codex.txt': 'q_fba42dc9',
     'question-commandcode.txt': 'q_66cbf314',
     'question-copilot.txt': 'q_101c92a4',
     'question-devin-multi.txt': 'q_19c3200e',
@@ -1536,6 +1536,10 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
       // approved on the computer alone (#6060).
       if (file === 'permission-agy.txt' && /^(?: {2}↑\/↓ Navigate|\? )/m.test(stripVTControlCharacters(paneOf(other)))) {
         for (const read of under) expect(read).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
+      } else if (file.includes('-hermes') && /^\s*│\s*❯\s*\d+\./m.test(stripVTControlCharacters(paneOf(other))) && alone?.kind === 'question') {
+        // Under another box with a highlighted row, which is the live one is not known: the same rows, on the computer (#6251).
+        const held = { ...alone, typeRow: null, rows: alone.rows.map((row) => ({ ...row, onComputer: true })) }
+        for (const read of under) expect(read).toMatchObject(held)
       } else expect({ other, under }).toEqual({ other, under: [alone, alone] })
     }
   })

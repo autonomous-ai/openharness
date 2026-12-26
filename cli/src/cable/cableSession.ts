@@ -2528,7 +2528,7 @@ export class CableSession {
           .then((stopped) => {
             if (this.stops.get(agentId) !== press) return
             this.stops.delete(agentId)
-            return stopped ? undefined : this.notAnswered(agentId)
+            return stopped ? undefined : this.notAnswered(agentId, 'not_stopped')
           })
           .catch((error: unknown) => this.fault(error))
         return
@@ -5112,10 +5112,13 @@ export class CableSession {
    * forward, so by the time anyone could answer "is it on screen" the answer was yes — every question
    * came through quiet, no row was ever recorded, and looking away later left nothing behind.
    */
-  async question(agentId: string, id: string, questions: unknown): Promise<void> {
+  async question(agentId: string, id: string, questions: unknown, worded = false): Promise<void> {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
     this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong))
+    // [worded]: the words of a wait told as a dialog before, whose Needs you row rang here: told, so the round dial files
+    // them with no second beep (#6222). One with no such row was told nothing yet.
+    if (worded && this.needs && this.questionTier) this.questionInbox.rang(agentId, id)
     // During a greeting too: the core asks its open questions again while the dial greets, after its marking ran. Not one
     // this dial was told since it greeted: telling its row as rung again would drop what NeedsDial keeps of it, and a row
     // the person set aside would come back opening by itself.
@@ -5335,12 +5338,13 @@ export class CableSession {
     await this.send({ t: 'toast', text: toastText(line) })
   }
 
-  /** Words, a Stop or an answer the router refused, as its agent's machine could not be reached (#5598), or a Stop that
-   *  failed on this computer (#6216). An agent the host cannot describe (the fleet off) is named by the ring the dial holds;
-   *  one the ring lacks too is refused by Harness, never "Not sent:  did not answer." with no name (#5598 review). */
-  private notAnswered(agentId: string): Promise<void> {
+  /** Words or an answer the router refused, as its agent's machine could not be reached (#5598); or a Stop refused so, or
+   *  that failed on this computer, its key gone in or not (#6216). A Stop whose answer was lost on its way counts as failed.
+   *  An agent the host cannot describe (the fleet off) is named by the ring the dial holds; one the ring lacks too is
+   *  refused by Harness, never "Not sent:  did not answer." with no name (#5598 review). */
+  private notAnswered(agentId: string, kind: 'no_answer' | 'not_stopped' = 'no_answer'): Promise<void> {
     const name = this.whoIs(agentId).name || this.lastRing.find((a) => a.id === agentId)?.name
-    return this.toast(name ? { kind: 'no_answer', name } : { kind: 'refused', app: 'harness' })
+    return this.toast(name ? { kind, name } : { kind: 'refused', app: 'harness' })
   }
 
   /** A hand turned the dial to `agentId`: a turn still resting on another agent ends there, and this one rests if a rest

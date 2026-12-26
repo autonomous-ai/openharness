@@ -1,0 +1,12 @@
+[38;5;248mMake two made-up notes files
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m touch notes.txt && cp notes.txt garden-notes-for-the-spring-and-the-summer.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes
+[39m   [38;5;248m2. [39mYes, and don't ask again for [1mtouch notes.txt[0m and [1mcp notes.txt 
+[0m      [1mgarden-notes-for-the-spring-and-the-summer.txt[0m commands in [1m/tmp/garden
+[0m   [38;5;248m3. [39mYes, and switch to auto mode[38;5;248m · auto mode handles these prompts for you
+[39m   [38;5;248m4. [39mNo
+[38;5;220m ↑ 2 more lines 
+[39m [38;5;248mtab to amend · esc to cancel

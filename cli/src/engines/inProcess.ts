@@ -124,10 +124,10 @@ export function engineNow<Name extends OtherEngine>(name: Name, why: string): In
  * core reads as an unreadable screen, when their readers could not load, and for any engine not theirs.
  */
 export async function inProcessScreen(engine: AgentEngine, capture: string | null,
-  waiting?: readonly string[] | null): Promise<ScreenReading | undefined> {
+  waiting?: readonly string[] | null, cols?: number): Promise<ScreenReading | undefined> {
   if (isTerminalEngine(engine)) return terminalScreen(capture)
   if (!isOtherEngine(engine)) return undefined
-  return (await loadEngine('screens'))?.legacyScreen(engine, capture, waiting)
+  return (await loadEngine('screens'))?.legacyScreen(engine, capture, waiting, cols)
 }
 
 /**

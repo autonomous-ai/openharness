@@ -45,7 +45,8 @@ describe.each([
   ['claude', 'question-single', CLAUDE_PROMPT],
   ['codex', 'question-codex', CODEX_PROMPT],
 ] as const)('%s with an answered dialog in scrollback', (engine, name, composer) => {
-  const dialog = fixture(name)
+  // Codex's draws two of its four answers (#6258): here those two are all.
+  const dialog = fixture(name).replace('option 1/4', 'option 1/2')
   const answered = `${dialog}\n\n${composer}`
 
   it('does not treat the old question or permission as open below a live composer', () => {
