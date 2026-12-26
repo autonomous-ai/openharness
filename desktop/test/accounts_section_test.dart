@@ -767,7 +767,7 @@ void main() {
   );
 
   testWidgets(
-    'a reading says its age from an hour on, and is none once its window has reset',
+    'a reading says its reset however old, and is none once its window has reset',
     (tester) async {
       final f = _Fixture(tester);
       _Json ago(Duration ago) => {
@@ -796,7 +796,7 @@ void main() {
       await f.show();
       f
         ..has('default', '61% used · resets in 3h 11m')
-        ..has('work', '61% used · 1h ago')
+        ..has('work', '61% used · resets in 3h 11m')
         ..has('lab', 'Usage unavailable');
       expect(f.within('default', find.byType(UsageBar)), findsOneWidget);
       expect(f.within('work', find.byType(UsageBar)), findsOneWidget);

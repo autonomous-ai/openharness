@@ -957,7 +957,7 @@ void main() {
     );
 
     testWidgets(
-      'a figure ages, and goes at its reset, at its own minute (native=$native)',
+      'an old figure stays as it is, and goes at its reset, at its own minute (native=$native)',
       (tester) async {
         final footer = await _AgingFooter.show(
           tester,
@@ -965,14 +965,14 @@ void main() {
           native: native,
         );
         expect(footer.strip, '61%');
-        expect(await footer.minutes(7), [0, 0, 1, 0, 0, 0, 1]);
+        expect(await footer.minutes(7), [0, 0, 0, 0, 0, 0, 1]);
         expect(footer.strip, '—');
         await footer.close();
       },
     );
 
     testWidgets(
-      'the focused pane\'s account ages at its own minute (native=$native)',
+      'the focused pane\'s account says no age as it grows old (native=$native)',
       (tester) async {
         final footer = await _AgingFooter.show(
           tester,
@@ -983,8 +983,8 @@ void main() {
           native: native,
         );
         expect(footer.pane, 'work 61%');
-        expect(await footer.minutes(4), [0, 0, 1, 0]);
-        expect(footer.pane, 'work 61% · 1h');
+        expect(await footer.minutes(4), [0, 0, 0, 0]);
+        expect(footer.pane, 'work 61%');
         await footer.close();
       },
     );
