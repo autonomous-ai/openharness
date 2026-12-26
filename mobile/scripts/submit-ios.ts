@@ -23,6 +23,16 @@ const TOKEN_LIFE_S = 15 * 60;
 const REQUEST_TIMEOUT_MS = 120_000;
 // 2,000 rows at 50 a page: far above any list this app has, and still a bound.
 const MAX_PAGES = 40;
+// The most any query here asks for (limit=200); a page's included rows, one include a row, as many.
+const MAX_PAGE_ROWS = 200;
+// A page of 200 rows, each text at Apple's limit, is well under 1 MB: 8 MB is room to spare, and
+// still a bound on what one answer can hold in memory.
+const MAX_ANSWER_BYTES = 8 * 2 ** 20;
+// The largest display type's pixels, uncompressed with alpha, are 1290 x 2796 x 4 = 14.4 MB, which
+// a PNG of it doesn't pass: twice that is room to spare.
+const MAX_PICTURE_BYTES = 30 * 2 ** 20;
+// A picture is at most MAX_PICTURE_BYTES, and Apple's parts are megabytes each.
+const MAX_UPLOAD_PARTS = 50;
 const WAIT = { intervalMs: 2_000, limitMs: 300_000 };
 // A read that gets no answer, 429 or a server error is tried again, at most this many times in all,
 // the pause growing by WAIT.intervalMs each time. A write never is: the look after it decides.
@@ -253,6 +263,25 @@ function appleError(status: number, text: string): string {
   return [`status ${status}`, ...errors.slice(0, 3).map((e) => `code ${String(e.code)}, title ${String(e.title)}`)].join('; ');
 }
 
+// An answer's body, read as it comes so that one past its bound stops the run before it is all in
+// memory; a length said up front past the bound stops it before any of it is read.
+async function readBounded(res: Response, max: number, what: string): Promise<Buffer> {
+  const over = `${what}: the answer is over ${max / 2 ** 20} MB; not read`;
+  if (Number(res.headers.get('content-length')) > max) {
+    await res.body?.cancel();
+    stop(over);
+  }
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  // Leaving the loop by the stop cancels the rest of the body.
+  for await (const part of res.body ?? []) {
+    size += part.length;
+    if (size > max) stop(over);
+    parts.push(part);
+  }
+  return Buffer.concat(parts);
+}
+
 function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, pauseMs: number): Api {
   let token = '';
   let exp = 0;
@@ -285,8 +314,9 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
           redirect: 'manual',
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
-        text = await res.text();
-      } catch {
+        text = (await readBounded(res, MAX_ANSWER_BYTES, name)).toString('utf8');
+      } catch (e) {
+        if (e instanceof Stop) throw e;
         if (method !== 'GET') throw new Lost(name);
         res = undefined;
         continue;
@@ -315,6 +345,7 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
       for (let i = 0; next; i++) {
         if (i === MAX_PAGES) stop(`more than ${MAX_PAGES} pages at ${where.split('?')[0]}`);
         const doc = await call('GET', next);
+        if (doc.data.length > MAX_PAGE_ROWS || (doc.included?.length ?? 0) > MAX_PAGE_ROWS) stop(`more than ${MAX_PAGE_ROWS} rows in a page at ${where.split('?')[0]}`);
         data.push(...doc.data);
         included.push(...(doc.included ?? []));
         next = doc.links?.next;
@@ -941,15 +972,16 @@ async function removePicture(ctx: Ctx, type: string, setId: string, shot: Resour
 // the token.
 async function fileServer(what: string, url: string, init: RequestInit = {}): Promise<Buffer> {
   let res: Response;
-  let body: ArrayBuffer;
+  let body: Buffer;
   try {
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    body = await res.arrayBuffer();
-  } catch {
+    body = await readBounded(res, MAX_PICTURE_BYTES, what);
+  } catch (e) {
+    if (e instanceof Stop) throw e;
     return stop(`no answer ${what}`);
   }
   if (!res.ok) stop(`${what}: status ${res.status}`);
-  return Buffer.from(body);
+  return body;
 }
 
 async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Promise<string> {
@@ -968,7 +1000,10 @@ async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Pro
     if (e instanceof Lost) stop(`no answer while reserving ${name}; run again`);
     throw e;
   }
-  for (const op of made.attributes.uploadOperations ?? []) {
+  // Stopping here leaves the picture reserved and unfinished, which the next run removes.
+  const ops = made.attributes.uploadOperations ?? [];
+  if (ops.length > MAX_UPLOAD_PARTS) stop(`the store asked for ${Number(ops.length)} upload parts for ${name}; it takes at most ${MAX_UPLOAD_PARTS}`);
+  for (const op of ops) {
     const headers = Object.fromEntries((op.requestHeaders ?? []).map((h: { name: string; value: string }) => [h.name, h.value]));
     await fileServer(`uploading ${name}`, op.url, { method: op.method, headers, body: file.bytes.subarray(op.offset, op.offset + op.length) });
   }
