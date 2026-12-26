@@ -63,18 +63,13 @@ class UsageWindow {
   /// countdown; printing "resets in 0m" for an answer we never got would be a
   /// measurement invented out of a silence.
   final DateTime? resetsAt;
-
-  /// The countdown as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null
-  /// when there is no reset time or it has already passed.
-  ///
-  /// Minute granularity on purpose: a machine's figure is read at most once a
-  /// minute, so a seconds figure would be wrong for most of its life and would
-  /// need a second timer to stop being wrong.
-  String? resetsInLabel({DateTime? now}) =>
-      countdownLabel(resetsAt, now ?? DateTime.now());
 }
 
-/// The time to [at] as [UsageWindow.resetsInLabel] prints it.
+/// The time to [at] as a reset line prints it — `4h 34m`, `5d 11h`, `43m` — or null when there is no reset time or it
+/// has already passed.
+///
+/// Minute granularity on purpose: a machine's figure is read at most once a minute, so a seconds figure would be wrong
+/// for most of its life and would need a second timer to stop being wrong.
 String? countdownLabel(DateTime? at, DateTime now) {
   if (at == null) return null;
   final left = at.difference(now);

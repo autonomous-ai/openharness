@@ -44,19 +44,12 @@ void main() {
 
   group('countdown', () {
     final now = DateTime(2026, 9, 8, 12);
-    UsageWindow at(Duration left) =>
-        UsageWindow(label: 'w', usedPercent: 1, resetsAt: now.add(left));
+    String? at(Duration left) => countdownLabel(now.add(left), now);
 
     test('reads in the largest two units that still say something', () {
-      expect(at(const Duration(minutes: 43)).resetsInLabel(now: now), '43m');
-      expect(
-        at(const Duration(hours: 4, minutes: 34)).resetsInLabel(now: now),
-        '4h 34m',
-      );
-      expect(
-        at(const Duration(days: 5, hours: 11)).resetsInLabel(now: now),
-        '5d 11h',
-      );
+      expect(at(const Duration(minutes: 43)), '43m');
+      expect(at(const Duration(hours: 4, minutes: 34)), '4h 34m');
+      expect(at(const Duration(days: 5, hours: 11)), '5d 11h');
     });
 
     test(
@@ -64,11 +57,8 @@ void main() {
       () {
         // Null is not zero: "resets in 0m" would be a measurement invented out
         // of a silence.
-        expect(
-          const UsageWindow(label: 'Fable', usedPercent: 0).resetsInLabel(),
-          isNull,
-        );
-        expect(at(const Duration(seconds: -5)).resetsInLabel(now: now), isNull);
+        expect(countdownLabel(null, now), isNull);
+        expect(at(const Duration(seconds: -5)), isNull);
       },
     );
   });
