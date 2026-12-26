@@ -248,7 +248,7 @@ class ProductMeasurement extends ChangeNotifier {
   String? _coverageDay;
   // The day each once-a-day measure was last counted; cleared with
   // collector_days' own day so the two stay comparable.
-  final _countedOn = <ProductHealthMeasure, String>{};
+  final _countedOn = <String, String>{};
   final _funnelSeen = <String, Set<ProductHealthMeasure>>{};
   final _funnelStarted = <String, DateTime>{};
   DateTime? _firstRunAt;
@@ -487,9 +487,9 @@ class ProductMeasurement extends ChangeNotifier {
     }
   }
 
-  void _coverage() {
+  void _coverage([String? day]) {
     if (!healthEnabled || !sharing || _disposed) return;
-    final day = _now().toUtc().toIso8601String().substring(0, 10);
+    day ??= _now().toUtc().toIso8601String().substring(0, 10);
     if (_coverageDay == day) return;
     _coverageDay = day;
     _count('ui', day, 'health_desktop_collector_days');
@@ -515,9 +515,59 @@ class ProductMeasurement extends ChangeNotifier {
     if (!healthEnabled || !sharing || _disposed) return;
     if (measure.vocabulary > proxyVocabulary) return;
     final day = _now().toUtc().toIso8601String().substring(0, 10);
-    if (_countedOn[measure] == day) return;
-    _countedOn[measure] = day;
-    health(measure);
+    _coverage(day);
+    _countOnce(day, 'health_desktop_${measure.wire}');
+  }
+
+  void _countOnce(String day, String metric) {
+    if (_countedOn[metric] == day) return;
+    _countedOn[metric] = day;
+    _count('ui', day, metric);
+  }
+
+  static const _stallPrefix = 'health_desktop_stall_';
+  static const _stallVocabulary = 12;
+  static const _stallPlaces = {
+    'clipboard',
+    'process_start',
+    'file_io',
+    'file_sync',
+    'socket_wait',
+    'webview',
+    'text_layout',
+    'raster_wait',
+    'swift_handler',
+    'dart',
+    'other',
+  };
+
+  /// A visible completion covers its own day even before the next sample.
+  String? _watchedStallDay() {
+    if (!healthEnabled ||
+        !sharing ||
+        _disposed ||
+        context!.platform != 'macos' ||
+        proxyVocabulary < _stallVocabulary) {
+      return null;
+    }
+    final day = _now().toUtc().toIso8601String().substring(0, 10);
+    _coverage(day);
+    _countOnce(day, '${_stallPrefix}watched');
+    return day;
+  }
+
+  void stallWatched() {
+    _watchedStallDay();
+  }
+
+  void visibleStall(int ms, String place) {
+    final day = _watchedStallDay();
+    if (day == null || ms < 1000) return;
+    _countOnce(day, '${_stallPrefix}day_over_1s');
+    if (ms >= 5000) _countOnce(day, '${_stallPrefix}day_over_5s');
+    final knownPlace = _stallPlaces.contains(place) ? place : 'other';
+    final bucket = ms >= 5000 ? 'over_5s' : '1s_to_5s';
+    _count('ui', day, '$_stallPrefix${knownPlace}_$bucket');
   }
 
   /// Observed readiness since process launch; only its coarse duration is kept.
@@ -835,6 +885,7 @@ class ProductMeasurement extends ChangeNotifier {
   /// after work or after time away 4, first-run/invite counters 5, an opened agent Browser 9 and
   /// the Layout palette's choice 11. Other health measures use [health] to wait for support before counting.
   static int _vocabularyOf(String metric) {
+    if (metric.startsWith(_stallPrefix)) return _stallVocabulary;
     if (LayoutChoice.values.any((choice) => choice.wire == metric)) {
       return LayoutChoice.vocabulary;
     }

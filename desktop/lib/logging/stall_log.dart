@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show channelBuffers;
 
 import 'package:flutter/services.dart';
 
@@ -8,7 +7,36 @@ import '../core/test_run.dart';
 import 'app_log.dart';
 import 'log_file.dart';
 
-const _channel = 'harness/stall_log';
+const _channel = MethodChannel('harness/stall_log');
+
+final appStallWatch = StallWatch();
+
+class StallWatch {
+  bool _running = false;
+  bool get running => _running;
+  void Function(int ms, String place)? onVisibleStall;
+
+  Future<void> start(String directory) async {
+    // A completion can arrive before the reply, even if the reply fails.
+    _channel.setMethodCallHandler(_handleCall);
+    try {
+      await _channel.invokeMethod<void>('start', directory);
+      _running = true;
+    } catch (error) {
+      appLog.warn('stall', 'stall log · not started', error: error);
+    }
+  }
+
+  Future<void> _handleCall(MethodCall call) async {
+    if (call.method != 'stall') return;
+    if (call.arguments
+        case {'ms': int ms, 'place': String place, 'visible': bool visible}
+        when ms >= 0) {
+      _running = true;
+      if (visible) onVisibleStall?.call(ms, place);
+    }
+  }
+}
 
 /// Starts the Mac runner's stall line (`MainThreadStallLog.swift`, #6256):
 /// when the main thread, which this app's Dart runs on, is held for over
@@ -19,15 +47,5 @@ const _channel = 'harness/stall_log';
 /// thread and write into the real log folder.
 void startStallLog() {
   if (!RuntimePlatform.isMacOS || kUnderTest) return;
-  // Each stall comes back on this channel as `stall`. Unhandled, it waits in
-  // the channel's one-message buffer, and a debug build would print a line
-  // for each one it pushes out.
-  channelBuffers.allowOverflow(_channel, true);
-  unawaited(
-    const MethodChannel(_channel)
-        .invokeMethod<void>('start', DailyLogFile.defaultDirectory.path)
-        .catchError((Object error) {
-          appLog.warn('stall', 'stall log · not started', error: error);
-        }),
-  );
+  unawaited(appStallWatch.start(DailyLogFile.defaultDirectory.path));
 }
