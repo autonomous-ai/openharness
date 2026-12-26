@@ -2367,10 +2367,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       return null;
     }
 
-    // Whether it went: reading crosses a platform boundary, and the pane may have changed agents, become read only,
-    // closed, or reconnected in that time. Text goes only to the pane that still owns the paste; a picture to the
-    // session it was read for, while that stream lives.
-    bool paste(Object? value) {
+    // Whether it went, for a picture once the agent has it: reading crosses a platform boundary, and the pane may have
+    // changed agents, become read only, closed, or reconnected in that time. Text goes only to the pane that still owns
+    // the paste; a picture to the session it was read for, while that stream lives.
+    var stalled = false;
+    FutureOr<bool> paste(Object? value) {
+      stalled = false;
       if (value is String && value.isNotEmpty) {
         if (!stillOwnsPaste()) return false;
         _controller.clearSelection();
@@ -2389,8 +2391,10 @@ class _TerminalPanelState extends State<TerminalPanel>
           return false;
         }
         if (value.length <= terminalLocalImagePasteMaxPayloadBytes) {
-          unawaited(_uploadPicture(target, value));
-          return true;
+          return _uploadPicture(target, value).then((pasted) {
+            stalled = !pasted && target.lastStalledUpload != null;
+            return pasted;
+          });
         }
         if (guest && stillOwnsPaste()) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -2413,10 +2417,18 @@ class _TerminalPanelState extends State<TerminalPanel>
     await target.readPaste(
       // A pane's read, the picture's too: it holds what comes after it itself, so a field's Enter does not wait on it.
       read: () => NativeClipboard.forPane(capture),
-      deliver: (value) {
-        if (paste(value)) return true;
-        if (stillShown()) say('Nothing was pasted. Try Paste again.');
-        return false;
+      deliver: paste,
+      refused: () {
+        // A stalled upload has said so itself.
+        if (stillShown() && !stalled) {
+          say('Nothing was pasted. Try Paste again.');
+        }
+      },
+      kept: () {
+        if (!stillShown()) return;
+        // Once on screen, however often Enter is pressed.
+        ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
+        say('Not sent: the picture is still on its way.');
       },
       unread: (error) {
         if (stillShown() && !sayIfClipboardUnread(error)) {
@@ -2426,7 +2438,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     );
   }
 
-  Future<void> _uploadPicture(TerminalSession target, Uint8List bytes) async {
+  Future<bool> _uploadPicture(TerminalSession target, Uint8List bytes) async {
     final pasted = await target.pasteImage(bytes);
     final stalled = target.lastStalledUpload;
     if (!pasted &&
@@ -2442,6 +2454,7 @@ class _TerminalPanelState extends State<TerminalPanel>
         ),
       );
     }
+    return pasted;
   }
 
   /// ⌘⌫ — kill back to the start of the line, the way a macOS text field does it.

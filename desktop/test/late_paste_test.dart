@@ -23,6 +23,9 @@ import 'terminal_clipboard_test.dart' show mount;
 
 final _unread = find.text('Could not read the clipboard. Try Paste again.');
 final _notPasted = find.text('Nothing was pasted. Try Paste again.');
+final _kept = find.text('Not sent: the picture is still on its way.');
+
+const _pictures = MethodChannel('harness/clipboard_image');
 
 class _Sent extends SentMessages {
   _Sent()
@@ -57,7 +60,59 @@ void main() {
   var link = Duration.zero;
   var linkUp = true;
 
+  /// The machine's side of a picture's upload: [wire] each way, or no answer at all while it is null.
+  Duration? wire;
+  String? refusal;
+  late List<String> controls;
+  var uploading = 0, uploaded = 0;
+
+  Future<void> machineSays(String type, Map<String, dynamic> payload) async {
+    final wait = wire, stream = session.streamId;
+    if (wait == null) return;
+    await Future<void>.delayed(wait);
+    await session.handleFrame(type, {'streamId': stream, ...payload});
+  }
+
+  void onUpload(String type, Map<String, dynamic> payload) {
+    controls.add(type);
+    if (type == 'terminal_chunked_upload_cancel') uploading = 0;
+    if (type != 'terminal_chunked_upload_begin') return;
+    uploading = payload['totalBytes'] as int;
+    uploaded = 0;
+    unawaited(
+      machineSays('terminal_chunked_upload_begin_result', {
+        'accepted': refusal == null,
+        'reason': ?refusal,
+      }),
+    );
+  }
+
+  Future<void> onChunk(TerminalBinaryFrame frame) async {
+    final wait = wire;
+    if (wait == null) return;
+    uploaded += frame.bytes.length;
+    final total = uploading, got = uploaded;
+    unawaited(
+      machineSays('terminal_chunked_upload_progress', {
+        'bytesWritten': got,
+        'totalBytes': total,
+      }),
+    );
+    if (got < total) return;
+    await Future<void>.delayed(wait);
+    // Cancelled on its way.
+    if (uploading == 0) return;
+    sent.add('picture $total');
+    unawaited(
+      machineSays('terminal_paste_image_result', {'outcome': 'clipboard'}),
+    );
+  }
+
   setUp(() {
+    wire = Duration.zero;
+    refusal = null;
+    controls = [];
+    uploading = uploaded = 0;
     sent = [];
     reads = [];
     link = Duration.zero;
@@ -72,6 +127,8 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_pictures, null);
   });
 
   void pane(
@@ -89,11 +146,19 @@ void main() {
             agentName: 'a0',
             engineId: 'claude',
             send: (type, payload) async {
+              if (type.startsWith('terminal_chunked_upload')) {
+                onUpload(type, payload);
+              }
               if (type != 'message') return true;
               if (linkUp) sent.add('message ${payload['content']}');
               return linkUp;
             },
             sendBinary: (frame) async {
+              if (frame.kind == TerminalBinaryKind.imagePaste) {
+                unawaited(onChunk(frame));
+                if (link > Duration.zero) await Future<void>.delayed(link);
+                return true;
+              }
               final paste = frame.kind == TerminalBinaryKind.paste;
               final bytes = utf8.decode(frame.bytes);
               if (!paste && sent.isNotEmpty && sent.last.startsWith('keys ')) {
@@ -376,6 +441,514 @@ void main() {
     });
   }
 
+  /// A pane on another computer, whose agent takes pictures: its clipboard is read once for text or picture.
+  void picturePane(
+    String description,
+    Future<void> Function(WidgetTester tester) body, {
+    TargetPlatform platform = TargetPlatform.macOS,
+  }) => pane(description, platform: platform, (tester) async {
+    app.stateOf('m')!.terminalImagePasteAvailable = true;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(_pictures, (
+      _,
+    ) {
+      reads.add(Completer());
+      return reads.last.future;
+    });
+    await body(tester);
+  });
+  Future<void> picture(WidgetTester tester, int bytes, {int mark = 1}) async {
+    reads.last.complete(Uint8List(bytes)..[0] = mark);
+    await tester.pump();
+  }
+
+  Future<void> settle(WidgetTester tester, [int turns = 60]) async {
+    for (var turn = 0; turn < turns; turn++) {
+      await wait(tester);
+    }
+  }
+
+  for (final (name, bytes, ms) in const [
+    ('small', 3, 0),
+    ('small', 3, 60),
+    ('1 MB', 1 << 20, 20),
+    ('3 MB', 3 << 20, 60),
+  ]) {
+    picturePane('a word and Enter go after a $name picture, $ms ms each way', (
+      tester,
+    ) async {
+      wire = Duration(milliseconds: ms);
+      link = Duration(milliseconds: ms ~/ 20);
+      await paste(tester);
+      session.terminal.textInput('two');
+      await enter(tester);
+      await wait(tester, 1000);
+      await picture(tester, bytes);
+      session.terminal.textInput('more');
+      await settle(tester, 150);
+      expect(sent, ['picture $bytes', 'keys two\rmore']);
+    });
+
+    picturePane('a message goes after a $name picture, $ms ms each way', (
+      tester,
+    ) async {
+      final box = session.sent = _Sent();
+      wire = Duration(milliseconds: ms);
+      link = Duration(milliseconds: ms ~/ 20);
+      await paste(tester);
+      await picture(tester, bytes);
+      final message = session.sendComposerText('hello');
+      session.terminal.textInput('b');
+      await settle(tester, 150);
+      expect(await message, isTrue);
+      expect(sent, ['picture $bytes', 'message hello', 'keys b']);
+      await session.sendComposerText('next');
+      expect(box.attached, [true, false]);
+    });
+  }
+
+  for (final how in ['refused', 'rejected']) {
+    picturePane('a $how picture lets the word go, and nothing from Enter on', (
+      tester,
+    ) async {
+      if (how == 'refused') refusal = 'upload too large';
+      await paste(tester);
+      session.terminal.textInput('two');
+      final message = session.sendComposerText('hello');
+      session.terminal.textInput('more');
+      if (how == 'rejected') wire = null;
+      await picture(tester, 3);
+      if (how == 'rejected') {
+        await wait(tester, 500);
+        expect(sent, isEmpty);
+        await session.handleFrame('terminal_error', {
+          'streamId': session.streamId,
+          'code': 'TERMINAL_CHUNKED_UPLOAD_INVALID',
+        });
+      }
+      await settle(tester, 5);
+      expect(sent, ['keys two']);
+      expect(await message, isFalse);
+      expect(_notPasted, findsOneWidget);
+    });
+  }
+
+  /// A picture whose upload has run for longer than anything waits behind it.
+  Future<void> slowPicture(WidgetTester tester) async {
+    wire = null;
+    await paste(tester);
+    await picture(tester, 3);
+    await wait(tester, 5000);
+    await wait(tester);
+  }
+
+  /// Its machine answers at last.
+  Future<void> pictureArrives(WidgetTester tester) async {
+    wire = Duration.zero;
+    unawaited(
+      machineSays('terminal_chunked_upload_begin_result', {'accepted': true}),
+    );
+    await settle(tester, 5);
+  }
+
+  picturePane(
+    'words wait 5 s of a slow upload, and Enter until it is through',
+    (tester) async {
+      wire = null;
+      await paste(tester);
+      await wait(tester, 1500);
+      await picture(tester, 3);
+      session.terminal.textInput('two');
+      await enter(tester);
+      await wait(tester, 4900);
+      expect(sent, isEmpty);
+      expect(_kept, findsNothing);
+      await wait(tester, 100);
+      await wait(tester);
+      expect(sent, ['keys two']);
+      expect(_kept, findsOneWidget);
+      await enter(tester);
+      session.terminal.textInput('b');
+      expect(await session.sendComposerText('hello'), isFalse);
+      await wait(tester);
+      expect(sent, ['keys twob']);
+      expect(_kept, findsOneWidget);
+      await pictureArrives(tester);
+      await enter(tester);
+      await wait(tester);
+      expect(sent, ['keys twob', 'picture 3', 'keys \r']);
+      expect(_notPasted, findsNothing);
+    },
+  );
+
+  picturePane('a slow upload with no Enter says nothing', (tester) async {
+    wire = null;
+    await paste(tester);
+    await picture(tester, 3);
+    session.terminal.textInput('two');
+    await wait(tester, 5000);
+    await wait(tester);
+    expect(sent, ['keys two']);
+    expect(_kept, findsNothing);
+    await pictureArrives(tester);
+    expect(_notPasted, findsNothing);
+  });
+
+  picturePane('a message behind a slow upload is back in its box, not sent', (
+    tester,
+  ) async {
+    wire = null;
+    final box = session.sent = _Sent();
+    await paste(tester);
+    await picture(tester, 3);
+    final message = session.sendComposerText('hello');
+    await wait(tester, 5000);
+    expect(await message, isFalse);
+    await tester.pump();
+    expect(_kept, findsOneWidget);
+    await pictureArrives(tester);
+    expect(await session.sendComposerText('hello'), isTrue);
+    expect(sent, ['picture 3', 'message hello']);
+    expect(box.attached, [true, true]);
+  });
+
+  picturePane('text pasted behind a slow upload goes with the words', (
+    tester,
+  ) async {
+    wire = null;
+    await paste(tester);
+    await picture(tester, 3);
+    session.terminal.textInput('a ');
+    await paste(tester);
+    reads.last.complete('text');
+    session.terminal.textInput(' b');
+    await enter(tester);
+    await wait(tester, 5000);
+    await settle(tester, 3);
+    expect(sent, ['keys a ', 'paste text', 'keys  b']);
+    expect(_kept, findsOneWidget);
+    await pictureArrives(tester);
+  });
+
+  for (final (name, press, data) in [
+    ('Ctrl-C', () => session.terminal.textInput('\x03'), '\x03'),
+    ('Esc', () => session.terminal.textInput('\x1b'), '\x1b'),
+    ('Cancel', () => unawaited(session.cancelUpload()), ''),
+  ]) {
+    picturePane('$name ends a slow upload, and Enter goes again', (
+      tester,
+    ) async {
+      await slowPicture(tester);
+      session.terminal.textInput('a');
+      press();
+      await enter(tester);
+      await wait(tester);
+      expect(sent, ['keys a$data\r']);
+      expect(controls.last, 'terminal_chunked_upload_cancel');
+      expect(_kept, findsNothing);
+      expect(_notPasted, findsNothing);
+    });
+  }
+
+  picturePane('a slow upload that fails says so, and Enter goes again', (
+    tester,
+  ) async {
+    await slowPicture(tester);
+    await session.handleFrame('terminal_error', {
+      'streamId': session.streamId,
+      'code': 'TERMINAL_CHUNKED_UPLOAD_INVALID',
+    });
+    await wait(tester);
+    expect(_notPasted, findsOneWidget);
+    await enter(tester);
+    await wait(tester);
+    expect(sent, ['keys \r']);
+  });
+
+  picturePane('Enter goes again when the stream of a slow upload ends', (
+    tester,
+  ) async {
+    await slowPicture(tester);
+    session.transportLost();
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream-a1';
+    await enter(tester);
+    await settle(tester, 3);
+    expect(sent, ['keys \r']);
+    expect(_kept, findsNothing);
+  });
+
+  for (final (name, press, data) in [
+    (
+      'Ctrl-C',
+      (WidgetTester tester) => key(tester, LogicalKeyboardKey.keyC, ctrl: true),
+      '\x03',
+    ),
+    (
+      'Esc',
+      (WidgetTester tester) => key(tester, LogicalKeyboardKey.escape),
+      '\x1b',
+    ),
+    // The pane's own button on the upload.
+    ('Cancel', (WidgetTester tester) => session.cancelUpload(), ''),
+  ]) {
+    picturePane('$name goes at once while a picture uploads, and stops it', (
+      tester,
+    ) async {
+      wire = const Duration(milliseconds: 200);
+      await paste(tester);
+      await picture(tester, 3);
+      session.terminal.textInput('two');
+      await enter(tester);
+      await wait(tester, 100);
+      await press(tester);
+      await wait(tester);
+      expect(sent, ['keys two$data']);
+      expect(controls.last, 'terminal_chunked_upload_cancel');
+      session.terminal.textInput('new');
+      await enter(tester);
+      await settle(tester);
+      expect(sent, ['keys two${data}new\r']);
+      expect(_notPasted, findsNothing);
+    });
+  }
+
+  picturePane('off the Mac nothing waits, and Cancel says nothing', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 200);
+    link = const Duration(milliseconds: 100);
+    session.terminal.textInput('x');
+    await wait(tester);
+    await paste(tester);
+    // No text, so the picture is asked for.
+    reads.last.complete(null);
+    await tester.pump();
+    await picture(tester, 3);
+    expect(controls, contains('terminal_chunked_upload_begin'));
+    session.terminal.textInput('two');
+    await wait(tester, 150);
+    expect(sent, ['keys xtwo']);
+    await session.cancelUpload();
+    await settle(tester);
+    expect(sent, ['keys xtwo']);
+    expect(_notPasted, findsNothing);
+  }, platform: TargetPlatform.windows);
+
+  picturePane('⌘V again while a picture uploads: the same one goes once', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 200);
+    await paste(tester);
+    await picture(tester, 3);
+    await paste(tester);
+    await paste(tester);
+    await enter(tester);
+    await settle(tester);
+    await picture(tester, 3);
+    await settle(tester);
+    expect(sent, ['picture 3', 'keys \r']);
+  });
+
+  picturePane('text copied and pasted while a picture uploads goes after it', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 200);
+    await paste(tester);
+    await picture(tester, 3);
+    await paste(tester);
+    await enter(tester);
+    await settle(tester);
+    reads.last.complete('text');
+    await settle(tester);
+    expect(sent, ['picture 3', 'paste text', 'keys \r']);
+  });
+
+  picturePane('another picture pasted while one uploads goes after it', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 100);
+    await paste(tester);
+    await picture(tester, 3);
+    await paste(tester);
+    await enter(tester);
+    await picture(tester, 3, mark: 2);
+    await settle(tester);
+    expect(sent, ['picture 3', 'picture 3', 'keys \r']);
+  });
+
+  picturePane('a paste behind an upload is what was copied at its ⌘V', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 200);
+    await paste(tester);
+    await picture(tester, 3);
+    session.terminal.textInput('a');
+    await paste(tester);
+    expect(reads, hasLength(2));
+    reads.last.complete('text');
+    await enter(tester);
+    await settle(tester);
+    expect(reads, hasLength(2));
+    expect(sent, ['picture 3', 'keys a', 'paste text', 'keys \r']);
+  });
+
+  picturePane('text pasted behind a refused picture goes with the words', (
+    tester,
+  ) async {
+    refusal = 'upload too large';
+    wire = const Duration(milliseconds: 100);
+    await paste(tester);
+    await picture(tester, 3);
+    session.terminal.textInput('a ');
+    await paste(tester);
+    reads.last.complete('text');
+    session.terminal.textInput(' b');
+    await enter(tester);
+    await settle(tester);
+    expect(sent, ['keys a ', 'paste text', 'keys  b']);
+    expect(_notPasted, findsOneWidget);
+  });
+
+  // The machine answers in line: the first one's answer comes before the second one's begin is answered.
+  picturePane('the answer to a picture dropped by Esc is not the next one\'s', (
+    tester,
+  ) async {
+    wire = null;
+    Future<void> says(String type, Map<String, dynamic> payload) async {
+      await session.handleFrame(type, {
+        'streamId': session.streamId,
+        ...payload,
+      });
+      await wait(tester);
+    }
+
+    await paste(tester);
+    await picture(tester, 3);
+    await says('terminal_chunked_upload_begin_result', {'accepted': true});
+    session.terminal.textInput('\x1b');
+    await paste(tester);
+    await picture(tester, 5);
+    await enter(tester);
+    await says('terminal_chunked_upload_progress', {
+      'bytesWritten': 3,
+      'totalBytes': 3,
+    });
+    await says('terminal_paste_image_result', {'outcome': 'clipboard'});
+    expect(sent, ['keys \x1b']);
+    await says('terminal_chunked_upload_begin_result', {'accepted': true});
+    await says('terminal_chunked_upload_progress', {
+      'bytesWritten': 5,
+      'totalBytes': 5,
+    });
+    expect(sent, ['keys \x1b']);
+    await says('terminal_paste_image_result', {'outcome': 'clipboard'});
+    expect(sent, ['keys \x1b\r']);
+  });
+
+  for (final code in ['TERMINAL_PASTE_IMAGE_FAILED', null]) {
+    picturePane(
+      'words behind a picture are said not to have gone: ${code ?? 'link lost'}',
+      (tester) async {
+        wire = null;
+        await paste(tester);
+        await picture(tester, 3);
+        session.terminal.textInput('two');
+        code == null
+            ? session.transportLost()
+            : await session.handleFrame('terminal_error', {
+                'streamId': session.streamId,
+                'code': code,
+              });
+        await wait(tester);
+        expect(sent, isEmpty);
+        expect(session.inputNotSent, isTrue);
+      },
+    );
+  }
+
+  picturePane('nothing goes when the stream ends while a picture uploads', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 200);
+    await paste(tester);
+    await picture(tester, 3);
+    final message = session.sendComposerText('hello');
+    session.terminal.textInput('two');
+    session.transportLost();
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream-a1';
+    await settle(tester);
+    expect(await message, isFalse);
+    expect(sent.where((one) => !one.startsWith('picture')), isEmpty);
+  });
+
+  for (var seed = 0; seed < 40; seed++) {
+    picturePane('mix $seed with pictures leaves in its order', (tester) async {
+      final random = Random(seed);
+      link = Duration(milliseconds: const [0, 1, 3, 20][random.nextInt(4)]);
+      wire = Duration(milliseconds: const [0, 5, 20, 60][random.nextInt(4)]);
+      final made = StringBuffer();
+      final copied = <Object>[];
+      final messages = <Future<bool>>[];
+      var answered = 0;
+      Future<void> answerOne() async {
+        if (answered == reads.length) return;
+        reads[answered].complete(copied[answered++]);
+        await tester.pump();
+      }
+
+      for (var step = 0; step < 14; step++) {
+        switch (random.nextInt(6)) {
+          case 0:
+            session.terminal.textInput('v');
+            final bytes = random.nextInt(300000) + 1;
+            final isPicture = random.nextBool();
+            made.write('v<paste>');
+            copied.add(isPicture ? Uint8List(bytes) : 'text $step');
+            await paste(tester);
+          case 1:
+            made.write('\r');
+            await enter(tester);
+          case 2:
+            made.write('<message $step>');
+            messages.add(session.sendComposerText('$step'));
+          default:
+            made.write('$step ');
+            session.terminal.textInput('$step ');
+        }
+        if (random.nextInt(4) == 0) await answerOne();
+        if (random.nextInt(3) == 0) await wait(tester, random.nextInt(40));
+      }
+      for (var turn = 0; turn < 200; turn++) {
+        await answerOne();
+        await wait(tester, random.nextInt(30));
+      }
+      expect(answered, copied.length);
+      expect(await Future.wait(messages), everyElement(isTrue));
+      final left = [
+        for (final one in sent)
+          one.startsWith('keys ')
+              ? one.substring(5)
+              : one.startsWith('message ')
+              ? '<$one>'
+              : '<paste>',
+      ].join();
+      expect(left, made.toString());
+      expect(
+        [
+          for (final one in sent)
+            if (one.startsWith('p')) one,
+        ],
+        unorderedEquals([
+          for (final one in copied)
+            one is Uint8List ? 'picture ${one.length}' : 'paste $one',
+        ]),
+      );
+    });
+  }
+
   pane('a message behind two pastes goes after both', (tester) async {
     await paste(tester);
     session.terminal.textInput('a');
@@ -556,6 +1129,8 @@ void main() {
     final read = Completer<String?>();
     final pasted = expectLater(
       session.readPaste(
+        refused: () {},
+        kept: () {},
         read: () => read.future,
         deliver: (_) => true,
         unread: (_) {},
@@ -616,6 +1191,8 @@ void main() {
           ..streamId = 'stream-a0';
     unawaited(
       session.readPaste(
+        refused: () {},
+        kept: () {},
         read: () => Completer<String?>().future,
         deliver: (_) => true,
         unread: (_) {},
