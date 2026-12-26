@@ -422,11 +422,7 @@ class SwarmSearchController extends ChangeNotifier {
     if (agent.gridModel != null) return _isPaneOwn(account) ? kUse : null;
     if (_ownAccount == null ||
         !_takesPane(account) ||
-        isLimited(
-          account,
-          app.accounts.usageOf(account),
-          paneListClock.now(),
-        )) {
+        stoppedThere(account, paneListClock.now())) {
       return null;
     }
     return _warningOn(row) == null ? kSwitchPane : kSwitchAnyway;

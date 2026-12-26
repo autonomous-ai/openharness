@@ -665,8 +665,8 @@ class _ComputerAccounts extends StatelessWidget {
         PhoneSheetAction(
           icon: LucideIcons.arrowRightLeft300,
           label: kMoveAllHere,
-          // At its limit it is dimmed, with its reset.
-          enabled: limit == null,
+          // At its limit it says its reset; only a recorded stop dims it.
+          enabled: !stoppedThere(account, DateTime.now()),
           value: limit,
           onTap: () => unawaited(_moveAll(context, engine, account)),
         ),

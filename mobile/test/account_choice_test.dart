@@ -912,13 +912,19 @@ void main() {
           'Spare',
           'Busy',
           'Key',
-          'Spent',
         ]) {
           await tester.tap(find.text(name));
           await frames(tester);
           expect(find.text('Work'), findsOneWidget, reason: name);
         }
         expect(page.sent, isEmpty);
+        // Spent by its reading, it says Limited and still takes it: a reading is no refusal, and its computer answers.
+        // Only an agent stopped there, as on Busy, keeps it off (#6267).
+        await tester.tap(find.text('Spent'));
+        await frames(tester);
+        expect(page.conn.switches, [
+          {'agentId': 'b', 'to': 'id-spent'},
+        ]);
         await page.close();
       },
     );

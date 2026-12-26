@@ -438,7 +438,8 @@ class _EngineState extends State<_Engine> {
           toMove.isEmpty || !account.canUse
               ? null
               : (
-                  run: limited != null
+                  // Its reset is said while it is Limited; only a recorded stop dims it.
+                  run: stoppedThere(account, widget.now)
                       ? null
                       : () => unawaited(_moveAll(account, toMove)),
                   detail: limited == null

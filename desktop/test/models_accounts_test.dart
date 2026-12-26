@@ -950,13 +950,25 @@ void main() {
         // Its week is spent too: until the later reset.
         (window.row('full'), 'Limited · resets in 3h 0m'),
         (window.row('out'), 'Not signed in'),
-        (window.row('spent'), 'Limited · resets in 3h 0m'),
       ]) {
         await window.tap(row);
         expect(window.buttons, ['Refresh'], reason: why);
         expect(find.text(why), findsWidgets);
       }
       expect(studio.asked, isEmpty);
+      // A spent reading says Limited, but is no refusal: one who pays for more goes on past it, so the pane switches
+      // there, and its computer answers. Only an agent stopped there takes the button away, as 'Full' (#6267).
+      await window.tap(window.row('spent'));
+      expect(find.text('Limited · resets in 3h 0m'), findsWidgets);
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await tester.tap(window.button('Switch this pane'));
+      await window.settle();
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('spent')},
+        ],
+      ]);
     });
 
     for (final (what, own, offers) in [

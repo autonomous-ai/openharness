@@ -504,13 +504,14 @@ void main() {
     });
   }
 
-  // At its limit by an agent that stopped there, or by its 5-hour window spent before any did (#6267).
+  // At its limit by an agent that stopped there, or by its 5-hour window spent before any did (#6267). Both say Limited;
+  // only the stop dims Move all: a reading is no refusal, and one who pays for more goes on past it.
   for (final (why, spent) in [
     ('an agent stopped', false),
     ('its 5-hour window spent', true),
   ]) {
     testWidgets(
-      'with that account at its limit ($why), Move all agents here is dimmed, with its reset',
+      'with that account at its limit ($why), Move all agents here says its reset, and ${spent ? 'still moves them' : 'is dimmed'}',
       (tester) async {
         final f = _Fixture(
           tester,
@@ -524,7 +525,10 @@ void main() {
         expect(find.textContaining('Limited · resets in 3h'), findsNWidgets(2));
         await tester.tap(find.text('Move all agents here'));
         await tester.pumpAndSettle();
-        expect(find.text('Move 3 agents to Work?'), findsNothing);
+        expect(
+          find.text('Move 3 agents to Work?'),
+          spent ? findsOneWidget : findsNothing,
+        );
       },
     );
   }

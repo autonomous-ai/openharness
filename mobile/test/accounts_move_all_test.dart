@@ -272,13 +272,14 @@ void main() {
     },
   );
 
-  // At its limit by an agent that stopped there, or by its 5-hour window spent before any did (#6267).
+  // At its limit by an agent that stopped there, or by its 5-hour window spent before any did (#6267). Only the stop dims
+  // it: a reading is no refusal, and one who pays for more goes on past it.
   for (final (why, recorded) in [
     ('an agent stopped', true),
     ('its 5-hour window spent', false),
   ]) {
     testWidgets(
-      'at its limit ($why), Move all agents here is dimmed, with its reset',
+      'at its limit ($why), Move all agents here ${recorded ? 'is dimmed' : 'still moves them'}, with its reset',
       (tester) async {
         final until = DateTime.now().add(const Duration(hours: 3));
         final rig = await phone(
@@ -290,7 +291,10 @@ void main() {
         );
         await openAccounts(tester, rig.app);
         await sheet(tester, _here);
-        expect(find.text('Move 3 agents to Work?'), findsNothing);
+        expect(
+          find.text('Move 3 agents to Work?'),
+          recorded ? findsNothing : findsOneWidget,
+        );
         await close(tester, rig);
       },
     );

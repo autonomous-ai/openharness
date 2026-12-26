@@ -200,6 +200,12 @@ DateTime? limitedUntil(
   return until != null && until.isAfter(now) ? until : null;
 }
 
+/// Whether [account]'s computer recorded an agent stopped at its limit there, until a time ahead of [now]. Only this takes a
+/// button away (a switch, Move all): a spent reading says Limited ([limitedUntil]) but is no refusal, as one who pays for
+/// more goes on past it, and the computer answers the rest (#6267).
+bool stoppedThere(EngineAccount account, DateTime now) =>
+    account.limitedUntil?.isAfter(now) ?? false;
+
 /// `Limited · resets in 3h` while [account] is at its limit ([limitedUntil]); null otherwise.
 String? limitLine(EngineAccount account, AccountUsage? usage, DateTime now) =>
     switch (limitedUntil(account, usage, now)) {

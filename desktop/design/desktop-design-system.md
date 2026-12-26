@@ -1073,7 +1073,7 @@ and `Refresh`. Until it is read, and from a backend without it, nothing is drawn
 Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
 An account's sheet has `Move all agents here` while agents run there on other accounts
-(dimmed, with `Limited · resets in 3h` as its value, at the account's limit), and `Use
+(with `Limited · resets in 3h` as its value at the account's limit, dimmed only where an agent stopped there), and `Use
 on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
 words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
 left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
@@ -1897,7 +1897,8 @@ to. System default's is `Use`, there also while it is signed out, and `Pause`; w
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
 computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,
-`Move all agents here` follows `Use`; at the account's limit it is dimmed, with `Limited · resets in 3h` under it.
+`Move all agents here` follows `Use`; at the account's limit it has `Limited · resets in 3h` under it, and is dimmed only where an
+agent stopped there: a spent reading is no refusal, as one who pays for more goes on past it, and the computer answers (#6267).
 
 **Move all** (`MoveAllPrompt`, `MoveProgress`; gallery `accounts`; #5820) — `Use` asks first, wherever it is offered
 (this page, the accounts menu, Models), while agents there run on other accounts: a prompt dialog, `Use Work on Mac
@@ -2038,8 +2039,8 @@ under the Accounts page's name in full (`System default · Personal`), which a s
 on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit
-  or uses an API key; none does where the pane's own uses an API key. The same sign-in in a second folder
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out, an agent stopped
+  at its limit there, or it uses an API key (a spent reading says `Limited` and still switches, #6267); none does where the pane's own uses an API key. The same sign-in in a second folder
   is another account, so the pane can go there and its own can be removed.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
