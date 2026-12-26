@@ -1946,3 +1946,21 @@ test('an app with no availability on the store stops at the countries step, name
     assert.equal(res.writes.length, 0);
   }
 });
+
+// -- what the store's answers may not carry -------------------------------------------------------
+
+test("a display type of another shape in the store's answer stops the run, named, before it touches a path; nothing is written outside the saved folder, in a dry run too", async (t) => {
+  for (const extra of [['--dry-run'], []]) {
+    const r = await rig(t, (s) => {
+      const set = s.sets.find((x) => x.displayType === 'APP_IPHONE_65');
+      assert.ok(set);
+      set.displayType = '../../x';
+    });
+    const res = await go(r, args(r, ...extra));
+    assert.equal(res.code, 1, `${extra}:\n${res.out}`);
+    assert.match(res.out, /stopped at 4 save: the store named a display type of another shape; not used/);
+    assert.ok(!existsSync(path.join(r.home, '.appstoreconnect', 'x')), 'a picture was written outside the saved folder');
+    assert.ok(!res.out.includes('../../x'), res.out);
+    assert.equal(res.writes.length, 0);
+  }
+});
