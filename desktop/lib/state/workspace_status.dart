@@ -1,6 +1,5 @@
 import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
 import '../core/models.dart';
-import '../core/runtime_model_name.dart';
 import '../shared/theme/prompt_style.dart';
 import '../shared/theme/status_line_style.dart';
 import '../widgets/engine_identity.dart';
@@ -204,12 +203,6 @@ class WorkspacePaneContext {
   final bool shared;
   String? get agentId => pane.isViewer ? pane.ownerAgentId : pane.agentId;
   String? get engine => agent?.engine ?? pane.session?.engineId;
-  String get modelLabel => modelLabelWithEffort(
-    provider,
-    agent?.gridModel == null && agent?.modelName != null
-        ? agent?.modelEffort
-        : null,
-  );
   String get suffix => branch == null ? '' : '  ($branch)';
   String get text => '$location$suffix';
 

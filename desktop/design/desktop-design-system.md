@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -1660,8 +1660,9 @@ inheriting the clicked pane's agent, machine,
 and project; the pane is created only after submission. Clicking the model focuses that
 pane and opens the Models picker for it (Models' accounts, below). The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
 harness; a closed or replaced pane cannot receive a stale selection. Long model
-names truncate and retain their full-name tooltip. Keep effort in the terminal,
-and keep the icon targets clear at narrow widths. Tab-strip close behavior is
+names truncate and retain their full-name tooltip. The model names its version and effort, "Opus 5.6 · High" or
+"GPT-6.2 Sol · High" (#6271; gallery `pane-model`): short of room, the effort goes first and then the name is cut, and the
+tooltip keeps the whole label. A local model shows its name alone. Keep the icon targets clear at narrow widths. Tab-strip close behavior is
 separate and remains hover-revealed.
 
 **Pane notes** (`PaneNote`) — one 30-point line under the header, in flow so it

@@ -531,9 +531,9 @@ void main() {
         Finder selector(String agent) =>
             find.byKey(ValueKey(('pane-model', 'm', agent)));
         expect(selectors, findsNWidgets(2));
-        expect(find.text('GPT-6 Astra'), findsOneWidget);
-        expect(find.text('Fable'), findsOneWidget);
-        expect(find.textContaining('High'), findsNothing);
+        // Each with the effort its engine reported (#6271).
+        expect(find.text('GPT-6 Astra · High'), findsOneWidget);
+        expect(find.text('Fable · High'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('workspace-status-bar')),

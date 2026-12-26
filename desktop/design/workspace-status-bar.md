@@ -288,11 +288,12 @@ before. AppKit gets the figures as segments, the ones after the first marked `dr
 out the same way.
 
 For the model label, prefer
-its local model ID or the daemon's observed subscription model (`selectedModel`),
-such as `GPT-6 Astra`, `Fable`, or `Opus`. Keep versions when reported; never infer
-a version from a family alias. Older daemons fall back to the provider name.
-Show only the model name in the header. The terminal presents its effort setting;
-never infer effort or append subscription effort to a local model name.
+its local model ID, else the full model id the daemon reports (`modelId`), else its observed subscription model
+(`selectedModel`), such as `Opus 5.6`, `GPT-6.2 Sol` or `Opus`: family and version, without a date or `[1m]`. Keep versions
+when reported; never infer a version from a family alias. Older daemons fall back to the provider name.
+After the name comes the effort the engine reported, `Opus 5.6 · High`: `selectedModel`'s level, else `modelEffort` where
+that says auto, else none; never the word Auto (#6271). The header and the pane's identity menu take this one label.
+Never infer effort or append subscription effort to a local model name.
 Keep this label visible without requiring hover, including while disconnected;
 disable switching when the pane is read-only. Agent and model use a hand cursor,
 brighter regular-weight text on hover and keyboard focus, and matching targets

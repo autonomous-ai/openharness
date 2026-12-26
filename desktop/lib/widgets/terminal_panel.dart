@@ -19,6 +19,7 @@ import '../browser/browser_panel.dart' show BrowserButton;
 import '../clipboard/clipboard_unread.dart';
 import '../clipboard/native_clipboard.dart';
 import '../core/models.dart';
+import '../core/runtime_model_name.dart';
 import '../core/runtime_platform.dart';
 import '../logging/app_log.dart';
 import '../state/app_state.dart';
@@ -3645,7 +3646,7 @@ class _TerminalHeader extends StatelessWidget {
                   agentLabel: agent == null
                       ? null
                       : HarnessAgentPicker.label(agent.engine ?? ''),
-                  model: agent?.gridModel ?? agent?.modelName,
+                  model: _modelLabel(agent),
                   onChangeAgent: changeAgent,
                   onChangeModel: changeModel,
                 ),
@@ -3660,6 +3661,18 @@ class _TerminalHeader extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// The agent's model as its header names it (#6271), for the identity menu; null where nothing named one.
+  static String? _modelLabel(Agent? agent) {
+    final shown = agentModel(
+      local: agent?.gridModel,
+      observed: agent?.modelName,
+      effort: agent?.modelEffort,
+    );
+    return shown == null
+        ? null
+        : modelLabelWithEffort(shown.name, shown.effort);
   }
 
   /// This pane's model control: the header's label, or with [menuOnly] none,
@@ -3680,6 +3693,7 @@ class _TerminalHeader extends StatelessWidget {
     machineId: session.machineId,
     currentModel: agent?.gridModel,
     subscriptionModel: agent?.modelName,
+    subscriptionEffort: agent?.modelEffort,
     webSearch: agent?.gridWebSearch,
     engineLabel: session.engineId,
     controller: pickerController,

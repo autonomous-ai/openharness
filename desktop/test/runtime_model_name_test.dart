@@ -10,8 +10,12 @@ void main() {
       ('claude', 'fable', 'Fable'),
       ('claude', 'opus', 'Opus'),
       ('claude', 'claude-opus-5', 'Opus 5'),
-      ('claude', 'claude-sonnet-4-6[1m]', 'Sonnet 4.6[1m]'),
-      ('claude', 'claude-haiku-4-5-20251001', 'claude-haiku-4-5-20251001'),
+      // A long-context or dated id reads as family and version (#6271); a name nobody knows stays exact.
+      ('claude', 'claude-sonnet-4-6[1m]', 'Sonnet 4.6'),
+      ('claude', 'claude-haiku-4-5-20251001', 'Haiku 4.5'),
+      ('claude', 'claude-opus-5-6-20261101[1m]', 'Opus 5.6'),
+      ('claude', 'opus[1m]', 'Opus'),
+      ('claude', 'claude-3-5-sonnet-20241022', 'claude-3-5-sonnet-20241022'),
       ('opencode', 'provider/Model-Next', 'provider/Model-Next'),
     ]) {
       expect(
@@ -45,7 +49,6 @@ void main() {
       ('high', 'High'),
       ('xhigh', 'XHigh'),
       ('max', 'Max'),
-      ('auto', 'Auto'),
       ('none', 'None'),
       ('future-effort', 'future-effort'),
     ]) {
@@ -61,6 +64,8 @@ void main() {
       );
     }
     expect(modelLabelWithEffort('GPT-6 Astra', null), 'GPT-6 Astra');
+    // "Auto" is no effort a person can read: the level the engine chose is said where it is known, else nothing (#6271).
+    expect(modelLabelWithEffort('GPT-6 Astra', 'auto'), 'GPT-6 Astra');
   });
 
   test('missing, stale and malformed runtime metadata has no model label', () {

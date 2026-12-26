@@ -529,25 +529,26 @@ class _GridModelPickerState extends State<GridModelPicker> {
     TerminalFontScope.watch(context);
     if (widget.menuOnly) return const SizedBox.shrink();
     final sentence = _webSearchSentence;
+    final shown = agentModel(
+      local: widget.currentModel,
+      observed: widget.subscriptionModel,
+      effort: widget.subscriptionEffort,
+    );
     final model =
-        widget.currentModel ??
-        widget.subscriptionModel ??
+        shown?.name ??
         switch (widget.engineLabel?.toLowerCase()) {
           'codex' => 'OpenAI',
           'claude' => 'Anthropic',
           'opencode' => 'OpenCode',
           _ => 'Model',
         };
-    final current = modelLabelWithEffort(
-      model,
-      widget.currentModel == null && widget.subscriptionModel != null
-          ? widget.subscriptionEffort
-          : null,
-    );
+    final current = modelLabelWithEffort(model, shown?.effort);
     final label = _expecting ? 'Switching…' : current;
     if (widget.paneHeader) {
       return PaneHeaderTextButton(
         text: label,
+        // Short of room, the effort goes before the name is cut (#6271).
+        shortText: _expecting ? null : model,
         fullText: current,
         label: 'Model: $current',
         tooltip: [
