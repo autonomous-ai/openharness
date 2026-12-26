@@ -997,8 +997,8 @@ this pane`, once until it is answered; the agent page's account card then says
 the rest (`Switches to Work when this turn ends`, or `once you answer`,
 `Now`, `Cancel`). Those it
 can't go on with are dimmed with the Accounts page's line
-(`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
-picker offers them no button. Where its background commands would stop, a
+(`Sign in to see usage`, `Limited · resets …` where an agent stopped there, `Uses an API key`), as the
+picker offers them no button. One Limited only by its reading says so and still switches (#6267). Where its background commands would stop, a
 dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
 sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
 

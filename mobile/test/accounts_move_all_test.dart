@@ -290,7 +290,12 @@ void main() {
           ),
         );
         await openAccounts(tester, rig.app);
-        await sheet(tester, _here);
+        await tapInView(tester, find.text('Work'));
+        await frames(tester);
+        // Its reset, on the sheet's row, either way.
+        expect(find.textContaining('Limited · resets in'), findsWidgets);
+        await tester.tap(find.text(_here));
+        await frames(tester);
         expect(
           find.text('Move 3 agents to Work?'),
           recorded ? findsNothing : findsOneWidget,
