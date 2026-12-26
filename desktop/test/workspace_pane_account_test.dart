@@ -52,7 +52,7 @@ _Json _account(
     'usage': [
       if (used != null)
         {
-          'window': 'five_hour',
+          'window': 'seven_day',
           'usedPercent': used,
           'resetsAt': at(const Duration(hours: 3, seconds: 30)),
           'at': at(Duration.zero),

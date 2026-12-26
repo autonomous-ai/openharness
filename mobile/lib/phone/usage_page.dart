@@ -316,8 +316,8 @@ class _EmptyUsage extends StatelessWidget {
   }
 }
 
-/// One account: its provider, where it was read, what is used of its tightest
-/// window — and, once expanded, every window it reports.
+/// One account: its provider, where it was read, what is used of its week —
+/// and, once expanded, every window it reports.
 ///
 /// Expanding in place rather than pushing a page of its own: an account has at
 /// most three windows, which is less than a page's worth of anything, and the
@@ -346,12 +346,12 @@ class _AccountCardState extends State<_AccountCard> {
     final expired = reading.windows.any(
       (w) => w.resetsAt != null && !w.resetsAt!.isAfter(now),
     );
-    // ⚠️ ONE window in the headline — the tightest, never all of them: Claude
+    // ⚠️ ONE window in the headline — the week, never all of them: Claude
     // reports three and Codex one, so a headline showing every window would
     // make one account three figures tall and the other one, two cards that
-    // read as different KINDS of thing. The tightest, as on the desktop and on
-    // this phone's own model sheet — see [ProviderUsage.tightest].
-    final headline = expired ? null : reading.tightest;
+    // read as different KINDS of thing. The week, as on the desktop and on
+    // this phone's own model sheet — see [ProviderUsage.figure].
+    final headline = expired ? null : reading.figure;
     final colour = engineIdentity(reading.provider.engineId).color;
     // Every window BUT the headline is what expanding adds; a card whose
     // provider reports only the one has nothing to expand and says so by not
@@ -668,7 +668,7 @@ class UsageBar extends StatelessWidget {
 }
 
 /// The summary a settings row prints for the whole page — the headline of the
-/// account closest to its limit, worded as its card words it, because the one
+/// account whose week is fullest, worded as its card words it, because the one
 /// worth a glance from a list of rows is the account closest to running out.
 ///
 /// Null when there is nothing to summarise, which the row leaves blank rather
@@ -676,7 +676,7 @@ class UsageBar extends StatelessWidget {
 String? usageSummaryLabel(List<UsageAccount> accounts) {
   UsageWindow? worst;
   for (final account in accounts) {
-    final window = account.reading.tightest;
+    final window = account.reading.figure;
     if (window == null || !account.reading.hasFigures) continue;
     if (worst == null || window.usedPercent > worst.usedPercent) {
       worst = window;

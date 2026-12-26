@@ -1824,17 +1824,18 @@ action stays whole.
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised
 `SettingRow` for each Claude Code and Codex account of a computer. Left: its name,
 a green `Active` badge on the one new agents start on, and under it `Paused` first on
-one the person paused, then its email, organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
-over its Usage bar, then refresh and ⋯. With no figure the line says why and no
+one the person paused, then its email, organization and plan. Right, in a 300-point column: `8% used · resets in 3d 9h`
+over its Usage bar, then refresh and ⋯. The figure is the account's week, its one figure on every screen, however full
+its 5-hour window is; a plan with no week says which window it is, `Session 9% used · resets in 21m`. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
 also while its folder's disk doesn't answer. Where its computer says why, the line is
 the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
 waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
-0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
+0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
-no bar, as one with no reset named is after an hour. At its limit the line is
-`Limited · resets in 2h 5m` in `usageCritical`, until that reset. An account with
+no bar, as one with no reset named is after an hour: never the 5-hour figure in its place. At any limit, the 5-hour one
+too, the line is `Limited · resets in 21m` in `usageCritical`, until that reset; then the week's again. An account with
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
@@ -1975,8 +1976,8 @@ and opens local models. Exclude downloadable catalog, API, subscription and shar
 The picker and footer share cached model inventory; background reads never force a disk scan,
 set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in Monitor.
 
-Each engine has its authentic provider icon and the percentage used of the account in use on this
-computer. Until this computer has told its accounts, and where its Harness has none, each distinct
+Each engine has its authentic provider icon and the percentage used of the week of the account in use on this
+computer, as its Account row says it. Until this computer has told its accounts, and where its Harness has none, each distinct
 account the computers report has one instead. The account's name, what is used and each window with its
 reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on each window's line says
 its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
@@ -1999,7 +2000,7 @@ account, the one in use with its folder gone, and a computer that has not told i
 
 **The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
-its tightest window, in the context's face, ink and joins; Powerline themes give it its own segment, the
+its week, in the context's face, ink and joins; Powerline themes give it its own segment, the
 machine's colours turned round. The percent has the footer's colours; with no reading, the name alone. The
 tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
 the tooltip.
@@ -2049,7 +2050,7 @@ on a row selects it, and Return does what its button says. Who opened the picker
 
 The list opens on the account in use. Where it was open before its computer had told its accounts, that one
 is selected as they come, and a press within a double click of it does nothing: it was for what was there
-before. Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
+before. Where the computer's Harness has no accounts, the subscriptions read as Models does, `12% used`.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

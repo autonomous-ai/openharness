@@ -676,7 +676,8 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
         subscriptions.rows.where((r) => r['title'] == row['title']).length > 1
         ? row['account'] as String? ?? ''
         : '';
-    final percent = row['remainingPercent'] as double?;
+    // What is used, as the words say it: the bar fills as the account's figure does (#6267).
+    final used = row['usedPercent'] as double?;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
       child: Row(
@@ -713,20 +714,20 @@ class _ModelsPanelState extends State<ModelsPanel> with SectionWakes {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  '${row['status'] ?? ''}'.replaceAll('remaining', 'left'),
+                  '${row['status'] ?? ''}',
                   textAlign: TextAlign.right,
                   style: AppType.monoMeta(
-                    color: percent == 0
+                    color: used != null && used >= 100
                         ? AppColors.warning
                         : AppPalette.textSecondary,
                   ),
                 ),
-                if (percent != null) ...[
+                if (used != null) ...[
                   const SizedBox(height: 6),
                   SizedBox(
                     width: 80,
                     child: LinearProgressIndicator(
-                      value: percent / 100,
+                      value: used / 100,
                       minHeight: 3,
                       color: AppColors.textSoft,
                       backgroundColor: AppColors.border,

@@ -153,18 +153,11 @@ class ProviderUsage {
 
   bool get hasFigures => status == UsageStatus.ok && windows.isNotEmpty;
 
-  /// The window closest to being spent — the limit that will actually stop the
-  /// work first.
-  ///
-  /// The ONE window an account's figure is read off, on the Usage page and on
-  /// the model sheet alike, as on the desktop. It used to be the weekly one on
-  /// the page, which made the app contradict itself — and a weekly figure can
-  /// look healthy while a shorter window is already exhausted. The detail
-  /// behind the figure still shows every window.
-  UsageWindow? get tightest {
-    if (windows.isEmpty) return null;
-    return windows.reduce((a, b) => b.usedPercent > a.usedPercent ? b : a);
-  }
+  /// The account's one figure (#6267): its week, on the Usage page, its Settings row and the model sheet alike, as on
+  /// the desktop; else the one window there is. Null with none. The detail behind the figure still shows every window.
+  UsageWindow? get figure =>
+      windows.where((each) => each.label == kWeeklyWindowLabel).firstOrNull ??
+      windows.firstOrNull;
 }
 
 /// Reads a vendor's reset timestamp, which arrives as an ISO string, epoch

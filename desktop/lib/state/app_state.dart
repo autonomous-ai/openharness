@@ -16156,14 +16156,15 @@ class AppNotifier extends ChangeNotifier {
                   timeout: const Duration(seconds: 10),
                 ),
               );
-              final tightest =
+              // The account's week, its one figure on every screen (#6267).
+              final figure =
                   (p.legacy
                           ? read
                                 .where((u) => u.provider.name == engine)
                                 .firstOrNull
                           : read.firstOrNull)
-                      ?.tightest;
-              used = tightest?.usedPercent;
+                      ?.figure;
+              used = figure?.usedPercent;
             } catch (_) {}
             cached = _usageCache[key] = (at: clock.now(), used: used);
           }

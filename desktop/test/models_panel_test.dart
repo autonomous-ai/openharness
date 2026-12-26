@@ -652,7 +652,8 @@ void main() {
           );
         }
         final output = Platform.environment['HARNESS_MODELS_CAPTURE_DIR'];
-        if (output != null) {
+        Future<void> capture(String name) async {
+          if (output == null) return;
           await tester.runAsync(() async {
             final rendered =
                 boundary.currentContext!.findRenderObject()
@@ -662,11 +663,13 @@ void main() {
               format: ui.ImageByteFormat.png,
             );
             await Directory(output).create(recursive: true);
-            await File('$output/${brightness.name}-$scenario.png')
+            await File('$output/${brightness.name}-$name.png')
                 .writeAsBytes(bytes!.buffer.asUint8List());
             image.dispose();
           });
         }
+
+        await capture(scenario);
         if (scenario == 'first') {
           await tester.tap(find.byKey(const ValueKey('model-action-qwen')));
           await tester.pump();
@@ -699,6 +702,7 @@ void main() {
           expect(find.textContaining(RegExp('90|92|left')), findsNothing);
           expect(find.text('Qwen3.8-27B'), findsNothing);
           expect(find.text('gemma-4-12B'), findsNothing);
+          await capture('subscriptions');
         }
         await tester.tap(find.text('Your models'));
         expect(manages, 1);

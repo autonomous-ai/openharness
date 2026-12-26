@@ -713,8 +713,8 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
         account.toLowerCase().contains(needle);
   }
 
-  /// Amber once the tightest window is nearly out, so the bar and the figure agree.
-  static const _lowWater = 20.0;
+  /// Amber once the account's figure is nearly used up, so the bar and the figure agree.
+  static const _highWater = 80.0;
 
   @override
   Widget build(BuildContext context) {
@@ -828,8 +828,8 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
   }
 
   Widget _subscriptionRowWidget() {
-    final percent = widget.subscription?['remainingPercent'];
-    final low = percent is double && percent <= _lowWater;
+    final used = widget.subscription?['usedPercent'];
+    final low = used is double && used >= _highWater;
     final status = widget.subscription?['status'] as String?;
     final account = (widget.subscription?['account'] as String?) ?? '';
     return ModelPickerRow(
@@ -845,7 +845,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
             (widget.subscription?['title'] as String?) ??
             engineIdentity(widget.engineLabel).label,
       ),
-      // Absent rather than "unknown": a row that cannot say how much is left says nothing, which
+      // Absent rather than "unknown": a row that cannot say how much is used says nothing, which
       // reads as "no figure" instead of as a figure that happens to be missing.
       trailing: status == null
           ? null
@@ -854,7 +854,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  percent is double ? '${percent.floor()}% left' : status,
+                  status,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.end,
@@ -862,7 +862,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
                     color: low ? AppColors.warning : AppColors.textSoft,
                   ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
-                if (percent is double) ...[
+                if (used is double) ...[
                   const SizedBox(height: 2),
                   Text(
                     low ? 'Running low' : 'Healthy',
@@ -875,7 +875,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
                 ],
               ],
             ),
-      meter: percent is double ? percent / 100 : null,
+      meter: used is double ? used / 100 : null,
       note: low ? AppColors.warning : AppColors.accent,
       onTap: () => widget.close(const _Choice.ownLogin()),
     );
@@ -905,7 +905,7 @@ Map<String, Object?>? subscriptionRowFor(
   final key = engine?.trim().toLowerCase();
   if (key == null || key.isEmpty) return null;
   final matching = rows.where((row) => row['engine'] == key);
-  return matching.where((row) => row['remainingPercent'] != null).firstOrNull ??
+  return matching.where((row) => row['usedPercent'] != null).firstOrNull ??
       matching.firstOrNull;
 }
 

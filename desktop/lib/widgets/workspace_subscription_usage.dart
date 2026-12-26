@@ -381,7 +381,7 @@ class WorkspaceSubscriptionUsage {
                   WorkspaceUsageTone.normal => null,
                 },
           limits: [
-            if (row['usedDetails'] case final List details)
+            if (row['details'] case final List details)
               ...details.whereType<String>(),
           ],
         ),

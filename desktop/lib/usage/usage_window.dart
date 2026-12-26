@@ -168,12 +168,11 @@ class ProviderUsage {
 
   bool get hasFigures => status == UsageStatus.ok && windows.isNotEmpty;
 
-  /// The window closest to being spent — the limit that will actually stop the
-  /// work first.
-  UsageWindow? get tightest {
-    if (windows.isEmpty) return null;
-    return windows.reduce((a, b) => b.usedPercent > a.usedPercent ? b : a);
-  }
+  /// The account's one figure (#6267): its week, the same on every screen, else the one window there is. Null with none.
+  /// Every window still has a line of its own wherever the windows are listed.
+  UsageWindow? get figure =>
+      windows.where((each) => each.label == kWeeklyWindowLabel).firstOrNull ??
+      windows.firstOrNull;
 }
 
 /// Reads a vendor's reset timestamp, which arrives as an ISO string, epoch

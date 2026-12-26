@@ -1448,8 +1448,8 @@ void main() {
       'title': 'Anthropic',
       'engine': 'claude',
       'account': account,
-      'status': percent == null ? 'Not signed in' : '$percent% remaining',
-      'remainingPercent': percent,
+      'status': percent == null ? 'Not signed in' : '$percent% used',
+      'usedPercent': percent,
     };
 
     test('prefers a live account over this Mac signed out', () {

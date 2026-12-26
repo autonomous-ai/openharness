@@ -29,8 +29,8 @@ import 'package:harness/ws/ws_conn.dart';
 
 typedef _Json = Map<String, dynamic>;
 
-/// [used] percent, read now, that starts over in a little more than three hours.
-_Json _read(double used, {String window = 'five_hour'}) {
+/// [used] percent of the week, read now, that starts over in a little more than three hours.
+_Json _read(double used, {String window = 'seven_day'}) {
   // The app's own clock, which stands still in a test: by the real one this would be read later than now.
   final now = clock.now();
   return {
@@ -278,8 +278,8 @@ void main() {
       Duration ago = Duration.zero,
     }) => AccountUsage([
       AccountWindow(
-        limit: AccountLimit.fiveHour,
-        label: 'Session',
+        limit: AccountLimit.weekly,
+        label: 'Weekly',
         usedPercent: used,
         at: now.subtract(ago),
         resetsAt: resets ?? now.add(const Duration(hours: 2)),
@@ -332,7 +332,7 @@ void main() {
       'Account 1',
       '30% used · resets in 2h 0m',
       'Read 12 min ago',
-      'Session — 30% used · resets in 2h 0m',
+      'Weekly — 30% used · resets in 2h 0m',
     ]);
     const hours = Duration(hours: 2, minutes: 5);
     final older = of(claude, read(96, ago: hours)).accounts.single;
@@ -344,18 +344,22 @@ void main() {
       'Claude Code',
       'Account 1',
       '96% used · 2h ago',
-      'Session — 96% used · 2h ago · resets in 2h 0m',
+      'Weekly — 96% used · 2h ago · resets in 2h 0m',
     ]);
     // Each limit has its own.
     final mixed = AccountUsage([
-      ...read(20, ago: hours).windows,
       AccountWindow(
-        limit: AccountLimit.weekly,
-        label: 'Weekly',
-        usedPercent: 60,
-        at: now.subtract(const Duration(minutes: 1)),
-        resetsAt: now.add(const Duration(hours: 5)),
+        limit: AccountLimit.fiveHour,
+        label: 'Session',
+        usedPercent: 20,
+        at: now.subtract(hours),
+        resetsAt: now.add(const Duration(hours: 2)),
       ),
+      ...read(
+        60,
+        ago: const Duration(minutes: 1),
+        resets: now.add(const Duration(hours: 5)),
+      ).windows,
     ]);
     expect(of(claude, mixed).detail.split('\n').skip(2), [
       '60% used · resets in 5h 0m',
@@ -379,9 +383,9 @@ void main() {
       (
         const Duration(minutes: 12),
         '100%',
-        ['Read 12 min ago', 'Session — 100% used · resets in 2h 0m'],
+        ['Read 12 min ago', 'Weekly — 100% used · resets in 2h 0m'],
       ),
-      (hours, '100% · 2h', ['Session — 100% used · 2h ago · resets in 2h 0m']),
+      (hours, '100% · 2h', ['Weekly — 100% used · 2h ago · resets in 2h 0m']),
     ]) {
       final shown = of(untilNine, read(100, ago: ago)).accounts.single;
       expect(
@@ -847,8 +851,8 @@ void main() {
           'title': 'Anthropic',
           'account': 'ada@example.invalid',
           'usedPercent': 73.0,
-          'status': '27% remaining',
-          'usedDetails': ['Weekly — 73% used'],
+          'status': '73% used',
+          'details': ['Weekly — 73% used'],
         },
         {
           'engine': 'codex',

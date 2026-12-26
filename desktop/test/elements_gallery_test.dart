@@ -2556,7 +2556,7 @@ class _AccountsDaemon extends WsConn {
       'usage': [
         if (used != null)
           {
-            'window': 'five_hour',
+            'window': 'seven_day',
             'usedPercent': used,
             'resetsAt': resets,
             'at': now.subtract(read).millisecondsSinceEpoch,

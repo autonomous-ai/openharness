@@ -351,30 +351,21 @@ class ModelsMenuController extends ChangeNotifier {
         reading.hasFigures &&
         windows.every((w) => w.usedPercent.isFinite);
     final String status;
-    final details = <String>[], usedDetails = <String>[];
+    final details = <String>[];
     // The figure behind the sentence, for a meter the words alone cannot draw. Null whenever the
     // sentence is not a figure ("Usage unavailable", "Checking usage…"), so a caller cannot mistake
-    // "we could not read it" for "nothing left".
-    double? remainingPercent, usedPercent;
+    // "we could not read it" for "nothing used".
+    double? usedPercent;
     if (valid) {
-      // Show the limit that will stop work first. Weekly-only summaries can
-      // look healthy while a shorter window is already exhausted.
-      final limiting = reading.tightest!;
-      status = '${_remaining(limiting)} remaining';
-      usedPercent = limiting.usedPercent.clamp(0, 100).toDouble();
-      remainingPercent = 100 - usedPercent;
-      details.add('Limiting window: ${limiting.label}');
+      // The account's week, the one figure on every screen (#6267); each window has its own line.
+      final figure = reading.figure!;
+      status = '${percentUsed(figure.usedPercent)} used';
+      usedPercent = figure.usedPercent.clamp(0, 100).toDouble();
       if (reading.fetchedAt case final at?) {
         details.addAll([?readAgeLine(at, now)]);
       }
-      usedDetails.addAll(details);
       for (final window in windows) {
-        usedDetails.add(windowUsedLine(window, now));
-        final reset = window.resetsInLabel(now: now);
-        details.add(
-          '${window.label} — ${_remaining(window)} remaining'
-          '${reset == null ? '' : ' · resets in $reset'}',
-        );
+        details.add(windowUsedLine(window, now));
       }
     } else {
       // An expired reading with a read already under way is not "unavailable": the new figure is
@@ -392,7 +383,6 @@ class ModelsMenuController extends ChangeNotifier {
             ? 'The last reading has expired. Reopen Models to refresh.'
             : reading.message ?? status,
       );
-      usedDetails.addAll(details);
     }
     return {
       'title': provider,
@@ -401,21 +391,11 @@ class ModelsMenuController extends ChangeNotifier {
       'local': account.isLocal,
       'machines': account.machines,
       'status': status,
-      'remainingPercent': remainingPercent,
       'details': details,
-      // The status bar and the browser's Usage page say what is used, not what is left.
       'usedPercent': usedPercent,
-      'usedDetails': usedDetails,
       'engine': reading.provider.engineId,
       'iconAsset': engineIdentity(reading.provider.engineId).asset,
     };
-  }
-
-  static String _remaining(UsageWindow window) {
-    final left = (100 - window.usedPercent).clamp(0, 100);
-    // Never round a positive remainder to zero (or a partial balance to 100).
-    if (left > 0 && left < 1) return '<1%';
-    return '${left.floor()}%';
   }
 }
 

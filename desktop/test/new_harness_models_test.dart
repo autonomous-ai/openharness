@@ -639,8 +639,8 @@ void main() {
     final box = controller(usage: menu);
     await load(box);
     expect(box.options.first.title, 'OpenAI');
-    expect(box.options.first.meta, '60% remaining');
-    expect(box.options.first.detail, isNot(contains('remaining')));
+    expect(box.options.first.meta, '40% used');
+    expect(box.options.first.detail, isNot(contains('used')));
     select(box, NewHarnessField.agent, 'claude');
     await load(box);
     expect(box.options.first.title, 'Anthropic');

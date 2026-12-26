@@ -33,7 +33,7 @@ _Json _read(
   double used, {
   Duration resets = const Duration(hours: 3, minutes: 11),
 }) => {
-  'window': 'five_hour',
+  'window': 'seven_day',
   'usedPercent': used,
   'resetsAt': _now.add(resets).millisecondsSinceEpoch,
   'at': _now.millisecondsSinceEpoch,

@@ -57,7 +57,7 @@ class _FooterSubscriptions extends ModelsMenuController {
   }
 }
 
-/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it.
+/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it: what is used.
 Map<String, Object?> subscription(
   String engine,
   String account,
@@ -67,11 +67,9 @@ Map<String, Object?> subscription(
   'engine': engine,
   'title': engine == 'claude' ? 'Anthropic' : 'OpenAI',
   'account': account,
-  'remainingPercent': left,
   'usedPercent': left == null ? null : 100 - left,
-  'status': status ?? '$left% remaining',
-  'details': ['Weekly — $left% remaining'],
-  'usedDetails': ['Weekly limit'],
+  'status': status ?? '${100 - (left ?? 0)}% used',
+  'details': ['Weekly limit'],
 };
 
 class _PRConnection extends WsConn {
@@ -611,7 +609,7 @@ void main() {
     );
     final all = WorkspaceSubscriptionUsage.fromRows([
       subscription('claude', 'aaaaaa', 0),
-      subscription('claude', 'cccccc', .3, status: '<1% remaining'),
+      subscription('claude', 'cccccc', .3, status: '99% used'),
       subscription('codex', 'bbbbbb', null, status: 'Usage unavailable'),
       subscription('codex', 'dddddd', 99.6),
     ]);

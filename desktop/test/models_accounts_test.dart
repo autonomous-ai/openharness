@@ -63,7 +63,7 @@ _Json _account(
     'usage': [
       if (used != null)
         {
-          'window': 'five_hour',
+          'window': 'seven_day',
           'usedPercent': used,
           'resetsAt': at(const Duration(hours: 3, seconds: 30)),
           'at': at(-read),
@@ -245,7 +245,7 @@ class _Readings extends ModelsMenuController {
       'title': 'Anthropic',
       'account': 'ada@example.invalid',
       'accountKey': 'ada',
-      'status': '27% remaining',
+      'status': '73% used',
       'local': true,
     },
     {
@@ -253,7 +253,7 @@ class _Readings extends ModelsMenuController {
       'title': 'OpenAI',
       'account': 'ada@example.invalid',
       'accountKey': 'ada',
-      'status': '84% remaining',
+      'status': '16% used',
       'local': true,
     },
   ];
@@ -792,8 +792,8 @@ void main() {
         await opens();
         expect(window.heading, ['Subscriptions']);
         expect(window.accountRows, 0);
-        expect(find.text('27% remaining'), findsWidgets);
-        expect(find.text('84% remaining'), findsWidgets);
+        expect(find.text('73% used'), findsWidgets);
+        expect(find.text('16% used'), findsWidgets);
         await window.close();
       }
     });
@@ -806,7 +806,7 @@ void main() {
       await window.openAgent(studio);
       await window.show();
       await window.openModels();
-      expect(find.text('27% remaining'), findsWidgets);
+      expect(find.text('73% used'), findsWidgets);
       expect(find.textContaining('not found'), findsNothing);
       expect(find.textContaining('Not signed in'), findsNothing);
 
@@ -816,7 +816,9 @@ void main() {
       await window.settle();
       expect(window.heading, ['New agents · Mac Studio']);
       expect(window.accountRows, 3);
-      expect(find.textContaining('remaining'), findsNothing);
+      // The subscriptions' figures are gone, its accounts' lines in their place.
+      expect(find.text('73% used'), findsNothing);
+      expect(find.text('16% used'), findsNothing);
     });
   });
 
