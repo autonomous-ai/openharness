@@ -22,6 +22,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/core/open_in_browser.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/settings/sections/accounts/accounts_section.dart';
+import 'package:harness/settings/sections/usage_panels.dart' show UsageBar;
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
@@ -1837,6 +1838,85 @@ void main() {
       );
       expect(window.inRow('default', '90%'), findsNothing);
       await captureWindow(tester, pictures, 'desktop-settings-accounts');
+    },
+  );
+
+  // A spent 5-hour window stops the account though its week is low (#6267): the status bar says Limited in place of the
+  // figure, and Settings ▸ Accounts says when it resets, over the week's bar. Set HARNESS_USAGE_CAPTURE_DIR to a folder to
+  // write what it draws.
+  testWidgets(
+    'a limited account says Limited on the status bar and in Settings ▸ Accounts',
+    (tester) async {
+      final pictures = Platform.environment['HARNESS_USAGE_CAPTURE_DIR'];
+      if (pictures != null) {
+        await tester.runAsync(() => loadCaptureFonts(pictures));
+      }
+      final now = DateTime.now();
+      int at(Duration later) => now.add(later).millisecondsSinceEpoch;
+      const resets = Duration(minutes: 21, seconds: 30);
+      final studio = _Computer(
+        'studio',
+        claude: [
+          {
+            ..._account(
+              'default',
+              usage: [
+                {
+                  'window': 'five_hour',
+                  'usedPercent': 100,
+                  'resetsAt': at(resets),
+                  'at': at(Duration.zero),
+                },
+                {
+                  'window': 'seven_day',
+                  'usedPercent': 8,
+                  'resetsAt': at(
+                    const Duration(days: 3, hours: 9, minutes: 30),
+                  ),
+                  'at': at(Duration.zero),
+                },
+              ],
+            ),
+            'limitedUntil': at(resets),
+          },
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      await window.show();
+      expect(window.onStrip('Limited'), findsOneWidget);
+      expect(window.onStrip('8%'), findsNothing);
+      // Its tooltip stays as it is.
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Tooltip &&
+              (widget.message ?? '').startsWith(
+                'Claude Code\nSystem default\nLimited · resets in 21m',
+              ),
+        ),
+        findsOneWidget,
+      );
+      await captureWindow(tester, pictures, 'desktop-status-bar-limited');
+
+      await window.openAccounts();
+      expect(
+        window.inRow('default', 'Limited · resets in 21m'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: window.row('default'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is UsageBar && widget.share == .08,
+          ),
+        ),
+        findsOneWidget,
+      );
+      await captureWindow(
+        tester,
+        pictures,
+        'desktop-settings-accounts-limited',
+      );
     },
   );
 }

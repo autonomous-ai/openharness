@@ -247,6 +247,47 @@ void main() {
     // As Accounts says it (#6267): the same reading reads the same on every screen.
     expect(menu.rows.single['status'], 'Session 9% used');
     expect(menu.rows.single['usedPercent'], 9);
+    expect(menu.rows.single['limited'], isFalse);
+  });
+
+  // A spent 5-hour window stops the account though its week is low: it says so, over the week's bar (#6267).
+  test('a spent 5-hour window says Limited, over the week', () async {
+    final machines = {
+      'local': MachineUsage(
+        machineName: 'This Mac',
+        isLocal: true,
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'aabbccddeeff0011',
+            fetchedAt: instant,
+            windows: [
+              UsageWindow(
+                label: 'Session',
+                usedPercent: 100,
+                resetsAt: instant.add(const Duration(minutes: 21, seconds: 30)),
+              ),
+              UsageWindow(
+                label: kWeeklyWindowLabel,
+                usedPercent: 8,
+                resetsAt: instant.add(const Duration(days: 3, hours: 9)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    };
+    final menu = ModelsMenuController(
+      machines: () => machines.keys,
+      readMachine: (id) async => _answered(machines[id]!),
+      now: () => instant,
+    );
+    addTearDown(menu.dispose);
+    await menu.refresh();
+    expect(menu.rows.single['status'], 'Limited · resets in 21m');
+    expect(menu.rows.single['limited'], isTrue);
+    expect(menu.rows.single['usedPercent'], 8);
   });
 
   test(

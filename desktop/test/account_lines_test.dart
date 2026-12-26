@@ -9,6 +9,8 @@ import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/state/machine_reach.dart' show computerOfflineLine;
+import 'package:harness/usage/claude_usage_report.dart';
+import 'package:harness/usage/codex_usage_report.dart';
 import 'package:harness/usage/usage_account_key.dart';
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
@@ -967,6 +969,30 @@ void main() {
       expect(
         account.usage?.shown(now)?.usedPercent,
         (each['bar'] as num?)?.toDouble(),
+        reason: name,
+      );
+    }
+  });
+
+  // The lab's own answer says the same (#6267): a spent 5-hour window or week whose reset is ahead is "Limited", over the
+  // week's bar, wherever that answer is printed. The phone's test reads these cases too.
+  test("a lab's answer says Limited while a limit stops the account", () {
+    final file = jsonDecode(
+      File('../cli/src/accounts/__fixtures__/lines.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final now = DateTime.fromMillisecondsSinceEpoch(file['now'] as int);
+    final cases = file['answers'] as List<dynamic>;
+    expect(cases, isNotEmpty);
+    for (final each in cases.cast<Map<String, dynamic>>()) {
+      final reading = each['engine'] == 'codex'
+          ? codexUsageFromAnswer(statusCode: 200, body: each['answer'])
+          : claudeUsageFromAnswer(statusCode: 200, body: each['answer']);
+      final name = each['name'] as String;
+      expect(reading.figureLine(now), each['line'], reason: name);
+      expect(reading.limitedUntil(now) != null, each['limited'], reason: name);
+      expect(
+        reading.figure?.usedPercent,
+        (each['bar'] as num).toDouble(),
         reason: name,
       );
     }

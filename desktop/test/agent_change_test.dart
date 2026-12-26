@@ -139,6 +139,9 @@ class ProfileConnection extends SwitchConnection {
   final requests = <String>[];
   final usageReads = <Map<String, dynamic>>[];
   var plainUsage = false;
+
+  /// When the Codex accounts' 5-hour window was spent until (#6267): null, it is at 40%.
+  DateTime? codexSpentUntil;
   Map<String, dynamic> linkReply = {'error': 'NOT_FOUND'};
 
   /// Whether its list says its Codex agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
@@ -290,9 +293,11 @@ class ProfileConnection extends SwitchConnection {
                   : {
                       'rate_limit': {
                         'primary_window': {
-                          'used_percent': 40,
+                          'used_percent': codexSpentUntil == null ? 40 : 100,
                           'limit_window_seconds': 18000,
                           'reset_after_seconds': 100,
+                          if (codexSpentUntil case final until?)
+                            'reset_at': until.millisecondsSinceEpoch ~/ 1000,
                         },
                         'secondary_window': {
                           'used_percent': 8,
@@ -1894,6 +1899,26 @@ void main() {
       expect([
         for (final r in connection.usageReads) (r['profile'] as Map)['id'],
       ], contains('5629f1d572da7cc4'));
+    });
+
+    // A spent 5-hour window stops the account though its week is low: its row says so, as Accounts does (#6267).
+    test('a row of a limited account says Limited', () async {
+      final connection = ProfileConnection()
+        ..codexSpentUntil = DateTime.now().add(
+          const Duration(minutes: 21, seconds: 30),
+        );
+      final app = fixture(connection, sourceEngine: 'claude');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      final search = SwarmSearchController(app, []);
+      addTearDown(search.dispose);
+      search.setQuery('&');
+      search.setAgentSelection('m', 'a0');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(
+        search.rows.firstWhere((r) => r.title == 'Codex · A').detail,
+        'Limited · resets in 21m',
+      );
     });
 
     test('a row whose usage was not read says no figure', () async {

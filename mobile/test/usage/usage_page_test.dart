@@ -168,6 +168,82 @@ void main() {
     expect(lastUsageSummary.value, 'Session 9% used');
   });
 
+  // A spent 5-hour window stops the account though its week is low (#6267): its card heads with Limited, in the warning
+  // colour, over the week's bar; the Settings row says the same. Set HARNESS_PHONE_PICTURES to a folder to write it.
+  testWidgets('a limited account heads with Limited, over its week', (
+    tester,
+  ) async {
+    await loadPictureFonts(tester);
+    final now = tester.binding.clock.now();
+    await openPage(tester, [
+      MachineUsage(
+        machineName: 'Studio',
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'claude',
+            fetchedAt: now,
+            windows: [
+              UsageWindow(
+                label: 'Session',
+                usedPercent: 100,
+                resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+              ),
+              UsageWindow(
+                label: kWeeklyWindowLabel,
+                usedPercent: 8,
+                resetsAt: now.add(const Duration(days: 3, hours: 9)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ]);
+    expect(find.text(kWeeklyWindowLabel), findsOneWidget);
+    expect(find.text('Limited · resets in 21m'), findsOneWidget);
+    expect(inkOf(tester, 'Limited · resets in 21m'), AppPalette.warn);
+    expect(find.text('8% used'), findsNothing);
+    expect(filled(tester, 0), moreOrLessEquals(0.08, epsilon: 0.001));
+    await takePicture(tester, 'phone-usage-limited');
+    expect(lastUsageSummary.value, 'Limited · resets in 21m');
+  });
+
+  // A card is expired only once its week is over (#6267): a 5-hour window that started over leaves the week standing.
+  testWidgets('a window over while the week stands is not expired', (
+    tester,
+  ) async {
+    final now = tester.binding.clock.now();
+    await openPage(tester, [
+      MachineUsage(
+        machineName: 'Studio',
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'claude',
+            fetchedAt: now,
+            windows: [
+              UsageWindow(
+                label: 'Session',
+                usedPercent: 100,
+                resetsAt: now.subtract(const Duration(minutes: 1)),
+              ),
+              UsageWindow(
+                label: kWeeklyWindowLabel,
+                usedPercent: 8,
+                resetsAt: now.add(const Duration(days: 3, hours: 9)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ]);
+    expect(find.text('Expired. Pull down to refresh.'), findsNothing);
+    expect(find.text('8% used'), findsOneWidget);
+    expect(find.textContaining('Limited'), findsNothing);
+  });
+
   testWidgets('neutral below 80% used, muted amber to 94%, red at 95%', (
     tester,
   ) async {
@@ -341,14 +417,14 @@ void main() {
       final at = tester.binding.clock.now();
       await openPage(
         tester,
-        studio(at, used: 100, resets: const Duration(minutes: 10, seconds: 30)),
+        studio(at, resets: const Duration(minutes: 10, seconds: 30)),
       );
-      expect(find.text('100% used'), findsOneWidget);
+      expect(find.text('30% used'), findsOneWidget);
 
       await tester.pump(const Duration(minutes: 11));
 
-      // Its spent figure is from before the reset, and no longer true.
-      expect(find.text('100% used'), findsNothing);
+      // Its figure is from before the week's reset, and no longer true.
+      expect(find.text('30% used'), findsNothing);
       expect(find.text('Expired. Pull down to refresh.'), findsOneWidget);
     });
 

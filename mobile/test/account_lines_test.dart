@@ -8,6 +8,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
+import 'package:harness_mobile/usage/claude_usage_source.dart';
+import 'package:harness_mobile/usage/codex_usage_source.dart';
 
 void main() {
   // A Monday, at 1:40 in the afternoon where this runs.
@@ -746,6 +748,27 @@ void main() {
           account.usage?.shown(now)?.usedPercent,
           (each['bar'] as num?)?.toDouble(),
         );
+      });
+    }
+  });
+
+  // The Desktop's cases for the lab's own answer (#6267): a spent 5-hour window or week whose reset is ahead is "Limited",
+  // over the week's bar.
+  group("a lab's answer says Limited while a limit stops the account:", () {
+    final file = jsonDecode(
+      File('../cli/src/accounts/__fixtures__/lines.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final now = DateTime.fromMillisecondsSinceEpoch(file['now'] as int);
+    final cases = file['answers'] as List<dynamic>;
+    test('the table has cases', () => expect(cases, isNotEmpty));
+    for (final each in cases.cast<Map<String, dynamic>>()) {
+      test(each['name'], () {
+        final reading = each['engine'] == 'codex'
+            ? codexUsageFromAnswer(statusCode: 200, body: each['answer'])
+            : claudeUsageFromAnswer(statusCode: 200, body: each['answer']);
+        expect(reading.figureLine(now), each['line']);
+        expect(reading.limitedUntil(now) != null, each['limited']);
+        expect(reading.figure?.usedPercent, (each['bar'] as num).toDouble());
       });
     }
   });

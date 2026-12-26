@@ -91,6 +91,26 @@ void main() {
     },
   );
 
+  // A spent 5-hour window stops the account though its week is low (#6267): the row says so, as Accounts does.
+  test('a spent 5-hour window says Limited', () async {
+    final controller = menu(
+      () => [
+        reading(
+          windows: [
+            UsageWindow(
+              label: 'Session',
+              usedPercent: 100,
+              resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+            ),
+            const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+          ],
+        ),
+      ],
+    );
+    await controller.refresh();
+    expect(controller.rows.single['status'], 'Limited · resets in 21m');
+  });
+
   test('a sliver left is 99%, never rounded up to spent', () async {
     final controller = menu(
       () => [

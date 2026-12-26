@@ -322,7 +322,11 @@ void main() {
       ),
       null,
     ).accounts.single;
-    expect((limited.figure, limited.tone), ('—', WorkspaceUsageTone.exhausted));
+    // A stopped account says so in place of a figure (#6267).
+    expect(
+      (limited.figure, limited.tone),
+      ('Limited', WorkspaceUsageTone.exhausted),
+    );
     expect(limited.detail, contains('Limited · resets in 9m'));
     // An old figure says so: in the tooltip alone, then from an hour on in the bar too.
     final old = of(claude, read(30, ago: const Duration(minutes: 12)));
@@ -374,23 +378,25 @@ void main() {
       'Account 1',
       'Usage unavailable',
     ]);
-    // A limit stays until it resets, and what was read with it says its age.
+    // A limit stays until it resets, said in place of the week's figure however low that is (#6267); what was read with
+    // it says its age in the tooltip.
     final untilNine = account(
       AccountEngine.claude,
       limited: now.add(const Duration(minutes: 9)),
     );
-    for (final (ago, figure, lines) in [
+    for (final (used, ago, lines) in [
       (
+        100.0,
         const Duration(minutes: 12),
-        '100%',
         ['Read 12 min ago', 'Weekly — 100% used · resets in 2h 0m'],
       ),
-      (hours, '100% · 2h', ['Weekly — 100% used · 2h ago · resets in 2h 0m']),
+      (100.0, hours, ['Weekly — 100% used · 2h ago · resets in 2h 0m']),
+      (8.0, Duration.zero, ['Weekly — 8% used · resets in 2h 0m']),
     ]) {
-      final shown = of(untilNine, read(100, ago: ago)).accounts.single;
+      final shown = of(untilNine, read(used, ago: ago)).accounts.single;
       expect(
         (shown.figure, shown.tone),
-        (figure, WorkspaceUsageTone.exhausted),
+        ('Limited', WorkspaceUsageTone.exhausted),
       );
       expect(shown.detail.split('\n').skip(2), [
         'Limited · resets in 9m',
@@ -502,7 +508,7 @@ void main() {
       final f = _Fixture(tester, [studio, book]);
       await f.show();
       // The account's newest reading, on any computer.
-      expect(f.figures('claude'), '80% · 4% · — · — +2');
+      expect(f.figures('claude'), '80% · 4% · Limited · — +2');
       expect(f.figures('codex'), '12%');
       await f.tap(f.control('claude'));
       expect(f.rows.refreshes, 0, reason: 'The list is read');
@@ -551,7 +557,7 @@ void main() {
       await f.tap(f.says('Use Work on this machine'));
       expect(f.says('Work'), findsOneWidget);
       expect(f.says('Use System default on this machine'), findsOneWidget);
-      expect(f.figures('claude'), '4% · 80% · — · — +2');
+      expect(f.figures('claude'), '4% · 80% · Limited · — +2');
       studio.hold!.complete();
       await tester.pumpAndSettle();
       expect(f.picks(studio).map((each) => each['id']), ['work']);
@@ -637,7 +643,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(f.says('Use Work on this machine'), findsOneWidget);
     expect(f.says("Couldn't save that. Try again."), findsOneWidget);
-    expect(f.figures('claude'), '73% · 4% · — · — +2');
+    expect(f.figures('claude'), '73% · 4% · Limited · — +2');
     // Closed before the answer, the window says it.
     studio.hold = Completer();
     await f.tap(f.says('Use Work on this machine'));
@@ -896,7 +902,7 @@ void main() {
         for (final field in usage['fields'] as List)
           (field['field'], field['text']),
       ],
-      [('claude', '73% · 4% · — · — +2'), ('codex', '12%')],
+      [('claude', '73% · 4% · Limited · — +2'), ('codex', '12%')],
     );
     expect('$usage', isNot(contains('example.invalid')));
     expect('$usage', isNot(contains(RegExp('left|remaining|allowance'))));
@@ -913,7 +919,7 @@ void main() {
     expect(
       ((f.updates.last['subscriptionUsage']! as Map)['fields'] as List)
           .first['text'],
-      '4% · 73% · — · — +2',
+      '4% · 73% · Limited · — +2',
     );
   });
 

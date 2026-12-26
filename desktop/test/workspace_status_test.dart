@@ -988,6 +988,8 @@ void main() {
           native: native,
         );
         final limited = footer.stripInk;
+        // Said in place of the figure while it stands (#6267).
+        expect(footer.strip, 'Limited');
         expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
         expect(footer.strip, '61%');
         expect(footer.stripInk, isNot(limited));
@@ -1016,8 +1018,13 @@ void main() {
             ],
             native: native,
           );
-          expect(footer.pane, 'account ${count - 1} 61%');
+          // The focused pane's says Limited while it stands (#6267).
+          expect(
+            footer.pane,
+            'account ${count - 1} ${limited == count - 1 ? 'Limited' : '61%'}',
+          );
           expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+          expect(footer.pane, 'account ${count - 1} 61%');
           await footer.close();
         },
       );

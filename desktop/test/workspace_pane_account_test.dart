@@ -39,6 +39,7 @@ _Json _account(
   int? number,
   String? name,
   double? used,
+  Duration? limitedFor,
 }) {
   final now = DateTime.now();
   int at(Duration from) => now.add(from).millisecondsSinceEpoch;
@@ -49,6 +50,7 @@ _Json _account(
     'name': name,
     'email': '$folder@example.invalid',
     'state': 'in',
+    if (limitedFor != null) 'limitedUntil': at(limitedFor),
     'usage': [
       if (used != null)
         {
@@ -510,6 +512,38 @@ void main() {
         statusLineInkOnSurface(grid.AppPalette.usageLow, surface),
       );
       expect(personal.id, isNot(work.id));
+    });
+
+    // A stopped account says so in place of its week's figure (#6267); its tooltip stays as it is.
+    testWidgets('a limited account says Limited ($on)', (tester) async {
+      final studio = _Computer('studio', [
+        _account('default', used: 73),
+        _account(
+          'work',
+          number: 1,
+          name: 'Work',
+          used: 8,
+          limitedFor: const Duration(minutes: 21, seconds: 30),
+        ),
+      ]);
+      final window = _Window(tester, [studio], native: native);
+      await window.openAgent(studio, account: 'work');
+      await window.show();
+      expect(window.shown, 'Work Limited');
+      final tooltip = RegExp(r'^Work\nClaude Code\nLimited · resets in 21m');
+      if (native) {
+        expect(window.nativeField!['label'], 'Work, Limited');
+        expect(window.nativeField!['detail'], matches(tooltip));
+      } else {
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('workspace-pane-context')),
+            matching: find.bySemanticsLabel('Work, Limited'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byTooltip(tooltip), findsOneWidget);
+      }
     });
 
     testWidgets('a click opens the Models picker for that pane ($on)', (

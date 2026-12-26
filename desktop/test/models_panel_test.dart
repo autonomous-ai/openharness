@@ -16,6 +16,7 @@ import 'package:harness/models/models_panel.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/swarm_catalog.dart';
+import 'package:harness/theme/app_theme.dart' show AppColors;
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
@@ -79,6 +80,83 @@ void main() {
           rootBundle.load('packages/lucide_icons_flutter/assets/lucide.ttf'),
         ))
         .load();
+  });
+
+  // A spent 5-hour window stops the account though its week is low (#6267): its row says Limited in the warning colour,
+  // over the week's bar.
+  testWidgets('a limited account says Limited, over its week', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(700, 500);
+    addTearDown(tester.view.reset);
+    final app = ModelManagerTestApp(ModelManagerConnection());
+    final controller = ModelManagerController(app, poll: false);
+    final now = DateTime.now();
+    final subscriptions = ModelsMenuController(
+      machines: () => const ['local'],
+      now: () => now,
+      readMachine: (_) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
+        MachineUsage(
+          machineName: 'This Mac',
+          isLocal: true,
+          readings: [
+            ProviderUsage(
+              provider: UsageProvider.claude,
+              status: UsageStatus.ok,
+              account: 'aabbccddeeff0011',
+              fetchedAt: now,
+              windows: [
+                UsageWindow(
+                  label: 'Session',
+                  usedPercent: 100,
+                  resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+                ),
+                UsageWindow(
+                  label: kWeeklyWindowLabel,
+                  usedPercent: 8,
+                  resetsAt: now.add(const Duration(days: 3, hours: 9)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    addTearDown(() {
+      controller.dispose();
+      subscriptions.dispose();
+      app.dispose();
+    });
+    await subscriptions.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 640,
+              child: ModelsPanel(
+                controller: controller,
+                subscriptions: subscriptions,
+                initialTab: ModelsTab.subscriptions,
+                onClose: () {},
+                onManage: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final status = find.text('Limited · resets in 21m');
+    expect(status, findsOneWidget);
+    expect(tester.widget<Text>(status).style?.color, AppColors.warning);
+    expect(find.textContaining('% used'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is LinearProgressIndicator && widget.value == .08,
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(
