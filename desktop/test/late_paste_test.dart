@@ -962,6 +962,68 @@ void main() {
     expect(sent, ['keys \x1b\r']);
   });
 
+  for (final (error, name) in [
+    (StateError('broken'), 'an error'),
+    (PlatformException(code: 'broken'), "a platform's error"),
+  ]) {
+    for (final seconds in [1, 6]) {
+      pane('an upload that ends in $name after $seconds s is one that failed', (
+        tester,
+      ) async {
+        var refused = 0, kept = 0, unread = 0;
+        unawaited(
+          session.readPaste(
+            read: () async => Uint8List(3),
+            deliver: (_) async {
+              await Future<void>.delayed(Duration(seconds: seconds));
+              throw error;
+            },
+            refused: () => refused++,
+            kept: () => kept++,
+            unread: (_, _) => unread++,
+          ),
+        );
+        await tester.pump();
+        session.terminal.textInput('two');
+        await enter(tester);
+        session.terminal.textInput('more');
+        await wait(tester, 5000);
+        await wait(tester, 1000);
+        await wait(tester);
+        expect(sent, ['keys two']);
+        expect((refused, kept, unread), (1, seconds > 5 ? 1 : 0, 0));
+        await enter(tester);
+        await wait(tester);
+        expect(sent, ['keys two\r']);
+      });
+    }
+  }
+
+  pane('a paste that breaks as it is handed over leaves nothing waiting', (
+    tester,
+  ) async {
+    final read = Completer<Object?>();
+    final pasted = expectLater(
+      session.readPaste(
+        read: () => read.future,
+        deliver: (_) => throw StateError('broken'),
+        refused: () {},
+        kept: () {},
+        unread: (_, _) {},
+      ),
+      throwsStateError,
+    );
+    bool? went;
+    unawaited(session.sendComposerText('hello').then((it) => went = it));
+    read.complete('late');
+    await pasted;
+    await wait(tester);
+    expect(went, isFalse);
+    await enter(tester);
+    await wait(tester);
+    expect(sent, ['keys \r']);
+  });
+
   for (final code in ['TERMINAL_PASTE_IMAGE_FAILED', null]) {
     picturePane(
       'words behind a picture are said not to have gone: ${code ?? 'link lost'}',
