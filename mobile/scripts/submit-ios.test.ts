@@ -226,7 +226,8 @@ function startFromLive(s: Store, v: Version): void {
 // -- the stand-in ---------------------------------------------------------------------------------
 
 type Entry = { method: string; host: string; path: string; api: boolean; auth: string | null; body: any };
-type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean; location?: string };
+// chunked: the body is sent with no content-length, so only reading it says how long it is.
+type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean; location?: string; chunked?: boolean };
 type StandIn = {
   url: string;
   store: Store;
@@ -323,7 +324,8 @@ async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, r
     ...(body ? { 'content-type': reply.type ?? 'application/json' } : {}),
     ...(reply.location ? { location: reply.location } : {}),
   });
-  res.end(body);
+  if (reply.chunked && body) res.write(body);
+  res.end(reply.chunked ? undefined : body);
   check(srv, entry);
   srv.afterRequest?.(entry);
 }
@@ -1963,4 +1965,50 @@ test("a display type of another shape in the store's answer stops the run, named
     assert.ok(!res.out.includes('../../x'), res.out);
     assert.equal(res.writes.length, 0);
   }
+});
+
+test('an answer longer than its bound stops the run, named, before it is all read: from the store, with or without its length said, and a picture fetched for the saved state', async (t) => {
+  // Over 8 MB: far more than any page the script asks for.
+  const big = Buffer.from(JSON.stringify({ data: [], pad: 'x'.repeat(8 * 2 ** 20) }));
+  for (const chunked of [false, true]) {
+    const r = await rig(t);
+    r.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities') ? { status: 200, body: big, chunked } : null);
+    const res = await go(r, args(r));
+    assert.equal(res.code, 1, `chunked ${chunked}:\n${res.out}`);
+    assert.match(res.out, /stopped at 1 countries: GET \/v2\/appAvailabilities\/availability-1\/territoryAvailabilities: the answer is over 8 MB; not read/);
+    assert.equal(count(res, 'GET', /\/territoryAvailabilities$/), 1);
+  }
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.path.startsWith('/image/') ? { status: 200, body: Buffer.alloc(30 * 2 ** 20 + 1), type: 'image/png' } : null);
+  const res = await go(r, args(r, '--dry-run'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 4 save: fetching APP_IPHONE_67\/01-old-67-a\.png: the answer is over 30 MB; not read/);
+  assert.ok(!existsSync(path.join(r.home, '.appstoreconnect', 'saved', '1.0.16-20261225T080000Z', 'APP_IPHONE_67')));
+});
+
+test('a page with more rows than any query asks for stops the run, named', async (t) => {
+  const r = await rig(t);
+  const rows = Array.from({ length: 201 }, (_, i) => ({
+    type: 'territoryAvailabilities', id: `ta-${i}`, attributes: { available: true }, relationships: { territory: { data: { type: 'territories', id: `T${i}` } } },
+  }));
+  r.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities') ? { status: 200, body: { data: rows, links: { self: `${r.srv.url}${e.path}` } } } : null);
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 1 countries: more than 200 rows in a page at \/v2\/appAvailabilities\/availability-1\/territoryAvailabilities/);
+});
+
+test('a picture reserved with more upload parts than any picture needs stops the run before any part is sent, the old pictures still there', async (t) => {
+  const r = await rig(t);
+  r.srv.failOn = (e) => {
+    if (e.method !== 'POST' || e.path !== '/v1/appScreenshots') return null;
+    const uploadOperations = Array.from({ length: 51 }, (_, i) => ({
+      method: 'PUT', url: `${r.srv.url}/upload/shot-many/${i}`, offset: i, length: 1, requestHeaders: [{ name: 'Content-Type', value: 'image/png' }],
+    }));
+    return { status: 201, body: { data: { type: 'appScreenshots', id: 'shot-many', attributes: { uploadOperations } } } };
+  };
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: the store asked for 51 upload parts for APP_IPHONE_61\/01-home\.png; it takes at most 50/);
+  assert.equal(count(res, 'PUT', /./), 0);
+  assert.equal(count(res, 'DELETE', /./), 0);
 });
