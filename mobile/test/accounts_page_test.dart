@@ -691,6 +691,8 @@ void main() {
       'not in a pocket, on a timer or once closed', (tester) async {
     final service = studio();
     final rig = await phone(tester, first: service);
+    // The lists' minute runs on the test's clock, which each pump moves.
+    rig.app.syncClock = tester.binding.clock.now;
     await openAccounts(tester, rig.app);
     expect(lists(rig, 'm'), [isEmpty]);
 
@@ -726,16 +728,32 @@ void main() {
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await tester.pump(const Duration(minutes: 5));
     expect(lists(rig, 'm'), hasLength(3));
+    Future<void> backInFront() async {
+      for (final state in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await frames(tester);
+    }
+
+    await backInFront();
+    // Each list is older than a minute: each is read again, once.
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (4, 3));
+
     for (final state in [
-      AppLifecycleState.hidden,
       AppLifecycleState.inactive,
-      AppLifecycleState.resumed,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
     ]) {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
-    await frames(tester);
+    await tester.pump(const Duration(seconds: 20));
+    await backInFront();
     // Each list was read inside the last minute: nothing is asked again for it.
-    expect((lists(rig, 'm').length, lists(rig, 'n').length), (3, 2));
+    expect((lists(rig, 'm').length, lists(rig, 'n').length), (4, 3));
 
     // Settings, under it, still wants its computers.
     await tester.tap(find.byTooltip('Back'));
@@ -746,7 +764,7 @@ void main() {
     rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
     rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
     await tester.pump(const Duration(minutes: 5));
-    expect(lists(rig, 'm'), hasLength(3));
+    expect(lists(rig, 'm'), hasLength(4));
     await close(tester, rig);
   });
 
