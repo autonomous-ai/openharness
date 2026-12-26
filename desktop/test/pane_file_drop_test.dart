@@ -254,21 +254,26 @@ void main() {
     );
   }
 
-  testWidgets('a file dropped behind a line that did not go says so', (
-    tester,
-  ) async {
-    final pane = await _LatePaste.mounted(tester);
-    pane.session.terminal.textInput('see');
-    pane.session.terminal.textInput('\r');
-    pane.dropAll([_file('/work/one.txt'), _file('/work/two.txt')]);
-    await tester.pump(const Duration(milliseconds: 20));
-    pane.read.completeError(PlatformException(code: 'late'));
-    await tester.pump(const Duration(milliseconds: 20));
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(pane.left, 'see');
-    expect(find.text('Nothing was dropped. Try again.'), findsOneWidget);
-    await pane.close(tester);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  for (final (files, words) in [
+    (['one.txt'], 'Could not attach one.txt. Drop it again.'),
+    (['one.txt', 'two.txt'], 'Could not attach 2 files. Drop them again.'),
+  ]) {
+    testWidgets('${files.length} dropped behind a line that did not go: said', (
+      tester,
+    ) async {
+      final pane = await _LatePaste.mounted(tester);
+      pane.session.terminal.textInput('see');
+      pane.session.terminal.textInput('\r');
+      pane.dropAll([for (final name in files) _file('/work/$name')]);
+      await tester.pump(const Duration(milliseconds: 20));
+      pane.read.completeError(PlatformException(code: 'late'));
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(pane.left, 'see');
+      expect(find.text(words), findsOneWidget);
+      await pane.close(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
 
   testWidgets('zoomed-out panes do not register drop handlers', (tester) async {
     final app = createApp(connected: true);
