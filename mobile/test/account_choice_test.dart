@@ -838,6 +838,61 @@ void main() {
     await page.close();
   });
 
+  // While its account is Limited, by a spent 5-hour window or by an agent stopped there, the row says Limited and no
+  // figure: a low week's figure beside a stopped account reads as room to run. Still one line, never a reset (#6267).
+  testWidgets("the agent's menu says Limited while its account is", (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    Json work({DateTime? limitedUntil, double session = 40}) => {
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            accountJson(
+              'id-from',
+              name: 'Personal',
+              usage: [windowJson(12, at: now)],
+            ),
+            accountJson(
+              'id-to',
+              number: 1,
+              name: 'Work',
+              limitedUntil: limitedUntil,
+              usage: [
+                windowJson(
+                  session,
+                  at: now,
+                  window: 'five_hour',
+                  resetsAt: now.add(const Duration(minutes: 21)),
+                ),
+                windowJson(
+                  8,
+                  at: now,
+                  resetsAt: now.add(const Duration(days: 3, hours: 9)),
+                ),
+              ],
+            ),
+          ],
+          'newAgents': 'id-from',
+        },
+      ],
+    };
+    for (final (accounts, shown) in [
+      (work(session: 100), 'Work · Limited'),
+      (work(limitedUntil: now.add(const Duration(hours: 2))), 'Work · Limited'),
+      (work(), 'Work · 8% used'),
+    ]) {
+      final page = _Page(tester)
+        ..accounts = accounts
+        ..on = 'id-to';
+      await page.open(null);
+      await page.menu();
+      expect(find.text(shown), findsOneWidget);
+      await page.close();
+    }
+  });
+
   group("from the agent's menu, it goes on with another account (#5897)", () {
     /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,
     /// Key an API key's, and Twin Personal's own login in a second folder: another account, which takes it (#5907).
