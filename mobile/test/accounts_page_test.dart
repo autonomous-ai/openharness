@@ -45,12 +45,24 @@ void main() {
           name: 'Work',
           usage: [windowJson(61, at: justNow, resetsAt: inThreeHours)],
         ),
+        // Its 5-hour window is spent, before any agent stopped at it (#6267).
         accountJson(
           'side',
           number: 2,
           name: 'Side',
-          limitedUntil: inThreeHours,
-          usage: [windowJson(100, at: justNow, resetsAt: inThreeHours)],
+          usage: [
+            windowJson(
+              100,
+              at: justNow,
+              resetsAt: inThreeHours,
+              window: 'five_hour',
+            ),
+            windowJson(
+              8,
+              at: justNow,
+              resetsAt: now.add(const Duration(days: 3)),
+            ),
+          ],
         ),
         accountJson('third', number: 3, state: 'out'),
       ],

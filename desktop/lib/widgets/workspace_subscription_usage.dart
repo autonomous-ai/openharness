@@ -92,7 +92,7 @@ class WorkspaceSubscriptionAccount {
     final usage = signedIn ? usageOf(account) : null;
     final shown = usage?.shown(now), used = shown?.usedPercent;
     final age = shown == null ? null : oldAge(shown.at, now);
-    final limited = signedIn && isLimited(account, now);
+    final limited = signedIn && isLimited(account, usage, now);
     return WorkspaceSubscriptionAccount(
       id: id,
       engine: account.engine.name,

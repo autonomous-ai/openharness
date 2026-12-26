@@ -695,7 +695,8 @@ void main() {
       for (final opens in [window.openChip, window.openModels]) {
         await opens();
         expect(window.said('default').last, '73% used · 2h ago');
-        expect(window.said('full').last, 'Limited · resets in 2h 0m');
+        // Its week is spent too: until the later reset (#6267).
+        expect(window.said('full').last, 'Limited · resets in 3h 0m');
         expect(window.said('out').last, 'Sign in to see usage');
         expect(window.said('gone').last, 'Folder not found');
         expect(window.said('unsure').last, "Couldn't check the sign-in");
@@ -941,11 +942,15 @@ void main() {
           _account('default', used: 20),
           _account('full', number: 1, name: 'Full', used: 100, limited: true),
           _account('out', number: 2, name: 'Lab', state: 'out'),
+          // Its week spent, before any agent stopped at it (#6267).
+          _account('spent', number: 3, name: 'Spent', used: 100),
         ]),
       );
       for (final (row, why) in [
-        (window.row('full'), 'Limited · resets in 2h 0m'),
+        // Its week is spent too: until the later reset.
+        (window.row('full'), 'Limited · resets in 3h 0m'),
         (window.row('out'), 'Not signed in'),
+        (window.row('spent'), 'Limited · resets in 3h 0m'),
       ]) {
         await window.tap(row);
         expect(window.buttons, ['Refresh'], reason: why);

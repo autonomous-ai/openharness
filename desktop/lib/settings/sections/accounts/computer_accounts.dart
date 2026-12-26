@@ -405,14 +405,15 @@ class _EngineState extends State<_Engine> {
     final slots = widget.slots, computer = widget.computer;
     final (:same, :once) = _sameAs(account);
     final toMove = widget.engine.toMove(account);
-    final limited = isLimited(account, widget.now);
+    final usage = widget.accounts.usageOf(account);
+    final limited = limitedUntil(account, usage, widget.now);
     final moving = widget.engine.moving;
     return KeyedSubtree(
       key: box,
       child: AccountRow(
         key: ValueKey('account:${account.id}'),
         account: account,
-        usage: widget.accounts.usageOf(account),
+        usage: usage,
         now: widget.now,
         onRefresh: () => widget.accounts.refresh(computer.id, id: account.id),
         handle: handle,
@@ -437,12 +438,12 @@ class _EngineState extends State<_Engine> {
           toMove.isEmpty || !account.canUse
               ? null
               : (
-                  run: limited
+                  run: limited != null
                       ? null
                       : () => unawaited(_moveAll(account, toMove)),
-                  detail: limited
-                      ? withReset('Limited', account.limitedUntil, widget.now)
-                      : null,
+                  detail: limited == null
+                      ? null
+                      : withReset('Limited', limited, widget.now),
                 ),
           account.key == null
               ? null

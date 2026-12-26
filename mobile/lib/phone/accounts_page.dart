@@ -653,7 +653,7 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final place = engine.accounts.indexOf(account);
-    final limit = limitLine(account, DateTime.now());
+    final limit = limitLine(account, accounts.usageOf(account), DateTime.now());
     return [
       if (account.canUse && account.id != engine.newAgents)
         PhoneSheetAction(

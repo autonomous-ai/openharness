@@ -121,12 +121,15 @@ class _WindowNameConnection extends _PRConnection {
   }
 }
 
-/// An account of this computer with 61% of its session used, read and starting over so many minutes from now.
+/// An account of this computer with [used] percent of its session used, read and starting over so many minutes from now,
+/// and with [week], that percent of its week used, starting over in days.
 Map<String, dynamic> _usedAccount(
   String id, {
   required int at,
   required int resetsAt,
   int? limitedUntil,
+  double used = 61,
+  double? week,
 }) {
   int time(int minutes) =>
       clock.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
@@ -139,10 +142,17 @@ Map<String, dynamic> _usedAccount(
     'usage': [
       {
         'window': 'five_hour',
-        'usedPercent': 61,
+        'usedPercent': used,
         'resetsAt': time(resetsAt),
         'at': time(at),
       },
+      if (week != null)
+        {
+          'window': 'seven_day',
+          'usedPercent': week,
+          'resetsAt': time(5000),
+          'at': time(at),
+        },
     ],
   };
 }
@@ -992,6 +1002,26 @@ void main() {
         expect(footer.strip, 'Limited');
         expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
         expect(footer.strip, '61%');
+        expect(footer.stripInk, isNot(limited));
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'a spent 5-hour window says Limited in red until it starts over (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [
+            _usedAccount('default', at: 0, resetsAt: 3, used: 100, week: 8),
+          ],
+          native: native,
+        );
+        final limited = footer.stripInk;
+        // No agent has stopped at it yet: the lab's answer says it (#6267).
+        expect(footer.strip, 'Limited');
+        expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+        expect(footer.strip, '8%');
         expect(footer.stripInk, isNot(limited));
         await footer.close();
       },

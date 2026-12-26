@@ -137,8 +137,8 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
       return account.unknownLine ?? "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
-  if (isLimited(account, now)) {
-    return withReset('Limited', account.limitedUntil, now);
+  if (limitedUntil(account, usage, now) case final until?) {
+    return withReset('Limited', until, now);
   }
   final shown = usage?.shown(now);
   if (shown == null) {
@@ -153,8 +153,23 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   };
 }
 
-bool isLimited(EngineAccount account, DateTime now) =>
-    account.limitedUntil?.isAfter(now) ?? false;
+/// Until when [account] is Limited as of [now] (#6267): an agent stopped at its limit there ([EngineAccount.limitedUntil]),
+/// or its 5-hour window or week is spent by [usage] ([AccountUsage.limitedUntil]). With both, the later reset, as it runs
+/// again only once both have. Null while neither stands.
+DateTime? limitedUntil(
+  EngineAccount account,
+  AccountUsage? usage,
+  DateTime now,
+) {
+  final recorded = account.limitedUntil, spent = usage?.limitedUntil(now);
+  final until = recorded == null || spent != null && spent.isAfter(recorded)
+      ? spent
+      : recorded;
+  return until != null && until.isAfter(now) ? until : null;
+}
+
+bool isLimited(EngineAccount account, AccountUsage? usage, DateTime now) =>
+    limitedUntil(account, usage, now) != null;
 
 String useHereLine(EngineAccount account) =>
     'Use ${accountName(account)} on this machine';

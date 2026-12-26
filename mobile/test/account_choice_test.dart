@@ -868,6 +868,20 @@ void main() {
             ),
             accountJson('id-key', number: 4, name: 'Key', state: 'apiKey'),
             accountJson('id-twin', key: 'key-id-from', number: 5, name: 'Twin'),
+            // Its 5-hour window spent, before any agent stopped at it (#6267).
+            accountJson(
+              'id-spent',
+              number: 6,
+              name: 'Spent',
+              usage: [
+                windowJson(
+                  100,
+                  at: DateTime.now(),
+                  resetsAt: DateTime.now().add(const Duration(hours: 2)),
+                  window: 'five_hour',
+                ),
+              ],
+            ),
           ],
           'newAgents': 'id-from',
         },
@@ -890,7 +904,7 @@ void main() {
         expect(find.text('Work'), findsOneWidget);
         expect(find.text('37% used'), findsOneWidget);
         expect(find.text('Sign in to see usage'), findsOneWidget);
-        expect(find.textContaining('Limited'), findsOneWidget);
+        expect(find.textContaining('Limited'), findsNWidgets(2));
         expect(find.text('Uses an API key'), findsOneWidget);
         // None of those takes it, nor the one it is on: a tap asks nothing and leaves the list open.
         for (final name in [
@@ -898,6 +912,7 @@ void main() {
           'Spare',
           'Busy',
           'Key',
+          'Spent',
         ]) {
           await tester.tap(find.text(name));
           await frames(tester);
