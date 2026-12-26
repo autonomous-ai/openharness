@@ -159,7 +159,7 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
     },
     turns: {
       send: () => {},
-      stop: (agentId) => { void ask?.('stop_turn', { agentId }).catch(() => {}) },
+      stop: async (agentId) => (await ask?.('stop_turn', { agentId }).catch(() => null))?.ok === true,
       recent: async () => [],
       asks: async () => [],
       ...(view.deliveries?.turns ?? DELIVERIES_OFF),

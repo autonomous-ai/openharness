@@ -3,6 +3,7 @@ import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/automatic_setting.dart';
 import '../chat/chat_transcript.dart';
+import '../chat/chat_view_store.dart';
 import '../chat/teammate_message.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
@@ -481,6 +482,10 @@ class MachineState {
   // takes the terminal over like any other open. So nothing may be opened AHEAD of a person on a
   // machine that does not say this — see [AppNotifier.warmAgentPane].
   bool terminalNoTakeoverAvailable = false;
+  // Whether this machine's CLI says a chat may only watch its terminal (`chatWatches`, #6210): it takes a message, an
+  // answer and a cancel from a stream that watches. Without it a chat takes the terminal, as before. See
+  // [AppNotifier.chatWatches].
+  bool chatWatchesAvailable = false;
   // Which engines this machine actually has, as this machine answered it. Kept
   // on MachineState rather than globally because that is the whole point: two
   // machines on one account hold different engines, and the Docker rig holds
@@ -671,6 +676,7 @@ class AppNotifier extends ChangeNotifier {
         !_whoseUnsaid.contains(machineId) && !_whoseCant.contains(machineId),
     lookFirst: (machineId, agentId, {required anew}) =>
         sentMessages.lookFirst(machineId, agentId, anew: anew),
+    missed: (machineId, agentId) => sentMessages.missed(machineId, agentId),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -6555,6 +6561,8 @@ class AppNotifier extends ChangeNotifier {
         features is Map && features['projectFolder'] == true;
     machine.terminalNoTakeoverAvailable =
         features is Map && features['noTakeover'] == true;
+    machine.chatWatchesAvailable =
+        features is Map && features['chatWatches'] == true;
   }
 
   Future<void> _readTerminalCapabilities(
@@ -6589,6 +6597,7 @@ class AppNotifier extends ChangeNotifier {
       machine.messageOutcomeAvailable = false;
       machine.projectFolderAvailable = false;
       machine.terminalNoTakeoverAvailable = false;
+      machine.chatWatchesAvailable = false;
     }
     if (!_machineWorkCurrent(machine, revision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
@@ -6651,15 +6660,18 @@ class AppNotifier extends ChangeNotifier {
           _ => null,
         };
 
-  /// Tells [sentMessages] when [agent] has no engine any more, or one that starts in place of the one it had [before]:
-  /// neither has what the old one had not read. An agent's first engine, still starting, may have a message to read.
+  /// Tells [sentMessages] the conversation [agent] is in, and when it has no engine any more, or one that starts in place
+  /// of the one it had [before]: neither has what the old one had not read. An agent's first engine, still starting, may
+  /// have a message to read.
   void _engineOf(MachineState machine, Agent? before, Agent agent) {
+    final machineId = machine.machine.machineId;
     if (agent.isStopped ||
         agent.launchState == 'starting' &&
             before != null &&
             before.launchState != 'starting') {
-      sentMessages.engineGone(machine.machine.machineId, agent.id);
+      sentMessages.engineGone(machineId, agent.id);
     }
+    sentMessages.inSession(machineId, agent.id, agent.sessionId);
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -7202,17 +7214,17 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
-  /// Answers [asked]'s command card with [option] as the round dial does (#6150): through the computer, which types it
-  /// only into the dialog the card was drawn for, as the card showed it, and only a row its card leaves to the phone.
-  /// Null once it went in; else what the computer said, or that nothing is known of it.
-  Future<String?> answerCard(PendingQuestion asked, String option) async {
+  /// Answers [asked] with [option] as the round dial does (#6150, #6210): through the computer, under the question's own
+  /// id, which it types only into the question it announced under that id, still open on its screen. A command's card
+  /// names the card as it was drawn too, and only a row that card leaves to the phone. Null once it went in; else what
+  /// the computer said, or that nothing is known of it.
+  Future<String?> answerQuestion(PendingQuestion asked, String option) async {
     final card = asked.card;
-    if (card == null ||
-        !asked.options.contains(option) ||
-        !CommandCard.answersHere(option)) {
+    if (!asked.options.contains(option) ||
+        (card != null && !CommandCard.answersHere(option))) {
       return CommandCard.onComputer;
     }
-    // Its card stands over a lost line, where an answer would wait for the next one and look as if it went in.
+    // Its question stands over a lost line, where an answer would wait for the next one and look as if it went in.
     if (stateOf(asked.machineId)?.connectionStatus !=
         ConnectionStatus.connected) {
       return 'Not sent. Try again.';
@@ -7224,9 +7236,11 @@ class AppNotifier extends ChangeNotifier {
         payload: {
           'agentId': asked.agentId,
           'answers': {asked.answerKey: option},
-          'expectedQuestions': [card.asked],
-          'selectedLabels': {
-            asked.answerKey: [option],
+          if (card != null) ...{
+            'expectedQuestions': [card.asked],
+            'selectedLabels': {
+              asked.answerKey: [option],
+            },
           },
         },
       );
@@ -11299,6 +11313,58 @@ class AppNotifier extends ChangeNotifier {
     await addAgentToSwarm(machineId, agentId, intent: intent);
   }
 
+  /// Whether [agentId]'s chat only watches its terminal (#6210): its computer says `chatWatches`, the agent is this
+  /// account's and shows as chat here, and its session is no guest's. Its opens then ask to watch ([_armOpen]), so whoever
+  /// works at the computer keeps its keys and its size; only a person's own take takes it.
+  bool chatWatches(String machineId, String agentId) {
+    final machine = stateOf(machineId);
+    if (machine == null || !machine.chatWatchesAvailable) return false;
+    if (isSharedMachine(machineId)) return false;
+    if (!chatViewStore.showsChat(machineId, agentId)) return false;
+    if (!showsAsChat(
+      machine.agents.where((agent) => agent.id == agentId).firstOrNull,
+    )) {
+      return false;
+    }
+    final session = paneOfAgent(machineId, agentId)?.session;
+    return session == null || (!session.guest && !session.readOnly);
+  }
+
+  /// Lets go of [agentId]'s terminal where its chat only watches ([chatWatches]): its stream is opened again as a
+  /// watcher. The one way a chat lets go; nothing where it doesn't watch.
+  Future<void> watchChat(String machineId, String agentId) async {
+    if (!chatWatches(machineId, agentId)) return;
+    final pane = paneOfAgent(machineId, agentId);
+    if (pane == null) return;
+    await _openPaneFor(pane, AttachIntent.person);
+  }
+
+  /// The rows on each agent's terminal (`TerminalPage._withTerminal`), kept here and not by the page: a page built again
+  /// mid-row would lose its count, and a row that ended let go while another still pressed keys (#6210).
+  final Map<(String, String), int> _rowsOnTerminal = {};
+
+  /// A row that needs [agentId]'s terminal for its keys starts; [rowEnded] once it ends, however it ends.
+  void rowStarted(String machineId, String agentId) => _rowsOnTerminal.update(
+    (machineId, agentId),
+    (rows) => rows + 1,
+    ifAbsent: () => 1,
+  );
+
+  /// A row [rowStarted] ends. Whether it was the last on the terminal, which then may be let go.
+  bool rowEnded(String machineId, String agentId) {
+    final rows = (_rowsOnTerminal[(machineId, agentId)] ?? 1) - 1;
+    if (rows > 0) {
+      _rowsOnTerminal[(machineId, agentId)] = rows;
+      return false;
+    }
+    _rowsOnTerminal.remove((machineId, agentId));
+    return true;
+  }
+
+  /// Whether a row holds [agentId]'s terminal, or is taking it ([rowStarted]).
+  bool rowsOnTerminal(String machineId, String agentId) =>
+      _rowsOnTerminal.containsKey((machineId, agentId));
+
   /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move
   /// nothing else: the take [selectAgent] makes for [AttachIntent.person], without its focus.
   /// A holder it can name who is not a guest is taken at once, one nobody named is asked first,
@@ -11333,6 +11399,17 @@ class AppNotifier extends ChangeNotifier {
       // terminal wasn't verified yet, the machine was briefly offline, ...). Nothing else retries a
       // null session on its own — see `_attachPendingPanes` — so a click here has to.
       await _attachSession(pane, intent: intent);
+      return;
+    }
+    // A chat that only watches: anything but a stream that watches, or one on its way, is opened again as a watcher.
+    // That lets go of one this phone holds, and opens one taken or dead. Only a person's take takes. A row's take is
+    // left to the row, which lets go as it ends ([rowStarted]): opened again meanwhile, its paste or its keys would drop.
+    final agentId = pane.agentId;
+    if (intent != AttachIntent.takeControl &&
+        agentId != null &&
+        chatWatches(pane.machineId, agentId)) {
+      if (rowsOnTerminal(pane.machineId, agentId)) return;
+      await _watchPane(pane, terminal, intent);
       return;
     }
     // The guest keeps the terminal; the page watches what they do.
@@ -11409,6 +11486,20 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// [pane]'s [terminal] opened again as a watcher, for a chat that only watches ([chatWatches]); nothing where it
+  /// watches already, or its stream is on its way to.
+  Future<void> _watchPane(
+    TerminalPane pane,
+    TerminalSession terminal,
+    AttachIntent intent,
+  ) async {
+    if (terminal.watchOnly && terminal.holdsTerminal) return;
+    if (!_canAttachPane(pane)) return;
+    appLog.info('chat', 'terminal watched, not held');
+    _armOpen(terminal, pane.machineId, intent);
+    await terminal.reopen(force: true);
+  }
+
   /// What the next open of [terminal] claims, for [intent]: [AttachIntent.automatic] nothing,
   /// [AttachIntent.takeControl] the terminal from anyone, and [AttachIntent.person] the terminal
   /// unless a guest holds it — asked politely first where the daemon answers a polite open as a
@@ -11419,12 +11510,21 @@ class AppNotifier extends ChangeNotifier {
     String machineId,
     AttachIntent intent,
   ) {
+    // Decided at each open: a person's take is the one open a chat that only watches may take on, and a chat that may no
+    // longer watch ([chatWatches]: its computer stopped saying so, its agent shows as its terminal) opens as before.
+    // Left raised, such an open still asked to watch, and a message went from it onto a computer that types a message
+    // into a half-typed prompt (#6210).
+    final watches =
+        intent != AttachIntent.takeControl &&
+        chatWatches(machineId, terminal.agentId);
+    terminal.watchOnly = watches;
     // Another account's agent: an arrival, and the app, only watch, as the Desktop's shared pane
     // (`takeover: false`). Only a person's take takes ([_openSharedPaneFor]).
     if (terminal.guest) {
       terminal.takeover = intent == AttachIntent.takeControl;
       return;
     }
+    if (watches) return;
     switch (intent) {
       case AttachIntent.automatic:
         terminal.takeover = false;
@@ -12906,6 +13006,13 @@ class AppNotifier extends ChangeNotifier {
     return match;
   }
 
+  /// One event from [machineId], as its socket's frames reach [_handleEvent]. A connection the app did not dial
+  /// ([connectionForTest]) is never wired to [_handleEvent]: one that tells its own events, as the sample's computers do,
+  /// tells them here.
+  @protected
+  Future<void> machineEvent(String machineId, Map<String, dynamic> event) =>
+      _handleEvent(machineId, event);
+
   Future<void> _handleEvent(
     String machineId,
     Map<String, dynamic> event,
@@ -13666,6 +13773,7 @@ class AppNotifier extends ChangeNotifier {
     // The terminals' heartbeats too: each keeps a lease for a screen nobody is looking at. The way
     // back beats at once and reopens what the daemon closed meanwhile ([_resumeBackgroundPolls]).
     for (final pane in allPanes) {
+      _letGoForPocket(pane);
       _pocketTerminal(pane);
     }
     // Another account's windows ask nothing, and dial nothing, until the way back.
@@ -13682,6 +13790,24 @@ class AppNotifier extends ChangeNotifier {
 
   /// When the app last went into the background ([handleAppPaused]); null while it is in front.
   DateTime? _pausedAt;
+
+  /// A chat that only watches its terminal ([chatWatches]) and holds it for a row's keys, or is taking it for one
+  /// (`TerminalPage._withTerminal`), lets go as the app goes into a pocket (#6210): a phone frozen in a pocket would
+  /// keep it from whoever works at the computer until the row's end, which only the way back runs. So it lets go with
+  /// the row still on it ([rowsOnTerminal]), as no other open does.
+  void _letGoForPocket(TerminalPane pane) {
+    final agentId = pane.agentId, session = pane.session;
+    if (agentId == null ||
+        session == null ||
+        session.watchOnly ||
+        session.watching ||
+        !session.holdsTerminal ||
+        !chatWatches(pane.machineId, agentId)) {
+      return;
+    }
+    appLog.info('chat', 'app paused — terminal let go');
+    unawaited(_watchPane(pane, session, AttachIntent.person));
+  }
 
   /// Stops this pane's terminal beat for the pocket ([TerminalSession.pocket]) — unless its
   /// machine's CLI can only open a terminal by taking it. Nothing reopens one of those that its

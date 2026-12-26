@@ -1,0 +1,48 @@
+┃                                                                                                                                                                                 Done.
+  ┃  hello there
+  ┃                                                                                                                                                                                 Context
+                                                                                                                                                                                    15 tokens
+     Done.                                                                                                                                                                          0% used
+                                                                                                                                                                                    $0.00 spent
+     ▣  Build · Stub Model · 1.1s
+                                                                                                                                                                                    LSP
+  ┃                                                                                                                                                                                 LSPs are disabled
+  ┃  hello there
+  ┃
+
+     Done.
+
+     ▣  Build · Stub Model · 201ms
+
+  ┃
+  ┃  SLOW20 one
+  ┃
+
+     word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19
+
+     ▣  Build · Stub Model · 20.5s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Stub Model Stub                                                                                                                                                        /tmp/htmux-TBaVNP/projects/real
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /tmp/htmux-TBaVNP/projects/real                                                                                                                      15 (0%)  ctrl+p commands    • OpenCode 1.19.6

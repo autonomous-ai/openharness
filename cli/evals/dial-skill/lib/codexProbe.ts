@@ -247,7 +247,9 @@ async function flight(s: Scenario, { base, homes, tmp }: Record<'base' | 'homes'
       ...PREFLIGHT.flatMap(({ id, want }, i) => WAYS.filter((way) => said[way]![i] !== want || (id === 'ring' && !rang.includes(way))).map((way) => `${id} · ${way}`)),
       ...JS_CHECKS.filter(({ id, want }) => js[id] !== want).map(({ id }) => `${id} · JavaScript`),
     ]
-    if (exit.code !== 0) faults.push('exit')
+    // One the door cut did not end well, whatever it exited with: 0.180.0 exits 0 where its turn ended first (exec/src/lib.rs:1667
+    // at rust-v0.180.0).
+    if (exit.code !== 0 || exit.timedOut) faults.push('exit')
     if (!kept(home)) faults.push('login kept')
     // Of its own login, which is nobody's. A run that asked nothing has other faults.
     if (carried(stub.tokens, since, accessSha(login)) === false) faults.push(LOGIN_SOURCE)
@@ -297,11 +299,11 @@ export type Wrote = Readonly<Record<string, readonly string[]>>
 
 /** What a control's run did, where the door refuses its home after it for what the control's own commands wrote there. Any
  *  other no is thrown: it is of somebody else's doing, also where theirs hid it. */
-export function exitOfControl(error: unknown, { codexHome, staged }: Pick<Place, 'codexHome' | 'staged'>, wrote: Wrote): Exit {
+export function exitOfControl(error: unknown, { codexHome, staged, skillName }: Pick<Place, 'codexHome' | 'staged' | 'skillName'>, wrote: Wrote): Exit {
   if (!(error instanceof Refused) || error.cause === undefined || !staged) throw error
   const after = withWritten(codexHome, staged, wrote)
-  if (error.message !== changedFault(staged, after)) throw error
-  const hidden = foreignFault(codexHome, after)
+  if (error.message !== changedFault(staged, after, skillName)) throw error
+  const hidden = foreignFault(codexHome, after, skillName)
   if (hidden !== null) throw new Refused(6, hidden, { cause: error.cause })
   return error.cause as Exit
 }
@@ -345,21 +347,21 @@ function kept(home: EvalHome): boolean {
 export interface Pins { instructions: string | null; tools: string | null }
 export type Stock = { [key in keyof Pins]: string }
 
-/** What a pass with a login compares with: what the server gave gpt-6.2-sol through 0.172.0 with a login, measured
- *  2026-12-03 and re-pinned 2026-12-15, when the server changed its base instructions (its tools are the same as on a
- *  stub, and did not change). A server that gives other instructions stops a pass after its probe,
- *  and the probe's row has what it gave: a re-pin takes that row. Null here measures nothing, as a login's probe then
- *  spends no turn. */
+/** What a pass with a login compares with: what the server gave the kit's model, gpt-6.3-astra at low, through 0.180.0
+ *  with a login and the eval's config, measured 2026-12-24. Its base instructions differ from a stub's, as they did on
+ *  0.172.0; its tools are the same as on a stub. A server that gives other instructions stops a pass after its probe, and
+ *  the probe's row has what it gave: a re-pin takes that row. Null here measures nothing, as a login's probe then spends
+ *  no turn. */
 export const STOCK: Stock | null = {
-  instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809',
-  tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+  instructions: '6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919',
+  tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
 }
-/** What a pass on a stub compares with: what 0.172.0 gave gpt-6.2-sol on a stub with the eval's config, measured 2026-11-30.
- *  A stub gives other base instructions than the server does. It takes a run of Codex to have it: at a re-pin it is null
- *  until one has filled it in, and no pass on a stub is let through. */
+/** What a pass on a stub compares with: what 0.180.0 gave the kit's model, gpt-6.3-astra at low, on a stub with the eval's
+ *  config, measured 2026-12-24. A stub gives other base instructions than the server does. It takes a run of Codex to have
+ *  it: at a re-pin it is null until one has filled it in, and no pass on a stub is let through. */
 export const STUB_STOCK: Stock | null = {
-  instructions: 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623',
-  tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
+  instructions: '6e6fec53f844610a8e2283eb363f6796ac96ae04a6ac9cdbaab04edc1b968655',
+  tools: '63f289cafbf9df4188382761f02918f47b4a8147cfb97066f9ae753f88c62f7d',
 }
 const UNKNOWN = 'stock unknown'
 
@@ -392,7 +394,7 @@ function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 
-/** What 0.172.0 takes as configuration outside its home (codex-rs/config/src/loader): the system's folder, whatever it holds, as
+/** What 0.180.0 takes as configuration outside its home (codex-rs/config/src/loader): the system's folder, whatever it holds, as
  *  its hooks, skills and rules are read there with no config file too, and an administrator's preferences. The door asks for
  *  those in the home. */
 const LAYERS: [string, string][] = [

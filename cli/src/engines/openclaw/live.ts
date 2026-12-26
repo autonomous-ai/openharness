@@ -23,6 +23,7 @@
  *   the key is found (`onSessionFound`). Not counted while the store cannot be read (`onFatal`), which says so itself.
  */
 import type { LiveEvent } from '../../lib/normalize.js'
+import { failedEnds } from '../kit/events.js'
 import { OpenclawNormalizer } from './normalizer.js'
 import { OpenclawReader, type OpenclawEvent } from './reader.js'
 
@@ -185,8 +186,10 @@ export class OpenclawLive {
 
   private close(reason: Closed): void {
     const out = this.normalizer.closeTurn(reason)
-    this.emit(out)
-    if (out.length && reason !== 'aborted') this.deps.onFailed?.(FAILED[reason])
+    // A failed run's card goes first and its end says it failed, as every other engine's does (#6170).
+    if (!out.length || reason === 'aborted') { this.emit(out); return }
+    this.deps.onFailed?.(FAILED[reason])
+    this.emit(failedEnds(out))
   }
 
   private emit(out: LiveEvent[]): void {

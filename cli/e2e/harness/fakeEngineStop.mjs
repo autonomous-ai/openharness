@@ -8,14 +8,17 @@
 //   - With words typed in the box and not sent: Claude Code stops the same at a Ctrl-C, and Codex at an Esc, and they stay there.
 //     A Ctrl-C has Codex clear them and do no more: its turn goes on, and what waits still does.
 //
-// Codex's screen says all that its Stop is chosen by (engines/codex/submissionPolicy.ts), so its stand-in draws its working line
-// and, under it, what waits (`codexAtWork`). Claude Code's is not read for its Stop: what it shows of them by its box is not drawn.
+// The Stop reads the screen of both before its key, so each stand-in draws its working line, and Codex's what waits under it
+// (`codexAtWork`), which its key is chosen by (engines/codex/submissionPolicy.ts). Claude Code's own queue chooses none: not drawn.
 
 /** What each says of a turn stopped. */
 export const STOPPED_LINE = {
   claude: '  ⎿  Interrupted · What should Claude do instead?',
   codex: '■ Conversation interrupted - use /feedback if something went wrong',
 }
+
+/** What Claude Code draws over its box while a turn runs, as in engines/claude/__fixtures__/stop-draft-*.txt. */
+export const CLAUDE_AT_WORK = ['\x1b[38;5;174m·\x1b[39m \x1b[38;5;180mVibing…\x1b[38;5;174m \x1b[38;5;248m(4s · ↓\x1b[39m \x1b[38;5;248m5 tokens)\x1b[39m', '']
 
 /**
  * What Codex draws over its box while a turn runs, as in engines/codex/__fixtures__/stop-*.txt: its working line, and under it

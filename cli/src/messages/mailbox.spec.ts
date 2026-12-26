@@ -1155,7 +1155,7 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
 // the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
 describe('a Stop while a message is on its way into the pane', () => {
   type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'its write reads the pane' | 'it is typed' | 'its Enter is in' | 'it is over'
-  /** What a real engine does at the one Ctrl-C (measured, #6050): puts what it queued back in its box, in place of what that held,
+  /** What a real engine does at a Stop's key (measured, #6050): puts what it queued back in its box, in place of what that held,
    *  as Antigravity does; runs what it queued at once and leaves its box as it is, as Claude Code; or, as Codex when Harness starts
    *  it, clears a box with something in it and works on, else stops as Antigravity does. */
   type Way = 'replaces' | 'keeps' | 'clears'
@@ -1179,7 +1179,7 @@ describe('a Stop while a message is on its way into the pane', () => {
       else if (pane.box) read(pane.box)
       pane.box = ''
     }
-    const ctrlC = (): void => {
+    const stopKey = (): void => {
       if (way === 'clears' && pane.box) { pane.box = ''; return }
       pane.working = false
       if (way === 'keeps') pane.queued.splice(0).forEach(read)
@@ -1195,7 +1195,7 @@ describe('a Stop while a message is on its way into the pane', () => {
           const look = ++seen.looks
           at('its pane is looked at', look === 1); at('its write reads the pane', look === 2)
           await wait(10)
-          return ['● Done.', '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
+          return [...pane.working ? ['✻ Working… (3s)'] : ['● Done.', '', '✻ Brewed for 3s · done 8:41 AM'], '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
         },
         submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
           if (moment === 'the pane\'s lease is refused' && seen.asked++ === 0) { at(moment, true); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }
@@ -1214,7 +1214,7 @@ describe('a Stop while a message is on its way into the pane', () => {
         keyTerminalAction: async (_id: string, key: string) => {
           if (key === 'Enter') { enter(); return ok }
           await wait(keyMs)
-          ctrlC()
+          stopKey()
           return ok
         },
         terminalShell: async () => 'unknown',
@@ -1256,7 +1256,7 @@ describe('a Stop while a message is on its way into the pane', () => {
   const UNCONFIRMED = ['delivered PANE_UNCONFIRMED']
   const ONCE = { box: '', read: [TEXT], then: [NEXT] }
   type Row = [Moment, number, { box: string; read: string[]; then: string[]; sender: string[] }]
-  describe.each<Way>(['replaces', 'keeps', 'clears'])('whose Ctrl-C %s the box', (way) => {
+  describe.each<Way>(['replaces', 'keeps', 'clears'])('whose key %s the box', (way) => {
     it.each<Row>([
       ['its process is checked', 5, { ...ONCE, sender: WAITS }],
       ['its process is checked', 200, { ...ONCE, sender: WAITS }],
@@ -1290,7 +1290,8 @@ describe('a Stop while a message is on its way into the pane', () => {
       expect(await stopped('it is typed', keyMs, way, 'the person')).toEqual({
         replaces: { box: OTHER, read: [], then: [OTHER + NEXT, TEXT], sender: ['queued PANE_WRITE_WAITING', 'queued PANE_DRAFT', 'delivered'] },
         keeps: { box: TEXT, read: [OTHER], then: [TEXT, NEXT], sender: UNCONFIRMED },
-        clears: { box: '', read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+        // At work still, it is pressed again (#6216), which puts the person's back.
+        clears: { box: '', read: [], then: [OTHER + NEXT, TEXT], sender: ['queued PANE_WRITE_WAITING', 'queued PANE_DRAFT', 'delivered'] },
       }[way])
     })
   })

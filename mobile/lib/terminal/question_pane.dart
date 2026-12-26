@@ -28,9 +28,7 @@ import 'key_chord.dart';
 
 /// Which CLI painted the dialog — the two this parser is verified against.
 ///
-/// The engine matters for more than the frame: Codex highlights on a digit and
-/// commits on Enter, while Claude's digit both selects and submits. [QuestionPaneView.enterSubmits]
-/// carries that difference out.
+/// The engine matters for the frame alone: a digit answers in both.
 enum QuestionEngine { claude, codex }
 
 /// Map the engine id the app already carries onto the two this parser knows.
@@ -50,12 +48,17 @@ class QuestionPaneRow {
     required this.number,
     required this.label,
     required this.checked,
+    this.cut = false,
   });
 
   /// The digit to press.
   final String number;
 
   final String label;
+
+  /// Its words may go on in the line under it, which the screen alone can't tell from its description: [label] is
+  /// then only its first line.
+  final bool cut;
 
   /// `[✔]` rather than `[ ]` — only ever set on a multi-select.
   final bool checked;
@@ -85,6 +88,8 @@ class QuestionPaneView {
     this.message = '',
     this.whole = true,
     this.command = false,
+    this.tabbed = false,
+    this.noteOpen = false,
   });
 
   final QuestionPaneKind kind;
@@ -104,6 +109,7 @@ class QuestionPaneView {
   bool get tappable =>
       answerable &&
       !multi &&
+      !noteOpen &&
       (kind != QuestionPaneKind.elicitation || focused != null);
 
   /// Empty when [partial] — the dialog is open but its question has scrolled
@@ -128,10 +134,13 @@ class QuestionPaneView {
   /// Rows render as `[ ]` / `[✔]`: a digit toggles rather than answers.
   final bool multi;
 
-  /// The footer says a digit only highlights and Enter commits — Codex's
-  /// `request_user_input`. False where one digit selects and submits: every
-  /// Claude dialog, and Codex's async question (see [_asyncFooter]).
+  /// A question of Codex's `request_user_input` form, by its footer. Its digit
+  /// answers it and goes on to the next, so no Enter goes after it, and a
+  /// second digit would answer that one (openharness#6262).
   final bool enterSubmits;
+
+  /// A note is open under that form's answers, which takes every key.
+  final bool noteOpen;
 
   /// The dialog is on screen but its top — the question and its first rows — is
   /// above the buffer. Enough to know a dialog is STILL OPEN, and not enough to
@@ -151,6 +160,10 @@ class QuestionPaneView {
 
   /// It asks to run a command, whose rows [question] keeps as the engine draws them.
   final bool command;
+
+  /// Claude Code's `Ask` line over it names tabs (#6161): it is one of several questions, answered one by one and sent
+  /// from its Submit tab, so a tap on one of its rows is not the whole answer.
+  final bool tabbed;
 
   /// A question worth putting a pad over: open, and with its text in hand.
   bool get answerable => !partial && question.isNotEmpty && rows.isNotEmpty;
@@ -185,7 +198,7 @@ final RegExp _typeRow = RegExp(
 /// those. Missing one means the dialog is never seen at all — the update prompt
 /// went unread, and a tap on `1. Update now` pressed nothing (2026-11-09).
 final RegExp _footer = RegExp(
-  r'enter to (select|confirm|submit)|enter(/esc)?\s+(submit|confirm|toggle|continue)',
+  r'enter to (select|confirm|submit)|enter(/esc)?\s+(submit|confirm|toggle|continue)|(?:^|·)\s*space to toggle\s*(?:·|$)',
   caseSensitive: false,
 );
 
@@ -202,9 +215,9 @@ final RegExp _codexTrustRow = RegExp(
 /// release-notes link under it is wrapped mid-word on a phone pane.
 final RegExp _codexUpdate = RegExp(r'^Update available\b');
 
-/// Codex's footer, which also says a digit alone does not commit.
+/// The footer of Codex's `request_user_input` form: the last of its questions says `all`.
 final RegExp _enterSubmitsFooter = RegExp(
-  r'enter to submit answer',
+  r'enter to submit (answer|all)\b',
   caseSensitive: false,
 );
 
@@ -212,10 +225,8 @@ final RegExp _enterSubmitsFooter = RegExp(
 /// queue (`request_user_input_async`, see [parseQueuedQuestions]):
 /// `enter submit   ctrl+] skip   ⌥+↓ main prompt`.
 ///
-/// ⚠️ **Not the synchronous dialog, and it does not behave like one.**
-/// Measured on Codex 0.156.1: a digit here selects AND submits — `2` answered
-/// "Green" on the spot — where the synchronous dialog's digit only moves the
-/// highlight. And the UI appends a free-text `Other` row of its own (the tool
+/// ⚠️ **Not the synchronous dialog.** A digit answers here too (measured on
+/// Codex 0.156.1: `2` answered "Green" on the spot), but the UI appends a free-text `Other` row of its own (the tool
 /// tells the model never to include one), which is an editor, not an answer.
 ///
 /// Matched on the words, not the keys: `skip` and `main prompt` are what the
@@ -425,7 +436,12 @@ const int _maxRowScan = 40;
 QuestionPaneView? readQuestionPane(Terminal terminal, QuestionEngine engine) {
   final lines = questionPaneLines(terminal);
   if (lines.isEmpty) return null;
-  return parseQuestionLines(lines, engine, screen: terminal.viewHeight);
+  return parseQuestionLines(
+    lines,
+    engine,
+    screen: terminal.viewHeight,
+    columns: terminal.viewWidth,
+  );
 }
 
 /// The buffer as plain text, oldest line first, its letters as they came: [parseQuestionLines] tells a space from a
@@ -472,10 +488,12 @@ const int _bufferScan = 80;
 /// a captured pane without a live terminal.
 ///
 /// The last [screen] of the lines [drawn] are on the screen, all of them unless told; the others are its scrollback.
+/// [columns] is the pane's width: without it no answer is told cut.
 QuestionPaneView? parseQuestionLines(
   List<String> drawn,
   QuestionEngine engine, {
   int? screen,
+  int? columns,
 }) {
   final lines = plainSpaces(drawn);
   final top = lines.length - (screen ?? lines.length);
@@ -509,7 +527,16 @@ QuestionPaneView? parseQuestionLines(
   for (var i = footer - 1; i >= 0 && footer - i <= _maxRowScan; i--) {
     final row = _parseRow(lines[i], engine);
     if (row == null) continue;
-    rows.insert(0, row);
+    rows.insert(0, switch (engine) {
+      QuestionEngine.codex => _codexWholeLabel(lines, i, row),
+      QuestionEngine.claude when _runsOn(lines, i, columns) => QuestionPaneRow(
+        number: row.number,
+        label: row.label,
+        checked: row.checked,
+        cut: true,
+      ),
+      _ => row,
+    });
     rowsAt.insert(0, i);
     if (_checkboxRow.hasMatch(lines[i])) checkbox = true;
     if (row.number == '1') {
@@ -598,6 +625,13 @@ QuestionPaneView? parseQuestionLines(
               engine,
             ).any(_unseen.hasMatch)),
     command: asked.command,
+    tabbed: asked.tabbed,
+    // A narrow pane breaks the footer at a `|`.
+    noteOpen:
+        enterSubmits &&
+        lines
+            .sublist(footer > 0 ? footer - 1 : 0, footer + 1)
+            .any((line) => line.contains('to clear notes')),
   );
 }
 
@@ -624,7 +658,13 @@ List<String> _letsDo(List<String> over, QuestionEngine engine) {
 
 /// What a dialog says over its answers, which starts on line [from]: see [QuestionPaneView.whole] and
 /// [QuestionPaneView.command].
-typedef _Asked = ({String text, int from, bool whole, bool command});
+typedef _Asked = ({
+  String text,
+  int from,
+  bool whole,
+  bool command,
+  bool tabbed,
+});
 
 /// Whether the rows on lines [at] are the dialog's answers, every one.
 ///
@@ -687,6 +727,7 @@ _Asked _codexAsked(
           !_row.hasMatch(lines[said]) &&
           (!async || _codexQueue.hasMatch(lines[said])),
       command: approval,
+      tabbed: false,
     );
   }
 
@@ -713,6 +754,7 @@ _Asked _codexAsked(
       from: titles.first,
       whole: whole,
       command: false,
+      tabbed: false,
     );
   }
 
@@ -721,9 +763,9 @@ _Asked _codexAsked(
   return (
     text: [
       for (final paragraph in _paragraphs(head))
-        if (_codexTitle.hasMatch(paragraph.join(' ')) ||
+        if (_codexTitle.hasMatch(_unwrapped(paragraph)) ||
             _codexReason.hasMatch(paragraph.first))
-          paragraph.join(' ')
+          _unwrapped(paragraph)
         else
           paragraph.join('\n'),
       if (dollar >= 0) command,
@@ -737,6 +779,7 @@ _Asked _codexAsked(
         (!run || _codexOverCommand(head)) &&
         rows.every((row) => _allowsOnly(row.label, command)),
     command: run,
+    tabbed: false,
   );
 }
 
@@ -829,6 +872,7 @@ _Asked _claudeAsked(
         approval &&
         (rules.isEmpty ||
             _claudeCommand.hasMatch(asked.firstOrNull?.trim() ?? '')),
+    tabbed: bar > 0 && _claudeAskTabs.hasMatch(over[frame + 1]),
   );
 }
 
@@ -881,18 +925,33 @@ List<List<String>> _paragraphs(List<String> lines) {
 }
 
 /// The text that starts on line [at], over the few rows a title may wrap onto.
-String _paragraphAt(List<String> lines, int at) => [
+String _paragraphAt(List<String> lines, int at) => _unwrapped([
   for (final line
       in lines
           .skip(at)
           .take(_maxTitleLines)
           .takeWhile((line) => line.isNotEmpty))
     line.trim(),
-].join(' ');
+]);
+
+/// Rows a pane wrapped, one text again. A word broken after its hyphen goes on with no space: Codex and Claude Code
+/// break `a-made-up-file` there (Codex 0.180.0 at 28 columns).
+String _unwrapped(Iterable<String> rows) {
+  final text = StringBuffer();
+  for (final row in rows) {
+    if (text.isNotEmpty && !_brokenAtHyphen.hasMatch(text.toString())) {
+      text.write(' ');
+    }
+    text.write(row);
+  }
+  return text.toString();
+}
+
+final RegExp _brokenAtHyphen = RegExp(r'\w-$');
 
 /// A question's words: the rows it was wrapped onto made one again, a line for each paragraph.
 String _joined(List<String> lines) =>
-    [for (final paragraph in _paragraphs(lines)) paragraph.join(' ')]
+    [for (final paragraph in _paragraphs(lines)) _unwrapped(paragraph)]
         .join('\n');
 
 /// Rows as the engine draws them, but for the indent they all have and the blank ones around them.
@@ -920,7 +979,7 @@ QuestionPaneRow _wholeAnswer(List<String> lines, int at) {
   final indent = lines[at].trimRight().length - words.length;
   return QuestionPaneRow(
     number: match.group(1)!,
-    label: [
+    label: _unwrapped([
       words,
       for (final line
           in lines
@@ -932,7 +991,7 @@ QuestionPaneRow _wholeAnswer(List<String> lines, int at) {
                     line.length - line.trimLeft().length >= indent,
               ))
         line.trim(),
-    ].join(' '),
+    ]),
     checked: false,
   );
 }
@@ -1100,7 +1159,7 @@ QuestionPaneView? _parseElicitation(
       if (_elicitationTitle.hasMatch(title)) break;
       final next = lines[end].trim();
       if (next.isEmpty) break;
-      title = '$title $next';
+      title = _unwrapped([title, next]);
     }
     final match = _elicitationTitle.firstMatch(title);
     return match == null ? null : (text: match.group(0)!, at: i, end: end);
@@ -1174,9 +1233,11 @@ questionAnswerLines(Terminal terminal, QuestionPaneView view) {
     if (match == null) continue;
     final number = match.group(1)!;
     final label = wanted[number];
-    // A wrapped answer's label goes on under this row.
+    // A wrapped answer's label goes on under this row; one Codex wrapped beside its description starts with the words
+    // before that column.
     if (label == null ||
-        !(line.contains(label) || label.startsWith(match.group(2)!))) {
+        !(line.contains(label) ||
+            label.startsWith(match.group(2)!.split(RegExp(r'\s{2,}')).first))) {
       continue;
     }
     wanted.remove(number);
@@ -1245,6 +1306,44 @@ _elicitationAnswerLines(Terminal terminal, String Function(int i) text) {
   return const [];
 }
 
+/// Whether the answer on line [at] may go on in the line under it: that line stands under its words, and its first word
+/// would not have fit beside them. Claude Code wraps an answer two columns short of the pane's [columns], and draws its
+/// description under it the same way, so where the word would have fit it is the description. It counts cells as Claude
+/// Code does ([_cells]): a Korean, Chinese or Japanese letter, or an emoji, takes two.
+bool _runsOn(List<String> lines, int at, int? columns) {
+  if (columns == null || at + 1 >= lines.length) return false;
+  final line = lines[at], next = lines[at + 1];
+  if (next.trim().isEmpty || _row.hasMatch(next) || _footer.hasMatch(next)) {
+    return false;
+  }
+  final words = _row.firstMatch(line)!.group(2)!;
+  final label = _checkbox.firstMatch(words)?.group(2) ?? words;
+  if (next.length - next.trimLeft().length <
+      _cells(line.substring(0, line.length - label.length))) {
+    return false;
+  }
+  final first = next.trimLeft().split(' ').first;
+  return _cells(line) + 1 + _cells(first) > columns - 2;
+}
+
+/// The cells [text] takes as Claude Code counts them when it wraps: by the terminal's table, but an emoji made a picture
+/// by its selector (❤️) takes two, and one picture joined of several (👍🏽, a family) takes two in all.
+int _cells(String text) {
+  var cells = 0, last = 0, joined = false;
+  for (final rune in text.runes) {
+    if (rune == 0xFE0F) {
+      if (last == 1) cells++;
+      last = 2;
+    } else if (!joined && (rune < 0x1F3FB || rune > 0x1F3FF)) {
+      final width = math.max(0, unicodeV11.wcwidth(rune));
+      cells += width;
+      if (width > 0) last = width;
+    }
+    joined = rune == 0x200D;
+  }
+  return cells;
+}
+
 QuestionPaneRow? _parseRow(String line, QuestionEngine engine) {
   final m = _row.firstMatch(line);
   if (m == null) return null;
@@ -1262,6 +1361,43 @@ QuestionPaneRow? _parseRow(String line, QuestionEngine engine) {
     number: m.group(1)!,
     label: label,
     checked: box != null && box.group(1)!.trim().isNotEmpty,
+  );
+}
+
+/// [row], Codex's answer on line [at], with the words of its label a narrow pane wrapped: the description padded into a
+/// column beside it wraps too, and the label goes on in its own column on the lines under it (`› 1. Keep the   made up:`
+/// over `     one we     keep the`, Codex 0.180.0 at 28 columns).
+QuestionPaneRow _codexWholeLabel(
+  List<String> lines,
+  int at,
+  QuestionPaneRow row,
+) {
+  final line = lines[at];
+  final start = line.indexOf(
+    row.label,
+    line.indexOf('${row.number}.') + row.number.length + 1,
+  );
+  final split = _codexDescription.firstMatch(line.substring(start));
+  if (split == null) return row;
+  final description = start + split.end - 1;
+  final words = [row.label];
+  for (var j = at + 1; j < lines.length && j - at < _maxAnswerLines; j++) {
+    final next = lines[j];
+    if (next.trim().isEmpty ||
+        _row.hasMatch(next) ||
+        _footer.hasMatch(next) ||
+        next.length - next.trimLeft().length < start) {
+      break;
+    }
+    final word = next
+        .substring(start, math.min(description, next.length))
+        .trim();
+    if (word.isNotEmpty) words.add(word);
+  }
+  return QuestionPaneRow(
+    number: row.number,
+    label: _unwrapped(words),
+    checked: row.checked,
   );
 }
 

@@ -2,12 +2,14 @@ import { randomBytes } from 'node:crypto'
 import type { QuestionStep } from '../engines/facets/questionControl.js'
 import type { QuestionControlFor, QuestionControlSession, QuestionStepFailure } from './questionControl.js'
 import type { RegisteredSession } from './registry.js'
+import type { SizedCapture } from './terminalTypes.js'
 import type { AgentEngine } from '../engines/types.js'
 import type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, PaneAsk, PersonDialog, QueuedReading } from '../engines/facets/screen.js'
 export type { ShapedQuestion, QuestionRow, QuestionView, ReviewView, PaneView, FoundDialog } from '../engines/facets/screen.js'
 import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
-import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
+import { approves, CHAT_ROW, declines, fileLinks, isApprovalDialog, offersApproval, TYPE_ROW, undrawnCard, walkKeys } from '../engines/kit/questionPane.js'
+import { stripAnsi } from '../engines/kit/pane.js'
 import { requestMark } from '../engines/kit/requestMark.js'
 import { errorKind, sid } from './log.js'
 import { DIALOG_LINES } from './dialogLines.js'
@@ -20,6 +22,9 @@ const ANSWER_WAIT_MS = 5_000
 const ANSWER_RETRY_MS = 100
 // A dialog still there this many looks after the key that submits it was not submitted: a slow repaint gets two (#6158).
 const SUBMIT_LOOKS = 3
+// A permission's card waits until its pane is drawn anew (#6247): the look this long after the read that found it isn't.
+// Claude Code 2.1.358 draws anew in 3 ms, and tmux passes a second change of width on up to 277 ms late.
+const REDRAW_LOOK_MS = 300
 const MAX_STEPS = 14         // hard bound on the drive loop (questions × keys), never spin on a stuck pane
 // The longest answer value a dialog asks for: its longest options joined, with headroom (a reviewed text answer is
 // capped at 1200 bytes). Every sender's answer reaches the core's own loop through answer(), so it is bounded there.
@@ -386,12 +391,21 @@ type QueuedCode = 'submitted' | 'view_left_open' | 'no_line' | 'queued_message' 
 /** A queued question an answer is for, the session the watcher holds it under, and the option's place among its own. */
 interface QueuedAnswer { owner: string; asked: QueuedQuestion; option: number }
 
+/** A pane's text, with how it is drawn where its terminal says it. */
+type CapturePane = (terminalTarget: string, historyLines?: number) => Promise<string | SizedCapture | null>
+/** One read of a pane, and when it was asked for. */
+type PaneRead = SizedCapture & { at: number }
+async function readSized({ capture }: { capture: CapturePane }, target: string): Promise<PaneRead | null> {
+  const at = performance.now(), read = await capture(target, CAPTURE_LINES)
+  return typeof read === 'string' ? { text: read, at } : read && { ...read, at }
+}
+
 export interface AskQuestionDeps {
   questionControlFor: QuestionControlFor
   /** The question on screen, or what holds it back from a key (HeldBack). */
   readQuestion(session: RegisteredSession, capture: string): PaneView | HeldBack | Promise<PaneView | HeldBack>
   getSession: (sessionId: string) => RegisteredSession | undefined
-  capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
+  capture: CapturePane
   sendText: (terminalTarget: string, text: string) => Promise<boolean>
   sendKey: (terminalTarget: string, key: string) => Promise<boolean>
   /** Pins one backend locator for the whole multi-step dialog drive. */
@@ -402,6 +416,8 @@ export interface AskQuestionDeps {
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
   /** Whether an id made of the words of `view` may be one let go already (QuestionWatcher.wasLetGo). */
   wasLetGo?: (sessionId: string, view: QuestionView) => boolean
+  /** Whether the pane is drawn anew as far as `view` goes (QuestionWatcher.isDrawn). */
+  isDrawn?: (sessionId: string, read: PaneRead, view: PaneView) => boolean
   /** The words the permission in `view` was told with under `requestId`, whatever its pane's width now (QuestionWatcher.heldQuestion). */
   heldQuestion?: (sessionId: string, requestId: string, view: QuestionView) => string | undefined
   /** The call open in that asking (QuestionWatcherDeps.openCall). */
@@ -608,20 +624,32 @@ export class AskQuestionController {
     let unattached = 0
     let answered = 0
     let gone = 0
+    let undrawn = 0
 
     const generation = questionCaptureGeneration(this.deps.getSession(terminalTarget))
     for (let step = 0; step < MAX_STEPS; step++) {
       const current = this.deps.getSession(terminalTarget)
       if (!current || generation !== questionCaptureGeneration(current)) return STALE_CHANGED
-      const capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
+      const capture = await readSized(this.deps, terminalTarget)
       if (reviewed && capture === null) return failed('The question could not be read.')
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
       let read: PaneView | HeldBack
-      try { read = await this.deps.readQuestion(current, capture ?? '') }
+      try { read = await this.deps.readQuestion(current, capture?.text ?? '') }
       catch { return failed('The question could not be read.') }
       if (read === 'scrolled' || read === 'draft') return failed(DIALOG_LINES[read])
       let view = read
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
+      // A pane not drawn anew yet, or whose session has no name to ask the watcher by, takes no key that approves (#6247):
+      // looked at again, then a row that declines alone goes on.
+      const anew = !capture || !this.deps.isDrawn || (asked.owners.length
+        ? asked.owners.every((owner) => this.deps.isDrawn!(owner, capture, view)) : view?.kind !== 'question' || !approves(view))
+      if (answered === 0 && !anew) {
+        if (++undrawn < SUBMIT_LOOKS) { await wait(STEP_MS); continue }
+        if (view?.kind === 'question') {
+          if (!Object.values(answers).some(declines)) return ON_COMPUTER
+          view = undrawnCard(view)
+        }
+      }
       // A Claude Code dialog is answered as the one the watcher announced from its hook question: the same join, so the
       // same words, and key n for option n, also for one scrolled off. Unjoined, a cut one stays cut (below).
       const onScreen = view?.kind === 'question' ? view : null
@@ -778,6 +806,7 @@ export class AskQuestionController {
         console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — ${typedSaid(asked.keyed)}`)
         return STALE_CHANGED
       }
+      if (!anew && answered > 0) return ON_COMPUTER
       used.add(picked.key)
       answered++
 
@@ -846,8 +875,8 @@ export class AskQuestionController {
     // A pane that cannot be read is no reading: nothing is typed on it.
     const look = async (): Promise<PaneAsk | null> => {
       try {
-        const capture = await this.deps.capture(target, CAPTURE_LINES)
-        return capture === null || !this.deps.readPane ? null : await this.deps.readPane(session, capture)
+        const capture = await readSized(this.deps, target)
+        return capture === null || !this.deps.readPane ? null : await this.deps.readPane(session, capture.text)
       } catch {
         return null
       }
@@ -990,7 +1019,7 @@ export interface QuestionWatcherDeps {
   /** The pane's question, and the dialog the person waits on there (#5479), from one read. */
   readPane(session: RegisteredSession, capture: string): PaneAsk | Promise<PaneAsk>
   getSession: (sessionId: string) => RegisteredSession | undefined
-  capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
+  capture: CapturePane
   /** Skip the capture entirely when nobody is listening for [sessionId]'s question — nothing would consume it. */
   hasDevice: (sessionId: string) => boolean
   /** Which asking a dialog on this session's pane is now, by its engine's own records (kit/turnAsking.ts, #6147).
@@ -1163,8 +1192,8 @@ export class QuestionWatcher {
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   /** sessionId → what its id is held by (heldBy), which asking it was told as, what makes the ids of a dialog in doubt this
    *  watch's own (own), how many waited with it at the last read (waiting), how wide it was drawn then (width), whether a
-   *  poll since found it gone (missed), and whether a key from here went into it (keyed). */
-  private lastWords = new Map<string, Asked & { by: string; waiting: number; width?: number; missed?: boolean; keyed?: boolean }>()
+   *  poll since found it gone (missed), whether a key from here went into it (keyed), and its card with the pane's size then (told, #6247). */
+  private lastWords = new Map<string, Asked & { by: string; waiting: number; width?: number; missed?: boolean; keyed?: boolean; told: { view: QuestionView; size?: string; undrawn?: boolean } }>()
   /** sessionId → the permission last let go at another width than it was told at: its id, and its asking then (#6172). */
   private readonly letGoMoved = new Map<string, { id: string | undefined; asking: string | null }>()
   /** The dialog of the open card, when its command was known whole. */
@@ -1241,9 +1270,9 @@ export class QuestionWatcher {
         const target = session?.agentId || session?.sessionId
         if (!target || session?.active === false || (session?.engine && !pollsQuestions(session.engine))) return
         const generation = questionCaptureGeneration(session)
-        const capture = await this.deps.capture(target, CAPTURE_LINES)
+        const capture = await readSized(this.deps, target)
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
-        const read = await this.deps.readPane(session!, capture ?? ''), view = read.question
+        const read = await this.deps.readPane(session!, capture?.text ?? ''), view = read.question
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
         // Cut by its pane (#6154), or under a draft (#6173), it may be the turn before's still, and is known for it once read
         // whole.
@@ -1598,12 +1627,12 @@ export class QuestionWatcher {
     const own = !this.pendingPolls.has(sessionId)
     if (own) this.pendingPolls.set(sessionId, pending)
     const generation = questionCaptureGeneration(session)
-    let capture: string | null = null
+    let capture: PaneRead | null = null
     let view: PaneView = null
     let dialog: PersonDialog | null = null
     try {
-      capture = await this.deps.capture(target, CAPTURE_LINES)
-      if (capture !== null) ({ question: view, dialog } = await this.deps.readPane(session, capture))
+      capture = await readSized(this.deps, target)
+      if (capture !== null) ({ question: view, dialog } = await this.deps.readPane(session, capture.text))
     } catch {
       capture = null
     } finally {
@@ -1612,8 +1641,8 @@ export class QuestionWatcher {
     }
     // Stopped, or a turn started: whoever did that owns the question now. Closed or replaced by a poll since: decided.
     if (pending.cancelled || this.lastId.get(sessionId) !== requestId) return
-    // A read that failed, or of a session that changed under it, says nothing of the pane: the question stays.
-    if (capture === null || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) {
+    // A read that failed, of a session that changed under it or of a pane not drawn anew yet says nothing: the question stays.
+    if (capture === null || generation !== questionCaptureGeneration(this.deps.getSession(sessionId)) || !this.isDrawn(sessionId, capture, view)) {
       this.kept.set(sessionId, requestId)
       return
     }
@@ -1794,6 +1823,7 @@ export class QuestionWatcher {
     this.noClient.delete(sessionId)
     this.cancelPending(sessionId)
     this.blocked.delete(sessionId)
+    clearTimeout(this.watching.get(sessionId)?.look)
     this.watching.delete(sessionId)
     if (!this.watching.size && this.timer) { clearInterval(this.timer); this.timer = undefined }
   }
@@ -1811,6 +1841,7 @@ export class QuestionWatcher {
     if (this.launchTimer) clearTimeout(this.launchTimer)
     this.launchTimer = undefined
     this.launches.clear()
+    for (const watch of this.watching.values()) clearTimeout(watch.look)
     this.watching.clear()
     this.readsLeft.clear()
     this.shown.clear()
@@ -1946,6 +1977,49 @@ export class QuestionWatcher {
     if (!lead?.call || lead.call !== this.deps.openCall?.(sessionId)) return false
     if (view.drawn?.width === width) return by === heldBy(view)
     return view.drawn?.width === lead.told.drawn?.width ? heldBy(lead.told) === heldBy(view) : sameButBreaks(lead.told, view)
+  }
+
+  /**
+   * Whether the pane is drawn anew as far as [view] goes: a permission's card waits until it is, and an open one stays
+   * over a read of nothing (#6247). After a change of size that is known by the open card, every word of it at the same
+   * call, or by a read with a row the look REDRAW_LOOK_MS on had none of, never by the time gone by alone: a card told
+   * before this watch says the size then. The watch's first read knows the open card alone: any other permission waits for
+   * its look. The normal screen breaks its rows anew itself. The answer's reads are held to the same.
+   */
+  isDrawn(sessionId: string, { text, pane, at }: PaneRead, view: PaneView): boolean {
+    const watch = this.watching.get(sessionId), size = pane && `${pane.cols}x${pane.rows}`, first = watch && size && !watch.size
+    const told = this.lastWords.get(sessionId)?.told, before = watch?.size ?? told?.size
+    const moved = !!size && !!before && (size !== before || (!!told?.undrawn && !watch?.size && !watch?.changed))
+    if (watch && size) {
+      if (moved) Object.assign(watch, { changed: { at: performance.now() }, undrawn: false })
+      else if (watch.changed && at >= watch.changed.at + REDRAW_LOOK_MS) {
+        const rows = fileLinks(stripAnsi(text)).row.split('\n').map((row) => row.trimEnd()), { look } = watch.changed
+        if (!look) watch.changed.look = rows
+        // A row the pane lost, or a part of one, is no drawing.
+        else if (rows.some((row) => !look.some((was) => was.includes(row)))) watch.changed = undefined
+      }
+      watch.size = size
+    }
+    const changed = moved || !!watch?.changed
+    if (pane?.alternate === false) return true
+    if (!view) return !changed || !this.lastId.has(sessionId)
+    if (view.kind !== 'question' || (!view.permission && (view.typeRow || view.enterSubmits)) || !approves(view)) return true
+    const clean = !changed && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)
+    if ((clean && !first) || this.isCard(sessionId, view)) return true
+    if (first && clean) watch.first = { told: { view }, asking: this.cutAsking(sessionId, view).asking }
+    return false
+  }
+
+  /** Whether [view] is the open card, or what the watch's first read found where that waits for its look, with every
+   *  word it had but where its pane breaks them, of the asking it was told as: with none known, only while no key from here
+   *  went in and no read missed it. One told not whole, or while its pane wasn't drawn anew, never is: its choices say so
+   *  (undrawnCard, offeredLabel). */
+  private isCard(sessionId: string, view: QuestionView): boolean {
+    const held = this.watching.get(sessionId)?.first ?? this.lastWords.get(sessionId), letters = (text = '') => text.replace(/[\s❯›\u2500-\u257f]+/g, '')
+    if (!held || !sameButBreaks(held.told.view, view) || (held.asking === null && (held.keyed || held.missed))) return false
+    if (held.lead?.call) return this.heldRequestId(sessionId, view) !== undefined
+    // Its call not named, or no rows of its own to compare: by its whole dialog, its frame and cursor aside.
+    return held.asking === this.cutAsking(sessionId, view).asking && letters(view.dialog).endsWith(letters(held.told.view.dialog))
   }
 
   /** Whether what is drawn in the place of the question held, alike, is another asking: known only past a read that missed
@@ -2094,10 +2168,10 @@ export class QuestionWatcher {
     return true
   }
 
-  private async tick(sessionId: string): Promise<void> {
+  private async tick(sessionId: string, look = false): Promise<void> {
     // A capture can take longer than POLL_MS. Keep one outstanding poll per
     // session, including a cancelled capture that has not returned yet.
-    if (this.pendingPolls.has(sessionId)) return
+    if (this.pendingPolls.has(sessionId) || this.watching.get(sessionId)?.look) return
     const session = this.deps.getSession(sessionId)
     const terminalTarget = session?.agentId || session?.sessionId
     if (!terminalTarget || session?.active === false || (session?.engine && !pollsQuestions(session.engine))) { this.stop(sessionId); return }
@@ -2116,6 +2190,8 @@ export class QuestionWatcher {
       console.log(`[question] ${sessionId.slice(0, 8)} watcher ${blocked ? `paused · ${blocked}` : 'polling'}`)
     }
     if (blocked) {
+      // What its pane does meanwhile is not seen: the next read is as a watch's first.
+      if (blocked === 'no device') Object.assign(this.watching.get(sessionId) ?? {}, { size: undefined, first: undefined, undrawn: false })
       // A window with no client to tell ends after NO_CLIENT_MS, unread: the next client to join has it read (reset).
       if (blocked === 'no device' && this.readsLeft.has(sessionId)) {
         // Nor does it wait for a client: the next to come gives it its one read again, never a whole window from unread.
@@ -2157,14 +2233,14 @@ export class QuestionWatcher {
     const pending = { cancelled: false }
     this.pendingPolls.set(sessionId, pending)
     const generation = questionCaptureGeneration(session)
-    let capture: string | null
+    let capture: PaneRead | null
     let view: PaneView = null
     let dialog: PersonDialog | null = null
     let queued: QueuedReading | undefined
     if (launch) launch.reads++
     try {
-      capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
-      if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture))
+      capture = await readSized(this.deps, terminalTarget)
+      if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture.text))
     } catch {
       capture = null
     } finally {
@@ -2178,11 +2254,23 @@ export class QuestionWatcher {
       return
     }
     const watch = this.watching.get(sessionId), first = watch?.read === false
-    if (watch) watch.read = true
+    const anew = !watch || this.isDrawn(sessionId, capture, view)
+    if (watch) {
+      const found = !anew && !watch.undrawn
+      Object.assign(watch, { read: true, undrawn: !anew, first: found ? watch.first : undefined })
+      if (found || (watch.changed && watch.changed.look === undefined)) {
+        // It has its look soon after, and spends nothing of its window.
+        if (left !== undefined) this.readsLeft.set(sessionId, left)
+        if (this.slow.has(sessionId)) this.slow.get(sessionId)!.wait = 1
+        watch.look = setTimeout(() => { watch.look = undefined; void this.tick(sessionId, true) }, REDRAW_LOOK_MS + 1)
+      }
+      // The first read to find it not drawn anew tells nothing, nor does a look at nothing with a read to come.
+      if (found || (look && !view && !pastCap)) return
+    }
     // A Claude Code dialog taller than its pane has lost its question off the top (#4874): its AskUserQuestion hook's
     // question, when the rows in view match it, is that dialog whole, and it goes on as a whole one. A whole dialog
     // that is the hook's question takes its words too, so the pane growing or shrinking leaves it the same question.
-    const onScreen = view
+    let onScreen = view
     const joined = view?.kind === 'question' && (session?.engine ?? 'claude') === 'claude' ? this.joinCut(sessionId, view) : null
     if (joined && joined !== 'many') view = joined
     else if (view?.kind === 'question' && (view.partial || joined === 'many')) {
@@ -2209,7 +2297,6 @@ export class QuestionWatcher {
       return
     }
     this.breakMisses(sessionId)   // a dialog on screen ends any run of misses
-    const fingerprint = fingerprintOf(view)
     // Already on the pane before this turn started → it belongs to whatever came
     // before, and has been answered. Say nothing until it changes or leaves. Read
     // as the screen has it, as the turn's start read it. But what this turn's own call asks for was never before it: a
@@ -2224,6 +2311,8 @@ export class QuestionWatcher {
     this.preTurn.delete(sessionId)
     // As the screen has it, as preTurn is read: a hook's words joined to it are gone with its turn (endTurn).
     if (onScreen?.kind === 'question') this.shown.set(sessionId, asRead(onScreen))
+    if (!anew) onScreen = view = undrawnCard(view)
+    const fingerprint = fingerprintOf(view)
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
     // The cut question told, read whole now (the pane grew, the agent was opened): its words go out on its id, so every
@@ -2235,6 +2324,7 @@ export class QuestionWatcher {
     if (held) {
       const words = this.lastWords.get(sessionId)!
       words.waiting = waitingWith(view)
+      if (anew) words.told.size = watch?.size
       if (words.width !== view.drawn?.width) Object.assign(words, { by: heldBy(view), width: view.drawn?.width })
     }
     const same = this.last.get(sessionId) === fingerprint
@@ -2481,7 +2571,7 @@ export class QuestionWatcher {
   private announce(sessionId: string, requestId: string, view: QuestionView, { asking, own, lead }: Asked): void {
     // A question in a dialog's place (#5479): the dialog is closed first, its id never a question's. A question that
     // replaces a question keeps today's way, its new id said over the old.
-    const held = this.lastId.get(sessionId)
+    const held = this.lastId.get(sessionId), watch = this.watching.get(sessionId)
     if (held?.startsWith('d_')) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
     if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
@@ -2492,7 +2582,8 @@ export class QuestionWatcher {
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
     // Told again under its id, it keeps the words and the call it was first told with (#6172).
     const leads = view.drawn && (lead ?? { told: view, call: this.deps.openCall?.(sessionId) })
-    this.lastWords.set(sessionId, { by: heldBy(view), asking, own, waiting: waitingWith(view), width: view.drawn?.width, lead: leads })
+    this.lastWords.set(sessionId, { by: heldBy(view), asking, own, waiting: waitingWith(view), width: view.drawn?.width, lead: leads,
+      told: { view, size: watch?.size, undrawn: watch?.undrawn } })
     this.toldRows.set(sessionId, { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false,
       typeRow: view.typeRow?.number ?? view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked: { asking, own } })
     const baseline = this.pendingBaselines.get(sessionId)
@@ -2519,6 +2610,14 @@ export class QuestionWatcher {
 interface Watch {
   read: boolean
   cut?: { view: QuestionView; reads: number }
+  /** The pane's size at the last read; when a read found it changed and what the look after it showed, until the pane is
+   *  known drawn anew; whether the last read found it not drawn anew; the look that read asked for (isDrawn, #6247). */
+  size?: string
+  /** The permission its first read found, while it waits for its look. */
+  first?: Asked & { told: { view: QuestionView }; keyed?: boolean; missed?: boolean }
+  changed?: { at: number; look?: string[] }
+  undrawn?: boolean
+  look?: NodeJS.Timeout
 }
 
 /** A question told (#6154): its id, the rows it was told with, whether it was told cut, and the number of its row for

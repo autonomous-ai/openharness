@@ -3,6 +3,7 @@
 // line its daemon sent (#5694).
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/state/pending_question.dart';
+import 'package:harness_mobile/terminal/question_pane.dart';
 
 import '../support/cli_dialog_lines.dart';
 
@@ -146,6 +147,43 @@ void main() {
     expect(question.prompt, 'Which colour theme do you want?');
     expect(question.line, question.prompt);
     expect(question.options, ['Blue', 'Red']);
+  });
+
+  // An answer goes by the computer when its question is the one on the screen.
+  group('a tap answers by the computer', () {
+    PendingQuestion asked(String words) => shape({
+      'requestId': 'q_cache',
+      'questions': [
+        {
+          'key': words,
+          'q': words,
+          'options': ['Yes', 'No'],
+          'multi': false,
+        },
+      ],
+    })!;
+    QuestionPaneView read(String words) => QuestionPaneView(
+      question: words,
+      rows: const [
+        QuestionPaneRow(number: '1', label: 'Yes', checked: false),
+        QuestionPaneRow(number: '2', label: 'No', checked: false),
+      ],
+      multi: false,
+      enterSubmits: false,
+      partial: false,
+    );
+
+    test('the same words and answers', () {
+      expect(
+        asked('Use the cache?').isAnsweredBy(read('Use the cache?')),
+        isTrue,
+      );
+    });
+
+    test('not by the answers alone, with no words read off the screen', () {
+      expect(asked('Use the cache?').isAnsweredBy(read('')), isFalse);
+      expect(asked('Use the cache?').isAnsweredBy(read('  ')), isFalse);
+    });
   });
 }
 

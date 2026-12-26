@@ -2163,7 +2163,7 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
   let enteredAt: number | null = null
   const since = () => Date.now() - enteredAt!
   const resolve = () => t.session
-  const submission = createSubmissions({ policy: () => policy, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
+  const submission = createSubmissions({ policy: () => policy, stop: () => undefined, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
     inline: () => ({ policy, echo: vi.fn(),
       read: () => ({ draft: false, composer: true, nativeDraft: 'clear', box: 'empty' }),
       nextKey: (capture, text) => {

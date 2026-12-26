@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
@@ -241,12 +242,18 @@ class ChatPage extends StatefulWidget {
     this.conversation, {
     super.key,
     this.question,
+    this.asked,
+    this.needsYou = false,
     this.readOnly = false,
     this.reconnects = false,
   });
 
   final ChatConversation conversation;
   final QuestionPaneView? question;
+
+  /// The computer's own question, and whether it is one the screen doesn't show.
+  final PendingQuestion? asked;
+  final bool needsYou;
   final bool readOnly;
   final bool reconnects;
 
@@ -276,6 +283,8 @@ class ChatPageState extends State<ChatPage> {
               conversation: widget.conversation,
               topInset: titleRoom,
               question: question,
+              asked: widget.asked,
+              needsYou: widget.needsYou,
               questionReadOnly: widget.readOnly,
               reconnects: widget.reconnects,
               waiting: waiting,
@@ -414,6 +423,8 @@ Future<OpenChat> openChat(
   Future<void>? olderComes,
   bool streamsText = false,
   QuestionPaneView? question,
+  PendingQuestion? asked,
+  bool needsYou = false,
   bool readOnly = false,
   Phone phone = largePhone,
   double textScale = 1,
@@ -440,7 +451,13 @@ Future<OpenChat> openChat(
   await conversation.open();
   await tester.pumpWidget(
     phoneApp(
-      ChatPage(conversation, question: question, readOnly: readOnly),
+      ChatPage(
+        conversation,
+        question: question,
+        asked: asked,
+        needsYou: needsYou,
+        readOnly: readOnly,
+      ),
       textScale: textScale,
       brightness: brightness,
     ),

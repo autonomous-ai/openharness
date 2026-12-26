@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -625,6 +625,25 @@ is the cause nothing is said about the others.
   and the same sentence with `Retained output is read only.`
 - The tile comes back by itself, with no click, and the keyboard stays where
   it was.
+- **Keys in the gap** (#6196). Nothing typed or pasted into a terminal while it
+  can't take input is kept or sent later: a question may have opened meanwhile,
+  and a held Enter would answer it. The first key says so once, in the header's
+  status pill, in the danger color. While the terminal is still away the pill
+  keeps its state beside it: `Not sent · connecting`, `Not sent · restoring`,
+  `Not sent · reconnect` or `Not sent · take control`, so away and back never
+  look the same. Pressed, it does what that state's own pill does: reconnect,
+  or take control; while connecting or restoring there is nothing to press.
+  Back, it is `Not sent` alone. Its tooltip: `What you typed while the link was
+  down wasn't sent.`, then the state's own words (the error, or who controls
+  the terminal). It goes when anything of the person's is sent: a key, a paste,
+  a composer message, a file. A click or a focus change is not a key and says
+  nothing. Keys typed before the drop but not yet sent count the same. In a
+  narrow pane the pill is its icon, as every state's is, with the words in its
+  tooltip: the agent's name keeps the room it had. Each such gap writes one
+  `terminal` log line with its length, no content. A composer message the
+  link took as it was sent stays in the field, `Not sent` at its right end in
+  the same color, and is never sent by itself; an edit makes it a new message
+  and takes the mark away. Gallery `keys-not-sent`.
 
 ## Phone
 
@@ -854,8 +873,17 @@ terminal's blur and spinner are not there under the chat.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
-over the message box and its lines, at the card radius (12), and takes at most
-half the room between the title and the message box. Its answers come after its
+over the message box and its lines, at the card radius (12), and takes only as
+much as it needs, at most two thirds of the room between the title and the
+message box, half while the keyboard is up (#6249): at 6.1 and 6.9 inches and
+the normal text size a plain permission's answers all show, and the
+conversation's last lines stay above it. Its way to the terminal and a line of
+its words keep their room on the smallest phone too. An answer of two lines
+grows its button and keeps the room over and under its words that a one-line
+answer has, and the space between every two answers is the same; each is
+pressed across 44 points. Where they don't all fit, the fold goes through an
+answer, never between two, and the answer above it stands clear of the fade,
+so its first tap answers. The card shows at its height from its first frame. Its answers come after its
 text in the same scroll, so a command is passed whole before its Yes, its rows
 one under the other as the agent draws them. Text and answers that fit show
 whole. While something is below, the edge the card is cut at fades out under a
@@ -868,8 +896,13 @@ A card the phone can't be sure is whole says so first, `Not the whole command`
 terminal`; a spoken answer presses nothing there. An MCP server's words stand
 over its `Accept`. An answer is pressed only while the terminal still asks what
 the card says, and once: for 2 seconds a second tap does nothing. One spoken is
-for the question that stood as the mic was let go of. Where the agent asks and
-the phone can't read what, the card says `Needs you`, with the same button: a
+for the question that stood as the mic was let go of. An answer shows the
+computer's words where its answers are the screen's (#6254); otherwise the
+screen's, and one whose next line may be its own ends in `…`, pressed by its
+number all the same; two of those that read alike have only `Answer in
+terminal`. A question with boxes to tick shows its words and `Answer in
+terminal`. Where the agent asks and the phone can't read what, the card says
+the computer's question, or `Needs you` without one, with the same button: a
 second after the computer says so, or 10 while the terminal has no screen yet or
 after a card of the same question went. A screen reader hears each of these as
 it comes, `Not the whole command` first.
@@ -884,6 +917,40 @@ A card stands over a lost line until the next one says which questions are open
 (#6179); an answer pressed meanwhile isn't kept, and the card says
 `Not sent. Try again.`
 
+**Phone chat's pictures** (`mobile/lib/chat/chat_attached.dart`, #6162): what
+`+` adds stands in the message box at once, over the words: one row for pictures
+and files, in the order added, 8 points apart, that scrolls sideways. A picture
+is 56 points square with the control radius. A file is a card as high, on the
+recess ground: a paper clip, and the name on at most two lines of the caption
+size, cut in its middle so that its ending shows. The box grows by that row and
+by what is said under it; the words keep as many lines as there is room for, the
+line with the cursor always in view, and the `/` list gives way to the box. The
+newest is in view, and one that fails comes into view; once nothing is on its
+way any more, a `Not sent` that is out of view comes back, as Send goes without
+it, and so it does in a chat opened or come back to. A row under a finger waits
+for it to let go. On its way, one is dimmed with a spinner in its middle, a
+file's in the clip's place. There, it has no words: it goes with this message.
+That it surely never went is said by `Not sent` under it in the danger color and
+the try-again arrow where the spinner stood; a tap sends it again. Where nobody
+can say, it is dimmed without an arrow, and under the row stands `The picture
+may still be in the agent's prompt. Check before adding it again.` (or `The file
+…`). These two alone have a cross, a round button of 20 points on the top right
+corner with the look of ↓, which takes one out of the box and nothing else. Its
+touch area of 44 points keeps a place of its own in the row: it reaches 12
+points in over its own picture and lies over no other, so the next one stands 32
+points off. One sent again keeps all of its room while it is in the box, so that
+nothing slides under a finger; and for half a second after a tap, one that moved
+or changed takes no other. A tap on a picture that isn't `Not sent` opens it
+large; a file has no page. Send pressed while one is on its way turns until that
+is there, then the words go; where it fails they stay, and Send pressed again
+sends them alone. Typing, `+` or leaving the chat takes that press back. A
+screen reader hears `Try again`, `Remove` and `Waiting to send`, and what fails
+as it fails. The words stand in the box itself, with no frame or ground of the
+field's own, their left edge under the pictures'. The phone's elements are not
+in the gallery above: `mobile/test/chat/chat_attached_shots_test.dart` draws
+these states, light and dark, on the smallest phone with its keyboard up, and
+one not sent and the files at the largest text too.
+
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that
 came back, a sheet that closes or the return from another app. It closes at a
@@ -893,6 +960,15 @@ opens, an answer is given, ↓ goes to the end. A send answered late closes
 nothing and moves nothing once the person has gone on in the chat. In the first
 session the chat's mic records, and what is said or typed replaces the task that
 stands ready in the agent's prompt; only the terminal's mic sends that task.
+
+**Phone chat's terminal** (`mobile/lib/phone/terminal_page.dart`, #6210): a chat
+reads, sends, answers and stops without taking the computer's terminal, whose
+tile stays as it is. A picture, a file, the permission mode, Clear prompt, a
+first session's ready task and an answer one tap can't give take it for that
+moment; the phone lets go once that is done, fails or the app goes away. Show
+terminal takes it for as long as the terminal shows. On a computer that doesn't
+say it may (`chatWatches`), the chat takes it as before. Nothing in the chat
+shows the difference.
 
 **Phone chat's look** (`mobile/lib/terminal/terminal_look.dart`, #6151): while
 an agent shows as chat its whole page has the app's look, light or dark: the

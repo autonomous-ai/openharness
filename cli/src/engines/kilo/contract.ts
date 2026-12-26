@@ -1,5 +1,6 @@
 import { join as hookPath } from 'node:path'
 import { env as hookEnvironment } from '../../config/env.js'
+import type { StopPolicy } from '../facets/submission.js'
 import { PLUGIN_FETCH } from '../kit/pluginFetch.js'
 /**
  * What the core knows of Kilo without loading its code: declared data, read by the kit
@@ -84,3 +85,12 @@ const hookToken = () => { try { return readFileSync(`,
   "failed": "[hooks] failed to write Kilo plugin:"
 },
 } as const satisfies import('../kit/nativePlugin.js').NativePlugin
+
+/**
+ * As OpenCode's (opencode/contract.ts), measured on 7.11.3, but that Ctrl-C at an empty box does nothing, and that Esc at its
+ * permission ends nothing: it asks what to do differently, and a second goes back. Ctrl-C ends the turn at both; Enter could
+ * approve the command, were the first back by then.
+ */
+export const KILO_STOP: StopPolicy = {
+  key: 'Escape', over: ['question_open'], closes: [], asksKey: 'C-c', notStoppedText: "Kilo didn't stop. Stop it in its terminal.",
+}

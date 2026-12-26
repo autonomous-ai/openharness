@@ -43,8 +43,8 @@ export interface QuestionView {
    * dialog is STILL OPEN — the watcher must not close it — and not enough to announce as a question.
    */
   partial?: boolean
-  /** An approval of Claude Code or Codex the reader doesn't know (kit/questionPane.ts `placeApproval`): its yes is the
-   *  computer's, and the core counts it by engine so we see what people lose (#6063). */
+  /** An approval the reader doesn't know (kit/questionPane.ts `placeApproval`, and every other engine's at
+   *  lib/questionPane.ts, #6251): its yes is the computer's, and the core counts it by engine so we see what people lose (#6063). */
   unplaced?: true
   /**
    * A command's permission card (#6063): the command as the reader has it, never the model's description, and whether
@@ -70,6 +70,11 @@ export interface QuestionView {
    *  request breaks its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its
    *  count tells from the first, and on one the mask hides a word of. */
   drawn?: { width: number; rows: string }
+  /** How wide a pane a permission is drawn for, by its frame (Claude Code, #6247). */
+  frame?: number
+  /** Its pane is not drawn anew for its width yet, by a sign of its engine's own (#6247). For the watcher and the answer
+   *  alone (lib/questionController.ts `isDrawn`): no client is sent it. */
+  undrawn?: true
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
@@ -186,8 +191,9 @@ export interface ScreenReading {
   refusesConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
-  /** Present, and `true`, while messages wait under the working line for the turn's next step (Codex's `Messages to be
-   *  submitted after next tool call`): a Stop presses its [StopPolicy.waitingKey] then (#6069). Absent otherwise. */
+  /** Present, and `true`, while messages wait beside a turn at work for its next step or its end (Codex's `Messages to be
+   *  submitted after next tool call`, Antigravity's queue), which the engine's Stop puts back in the box: with its
+   *  [StopPolicy.waitingKey], where it has one (#6069), else with its own key (#6216). Absent otherwise. */
   waiting?: true
   /** How many commands the engine runs in the background, as it counts them, the command the turn waits on among them
    *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Claude Code's and Antigravity's is
@@ -199,6 +205,15 @@ export interface ScreenReading {
   /** Present, and `true`, while the turn waits on a command it runs, drawn as the engine draws a command's cell: with
    *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
   commandRunning?: true
+  /** What a Stop reads of the agent's own turn, and nothing else reads (#6216); absent, the reader doesn't tell, never that no
+   *  turn runs, and the Stop goes by [busy]. `drawn`: its own turn is drawn at work, with words in the box too;
+   *  false, the screen shows it over; null where the screen as it stands shows neither (Claude Code's view scrolled up), absent with
+   *  `gone` alone: no sign of a turn is where one seen a moment before would show still, too little to say it is over: not
+   *  its sub-agents nor commands left running, which are [busy] as well. `list`: a list over the box that [messageHold] does not
+   *  name takes the next key, and may hide the turn. `agents`: its turn is over, and sub-agents of it are drawn at work;
+   *  `empty`, beside one that is over, that the box surely holds no words. `again`: drawn, and it says the key just pressed ends it only
+   *  once pressed again at once (OpenCode, Kilo). `asks`: drawn, at a dialog of its own that key doesn't end (Kilo). */
+  turn?: { drawn?: boolean | null; gone?: true; again?: true; asks?: true; list?: true; agents?: true; empty?: true }
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */

@@ -1,7 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { screen as claude } from './claude/screen.js'
 import { screen as codex } from './codex/screen.js'
+import type { QuestionView } from './facets/screen.js'
+import { undrawnCard } from './kit/questionPane.js'
+import { narrowed } from '../testing/paneShapes.js'
 
 // #6063: a command's permission card is the command itself. Real screens of Claude Code 2.1.357 and Codex 0.180.0 in a
 // throwaway home against a stand-in model (engines/claude/__fixtures__/README.md), each asked to run the command below.
@@ -30,6 +34,17 @@ describe('a Claude Code command card reads the command, never the model\'s descr
   it.each(['100x30', '80x24'])('%s: a teammate\'s, under its own heading', (size) => {
     const view = asked('claude', `permission-teammate-2.1.357-${size}.txt`)
     expect(view).toMatchObject({ question: 'Approve Bash command · from the worker agent: touch teammate-file.txt', command: 'touch teammate-file.txt', whole: true })
+  })
+
+  it('120x30: one row over 80 cells, which stands behind a gutter as more rows do: the gutter left out', () => {
+    const line = `touch ${'0123456789'.repeat(7)}01234`, pane = fixture('claude', 'permission-one-row-2.1.358-120x30.txt')
+    expect(asked('claude', 'permission-one-row-2.1.358-120x30.txt')).toMatchObject({ question: `Approve Bash command: ${line}`, command: line, whole: true })
+    // One of 80 cells has none: the same mark there is the command's own.
+    const own = `│ ${line.slice(0, 78)}`
+    // So it is with letters that take less than they count: accents of their own, a skin's tone.
+    for (const command of [own, `│ touch ${'e\u0301'.repeat(48)}`, `│ touch ${'\u{1f44d}\u{1f3fd}'.repeat(20)}`]) {
+      expect(claude.inspect(pane.replace(` │ ${line}`, () => ` ${command}`)).question).toMatchObject({ command: expect.stringMatching(/^│ /) })
+    }
   })
 
   // Under its box Claude Code says why it asks (`A variable in this command can't be checked before it runs`): the
@@ -161,5 +176,92 @@ describe('a command with a no-break space, as drawn', () => {
     const view = (engine === 'claude' ? claude : codex).inspect(pane).question
     if (view?.kind !== 'question') throw new Error('no question')
     expect(view).toMatchObject({ question: `Not the whole command: ${heading}: rm<U+00A0>-rf ~/work`, command: 'rm<U+00A0>-rf ~/work', whole: false })
+  })
+})
+
+// #6247: a card waits until the pane is drawn anew. A pane made narrower while its permission is open shows the old drawing
+// until Claude Code draws it for the new width (claude/__fixtures__/permission-redraw-*, tmux 3.8's own).
+describe('a Claude Code permission in a pane not drawn anew yet', () => {
+  const free = (view: QuestionView) => view.rows.filter((row) => !row.onComputer).map((row) => row.label)
+  it.each([
+    ['a command on one row', 'permission-redraw-row-2.1.358-120to43x40.txt'],
+    ['a command behind its gutter', 'permission-redraw-rows-2.1.358-100to43x40.txt'],
+    ['an Edit', 'permission-redraw-edit-2.1.358-100to43x40.txt'],
+  ])('%s: told as such, its card has its No alone free', (_what, name) => {
+    const view = asked('claude', name)
+    expect(view).toMatchObject({ undrawn: true, frame: 43 })
+    const card = undrawnCard(view)
+    expect(card).toMatchObject({ whole: false, question: expect.stringMatching(/^Not the whole command: Approve /) })
+    expect(free(card)).toEqual(['No'])
+  })
+
+  // The columns each takes on tmux 3.8, where a letter's marks, a joined emoji's parts and a skin's tone take none.
+  it.each([
+    ['Thai', '\u0e17\u0e35\u0e48', 1], ['Vietnamese, its marks apart', 'e\u0302\u0301', 1], ['Hindi', '\u0928\u093f', 1], ['Korean, its letters apart', '\u1112\u1161\u11ab', 2],
+    ['a family', '\u{1f469}\u200d\u{1f469}\u200d\u{1f467}', 2], ['a skin\'s tone', '\u{1f44d}\u{1f3fd}', 2], ['a sign drawn as an emoji', '\u26a0\ufe0f', 2],
+  ])('is told by the columns a row takes: %s', (_what, letter, columns) => {
+    const pane = (row: string) => narrowed(fixture('claude', 'permission-width-2.1.358-43x40.txt'), 43).replace('\n touch made.txt\n', () => `\n touch ${row}\n`)
+    const most = Math.floor((42 - 7) / columns)
+    expect(claude.inspect(pane(letter.repeat(most - 1))).question).not.toHaveProperty('undrawn')
+    expect(claude.inspect(pane(letter.repeat(most + 1))).question).toMatchObject({ undrawn: true })
+  })
+
+  it('is told so under a heading not known for the lead\'s too', () => {
+    const pane = fixture('claude', 'permission-redraw-row-2.1.358-120to43x40.txt').replace('Bash command', 'Some command')
+    expect(claude.inspect(pane).question).toMatchObject({ place: null, undrawn: true, frame: 43 })
+  })
+
+  it('is told by any row of its dialog, not the command\'s alone', () => {
+    const pane = stripVTControlCharacters(fixture('claude', 'permission-redraw-rows-2.1.358-100to43x40.txt')).replace(' \u2502  touch out/notes/garden/spring/today.txt', ' \u2502  touch out/today.txt')
+    const rows = pane.split('\n'), rule = (row: string) => row.startsWith('\u254c')
+    const box = rows.slice(rows.findIndex(rule) + 1, rows.findLastIndex(rule))
+    expect(Math.max(...box.map((row) => row.trimEnd().length))).toBeLessThan(43)
+    expect(claude.inspect(pane).question).toMatchObject({ undrawn: true, command: box.map((row) => row.trimEnd().slice(3)).join('\n') })
+  })
+
+  it.each([
+    ['a plan, which carries no command', 'permission-exit-plan-2.1.357-100x30.txt', 21],
+  ])('%s: told as such, its card has its No alone free', (_what, name, cols) => {
+    const view = claude.inspect(narrowed(fixture('claude', name), cols)).question
+    if (view?.kind !== 'question') throw new Error('no question')
+    expect(view).toMatchObject({ undrawn: true, frame: cols })
+    expect(free(undrawnCard(view))).toEqual(['No'])
+    // Drawn anew it is another card to every client, though its words stay.
+    expect(undrawnCard(view).mark).not.toBe(view.mark)
+  })
+
+  it('a workflow, whose yes is the computer\'s already: the same card', () => {
+    const view = claude.inspect(narrowed(fixture('claude', 'permission-run-workflow-2.1.358-100x40.txt'), 43)).question
+    if (view?.kind !== 'question') throw new Error('no question')
+    expect(view).toMatchObject({ undrawn: true, frame: 43 })
+    expect(free(view)).toEqual(['No'])
+    expect(undrawnCard(view)).toBe(view)
+  })
+
+  it('is the drawing tmux leaves', () => {
+    const rows = (text: string) => stripVTControlCharacters(text).split('\n').map((row) => row.trimEnd()).join('\n').trimEnd()
+    expect(narrowed(fixture('claude', 'permission-width-edit-2.1.358-100x40.txt'), 43).trimEnd())
+      .toBe(rows(fixture('claude', 'permission-redraw-edit-2.1.358-100to43x40.txt')))
+  })
+
+  it('a pane drawn for its width is read as before, at every width and on every screen captured', () => {
+    const dir = new URL('./claude/__fixtures__/', import.meta.url)
+    const panes = readdirSync(dir).filter((name) => !name.startsWith('permission-redraw-')).flatMap((name): Array<[string, string]> => name.endsWith('.txt')
+      ? [[name, fixture('claude', name)]] : name.startsWith('permission-sweep-')
+        ? Object.entries(JSON.parse(fixture('claude', name)) as Record<string, string[]>).map(([cols, rows]) => [`${name} at ${cols}`, rows.join('\n')]) : [])
+    const drawn = panes.flatMap(([name, pane]) => {
+      const view = claude.inspect(pane).question
+      return view?.kind === 'question' && view.frame ? [{ name, undrawn: view.undrawn, frame: view.frame, cols: Number(/(?:-| at )(\d+)(?:x\d+\.txt)?$/.exec(name)?.[1] ?? view.frame) }] : []
+    })
+    expect(drawn.length).toBeGreaterThan(250)
+    expect(drawn.filter(({ undrawn, frame, cols }) => undrawn || frame !== cols)).toEqual([])
+  })
+
+  it('a question of the model\'s own is read as before', () => {
+    const pane = narrowed(fixture('claude', 'question-4opt-2.1.337-60x27.txt'), 40)
+    const view = claude.inspect(pane).question
+    if (view?.kind !== 'question') throw new Error('no question')
+    expect(view.undrawn).toBeUndefined()
+    expect(view.rows.every((row) => !row.onComputer)).toBe(true)
   })
 })

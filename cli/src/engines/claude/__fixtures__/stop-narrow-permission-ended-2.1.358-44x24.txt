@@ -1,0 +1,24 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m[39m[49m [38;5;248mv2.1.358[39m             
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m~/work[39m                   
+            
+
+[38;5;248m[48;5;236m❯ [38;5;231msay a word[39m                                
+[49m                          
+[38;5;231m●[39m done                                      
+                                          
+[38;5;248m✻[39m [38;5;248mCooked for 0s · done 10:18 PM
+[39m         
+[38;5;248m[48;5;236m❯ [38;5;231mmake a made-up file[39m                       
+[49m                 
+[38;5;211m●[39m [1mFetch[0m[39m[49m(https://example.com/made-up) 
+[38;5;248m  ⎿  Interrupted · What should Claude do in…
+
+
+[39m                                            
+                        [38;5;248m◐ medium · /effort
+[38;5;244m────────────────────────────────────────────
+[39m❯ half a made-up sentence[7m 
+[0m[38;5;244m[49m────────────────────────────────────────────
+[39m  [38;5;147m⏵⏵ accept edits on[38;5;248m (shift+tab to cycle)[39m 

@@ -97,6 +97,14 @@ pub struct PaneMeta {
     pub mouse_sgr: bool,
 }
 
+/// How a pane was drawn as it was captured (`Pane::capture`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drawn {
+    pub cols: u16,
+    pub rows: u16,
+    pub alternate: bool,
+}
+
 /// A pane's screen at one sequence number (`Pane::snapshot`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
@@ -611,12 +619,18 @@ impl Pane {
         (seq, true)
     }
 
-    /// Under one lock: the grid's capture and the sequence number of the last output it contains.
-    pub fn capture(&self, history_lines: Option<u32>, ansi: bool) -> (String, u64) {
+    /// Under one lock: the grid's capture, the sequence number of the last output it contains, and
+    /// how it was drawn then.
+    pub fn capture(&self, history_lines: Option<u32>, ansi: bool) -> (String, u64, Drawn) {
         let screen = lock(&self.screen);
         (
             harness_term::capture::capture_pane(screen.term.grid(), history_lines, ansi),
             screen.seq,
+            Drawn {
+                cols: screen.term.columns() as u16,
+                rows: screen.term.screen_lines() as u16,
+                alternate: screen.term.mode().contains(TermMode::ALT_SCREEN),
+            },
         )
     }
 
@@ -1586,7 +1600,7 @@ mod tests {
     fn wait_text(pane: &Pane, rx: &Receiver<(String, PaneEvent)>, needle: &str) -> String {
         let end = Instant::now() + Duration::from_secs(5);
         loop {
-            let (text, _) = pane.capture(None, false);
+            let (text, ..) = pane.capture(None, false);
             if text.contains(needle) {
                 return text;
             }
@@ -1618,7 +1632,7 @@ mod tests {
         )
         .unwrap();
         assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Output { .. })));
-        let (text, seq) = pane.capture(None, false);
+        let (text, seq, _) = pane.capture(None, false);
         assert!(text.starts_with("hello"), "{text:?}");
         assert!(seq >= 1);
     }
@@ -1795,7 +1809,7 @@ mod tests {
         )
         .unwrap();
         wait_text(&pane, &rx, "row30");
-        let (text, _) = pane.capture(Some(100), false);
+        let (text, ..) = pane.capture(Some(100), false);
         assert!(text.contains("row1\n"), "{text:?}");
     }
 
@@ -1897,12 +1911,12 @@ mod tests {
         let (tx, rx) = channel();
         let pane = Pane::spawn("%15".into(), sh("printf 'one\\ntwo> '"), 1000, tx).unwrap();
         assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
-        let (_, seq) = pane.capture(None, false);
+        let (_, seq, _) = pane.capture(None, false);
         pane.draw_from_host(FRESH_CONSOLE);
-        let (visible, after) = pane.capture(None, false);
+        let (visible, after, _) = pane.capture(None, false);
         assert_eq!(after, seq + 1);
         assert!(visible.trim().is_empty(), "{visible:?}");
-        let (all, _) = pane.capture(Some(100), false);
+        let (all, ..) = pane.capture(Some(100), false);
         assert!(all.contains("one\ntwo>"), "{all:?}");
         assert!(wait_for(
             &rx,
@@ -1927,7 +1941,7 @@ mod tests {
             pane.mode()
                 .contains(TermMode::ALT_SCREEN | TermMode::MOUSE_MOTION)
         );
-        let (_, seq) = pane.capture(None, false);
+        let (_, seq, _) = pane.capture(None, false);
         pane.draw_from_host(FRESH_CONSOLE);
         let set = pane.mode();
         let off = TermMode::ALT_SCREEN
@@ -1945,7 +1959,7 @@ mod tests {
             set.contains(TermMode::SHOW_CURSOR | TermMode::LINE_WRAP),
             "{set:?}"
         );
-        let (all, _) = pane.capture(Some(100), false);
+        let (all, ..) = pane.capture(Some(100), false);
         assert!(all.contains("main") && !all.contains("ALT"), "{all:?}");
         assert!(wait_for(
             &rx,
@@ -1953,9 +1967,9 @@ mod tests {
         ));
         // Drawn at the top left in the default colours, with no scroll region left to hold it.
         pane.draw_from_host(b"next\r\n1\r\n2\r\n3\r\n4\r\n5\r\n6");
-        let (visible, _) = pane.capture(None, false);
+        let (visible, ..) = pane.capture(None, false);
         assert!(visible.starts_with("next\n1\n2\n3\n4\n5\n6"), "{visible:?}");
-        let (styled, _) = pane.capture(None, true);
+        let (styled, ..) = pane.capture(None, true);
         assert!(
             !styled.contains("\x1b[31m") && !styled.contains("\x1b[0;31m"),
             "{styled:?}"
@@ -1999,7 +2013,7 @@ mod tests {
         spec.cwd = Some("/".into());
         let pane = Pane::spawn("%14".into(), spec, 1000, tx).unwrap();
         assert!(wait_for(&rx, |e| matches!(e, PaneEvent::Exited { .. })));
-        let (_, seq) = pane.capture(None, false);
+        let (_, seq, _) = pane.capture(None, false);
         assert!(pane.root_pid().is_none());
         assert_eq!(pane.generation(), 1);
         assert_eq!(pane.respawn(sh("pwd; echo second; sleep 2")).unwrap(), 2);
@@ -2157,7 +2171,7 @@ mod windows_tests {
     ) -> String {
         let end = Instant::now() + bound;
         loop {
-            let (text, _) = pane.capture(None, false);
+            let (text, ..) = pane.capture(None, false);
             if text.contains(needle) {
                 return text;
             }

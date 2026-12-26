@@ -6,6 +6,17 @@ import type { Capture, Engine, ReadCapture, Screen, Snapshot } from './ledger.js
 const label = (capture: Capture) =>
   'export' in capture ? `${capture.file} ${capture.export}${capture.key === undefined ? '' : ` "${capture.key}"`}` : capture.file
 
+/**
+ * The ledger's screens none of whose words a new version's binary holds (#6250). A screen drawn in other words adds no
+ * source, as it is not new, so nothing else says so: 2.1.358 asked for a folder's trust in new words that nobody read.
+ */
+export function rewordedScreens(ledger: readonly Screen[], binary: Uint8Array): string[] {
+  const bytes = Buffer.from(binary.buffer, binary.byteOffset, binary.byteLength)
+  // As bytes: a search in UTF-16LE looks at even offsets only.
+  const holds = (words: string) => bytes.includes(Buffer.from(words, 'latin1')) || bytes.includes(Buffer.from(words, 'utf16le'))
+  return ledger.filter((screen) => screen.words && !screen.words.some(holds)).map((screen) => screen.id)
+}
+
 /** Every reason `version` does not count as verified for `engine`, in a fixed order; empty when it does. */
 export function verifyProblems(
   engine: Engine,

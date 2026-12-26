@@ -41,9 +41,9 @@ class _RecordingSession extends TerminalSession {
   final calls = <String>[];
 
   @override
-  Future<bool> pasteFile(String filename, Uint8List content) async {
+  Future<UploadEnd> pasteFile(String filename, Uint8List content) async {
     calls.add('file:$filename');
-    return true;
+    return UploadEnd.pasted;
   }
 
   @override

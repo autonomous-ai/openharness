@@ -7,6 +7,7 @@
  * starts with and writes. The composition, not the spec, follows where each part of a launch is built
  * (docs/design/2026-10-08-launch-port.md).
  */
+import { join } from 'node:path'
 import { createLaunchHelpers, gridLaunchThrough } from '../core/agents/launch.js'
 import { createAgentCreator, type CreateAgentDeps } from '../core/agents/create.js'
 import { createAgentForker, type ForkAgentDeps } from '../core/agents/fork.js'
@@ -17,6 +18,7 @@ import { storeLaunchPort } from '../services/storeLaunch.js'
 import { dshLaunchRequestIn, dshMaterializeRequestIn } from '../services/storeProcess.js'
 import { gridLaunchAnswerIn } from '../core/modelsLink.js'
 import { ApiConnections } from '../lib/apiConnections.js'
+import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
 import { ApiConnectionMetadata } from '../lib/apiConnectionMetadata.js'
 import { prepareApiInstructions } from '../lib/apiInstructions.js'
 import { apiTargetAnswer } from '../lib/apiModels.js'
@@ -48,11 +50,12 @@ export interface LaunchWorld {
 }
 
 /** What `create` needs besides the launch: the spec's stubs for the pane, the registry and the rest. */
-export type CreateRest = Omit<CreateAgentDeps, 'gridLaunchMachine' | 'prepareApiTools' | 'buildGridLaunch' | 'dshLaunch'>
+export type CreateRest = Omit<CreateAgentDeps, 'receipts' | 'gridLaunchMachine' | 'prepareApiTools' | 'buildGridLaunch' | 'dshLaunch'>
 /** What `fork` needs besides the launch. */
-export type ForkRest = Omit<ForkAgentDeps, 'prepareApiTools' | 'relaunchOverrides' | 'gridName' | 'dshLaunch'>
+export type ForkRest = Omit<ForkAgentDeps, 'receipts' | 'prepareApiTools' | 'relaunchOverrides' | 'gridName' | 'dshLaunch'>
 
 export function launchShapes(world: LaunchWorld) {
+  const receipts = new AgentCreationReceipts(join(world.dataDir, 'agent-creations'))
   const savedApis = new ApiConnections(world.dataDir)
   // What the core reads for the note (core/main.ts): the list without keys, never the store.
   const savedApiList = new ApiConnectionMetadata(world.dataDir)
@@ -105,9 +108,9 @@ export function launchShapes(world: LaunchWorld) {
     setGridLaunch: world.setGridLaunch as never, prepareResume: async () => ({ repairedItems: 0 }), readRunning: async () => null, runningHosted: () => false,
   })
   return {
-    create: (rest: CreateRest) => createAgentCreator({ ...rest, gridLaunchMachine: world.machine, buildGridLaunch: gridLaunch, prepareApiTools, dshLaunch }),
+    create: (rest: CreateRest) => createAgentCreator({ ...rest, receipts, gridLaunchMachine: world.machine, buildGridLaunch: gridLaunch, prepareApiTools, dshLaunch }),
     relaunch: (session: RegisteredSession, source?: LaunchSource) => helpers.relaunchOverrides(session, source),
-    fork: (rest: ForkRest) => createAgentForker({ ...rest, prepareApiTools, relaunchOverrides: helpers.relaunchOverrides, gridName, dshLaunch }),
+    fork: (rest: ForkRest) => createAgentForker({ ...rest, receipts, prepareApiTools, relaunchOverrides: helpers.relaunchOverrides, gridName, dshLaunch }),
     validate: (engine: AgentEngine, source: LaunchSource) => validateLaunchOverrides(launchOverridesDeps, engine, source),
     /** The line retarget logs once a move onto a grid succeeded. */
     retargetLine: (engine: AgentEngine, overrides: LaunchOverrides): string | null => overrides.gridLaunchRecord

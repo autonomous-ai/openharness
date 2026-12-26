@@ -67,7 +67,14 @@ const ALLOW = '(version 1)(allow default)'
 const BOUND_MS = 20_000
 /** What the link on PATH leads to has no name of Codex's: the Harness daemon takes a process of that name for one. */
 const PINNED = 'stand-in'
-const FILES = ['codex-code-mode-host', 'codex-exec-server', PINNED]
+const FILES = ['codex-code-mode-host', PINNED]
+/** What 0.180.0's package keeps beside bin/, by its path there: the file that names the parts, rg, which Codex runs from
+ *  codex-path, and a helper under codex-resources (install-context/src/lib.rs:151 and :273 at rust-v0.180.0). */
+const PARTS = ['codex-package.json', 'codex-path/rg', 'codex-resources/voice/bin/codex-voice-host']
+/** Every pinned file, by its path in the package. */
+const ALL = [...FILES.map((file) => `bin/${file}`), ...PARTS]
+/** What codexShas names. */
+const NAMED = ['codex-code-mode-host', 'codex-path/rg', PINNED]
 /** What sh sets by itself. */
 const SHELL_OWN = ['PWD', 'OLDPWD', 'SHLVL', '_']
 
@@ -113,7 +120,10 @@ beforeEach(() => {
   for (const path of [cask, join(dir, 'path')]) mkdirSync(path, { recursive: true })
   binary(cask, `echo "$*" >> '${dir}/starts'\n. '${dir}/body'`)
   script(join(cask, 'codex-code-mode-host'), `/usr/bin/env > '${dir}/host.env'`)
-  script(join(cask, 'codex-exec-server'), 'exit 0')
+  for (const part of PARTS) {
+    mkdirSync(dirname(join(cask, '..', part)), { recursive: true })
+    script(join(cask, '..', part), 'exit 0')
+  }
   script(join(dir, 'product'), `echo product >> '${dir}/starts'\n. '${dir}/body'`)
   symlinkSync(join(cask, PINNED), join(dir, 'path', 'codex'))
   body('exit 0')
@@ -1153,7 +1163,7 @@ describe('--version', () => {
     expect(readdirSync(join(dir, 'temp'))).toEqual([])
   })
 
-  it.each([['exit 1', 'it fails'], ['echo codex-cli 0.172.0; exit 1', 'it fails after it'], ['echo hello', 'it says something else']])(
+  it.each([['exit 1', 'it fails'], ['echo codex-cli 0.180.0; exit 1', 'it fails after it'], ['echo hello', 'it says something else']])(
     'is null when %s', async (text) => {
       const door = await pinned()
       mkdirSync(join(dir, 'temp'))
@@ -1217,7 +1227,7 @@ describe('--version', () => {
     vi.doMock('./lib/codexProbe.js', () => ({ layerFault: (rollout: null) => rollout ?? layer }))
     onTestFinished(() => { vi.doUnmock('./lib/codexProbe.js') })
     const { realCodex } = await import('./testing/realCodex.js')
-    body('echo codex-cli 0.172.0')
+    body('echo codex-cli 0.180.0')
     expect(await realCodex()).toEqual({ ok: false, why: layer })
     expect(starts()).toEqual([])
   })
@@ -1229,12 +1239,12 @@ describe('--version', () => {
     vi.stubEnv('PATH', '/usr/bin:/bin')
     expect(await realCodex()).toEqual({ ok: false, why: 'codex was not found on PATH' })
     vi.stubEnv('PATH', `${join(dir, 'path')}:/usr/bin:/bin`)
-    chmodSync(join(cask, 'codex-exec-server'), 0o000)
+    chmodSync(join(cask, 'codex-code-mode-host'), 0o000)
     expect(await realCodex()).toEqual({ ok: false, why: 'the folder codex lies in cannot be read whole' })
-    chmodSync(join(cask, 'codex-exec-server'), 0o755)
-    body('echo codex-cli 0.171.0')
-    expect(await realCodex()).toEqual({ ok: false, why: 'Codex is 0.171.0, not 0.172.0' })
+    chmodSync(join(cask, 'codex-code-mode-host'), 0o755)
     body('echo codex-cli 0.172.0')
+    expect(await realCodex()).toEqual({ ok: false, why: 'Codex is 0.172.0, not 0.180.0' })
+    body('echo codex-cli 0.180.0')
     expect(await realCodex()).toEqual({ ok: true, why: '' })
   })
 })
@@ -1270,17 +1280,27 @@ describe('the pin', () => {
     }],
   ]
 
-  it.each(FILES.flatMap((file) => CHANGES.map(([name, change]) => [name, file, change] as const)))(
+  it.each(ALL.flatMap((file) => CHANGES.map(([name, change]) => [name, file, change] as const)))(
     'checks the pinned files: %s, %s', async (_, file, change) => {
       const door = await pinned()
       door.checkPin()
-      change(join(cask, file))
+      change(join(cask, '..', file))
       expect(await refusal(() => door.checkPin())).toEqual(CHANGED)
     })
 
-  it('checks the pinned files: a file added beside them', async () => {
+  // A host under codex-resources is the one Codex starts first (install-context/src/lib.rs:175 at rust-v0.180.0).
+  it.each(['bin/codex-new', 'codex-resources/codex-code-mode-host', 'codex-path/node', 'codex-resources/voice/new'])(
+    'checks the pinned files: a file added beside them, %s', async (file) => {
+      const door = await pinned()
+      writeFileSync(join(cask, '..', file), '')
+      expect(await refusal(() => door.checkPin())).toEqual(CHANGED)
+    })
+
+  it('checks the pinned files: a part of the package where there was none', async () => {
+    rmSync(join(cask, '..', 'codex-path'), { recursive: true })
     const door = await pinned()
-    writeFileSync(join(cask, 'codex-new'), '')
+    door.checkPin()
+    mkdirSync(join(cask, '..', 'codex-path'))
     expect(await refusal(() => door.checkPin())).toEqual(CHANGED)
   })
 
@@ -1330,7 +1350,7 @@ describe('the pin', () => {
   /** Swaps a pinned file as a run goes on, as an update does. */
   const swap = (file: string): string => `echo other > '${cask}/new'; chmod 755 '${cask}/new'; mv '${cask}/new' '${cask}/${file}'`
 
-  it.each(STARTS.flatMap(([name, start]) => FILES.map((file) => [name, file, start] as const)))(
+  it.each(STARTS.flatMap(([name, start]) => [...FILES, '../codex-path/rg'].map((file) => [name, file, start] as const)))(
     '%s looks at the pinned files after the run too: %s, swapped as it went on', async (_, file, start) => {
       const door = await pinned()
       const p = await stagedPlace()
@@ -1364,7 +1384,7 @@ describe('the pin', () => {
     expect(await kind(async () => run(await stagedPlace('foreign')))).toBe(false)
     expect(await kind(() => run({ ...place('bad'), home: account }))).toBe(false)
     const p = await stagedPlace('run')
-    body(swap('codex-exec-server'))
+    body(swap('../codex-path/rg'))
     expect(await kind(() => run(p))).toBe(true)
     for (const start of [() => run(p), () => door.startHeld(['exec'], p, STUB, files()), () => door.checkPin()]) expect(await kind(start)).toBe(true)
   })
@@ -1396,7 +1416,7 @@ describe('the pin', () => {
   it('looks at them after --version too, and nothing it made stays', async () => {
     const door = await pinned()
     const at = temp()
-    body(`${swap('codex-exec-server')}\necho codex-cli 9.8.7`)
+    body(`${swap('../codex-path/rg')}\necho codex-cli 9.8.7`)
     expect(await refusal(() => door.codexVersion())).toEqual(CHANGED)
     expect(readdirSync(at)).toEqual([])
   })
@@ -1417,8 +1437,8 @@ describe('the pin', () => {
 
   it('names each file and its SHA-256, and the folder Codex was installed in', async () => {
     const door = await pinned()
-    const sha = (name: string): string => createHash('sha256').update(readFileSync(join(cask, name))).digest('hex')
-    expect(door.codexShas()).toEqual(Object.fromEntries(FILES.map((name) => [name, sha(name)])))
+    const sha = (path: string): string => createHash('sha256').update(readFileSync(join(cask, path))).digest('hex')
+    expect(door.codexShas()).toEqual({ 'codex-code-mode-host': sha('codex-code-mode-host'), 'codex-path/rg': sha('../codex-path/rg'), [PINNED]: sha(PINNED) })
     expect(door.codexTools()).toBe(dirname(cask))
   })
 
@@ -1456,7 +1476,7 @@ describe('the pin', () => {
     expect(await refusal(() => door.pinCodex())).toMatchObject({ exit: 2 })
     vi.stubEnv('PATH', `${none}:${join(dir, 'path')}`)
     door.pinCodex()
-    expect(Object.keys(door.codexShas())).toEqual(FILES)
+    expect(Object.keys(door.codexShas())).toEqual(NAMED)
   })
 
   it("looks for nothing in the account's .codex* or .harness, through a link either", async () => {
@@ -1522,7 +1542,7 @@ describe('the pin', () => {
 
   it('pins the program and its host by their bytes', async () => {
     const door = await pinned()
-    expect(Object.keys(door.codexShas())).toEqual(FILES)
+    expect(Object.keys(door.codexShas())).toEqual(NAMED)
     await door.startHeld(['exec'], place(), STUB, files()).ended
     expect(starts()).toEqual(['exec'])
   })
@@ -1578,13 +1598,24 @@ describe('the pin', () => {
     }
   })
 
-  it("reads no helper that leads into the account's .codex", async () => {
+  it.each(['bin/codex-helper', 'codex-resources/voice/codex-helper'])("reads no helper that leads into the account's .codex: %s", async (file) => {
     writeFileSync(join(account, '.codex', 'auth.json'), '{}')
-    symlinkSync(join(account, '.codex', 'auth.json'), join(cask, 'codex-helper'))
+    symlinkSync(join(account, '.codex', 'auth.json'), join(cask, '..', file))
     seen.paths.length = 0
     const door = await open()
     expect(await refusal(() => door.pinCodex())).toMatchObject({ exit: 2 })
     expect(lookedInside()).toEqual([])
+  })
+
+  it('refuses a package that cannot be read whole', async () => {
+    const voice = join(cask, '..', 'codex-resources', 'voice')
+    chmodSync(voice, 0o000)
+    try {
+      const door = await open()
+      expect(await refusal(() => door.pinCodex())).toEqual({ exit: 2, message: "codex's package cannot be read whole" })
+    } finally {
+      chmodSync(voice, 0o755)
+    }
   })
 
   it('linkPinned puts a link to the pinned binary, not to the link on PATH', async () => {

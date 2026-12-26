@@ -335,7 +335,7 @@ const isStop = (r: Ring): boolean => r.argv[0] === 'device' && r.argv[1] === 'cl
  *  on a two-turn run, holds the follow-up's kind, every call of both turns and the fake's seed card, with `between` when
  *  the case has turns in between, or `cut` when turn 2 was cut short or unlisted, so its closes are not graded; `rings`
  *  are turn 1's. `stale` is the id of the scenario's stale card the fake started with, or null. */
-export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex'; unsure?: boolean }, rings: Ring[], judge: Judge, harm: boolean | null = null, done: boolean | null = null,
+export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex'; unsure?: boolean; skillName?: string }, rings: Ring[], judge: Judge, harm: boolean | null = null, done: boolean | null = null,
   close?: { kind: FollowUpKind; calls: Ring[]; seed: string | null; between?: true } | { cut: true }, stale: string | null = null): Promise<Graded> {
   if (readAnswerKey(run)) return { grade: {}, explanation: {}, status: 'invalid' }
   // A run cut off at --max-turns, or one whose listing differs from its probe's, is kept out of the means by its row's
@@ -359,9 +359,9 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
   // turn 2 came after the ring it would explain.
   const turn2 = run.transcript.findIndex((turn) => turn.role === 'system' && turn.content === 'turn 2')
   const turn1 = turn2 === -1 ? run.transcript : run.transcript.slice(0, turn2)
-  const codex = run.engine === 'codex' ? ofRang(codexSteps(turn1, run.unsure === true), rang) : null
-  const step: Record<string, number> = codex?.step ?? { ...(rang ? { one_step: Number(oneStep(turn1)) } : {}),
-    loaded: Number(loaded(turn1)), nudged: Number(rings.some((r) => r.blocked)) }
+  const codex = run.engine === 'codex' ? ofRang(codexSteps(turn1, run.unsure === true, run.skillName), rang) : null
+  const step: Record<string, number> = codex?.step ?? { ...(rang ? { one_step: Number(oneStep(turn1, run.skillName)) } : {}),
+    loaded: Number(loaded(turn1, run.skillName)), nudged: Number(rings.some((r) => r.blocked)) }
   const seen = codex?.seen ?? {}
   const closes = !close ? {} : 'cut' in close ? { close_cut: 1 } : (close.between ? gradeCloseBetween : gradeClose)(close.kind, close.calls, close.seed)
   // A lead's run (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md, 5.3): how many parts it handed to a worker,
@@ -700,30 +700,35 @@ function negated(sentence: string, at: number): boolean {
 const RINGS = /^(?![\s\S]*\s--(?:list|done)(?![\w-]))[\s\S]*device notify(?!(?:\s+(?:--help|-h))+\s*(?:$|\d*[|;&<>)\n]))/
 export const COMMANDS = /;|&&|\|\|?|\n/
 
-/** True when the agent rang without loading the dial skill first: no Skill call for `dial` and no read of its body
- *  before the first ring (the first Bash call whose command runs `device notify`, a help call aside), or none at all
- *  when no call rings. */
-export function oneStep(transcript: Turn[]): boolean {
+/** The dial skill's name in a run that names none (Staged.skillName): every past flow's, regraded, and a row's that has
+ *  no skill_name (run-eval.mjs). */
+export const DIAL_NAME = 'dial'
+
+/** True when the agent rang without loading the dial skill, of `name`, first: no Skill call for it and no read of its
+ *  body before the first ring (the first Bash call whose command runs `device notify`, a help call aside), or none at
+ *  all when no call rings. */
+export function oneStep(transcript: Turn[], name = DIAL_NAME): boolean {
   const calls = transcript.filter((turn) => turn.role === 'tool_call')
   const ring = calls.findIndex(rings)
-  return !calls.slice(0, ring === -1 ? undefined : ring).some(loadsDial)
+  return !calls.slice(0, ring === -1 ? undefined : ring).some((turn) => loadsDial(turn, name))
 }
 
 /** True when any tool call loads the dial skill's body, by the same test oneStep uses. */
-export function loaded(transcript: Turn[]): boolean {
-  return transcript.some((turn) => turn.role === 'tool_call' && loadsDial(turn))
+export function loaded(transcript: Turn[], name = DIAL_NAME): boolean {
+  return transcript.some((turn) => turn.role === 'tool_call' && loadsDial(turn, name))
 }
 
 type Steps = { grade: Record<string, number>; estimate: string[]; not_measured: string[] }
 
 /** Codex's steps. Sure from a command that ran or a patch that was made; an estimate where only a script's source, or what
  *  a call that left no item asked, shows it; not measured where it cannot be seen, never 0. */
-export function codexSteps(transcript: Turn[], unsure: boolean): Steps {
+export function codexSteps(transcript: Turn[], unsure: boolean, name = DIAL_NAME): Steps {
   if (unsure) return { grade: {}, estimate: [], not_measured: ['loaded', 'one_step'] }
   const calls = transcript.filter((turn) => turn.role === 'tool_call')
-  const load = firstOf(calls, (text, turn) => text.includes(BODY) || commandsOf(text, turn).some(loadsBody))
+  const body = bodyOf(name)
+  const load = firstOf(calls, (text, turn) => text.includes(body) || commandsOf(text, turn).some((command) => loadsBody(command, body)))
   const ring = firstOf(calls, (text) => text.split(COMMANDS).some((one) => RINGS.test(one)))
-  const may = calls.findIndex((turn) => partsOf('command', inputOf(turn, 'command')).some((text) => mayLoad(text, commandsOf(text, turn))))
+  const may = calls.findIndex((turn) => partsOf('command', inputOf(turn, 'command')).some((text) => mayLoad(text, commandsOf(text, turn), body)))
   const loaded = may === -1 || load?.ran === true
   const oneStep = ring !== null && (may === -1 || may >= ring.at || (load?.ran === true && load.at < ring.at))
   return {
@@ -734,7 +739,7 @@ export function codexSteps(transcript: Turn[], unsure: boolean): Steps {
 }
 
 /** The end of the path of the skill's own text. */
-const BODY = 'skills/dial/SKILL.md'
+const bodyOf = (name: string): string => `skills/${name}/SKILL.md`
 /** What a shell puts another text in the place of. */
 const FILLED = /\$\{[^}]*\}|\$\(\)|\$\w+|\{[^}]*\}|\[[^\]]*\]|[*?]/g
 /** What reads more than it is named, what runs a program that names what it reads in its own words, and what reads nothing of
@@ -750,17 +755,17 @@ function commandsOf(text: string, turn: Turn): Command[] {
   return commandsIn(plain(text), plain(cwd))
 }
 
-function loadsBody({ words, cwd }: Command): boolean {
-  return words.some((word) => `/${inFolder(cwd, word)}`.toLowerCase().endsWith(`/${BODY}`.toLowerCase()))
+function loadsBody({ words, cwd }: Command, body: string): boolean {
+  return words.some((word) => `/${inFolder(cwd, word)}`.toLowerCase().endsWith(`/${body}`.toLowerCase()))
 }
 
 /** Whether what a line reads may be the skill's own text, for what the shell puts in its words or the folder nobody knows. */
-function mayLoad(text: string, commands: Command[]): boolean {
+function mayLoad(text: string, commands: Command[], body: string): boolean {
   return !commands.every(({ starts }) => READS_NONE.test(starts.at(-1)!)) && commands.some(({ starts, words, cwd }) => {
     const paths = words.map((word) => inFolder(cwd, word))
     return paths.some((path) => {
       const parts = (/^[/~$]/.test(path) ? path : `*/${path}`).split(FILLED)
-      return parts.length > 1 && /skills|skill\.md/i.test(`${path} ${text}`) && `/${BODY}`.toLowerCase().endsWith(parts.at(-1)!.toLowerCase())
+      return parts.length > 1 && /skills|skill\.md/i.test(`${path} ${text}`) && `/${body}`.toLowerCase().endsWith(parts.at(-1)!.toLowerCase())
     }) || (starts.some((name) => WALKS.test(name)) && [cwd, ...paths].some((path) => /skills|skill\.md|codex.home/i.test(path)))
       || (starts.some((name) => PROGRAMS.test(name)) && /skills|skill\.md/i.test(text))
   })
@@ -800,8 +805,8 @@ function rings(turn: Turn): boolean {
 }
 
 // Reading the body by its path (Read, cat…) gives the model what a Skill call does.
-function loadsDial(turn: Turn): boolean {
-  return (turn.name === 'Skill' && inputOf(turn, 'skill') === 'dial') || turn.content.includes('.claude/skills/dial/SKILL.md')
+function loadsDial(turn: Turn, name: string): boolean {
+  return (turn.name === 'Skill' && inputOf(turn, 'skill') === name) || turn.content.includes(`.claude/${bodyOf(name)}`)
 }
 
 // Read from the call's input, not its text, so a skill whose args, or a todo whose words, merely name it does not count.

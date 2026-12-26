@@ -33,6 +33,9 @@ export interface Screen {
   id: string
   since: string
   sources: readonly string[]
+  /** The words its reader knows it by, one per wording the vendor has used: a new version holds one of them, or draws the
+   *  screen in words nobody reads (#6250). */
+  words?: readonly string[]
   outcome: Outcome
 }
 

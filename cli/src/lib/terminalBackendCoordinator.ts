@@ -375,7 +375,7 @@ export class TerminalBackendCoordinator {
     return last
   }
 
-  sendLegacyKeyLease(lease: TerminalControlLease, key: string, allowed?: () => boolean): Promise<TerminalActionResult> {
+  sendLegacyKeyLease(lease: TerminalControlLease, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
     const logical = terminalLogicalKey(key)
     if (!backend || !logical) {
@@ -384,7 +384,7 @@ export class TerminalBackendCoordinator {
         : 'leased terminal backend is disabled'))
     }
     this.onWrite()
-    return backend.sendKey(lease.runtime, logical, allowed)
+    return leaveScroll ? backend.sendKey(lease.runtime, logical, allowed, leaveScroll) : backend.sendKey(lease.runtime, logical, allowed)
   }
 
   private async sideEffect(

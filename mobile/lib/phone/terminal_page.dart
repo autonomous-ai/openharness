@@ -39,13 +39,16 @@ import 'package:harness_mobile/core/runtime_model_name.dart';
 import 'package:harness_mobile/core/shared_text.dart';
 import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/terminal/terminal_prompt_zone.dart';
+import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/box_attachments.dart';
 import 'package:harness_mobile/state/pending_question.dart';
-import 'package:harness_mobile/state/sent_messages.dart' show SentLine;
-import 'package:harness_mobile/terminal/image_transcode.dart';
+import 'package:harness_mobile/state/sent_messages.dart'
+    show Attached, SentLine;
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
 import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/terminal/terminal_theme.dart';
@@ -70,13 +73,16 @@ import 'agent_model_sections.dart';
 import 'first_task_suggestion.dart';
 import 'welcome/onboarding_copy.dart';
 import 'agent_model_sheet.dart';
+import 'chat_attachments.dart';
 import 'close_children_sheet.dart';
 import 'daemon_chip.dart';
 import 'daemon_scope.dart';
 import 'delete_agent.dart';
 import 'held_height.dart';
 import 'machines_tab.dart';
+import 'media_preview_page.dart';
 import 'new_agent_chooser.dart';
+import 'over_foot.dart';
 import 'accounts_page.dart';
 import 'phone_sheet.dart';
 import 'agent_accounts_sheet.dart';
@@ -107,12 +113,6 @@ import 'welcome/focus_hints.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
 
 import 'voice_input_controller.dart';
-
-/// Whether [agent] can show as Chat UI: a Terminal harness is a shell, with no conversation for a chat to show, so its
-/// menu offered "Show chat" and the tap left it on a blank terminal (Pixel 8 Pro, 2026-11-19).
-@visibleForTesting
-bool showsAsChat(Agent? agent) =>
-    agent != null && agent.engine != null && agent.engine != 'terminal';
 
 /// The engines another account's agent shows as chat for: the owner's Share reads only their turns, and refuses the
 /// rest (#5676).
@@ -760,29 +760,10 @@ class _TerminalPageState extends State<TerminalPage>
     }
     final read = !_reading!.isActive;
     // A card that still stands once there was time to read the question is that question's.
-    if (read && card != null || _card != null && _sameQuestion(asked, _card!)) {
+    if (read && card != null || _card != null && asked.isOn(_card!)) {
       _carded = asked.requestId;
     }
     return read && card == null && asked.requestId != _carded;
-  }
-
-  /// By their answers and words, of which the computer may tell fewer answers, and longer ones: it reads each to its end.
-  /// Of an approval it tells words of its own, and the answers alone say which it is.
-  static bool _sameQuestion(PendingQuestion asked, QuestionPaneView card) {
-    final rows = card.rows.iterator;
-    bool offered(String answer) {
-      while (rows.moveNext()) {
-        if (answer.startsWith(rows.current.label)) return true;
-      }
-      return false;
-    }
-
-    String bare(String words) => words.replaceAll(RegExp(r'\s+'), '');
-    final said = bare(asked.prompt), read = bare(card.question);
-    return asked.options.every(offered) &&
-        (read.contains(said) ||
-            said.contains(read) ||
-            card.rows.last.label.startsWith('No, '));
   }
 
   /// Reads another account's agent's terminal for a question, for its chat's card alone (#5676).
@@ -1090,7 +1071,8 @@ class _TerminalPageState extends State<TerminalPage>
     WidgetsBinding.instance.addObserver(this);
     widget.notifier.addListener(_onNotifier);
     widget.notifier.sentMessages.addListener(_onSentMessages);
-    chatViewStore.addListener(_onChatView);
+    _chatViewStore.addListener(_onChatView);
+    _chatChosen = _chatViewStore.showsChat(widget.machineId, widget.agentId);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
     final listed = widget.notifier
@@ -1131,6 +1113,7 @@ class _TerminalPageState extends State<TerminalPage>
     // Which of the page's rebuilds an inherited widget asked for — against
     // `page.update` (its parent) and `page.build` (all of them).
     if (kTypingTrace) typingCount('page.deps');
+    _scheduleEndCard();
     // Heard, not depended on: a page that opens over this one, or closes, builds nothing here.
     final mode = TickerMode.getValuesNotifier(context);
     if (!identical(mode, _tickerMode)) {
@@ -1216,6 +1199,7 @@ class _TerminalPageState extends State<TerminalPage>
       if (_keyboardSettling) setState(() => _keyboardSettling = false);
       // Find belongs to the terminal being read: swiped away, it goes, keyboard and all.
       if (_find != null) _closeFind(giveKeyboardBack: false, rebuild: false);
+      _takeSendBack();
     }
     if (!oldWidget.isActive && widget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1228,7 +1212,8 @@ class _TerminalPageState extends State<TerminalPage>
   void dispose() {
     _ownChat?.removeListener(_readOwed);
     _tickerMode?.removeListener(_readOwed);
-    chatViewStore.removeListener(_onChatView);
+    _chatViewStore.removeListener(_onChatView);
+    _takeSendBack();
     _endCardTimer?.cancel();
     // A take started here must not come back to a page that is gone.
     final session = widget.notifier
@@ -1247,6 +1232,8 @@ class _TerminalPageState extends State<TerminalPage>
     if (identical(_ready, _chosenHere)) _ready = null;
     _barMessageTimer?.cancel();
     _barMessage.dispose();
+    _answerSaidTimer?.cancel();
+    _answerSaid.dispose();
     _offered.dispose();
     HardwareKeyboard.instance.removeHandler(_onSharedKey);
     _keysIgnored.dispose();
@@ -1309,7 +1296,6 @@ class _TerminalPageState extends State<TerminalPage>
       _ when _askingElsewhere() != null => (1, '${_askingElsewhere()} →'),
       _ => (3, '← start one of your own'),
     };
-    if (step == 4) _scheduleEndCard(sample);
     // A step done: a tick you can feel, once.
     if (_guideStep != null && step > _guideStep!) {
       HapticFeedback.mediumImpact();
@@ -1323,11 +1309,25 @@ class _TerminalPageState extends State<TerminalPage>
   bool _showEndCard = false;
   Timer? _endCardTimer;
 
-  void _scheduleEndCard(SampleSession sample) {
+  /// From the page itself, not from the line above the mic: that line is not drawn over a chat,
+  /// nor while the keyboard is up, and the card is the way from the sample to one's own computer.
+  void _scheduleEndCard() {
+    final sample = SampleMode.maybeOf(context);
+    if (sample == null || !widget.agentId.startsWith('sample-new-')) return;
     if (_endCardTimer != null || sample.endCardSeen) return;
     _endCardTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted || sample.endCardSeen) return;
       sample.endCardSeen = true;
+      // Only this page's keyboard: the one beside it in the swipe, a form opened over it (New) or a
+      // dialog (Rename, on the root navigator, under which this page is still current) has its
+      // own, which the person is typing into. Decided by where the focus is, as [_heldForCover].
+      final focus = FocusManager.instance.primaryFocus;
+      final scope = FocusScope.of(context);
+      final ours =
+          focus == null ||
+          focus is FocusScopeNode ||
+          focus.ancestors.contains(scope);
+      if (widget.isActive && ours) _dismissInput();
       setState(() => _showEndCard = true);
     });
   }
@@ -1726,6 +1726,11 @@ class _TerminalPageState extends State<TerminalPage>
       (_firstTaskSession(session) || _typedTaskLeft(session)) &&
       !_questionOnScreen(session);
 
+  /// Whether to clear [session]'s prompt first for what comes from the chat ([_replacesFirstTask]). The first picture or
+  /// file did, and from then on it stands there itself, for the words to join.
+  bool _clearsFirstTask(TerminalSession session) =>
+      _replacesFirstTask(session) && _attachments.inPrompt.isEmpty;
+
   /// Whether the task [_raiseForFirstSession] typed still stands in [session]'s prompt, unsent and as it was typed.
   /// Leaving the page spends the line, not the task: words sent after that would join it.
   static bool _typedTaskLeft(TerminalSession session) =>
@@ -1734,11 +1739,18 @@ class _TerminalPageState extends State<TerminalPage>
           typedPromptText(session.terminal.buffer, session.engineId);
 
   /// Sends what was said to [session]'s prompt, in place of the first session's task where that stands ready: never
-  /// joined to it.
-  Future<bool> _sendSaid(TerminalSession session, String text, String engine) =>
-      _replacesFirstTask(session)
-      ? _sendFirstTask(session, text)
-      : session.sendComposerText(text, engine: engine);
+  /// joined to it. Its clearing keys take the terminal for that send alone ([_withTerminal]).
+  Future<bool> _sendSaid(
+    TerminalSession session,
+    String text,
+    String engine,
+  ) async => _clearsFirstTask(session)
+      ? await _withTerminal(
+              'voice',
+              (session) => _sendFirstTask(session, text),
+            ) ??
+            false
+      : await session.sendComposerText(text, engine: engine);
 
   /// Whether the first session's task is there to send while the voice has something to say: the microphone
   /// refused, or a take with no words, leaves it with its Send, and is said in place of its line. Not over
@@ -2044,7 +2056,8 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// A tapped answer: pressed at once on a terminal this phone holds, else once it is taken back.
   ///
-  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that.
+  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that. In
+  /// a chat that only watches its terminal, through the computer where it can: [_answerByComputer].
   ///
   /// ⚠️ **A tap on an answer is a claim on the terminal, as speaking one is ([_sessionForInput]).**
   /// The bands are drawn on a terminal only being watched too — after the computer took it, or
@@ -2052,6 +2065,10 @@ class _TerminalPageState extends State<TerminalPage>
   /// band answers before the panel's own tap could take control, and a session that is not
   /// [TerminalSession.acceptsInput] drops the keys.
   void _tapAnswer(QuestionPaneView view, QuestionKey key) {
+    if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+      unawaited(_answerByComputer(view, key));
+      return;
+    }
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
@@ -2067,63 +2084,132 @@ class _TerminalPageState extends State<TerminalPage>
   QuestionPaneView? _answered;
   Timer? _answerLands;
 
-  /// Set while a tapped answer waits for the terminal to come back, so a second tap in that wait
-  /// does not press a second answer once it has.
+  /// Whether the card had an answer a moment ago ([_answered]); if not, it has one now.
+  bool _answeredJustNow() {
+    final card = _questionWatcher?.view;
+    if (card != null && identical(card, _answered)) return true;
+    _answered = card;
+    _answerLands?.cancel();
+    _answerLands = Timer(const Duration(seconds: 2), () => _answered = null);
+    return false;
+  }
+
+  /// Set while a tapped answer waits for the terminal to come back, or for the computer to say what became of it, so a
+  /// second tap in that wait does not send a second answer once it has.
   bool _answerWaiting = false;
 
-  /// Takes the terminal back, then presses [key] — only on the same question still open: one
-  /// answered on the computer meanwhile has closed, and a digit then would land in the prompt.
-  ///
-  /// Taking the terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
-  /// dialog it no longer finds for one more read (its close debounce) — so a question the computer
-  /// answered in the meantime would still be the watcher's at the moment the press goes out: [_askedOnceDrawn].
-  Future<void> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
-    if (_answerWaiting) return;
+  /// An answer in a chat that only watches its terminal ([AppNotifier.chatWatches], #6210). Where one tap is the whole
+  /// answer to the question the computer announced, and that question is the one on the screen ([_shownAsAsked]), it
+  /// goes to the computer under that question's id ([AppNotifier.answerQuestion]), which types it only into that
+  /// question, still open, and says why not otherwise. Every other answer is a press of the terminal's own, in a take for
+  /// it alone ([_answerOnceTaken]): an MCP server's Accept or Decline, a row or a question the computer did not announce,
+  /// a command's card, one of several tabs, a question that takes several answers, and one with words of the person's
+  /// own ([ownWords]). Whether it went.
+  Future<bool> _answerByComputer(
+    QuestionPaneView view,
+    QuestionKey key, {
+    bool ownWords = false,
+  }) async {
+    final asked = widget.notifier.questionFor(widget.machineId, widget.agentId);
+    final shown = asked == null ? null : _shownAsAsked(asked, view);
+    final row = shown?.rows.indexWhere((row) => row.number == key.number);
+    if (ownWords ||
+        asked == null ||
+        shown == null ||
+        row == null ||
+        row < 0 ||
+        asked.dialog != null ||
+        !asked.single ||
+        asked.multi ||
+        shown.multi ||
+        shown.tabbed ||
+        shown.kind != QuestionPaneKind.choice) {
+      return _answerOnceTaken(view, key);
+    }
+    if (_answerWaiting || _answeredJustNow()) return false;
     _answerWaiting = true;
     try {
-      final session = await _sessionForInput(why: 'answer');
-      if (!mounted) return;
-      if (session == null) {
-        _flash('✗ not sent', error: true);
-        return;
-      }
-      final now = await _askedOnceDrawn(session, view);
-      if (now == null || !mounted) return;
-      for (final pressed in questionKeys(now)) {
-        if (pressed.number == key.number) {
-          _answer(now, pressed);
-          return;
-        }
-      }
+      final said = await widget.notifier.answerQuestion(
+        asked,
+        asked.options[row],
+      );
+      if (said == null) return true;
+      if (mounted) _sayOfAnswer(said);
+      return false;
     } finally {
       _answerWaiting = false;
     }
   }
 
-  /// Presses an answer: its digit, and Return only where the dialog asks for one (Codex's
-  /// `request_user_input`) — a chosen Return, never a blind one. An MCP server's Accept or Decline
-  /// has no digit: the caret is moved onto it and Enter pressed — see [ElicitationPress].
+  /// [view] as the screen has it now, where it is [asked] ([PendingQuestion.isAnsweredBy]), read off a stream that is
+  /// up. An answer goes by the computer when its question is the one on the screen.
+  QuestionPaneView? _shownAsAsked(
+    PendingQuestion asked,
+    QuestionPaneView view,
+  ) {
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    if (session == null ||
+        session.status != TerminalSessionStatus.controlling ||
+        session.streamId == null ||
+        !session.hasRenderedFrame) {
+      return null;
+    }
+    final now = _stillAsked(session, view);
+    return now != null && asked.isAnsweredBy(now) ? now : null;
+  }
+
+  /// Takes the terminal back, then presses [key] — only on the same question still open: one
+  /// answered on the computer meanwhile has closed, and a digit then would land in the prompt. In a chat that only
+  /// watches its terminal the take is for this press alone, let go once it is in ([_withTerminal]). Whether it went.
+  ///
+  /// Taking the terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
+  /// dialog it no longer finds for one more read (its close debounce) — so a question the computer
+  /// answered in the meantime would still be the watcher's at the moment the press goes out: [_askedOnceDrawn].
+  Future<bool> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
+    if (_answerWaiting) return false;
+    _answerWaiting = true;
+    try {
+      final pressed = await _withTerminal('answer', (session) async {
+        final now = await _askedOnceDrawn(session, view);
+        if (now == null || !mounted) return false;
+        final pressed = questionKeys(now)
+            .where((pressed) => pressed.number == key.number)
+            .firstOrNull;
+        if (pressed == null) return false;
+        await _pressedAndDrawn(session, () => _answer(now, pressed));
+        // An MCP server's Decline moves the caret first, and presses Enter once it is drawn there: the take lasts until
+        // it has.
+        while (_elicitationPress.busy && mounted) {
+          await _pressedAndDrawn(session, () {});
+        }
+        return true;
+      });
+      if (pressed == null && mounted) _flash('✗ not sent', error: true);
+      return pressed ?? false;
+    } finally {
+      _answerWaiting = false;
+    }
+  }
+
+  /// Presses an answer: its digit, alone. An MCP server's Accept or Decline has no digit: the caret is
+  /// moved onto it and Enter pressed — see [ElicitationPress].
   ///
   /// ⚠️ **In the chat once a card.** The screen here is behind the agent by the way there and back, and until it follows,
-  /// a second tap on the card that still stands would answer whatever comes next.
+  /// a second tap on the card that still stands would answer whatever comes next. Over the terminal too in a Codex form,
+  /// whose next question stands in the same place.
   void _answer(QuestionPaneView view, QuestionKey key) {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null) return;
-    if (_showsChat) {
-      final card = _questionWatcher?.view;
-      if (card != null && identical(card, _answered)) return;
-      _answered = card;
-      _answerLands?.cancel();
-      _answerLands = Timer(const Duration(seconds: 2), () => _answered = null);
-    }
+    if ((_showsChat || view.enterSubmits) && _answeredJustNow()) return;
     if (view.kind == QuestionPaneKind.elicitation) {
       _elicitationPress.press(key.number);
       return;
     }
     session.terminal.textInput(key.number);
-    if (view.enterSubmits) session.terminal.keyInput(TerminalKey.enter);
   }
 
   /// Accept or Decline pressed on an MCP server's question, read off and keyed into whichever
@@ -2166,7 +2252,9 @@ class _TerminalPageState extends State<TerminalPage>
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
     if (!mounted) return _deliverWithoutPage(text, engine);
-    final session = await _sessionForInput();
+    // In a chat that only watches its terminal, what needs keys takes the terminal for itself alone and lets go: a
+    // spoken answer ([_answerByComputer]) and the first session's task ([_sendSaid]). Elsewhere this is the take.
+    final session = await _sessionForInput(keys: false);
     if (session == null) return false;
     if (_questionWatcher?.view != null) {
       return _followSent(
@@ -2198,7 +2286,7 @@ class _TerminalPageState extends State<TerminalPage>
         false;
     if (!open) return false;
     final session = notifier.paneOfAgent(machineId, agentId)?.session;
-    if (session == null || !session.acceptsInput) return false;
+    if (session == null || !session.acceptsMessages) return false;
     return _sendSaid(session, text, engine);
   }
 
@@ -2208,7 +2296,7 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    if (session == null || !session.acceptsInput) return;
+    if (session == null || !session.acceptsMessages) return;
     if (widget.notifier.sentMessages.justBack(
       widget.machineId,
       widget.agentId,
@@ -2218,14 +2306,41 @@ class _TerminalPageState extends State<TerminalPage>
     if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
   }
 
-  /// The pane's session, able to take input — taken back first when another client took the
-  /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
-  /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
-  /// Interrupt; [why] names which in the log. Null when it cannot be had in 6s.
-  /// Settings ▸ Chat UI or this agent's own switch moved.
+  /// Settings ▸ Chat UI and this agent's own switch: the sample's own in the sample, so a choice
+  /// there never turns the real app's pages under it to chat.
+  late final ChatViewStore _chatViewStore = SampleMode.chatViewOf(
+    context,
+    widget.notifier,
+  );
+
+  /// Whether the store said chat for this agent when it last moved: another agent's switch moves it too, and must
+  /// neither take this terminal nor hurry a watch that waits its turn (#6210).
+  late bool _chatChosen;
+
+  /// Settings ▸ Chat UI or this agent's own switch moved. On the page in front, a chat that watches lets go of the
+  /// terminal ([AppNotifier.watchChat]), and its terminal shown is taken as an arrival takes it (#6210). A stream that
+  /// never watched for the chat (a computer without `chatWatches`, another account's agent) is left as it was.
   void _onChatView() {
     if (!mounted) return;
+    if (!_showsChat) _takeSendBack();
     setState(() {});
+    final chat = _chatViewStore.showsChat(widget.machineId, widget.agentId);
+    if (chat != _chatChosen) {
+      _chatChosen = chat;
+      // A page beside the one in front: the arrival on it opens its terminal as it shows.
+      if (widget.isActive) {
+        final notifier = widget.notifier;
+        final session = notifier
+            .paneOfAgent(widget.machineId, widget.agentId)
+            ?.session;
+        if (chat) {
+          unawaited(notifier.watchChat(widget.machineId, widget.agentId));
+        } else if (session?.watchOnly == true) {
+          appLog.info('chat', 'terminal shown — taking it');
+          unawaited(notifier.takeControlOf(widget.machineId, widget.agentId));
+        }
+      }
+    }
     _raiseForQuestion();
     _raiseForFirstSession();
   }
@@ -2235,7 +2350,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// has nothing to read.
   bool get _showsChat {
     // Another account's agent too (#5676): its chat is read through its window ([AppNotifier.sharedChat]).
-    if (!chatViewStore.showsChat(widget.machineId, widget.agentId)) {
+    if (!_chatViewStore.showsChat(widget.machineId, widget.agentId)) {
       return false;
     }
     final agent = widget.notifier
@@ -2247,15 +2362,13 @@ class _TerminalPageState extends State<TerminalPage>
     return _chatFor(agent);
   }
 
-  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads. Not in the
-  /// sample, which has no chat yet: its choice showed "Couldn't load the chat." (#6230).
+  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads.
   bool _chatFor(Agent? agent) =>
-      SampleMode.maybeOf(context) == null &&
       showsAsChat(agent) &&
       (!_shared || _sharedChatEngines.contains(agent!.engine));
 
   void _setShowsChat(bool chat) => unawaited(
-    chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
+    _chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
   );
 
   /// Chat's message box: only a tap on it opens the keyboard in a chat. One on its way down is then wanted again.
@@ -2308,26 +2421,50 @@ class _TerminalPageState extends State<TerminalPage>
     return went;
   }
 
+  /// Whether what goes now clears the first session's task first ([_clearsFirstTask]): its clearing keys go with it,
+  /// so it needs the terminal's keys, not a `message` alone ([_sessionForInput]).
+  bool get _clearsFirstTaskNow {
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    return session != null && _clearsFirstTask(session);
+  }
+
+  /// The message box is off: the engine is signed out, or its first-run screens are up.
+  bool _chatBlocked = false;
+
+  /// The person typed on, adds something, or left the chat: a Send that waits for a picture is taken back, and its words
+  /// are a draft.
+  void _takeSendBack() => _attachments.takeBack(this);
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
-    final session = await _sessionForInput(why: 'chat');
+    // The words never go without a picture that is still on its way (#6162), nor into what came up meanwhile.
+    if (_attachments.busy &&
+        (!await _attachments.there(this) || _chatBlocked)) {
+      return false;
+    }
     // Harness turned out to have it, or some of it: what is left is in the box.
-    if (!widget.notifier.sentMessages.sending(
-      widget.machineId,
-      widget.agentId,
-    )) {
+    bool sending() =>
+        widget.notifier.sentMessages.sending(widget.machineId, widget.agentId);
+    Future<bool?> send(TerminalSession? session) async {
+      if (session == null || !sending()) return null;
+      // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
+      return _clearsFirstTask(session)
+          ? session.sendFirstTask(text)
+          : session.sendComposerText(text, engine: engine);
+    }
+
+    // Its clearing keys take the terminal for this send alone ([_withTerminal]).
+    final sent = _clearsFirstTaskNow
+        ? await _withTerminal('chat', send)
+        : await send(await _sessionForInput(why: 'chat', keys: false));
+    if (sent == null) {
+      if (sending() && mounted) _flash('✗ not sent', error: true);
       return false;
     }
-    if (session == null) {
-      if (mounted) _flash('✗ not sent', error: true);
-      return false;
-    }
-    // A first session's task stands ready in its prompt, out of sight here: the message replaces it, never joins it.
-    final sent = _replacesFirstTask(session)
-        ? await session.sendFirstTask(text)
-        : await session.sendComposerText(text, engine: engine);
     return _followSent(sent, acts);
   }
 
@@ -2363,6 +2500,11 @@ class _TerminalPageState extends State<TerminalPage>
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
 
+  /// Two lines of what is said over the message box ([ChatFlash]): the box leaves it that much.
+  double get _saidRoom =>
+      2 * AppSpace.s +
+      MediaQuery.textScalerOf(context).scale(AppType.captionSize * 2.8);
+
   /// What is said of the messages sent to this agent (#6057). [chat], the one in sight, shows itself which ones wait
   /// (#6149), once it has its lines.
   SentLine? _sentLine([ChatConversation? chat]) =>
@@ -2371,6 +2513,25 @@ class _TerminalPageState extends State<TerminalPage>
         widget.agentId,
         inChat: chat?.load == ChatLoad.loaded,
       );
+
+  /// What the computer said of an answer it typed none of, or that nothing is known of it (#6210): over a chat's
+  /// composer, where what became of a message is said, for as long as [_flash]'s words stand.
+  final _answerSaid = ValueNotifier<String?>(null);
+  Timer? _answerSaidTimer;
+
+  void _sayOfAnswer(String said) {
+    _answerSaidTimer?.cancel();
+    _answerSaid.value = said;
+    _answerSaidTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) _answerSaid.value = null;
+    });
+  }
+
+  /// [_answerSaid] as the line over the composer says it.
+  SentLine? get _answerLine => switch (_answerSaid.value) {
+    final said? => (text: said, error: true),
+    null => null,
+  };
 
   /// [view] with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
   /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone. [view] is
@@ -2396,11 +2557,12 @@ class _TerminalPageState extends State<TerminalPage>
               listenable: Listenable.merge([
                 widget.notifier.sentMessages,
                 _barMessage,
+                _answerSaid,
                 chat,
               ]),
               builder: (context, _) => switch (_shared
                   ? _barMessage.value
-                  : _sentLine(chat)) {
+                  : _answerLine ?? _sentLine(chat)) {
                 null => const SizedBox.shrink(),
                 (:final text, :final error) => ChatFlash(text, error: error),
               },
@@ -2421,39 +2583,54 @@ class _TerminalPageState extends State<TerminalPage>
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
-    final footer = session == null ? null : opencodeFooter(session.terminal);
+    final footer = session == null
+        ? null
+        : opencodeFooter(session.terminal, cols: session.keyframeCols);
     if (footer != null) _footerModel = footer;
     return footer ?? _footerModel;
   }
 
   ({String name, String? effort})? _footerModel;
 
+  /// The pictures and files in this agent's message box.
+  BoxAttachments get _attachments => widget.notifier.sentMessages.attachments(
+    widget.machineId,
+    widget.agentId,
+  );
+
   /// Chat UI's `+`: a picture or a file for the agent, the same ways the key strip's `img` offers —
   /// and only those the machine's CLI can take.
-  void _attachToChat(TerminalSession session, MachineState? machine) {
+  void _attachToChat(MachineState? machine) {
+    if (_attachments.full) {
+      _reports()('Up to ${BoxAttachments.max} at a time.');
+      return;
+    }
     final images = machine?.terminalImagePasteAvailable == true;
     final files = machine?.terminalPasteFileAvailable == true;
+    void picture(ImageSource source) => unawaited(
+      _attach(Attached.picture, (report) => _pickPicture(source, report)),
+    );
     final options = <ChatAttachOption>[
       if (images)
         (
           icon: LucideIcons.image,
           title: 'Photos',
           detail: null,
-          onTap: () => unawaited(_sendImage(session, ImageSource.gallery)),
+          onTap: () => picture(ImageSource.gallery),
         ),
       if (images)
         (
           icon: LucideIcons.camera,
           title: 'Camera',
           detail: null,
-          onTap: () => unawaited(_sendImage(session, ImageSource.camera)),
+          onTap: () => picture(ImageSource.camera),
         ),
       if (files)
         (
           icon: LucideIcons.paperclip,
           title: 'Files',
           detail: 'PDF, text, code…',
-          onTap: () => unawaited(_sendFile(session)),
+          onTap: () => unawaited(_attach(Attached.file, pickFileToSend)),
         ),
     ];
     if (options.isEmpty) {
@@ -2461,6 +2638,89 @@ class _TerminalPageState extends State<TerminalPage>
       return;
     }
     unawaited(showChatAttachSheet(context, options));
+  }
+
+  /// Shows what [pick] gives in the message box at once, and puts it into the agent's prompt as its turn comes: the
+  /// agent's it was picked for, wherever the person is by then.
+  Future<void> _attach(
+    Attached what,
+    Future<XFile?> Function(void Function(String message) report) pick,
+  ) async {
+    if (_picking) return;
+    final TerminalPage(:notifier, :machineId, :agentId) = widget;
+    final report = _reports();
+    final XFile? picked;
+    _picking = true;
+    try {
+      picked = await pick(report);
+    } finally {
+      _picking = false;
+    }
+    if (picked == null) return;
+    final path = picked.path, name = picked.name.isEmpty ? 'file' : picked.name;
+    notifier.sentMessages.attach(
+      machineId,
+      agentId,
+      what,
+      path: path,
+      name: name,
+      paste: _intoPrompt(what, path, name, report),
+    );
+  }
+
+  /// Puts what was picked into the agent's prompt, once it is called. A terminal another app holds is taken back for it
+  /// now, by the person's own pick or second try. The turn of one that waited only waits for the terminal, as after a
+  /// short break. In a chat that only watches its terminal ([AppNotifier.chatWatches]) nothing is taken at the pick: the
+  /// paste takes the terminal for itself alone ([_withTerminal]), and only from the page in front, as the key bar's
+  /// picture does (#6210); one whose turn comes with its page away is not sent.
+  Future<UploadEnd> Function() _intoPrompt(
+    Attached what,
+    String path,
+    String name,
+    void Function(String message) report,
+  ) {
+    final TerminalPage(:notifier, :machineId, :agentId) = widget;
+    if (mounted &&
+        widget.isActive &&
+        !notifier.chatWatches(machineId, agentId)) {
+      unawaited(_sessionForInput(why: 'attach'));
+    }
+    Future<UploadEnd> pasteOn(
+      TerminalSession session,
+      Future<UploadEnd> Function(TerminalSession session) paste,
+    ) async {
+      if (_clearsFirstTask(session)) await session.clearFirstTask();
+      return paste(session);
+    }
+
+    return () => pasteAttached(
+      what,
+      path: path,
+      name: name,
+      report: report,
+      onTerminal: (paste) async {
+        if (notifier.chatWatches(machineId, agentId)) {
+          if (!mounted || !widget.isActive) return null;
+          return _withTerminal('attach', (session) => pasteOn(session, paste));
+        }
+        final session = await _takingInput(
+          () => notifier.paneOfAgent(machineId, agentId)?.session,
+        );
+        return session == null ? null : pasteOn(session, paste);
+      },
+    );
+  }
+
+  /// A tap on what is in the message box: what was not sent goes again, any other picture opens.
+  void _onAttached(BoxAttachment item) {
+    if (item.state == AttachedState.notSent) {
+      _attachments.again(
+        item,
+        _intoPrompt(item.what, item.path, item.name, _reports()),
+      );
+    } else {
+      unawaited(openMediaPreview(context, item.path));
+    }
   }
 
   /// The permission mode this agent's Claude Code shows in its footer, read off the terminal under the chat.
@@ -2516,64 +2776,146 @@ class _TerminalPageState extends State<TerminalPage>
       }
       return error;
     }
-    final session = await _sessionForInput(why: 'permission');
-    if (session == null) return "Couldn't reach the agent's terminal.";
-    if (engine == 'codex') {
+    final taken = await _withTerminal('permission', (session) async {
+      if (engine != 'codex') {
+        return cycleClaudePermission(
+          session.terminal,
+          session.outputTicks,
+          mode,
+        );
+      }
       final taken = await setCodexPermission(
         session.terminal,
         session.outputTicks,
         mode,
       );
       if (taken) _codexPermission = mode;
-      return taken
-          ? null
-          : "Codex didn't take it. Empty its prompt and try again.";
-    }
-    final reached = await cycleClaudePermission(
-      session.terminal,
-      session.outputTicks,
-      mode,
-    );
-    return reached
-        ? null
-        : "Claude Code here doesn't offer that mode. Start a new harness in it.";
+      return taken;
+    });
+    return switch (taken) {
+      null => "Couldn't reach the agent's terminal.",
+      true => null,
+      false when engine == 'codex' =>
+        "Codex didn't take it. Empty its prompt and try again.",
+      false =>
+        "Claude Code here doesn't offer that mode. Start a new harness in it.",
+    };
   }
 
   /// The Model sheet's Clear prompt: the key strip's `clear` (Ctrl+K, Ctrl+U), then a wait for the agent to redraw —
   /// the machine reads the prompt off the pane, and a pick sent before the redraw would find the words still there.
-  Future<bool> _clearPromptForModel() async {
-    final session = await _sessionForInput(why: 'clear');
-    if (session == null) return false;
+  Future<bool> _clearPromptForModel() async =>
+      await _withTerminal('clear', (session) async {
+        await _pressedAndDrawn(session, session.clearPrompt);
+        return true;
+      }) ??
+      false;
+
+  /// [press] on [session]'s keys, then a wait for the agent to draw again, at most 1.5 s. Until then what was pressed may
+  /// still be on its way out, and a let-go of the terminal ([_withTerminal]) would drop it.
+  Future<void> _pressedAndDrawn(
+    TerminalSession session,
+    void Function() press,
+  ) async {
     final redrawn = Completer<void>();
     void heard() {
       if (!redrawn.isCompleted) redrawn.complete();
     }
 
     session.outputTicks.addListener(heard);
-    session.clearPrompt();
+    press();
     await redrawn.future.timeout(
       const Duration(milliseconds: 1500),
       onTimeout: () {},
     );
     session.outputTicks.removeListener(heard);
-    return true;
   }
 
-  Future<TerminalSession?> _sessionForInput({String why = 'voice'}) async {
+  /// [action] on the terminal's keys, for a row that needs them ([_sessionForInput]). In a chat that only watches its
+  /// terminal ([AppNotifier.chatWatches]) that is a take for [action] alone: it lets go after, however [action] ends,
+  /// done, failed, thrown or with the page gone meanwhile, so whoever works at the computer gets its keys and its size
+  /// back (#6210). Rows that overlap share the take, let go once the last of them ends ([AppNotifier.rowStarted]),
+  /// whichever page started them. Null where the terminal can't be had.
+  Future<T?> _withTerminal<T>(
+    String why,
+    Future<T> Function(TerminalSession session) action,
+  ) async {
+    // Read now: the page may be gone by the time the take ends.
+    final notifier = widget.notifier,
+        machineId = widget.machineId,
+        agentId = widget.agentId;
+    notifier.rowStarted(machineId, agentId);
+    try {
+      final session = await _sessionForInput(why: why);
+      if (session == null) return null;
+      return await action(session);
+    } finally {
+      if (notifier.rowEnded(machineId, agentId) &&
+          notifier.chatWatches(machineId, agentId)) {
+        appLog.info(why, 'row done — terminal let go');
+        await notifier.watchChat(machineId, agentId);
+      }
+    }
+  }
+
+  /// The pane's session, able to take input — taken back first when another client took the
+  /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
+  /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
+  /// Interrupt; [why] names which in the log. Null when it cannot be had in 6s.
+  /// [keys] false: what goes is a `message`, which the computer types itself. A chat that only watches
+  /// ([AppNotifier.chatWatches]) then watches its terminal again where its stream is gone, waits up to the same 6s for it
+  /// ([TerminalSession.acceptsMessages]) and takes nothing, so whoever works at the computer keeps its keys and its size
+  /// (#6210).
+  Future<TerminalSession?> _sessionForInput({
+    String why = 'voice',
+    bool keys = true,
+  }) async {
     TerminalSession? current() =>
         widget.notifier.paneOfAgent(widget.machineId, widget.agentId)?.session;
-    if (current() case final session? when session.acceptsInput) return session;
+    final watches =
+        !keys && widget.notifier.chatWatches(widget.machineId, widget.agentId);
+    bool takes(TerminalSession session) =>
+        watches ? session.acceptsMessages : session.acceptsInput;
+    if (current() case final session? when takes(session)) return session;
     // Another account's agent this account may only watch: nothing to take, nothing to wait for.
     if (_shared && _sharedViewOnly(current())) return null;
-    appLog.info(why, 'terminal not ours at send — taking it back');
-    await _takeControl();
-    for (var waited = 0; waited < 60 && mounted; waited++) {
-      if (current() case final session? when session.acceptsInput) {
+    if (watches) {
+      // A stream the computer closed is opened again as a watcher, as an arrival opens it; one on its way is left, and so
+      // is a row's take ([AppNotifier.rowsOnTerminal]), which once up takes this too.
+      appLog.info(why, 'terminal not watched at send — watching it again');
+      await widget.notifier.watchChat(widget.machineId, widget.agentId);
+    } else {
+      appLog.info(why, 'terminal not ours at send — taking it back');
+      await _takeControl();
+    }
+    final session = await _takingInput(
+      current,
+      goesOn: () => mounted,
+      takes: takes,
+    );
+    if (session == null) {
+      appLog.warn(
+        why,
+        'terminal not back in 6s — ${watches ? 'nothing taken' : 'take kept'}',
+      );
+    }
+    return session;
+  }
+
+  /// [current] as soon as it [takes] what goes (input, by default); null when it hasn't for 6 s, or [goesOn] says no
+  /// more.
+  static Future<TerminalSession?> _takingInput(
+    TerminalSession? Function() current, {
+    bool Function()? goesOn,
+    bool Function(TerminalSession session)? takes,
+  }) async {
+    for (var waited = 0; waited < 60 && (goesOn?.call() ?? true); waited++) {
+      if (current() case final session?
+          when takes?.call(session) ?? session.acceptsInput) {
         return session;
       }
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    appLog.warn(why, 'terminal not back in 6s — take kept');
     return null;
   }
 
@@ -2606,7 +2948,16 @@ class _TerminalPageState extends State<TerminalPage>
       return false;
     }
     final key = questionKeys(view).firstWhere((k) => k.number == match.number);
-    _answer(view, key);
+    if (!widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+      _answer(view, key);
+    } else if (!await _answerByComputer(
+      view,
+      key,
+      ownWords: match.rest != null,
+    )) {
+      return false;
+    }
+    if (!mounted) return true;
     // The mic was sending again what came back: it has gone, as the answer.
     if (returnedTo(session) == text) {
       widget.notifier.sentMessages.dropReturned(
@@ -2952,6 +3303,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Rebuilt on the way back, as after every page pushed over this one: its chrome reads whether it
   /// is the top route.
   Future<void> _openComputers() async {
+    _takeSendBack();
     dismissKeyboardForSwipe();
     await Navigator.of(context).push(
       phoneRoute(
@@ -2970,6 +3322,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// Hold the terminal before Find takes the keyboard — see [_heldForSearch].
   void _openSearch({bool animate = true}) {
     if (_searching) return;
+    _takeSendBack();
     // The message box's is not the terminal's to have back.
     _keyboardBeforeSearch = _keyboardIsUp && !_showsChat;
     _keyboardUpAtSearch = _keyboardUp && !_showsChat;
@@ -3347,7 +3700,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (heard.isNotEmpty && session.acceptsInput) {
       // Said in the first session, where they replace its task: here too, and the one that
       // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
-      if (_replacesFirstTask(session)) {
+      if (_clearsFirstTask(session)) {
         session.clearPrompt();
         _firstSessionRaisedFor = widget.notifier.firstSessionLine;
       }
@@ -3503,61 +3856,83 @@ class _TerminalPageState extends State<TerminalPage>
   /// PNG: the binary kind, the file the CLI writes, and the three OS clipboard
   /// writers it hands the bytes to. A phone produces JPEG and HEIC.
   Future<void> _sendImage(TerminalSession session, ImageSource source) async {
-    if (_picking || !session.acceptsInput) return;
+    if (_picking || !session.acceptsMessages) return;
     _picking = true;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    void report(String message) {
-      if (mounted) messenger?.showSnackBar(SnackBar(content: Text(message)));
-    }
+    final report = _reports();
 
     try {
-      final XFile? picked;
-      try {
-        picked = await ImagePicker().pickImage(source: source);
-      } on PlatformException catch (error) {
-        // A refused camera permission lands here rather than as a null, and it
-        // is the one failure somebody can do something about.
-        report(
-          error.code == 'camera_access_denied'
-              ? 'Allow camera access in Settings to send a photo.'
-              : 'Could not open the picker.',
-        );
-        return;
-      }
-      // Null is a CANCEL, not a failure: the person backed out of the sheet, and
-      // a snackbar saying so would be noise over a deliberate act.
+      final picked = await _pickPicture(source, report);
       if (picked == null) return;
 
-      final result = await transcodeToPng(await picked.readAsBytes());
-      switch (result) {
-        case ImageTranscodeUnreadable():
-          report("That file isn't an image this phone can read.");
-        case ImageTranscodeTooLarge():
-          report('That image is too large to send, even scaled down.');
-        case ImageTranscodeOk(:final pngBytes):
-          // Re-checked AFTER the picker, which the person may have had open for
-          // a while: the stream can have been taken over or dropped since, and
-          // `pasteImage` on a dead stream goes nowhere silently.
-          if (!session.acceptsInput) {
-            report('The terminal is no longer accepting input.');
-            return;
-          }
-          if (!await session.pasteImage(pngBytes)) {
-            report('The image could not be sent.');
-          }
+      final pngBytes = await pngToSend(await picked.readAsBytes(), report);
+      if (pngBytes == null) return;
+      final pasted = await _afterPicker(
+        'image',
+        session,
+        (session) async =>
+            await session.pasteImage(pngBytes) == UploadEnd.pasted,
+      );
+      if (pasted == null) {
+        report('The terminal is no longer accepting input.');
+      } else if (!pasted) {
+        report('The image could not be sent.');
       }
     } finally {
       _picking = false;
     }
   }
 
+  /// [paste] on [session]'s terminal once a picker has closed on what it sends. Checked then, not at the tap: the person
+  /// may have had the picker open for a while, the stream taken over or dropped since, and a paste on a dead stream goes
+  /// nowhere silently. In a chat that only watches its terminal the take is made only now and lets go after
+  /// ([_withTerminal]), so a picker left open costs whoever works at the computer nothing (#6210). Null where the
+  /// terminal takes no input.
+  Future<T?> _afterPicker<T>(
+    String why,
+    TerminalSession session,
+    Future<T> Function(TerminalSession session) paste,
+  ) async {
+    if (widget.notifier.chatWatches(widget.machineId, widget.agentId)) {
+      return _withTerminal(why, paste);
+    }
+    return session.acceptsInput ? paste(session) : null;
+  }
+
+  /// The picture the person picks; null for none, and [report] hears why where they didn't back out.
+  Future<XFile?> _pickPicture(
+    ImageSource source,
+    void Function(String message) report,
+  ) async {
+    try {
+      // Null is a CANCEL, not a failure: the person backed out of the sheet, and
+      // a snackbar saying so would be noise over a deliberate act.
+      return await ImagePicker().pickImage(source: source);
+    } on PlatformException catch (error) {
+      // A refused camera permission lands here rather than as a null, and it
+      // is the one failure somebody can do something about.
+      report(
+        error.code == 'camera_access_denied'
+            ? 'Allow camera access in Settings to send a photo.'
+            : 'Could not open the picker.',
+      );
+      return null;
+    }
+  }
+
+  /// Says something at the foot of this page, for as long as the page is there.
+  void Function(String message) _reports() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    return (message) {
+      if (mounted) messenger?.showSnackBar(SnackBar(content: Text(message)));
+    };
+  }
+
   /// The key bar's "Choose a file": the system's document picker, then the file to the machine,
   /// which pastes its path there — see [sendFileToTerminal]. One picker at a time, shared with the
   /// image picker ([_picking]): two system sheets stacked would be one too many.
   Future<void> _sendFile(TerminalSession session) async {
-    if (_picking || !session.acceptsInput) return;
+    if (_picking || !session.acceptsMessages) return;
     _picking = true;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await sendFileToTerminal(
         session: session,
@@ -3570,11 +3945,8 @@ class _TerminalPageState extends State<TerminalPage>
                   ?.session,
               session,
             ),
-        report: (message) {
-          if (mounted) {
-            messenger?.showSnackBar(SnackBar(content: Text(message)));
-          }
-        },
+        report: _reports(),
+        onTerminal: (paste) => _afterPicker<bool?>('file', session, paste),
       );
     } finally {
       _picking = false;
@@ -3799,7 +4171,11 @@ class _TerminalPageState extends State<TerminalPage>
         : null;
     bool waitsOnFirstRun() =>
         firstRunSession != null &&
-        claudeFirstRunOnScreen(firstRunSession.terminal);
+        claudeFirstRunOnScreen(
+          firstRunSession.terminal,
+          // On an added account none: the computer records the trust for System default alone.
+          folder: agent?.claudeHome == null ? agent?.project?.cwd : null,
+        );
     bool signInNow() => agent != null && (signedOutNow() || waitsOnFirstRun());
     // Its engines read again as the page came, not answered yet: a report from before the engine was installed (the New
     // dialog's, on a new computer) says neither signed in nor out, and Continue showed for ten seconds before Sign in
@@ -3842,6 +4218,7 @@ class _TerminalPageState extends State<TerminalPage>
         topInset: _chatTop,
         question: _questionWatcher?.view,
         card: card,
+        asked: shared ? null : _askedBy(machine, agent),
         needsYou: needsYou,
         // A computer that is off or locked has words of its own.
         reconnects:
@@ -3850,7 +4227,7 @@ class _TerminalPageState extends State<TerminalPage>
             phoneMachineStatusOf(machine) != PhoneMachineStatus.needsPassword,
         onAnswer: (view, number) =>
             _tapAnswer(view, (label: '', number: number)),
-        onCardAnswer: widget.notifier.answerCard,
+        onCardAnswer: widget.notifier.answerQuestion,
         onAnswerInTerminal: () => _setShowsChat(false),
       ),
     );
@@ -3959,9 +4336,9 @@ class _TerminalPageState extends State<TerminalPage>
                     // is on screen while search covers it, so nothing here moves.
                     HeldHeight(
                       hold: _heldForSearch,
-                      child: Column(
+                      child: OverFoot(
                         children: [
-                          Expanded(
+                          SizedBox.expand(
                             // ⚠️ The mic floats INSIDE this box, over the terminal
                             // — not over the whole page. Stacked any higher it
                             // would hang over the key bar while the keyboard is
@@ -4351,19 +4728,20 @@ class _TerminalPageState extends State<TerminalPage>
                               builder: (context, _) {
                                 // Off while the engine is signed out or its first-run screens are up: words
                                 // would go into them.
-                                final blocked = signInNow();
+                                final blocked = _chatBlocked = signInNow();
+                                final said = _sentLine(blocked ? null : chat);
                                 final composer = ChatComposer(
                                   working: chat.working,
                                   focusNode: _messageBox,
-                                  onTyped: () => _acts++,
+                                  onTyped: () {
+                                    _acts++;
+                                    _takeSendBack();
+                                  },
                                   enabled: !blocked,
                                   // The words over it need the room ([_overSentLine]).
-                                  maxLines:
-                                      _keyboardUp &&
-                                          _sentLine(blocked ? null : chat) !=
-                                              null
-                                      ? 2
-                                      : 6,
+                                  maxLines: _keyboardUp && said != null ? 2 : 6,
+                                  clearAbove:
+                                      _chatTop + (said == null ? 0 : _saidRoom),
                                   // A terminal another app holds is taken back by the send
                                   // itself ([_sendChat]), as a tap on it would be.
                                   onSend: _sendChat,
@@ -4371,8 +4749,13 @@ class _TerminalPageState extends State<TerminalPage>
                                       ? () => unawaited(_interrupt())
                                       : null,
                                   onAttach: session != null && !blocked
-                                      ? () => _attachToChat(session, machine)
+                                      ? () {
+                                          _takeSendBack();
+                                          _attachToChat(machine);
+                                        }
                                       : null,
+                                  onAttached: blocked ? null : _onAttached,
+                                  onRemoveAttached: _attachments.remove,
                                   model: _chatModelOnScreen(agent),
                                   onModel: blocked
                                       ? null
@@ -4434,7 +4817,7 @@ class _TerminalPageState extends State<TerminalPage>
                                           voice: widget.voice,
                                         ),
                                       ),
-                                    composer,
+                                    Flexible(child: composer),
                                   ],
                                 );
                               },
@@ -5431,7 +5814,8 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
-  /// The sheet's Interrupt and the chat's Stop: Esc, on a terminal taken back first when another client holds it.
+  /// The sheet's Interrupt and the chat's Stop: Esc, on a terminal taken back first when another client holds it. A chat
+  /// that only watches its terminal ([AppNotifier.chatWatches]) sends its computer `cancel` instead.
   ///
   /// ⚠️ **Offered while the terminal is only watched, so it takes it.** The row shows whenever the
   /// agent works, and a terminal held by the computer drops a key the phone sends — so Interrupt,
@@ -5450,14 +5834,20 @@ class _TerminalPageState extends State<TerminalPage>
     }
     _interruptWaiting = true;
     try {
-      final session = await _sessionForInput(why: 'interrupt');
+      // A chat that only watches its terminal has its computer end the turn, and takes nothing from whoever works there
+      // (#6210).
+      final watches = widget.notifier.chatWatches(
+        widget.machineId,
+        widget.agentId,
+      );
+      final session = await _sessionForInput(why: 'interrupt', keys: !watches);
       if (!mounted) return;
-      if (session == null) {
-        _flash('✗ not sent', error: true);
+      if (session == null || watches && !await session.cancelTurn()) {
+        if (mounted) _flash('✗ not sent', error: true);
         return;
       }
       _interruptedAt = widget.notifier.syncClock();
-      session.terminal.keyInput(TerminalKey.escape);
+      if (!watches) session.terminal.keyInput(TerminalKey.escape);
     } finally {
       _interruptWaiting = false;
     }

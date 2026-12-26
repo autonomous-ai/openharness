@@ -34,6 +34,8 @@ vi.mock('./terminalP2p.js', async (importOriginal) => {
     constructor(private readonly deps: Deps) { links.made.push(this) }
     get isReady() { return this.ready && !this.finished }
     start() {}
+    watch() {}
+    asked() {}
     open() { this.ready = true; this.deps.onState?.('direct', 1); for (const waiter of this.waiters.splice(0)) waiter(true) }
     send(data: TerminalP2pData) { if (!this.isReady) return false; this.toMachine?.(data); return true }
     async sendWithBackpressureRetry(data: TerminalP2pData) { return this.send(data) }
@@ -98,8 +100,12 @@ async function twoEnds() {
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return
       const frame = JSON.parse(raw.toString()) as Frame
+      const p2p = { enabled: true, protocolVersion: TERMINAL_P2P_PROTOCOL_VERSION, stunUrls: [] }
       if (frame.type === 'machine_select') {
-        ws.send(JSON.stringify({ type: 'connected', payload: { machineId, p2p: { enabled: true, protocolVersion: TERMINAL_P2P_PROTOCOL_VERSION, stunUrls: [] } } }))
+        ws.send(JSON.stringify({ type: 'connected', payload: { machineId, p2p } }))
+      } else if (frame.type === 'p2p_policy') {
+        // The pool asks for the policy again before a retry (#6191).
+        ws.send(JSON.stringify({ type: 'p2p_policy', payload: { machineId, p2p } }))
       } else if (frame.type === 'e2e_hello') manager.handleFrame(connId, frame)
       else down(frame, 'relay')
     })
@@ -291,7 +297,8 @@ describe('a relay frame that was on its way when the stream moved onto the direc
     // The pool dials again after its first retry delay, and moves the stream onto the new channel.
     vi.advanceTimersByTime(5_000)
     vi.useRealTimers()
-    expect(made).toHaveLength(2)
+    // Once the backend has answered its ask for the policy.
+    await vi.waitFor(() => expect(made).toHaveLength(2))
     const second = made.at(-1)!
     const before = machine.resyncs.length
     second.toMachine = made[0]!.toMachine

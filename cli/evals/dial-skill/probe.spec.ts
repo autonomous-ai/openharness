@@ -3,12 +3,12 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { AGENT_CONFIG, claudeArgs, type AgentConfig } from './lib/agents.js'
 import { matchesProbe, PROBE_PROMPT, probeArgs, probeFailure, probeListing, readListing, readStartContexts, startContext, type Listing, type Probe } from './lib/probe.js'
 import { loadScenarios, type Condition } from './lib/scenarios.js'
 import { RUN_RESERVE_USD } from './lib/spend.js'
-import type { StagedSkill } from './lib/stage.js'
+import { dialTextOf, type StagedSkill } from './lib/stage.js'
 
 const CROWD_SKILLS = { 'release-notes': 'Use when writing release notes: "what changed" first.', 'sql-style': 'Use when writing SQL.' }
 const STAGED: StagedSkill[] = [
@@ -75,37 +75,47 @@ describe('readListing', () => {
     ['cut', `- dial: ${DIAL_SKILL_DESCRIPTION.slice(0, 40)}…`],
     ['absent', null],
   ] as const)('finds the dial %s', (dial, line) => {
-    expect(readListing(transcript({ content: lines(line), isInitial: true }), STAGED)?.dial).toBe(dial)
+    expect(readListing(transcript({ content: lines(line), isInitial: true }), STAGED, 'dial')?.dial).toBe(dial)
   })
 
   it('finds the dial full by the description staged, not the shipped one', () => {
     const given = [...STAGED.filter((s) => s.name !== 'dial'), { name: 'dial', description: 'Ring the dial.' }]
 
-    expect(readListing(transcript({ content: lines('- dial: Ring the dial.'), isInitial: true }), given)?.dial).toBe('full')
-    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), given)?.dial).toBe('cut')
+    expect(readListing(transcript({ content: lines('- dial: Ring the dial.'), isInitial: true }), given, 'dial')?.dial).toBe('full')
+    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), given, 'dial')?.dial).toBe('cut')
   })
 
   it('counts the staged crowd skills listed without their full description', () => {
     const content = lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`, ['release-notes', 'sql-style'])
 
-    expect(readListing(transcript({ content, isInitial: true }), STAGED)).toMatchObject({ dial: 'full', cut: 2, skills: 4 })
+    expect(readListing(transcript({ content, isInitial: true }), STAGED, 'dial')).toMatchObject({ dial: 'full', cut: 2, skills: 4 })
   })
 
   it("takes the listing's length", () => {
     const content = lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`)
 
-    expect(readListing(transcript({ content, isInitial: true }), STAGED)).toEqual({ dial: 'full', skills: 4, cut: 0, chars: content.length })
+    expect(readListing(transcript({ content, isInitial: true }), STAGED, 'dial')).toEqual({ dial: 'full', skills: 4, cut: 0, chars: content.length })
   })
 
   it('reads the first initial listing, not a later one', () => {
     const text = transcript({ content: lines('- dial'), isInitial: true }, { content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true })
 
-    expect(readListing(text, STAGED)?.dial).toBe('name-only')
+    expect(readListing(text, STAGED, 'dial')?.dial).toBe('name-only')
+  })
+
+  it('finds the dial by the name its text gives, and counts no crowd skill cut for it', () => {
+    const ring = [...STAGED.filter((s) => s.name !== 'dial'), { name: 'harness-ring', description: 'Ring the dial.' }]
+    const of = (line: string | null) => readListing(transcript({ content: lines(line), isInitial: true }), ring, 'harness-ring')
+
+    expect(of('- harness-ring: Ring the dial.')).toMatchObject({ dial: 'full', cut: 0 })
+    expect(of('- harness-ring')).toMatchObject({ dial: 'name-only', cut: 0 })
+    expect(of('- harness-ring: Ring')).toMatchObject({ dial: 'cut', cut: 0 })
+    expect(of('- dial: Ring the dial.')).toMatchObject({ dial: 'absent' })
   })
 
   it('reads null with no initial listing', () => {
-    expect(readListing(transcript({ content: lines('- dial'), isInitial: false }), STAGED)).toBeNull()
-    expect(readListing('', STAGED)).toBeNull()
+    expect(readListing(transcript({ content: lines('- dial'), isInitial: false }), STAGED, 'dial')).toBeNull()
+    expect(readListing('', STAGED, 'dial')).toBeNull()
   })
 })
 
@@ -176,7 +186,7 @@ describe('probeFailure', () => {
 
 describe('probeArgs', () => {
   it("saves the session and stops after one turn, and is otherwise a run's arguments", () => {
-    const st = { root, recFile: join(root, 'var', 'calls.jsonl'), origin: null, condition: 'name-only' as Condition, reads: [] }
+    const st = { root, recFile: join(root, 'var', 'calls.jsonl'), origin: null, condition: 'name-only' as Condition, reads: [], skillName: 'dial' }
     const run = claudeArgs(AGENT_CONFIG, st, PROBE_PROMPT)
 
     const probe = probeArgs(AGENT_CONFIG, st)
@@ -259,6 +269,15 @@ emit({ type: 'result', subtype: 'success', is_error: false, result: rules, usage
     expect(Number.isNaN(Date.parse(probe.at))).toBe(false)
     expect(existsSync(marker())).toBe(true)
     expect(sessionFolders()).toEqual([])
+  })
+
+  it.each([['crowd', 'full'], ['name-only', 'name-only']] as const)("%s: reads the dial skill's line by the name its text gives", async (condition, dial) => {
+    const given = dialTextOf(DIAL_SKILLS.claude.replace('name: dial', 'name: harness-ring'))!
+
+    const probe = await probeListing(scenario(), condition, { skill: true, dial: given, crowd, base: join(root, 'runs') }, config(fakeClaude(ANSWER)))
+
+    expect(probe).toMatchObject({ listing: { dial, skills: 4, cut: 0 }, failure: null })
+    expect(probe.skills).toContain('harness-ring')
   })
 
   const startHooks = (command: string) => ({ SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command, timeout: 5 }] }] })
@@ -381,7 +400,7 @@ describe('readListing in a climb flow', () => {
   it("reads a staged candidate's description as full", () => {
     const staged: StagedSkill[] = [{ name: 'dial', description: 'X' }]
 
-    expect(readListing(transcript({ content: lines('- dial: X'), isInitial: true }), staged)?.dial).toBe('full')
-    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), staged)?.dial).toBe('cut')
+    expect(readListing(transcript({ content: lines('- dial: X'), isInitial: true }), staged, 'dial')?.dial).toBe('full')
+    expect(readListing(transcript({ content: lines(`- dial: ${DIAL_SKILL_DESCRIPTION}`), isInitial: true }), staged, 'dial')?.dial).toBe('cut')
   })
 })

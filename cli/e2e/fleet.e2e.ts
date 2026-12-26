@@ -6,22 +6,24 @@
  * service failing costs A its routing and nothing else.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { shellSingleQuote } from '../src/lib/shellQuote.js'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
 import { startFleet, type Fleet } from './harness/fleet.js'
+import { launchesOf } from './harness/movedHomes.js'
 
 const row = async (client: LocalClient, agentId: string) =>
   ((await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents)
     .find((agent) => agent.id === agentId)
 
-/** Start a Claude Code agent and wait for it to bind its conversation. */
-async function boundAgent(daemon: IsolatedDaemon, client: LocalClient, name: string): Promise<string> {
+/** Start an agent and wait for it to bind its conversation. */
+async function boundAgent(daemon: IsolatedDaemon, client: LocalClient, name: string, engine = 'claude'): Promise<string> {
   const cwd = join(daemon.projectsDir, name)
   mkdirSync(cwd, { recursive: true })
-  const created = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 60_000)
+  const created = await client.request('agent_create', { engine, cwd, bypassPermission: true }, 60_000)
   expect(created.error, JSON.stringify(created)).toBeUndefined()
   const agentId: string = created.agent.id
   await until('the agent to bind its conversation', async () => (await row(client, agentId))?.sessionId || null, 45_000, 500)
@@ -48,12 +50,12 @@ const notWorking = (client: LocalClient, agentId: string) =>
   }, 30_000, 250)
 
 /** Both machines up, an agent on B, A's dial plugged in, and A's fleet listing that agent. */
-async function linked(fleet: Fleet): Promise<{ onA: LocalClient; onB: LocalClient; agentId: string }> {
+async function linked(fleet: Fleet, engine = 'claude'): Promise<{ onA: LocalClient; onB: LocalClient; agentId: string }> {
   const { a, b, backend, dial } = fleet
   await until('both machines connected to the backend', () => backend.nodeUp(a.machineId) && backend.nodeUp(b.machineId), 30_000)
   const onB = await LocalClient.connect(b.daemon, { machineId: b.machineId })
   const onA = await LocalClient.connect(a.daemon, { machineId: a.machineId })
-  const agentId = await boundAgent(b.daemon, onB, 'lives-on-b')
+  const agentId = await boundAgent(b.daemon, onB, 'lives-on-b', engine)
   // The dial on A is what opens A's lane to the other machines: a daemon holds it on a dial's behalf.
   await dial!.greet()
   await until('A to list the agent on B', async () => (await routeTask(onA, 'anything')).agentId === agentId || null, 60_000, 1_000)
@@ -141,6 +143,62 @@ describe('two machines in one fleet', () => {
     expect(fork.machineId).toBe(b.machineId)
     expect(fork.agentId).not.toBe(agentId)
     await until('the fork to be an agent on B', async () => (await row(onB, fork.agentId)) ?? null, 30_000, 500)
+    onA.close()
+    onB.close()
+  })
+
+  it.each(['delivered', 'lost'] as const)('remote Codex Fork recovers once after a post-rc hold with the reply %s', async reply => {
+    const f = await fresh({ dialOnA: true, envB: { SHELL: '/bin/bash' } })
+    const { a, b, backend } = f
+    const dial = f.dial!
+    const { onA, onB, agentId } = await linked(f, 'codex')
+    const d = b.daemon
+    await onB.turn(agentId, 'private fork source')
+    const source = (await row(onB, agentId))!
+    const before = launchesOf(d).length
+
+    // Only the new pane reads this change after preparation. Native probes have no TMUX_PANE.
+    const config = join(d.engineConfig.codexHome, 'config.toml'), trigger = join(d.root, 'change-once')
+    await until('the private Codex config to exist', () => existsSync(config), 10_000)
+    writeFileSync(trigger, '')
+    writeFileSync(join(d.env.HOME!, '.bashrc'), `if [ -n "$TMUX_PANE" ] && [ -f ${shellSingleQuote(trigger)} ]; then printf '\\n# changed by private pane fixture\\n' >> ${shellSingleQuote(config)}; /bin/rm ${shellSingleQuote(trigger)}; fi\n`)
+
+    const isFork = (frame: Frame) => frame.type === 'dial_forked' && frame.payload?.sourceAgentId === agentId
+    const since = dial.messages.length
+    const sent = backend.deviceSent.length
+    // Hold B's replies past the test's deadline. The request still goes down to B.
+    if (reply === 'lost') backend.slowUp.set(b.machineId, 300_000)
+    dial.send({ t: 'agent.fork', agentId })
+    if (reply === 'lost') {
+      const toast = await dial.next(m => m.t === 'toast', 30_000, 'the lost Fork reply', since)
+      expect(toast.text).toBe('Could not fork. Try again.')
+      expect(a.daemon.log()).toContain('device: agent_fork timed out')
+    } else {
+      await onA.next(isFork, 60_000, 'dial_forked on A')
+    }
+    const children = async () => {
+      const { agents } = await onB.request('agents_list', { includeStopped: true })
+      return agents.filter((agent: any) => agent.forkedFrom?.agentId === agentId)
+    }
+    const child = await until('the fork on B to settle', async () => {
+      const [agent] = await children()
+      return agent?.launch?.state === 'failed' || (agent?.launch?.state === 'ready' && agent.sessionId) ? agent : null
+    }, 60_000)
+    expect(existsSync(trigger)).toBe(false)
+    const requests = backend.deviceSent.slice(sent).filter(frame => frame.type === 'agent_fork')
+    expect(requests).toHaveLength(1)
+    expect(requests[0].machineId).toBe(b.machineId)
+    expect(dial.messages.slice(since).filter(m => m.t === 'toast')).toHaveLength(reply === 'lost' ? 1 : 0)
+    expect(await children()).toHaveLength(1)
+    const opened = onA.frames.filter(isFork).map(frame => frame.payload)
+    expect(opened).toEqual(reply === 'lost' ? [] : [{ machineId: b.machineId, agentId: child.id, sourceAgentId: agentId }])
+    expect(child.launch).toEqual({ state: 'ready' })
+    expect(d.log()).toContain(`[launch] ${child.id.slice(0, 8)} starting → held`)
+    expect(child.sessionId).not.toBe(source.sessionId)
+    const dispatched = launchesOf(d).slice(before)
+    expect(dispatched).toHaveLength(1)
+    expect(dispatched[0].engine).toBe('codex')
+    expect(dispatched[0].args).toEqual(expect.arrayContaining(['fork', source.sessionId]))
     onA.close()
     onB.close()
   })
