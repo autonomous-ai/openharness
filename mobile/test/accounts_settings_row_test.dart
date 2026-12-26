@@ -5,6 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
@@ -14,6 +15,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'accounts_list_fixture.dart';
 import 'phone_edge/edge_fixture.dart' hide settle;
+import 'support/real_fonts.dart';
 import 'support/window_picture.dart';
 import 'viewer_app_fixture.dart';
 
@@ -379,6 +381,40 @@ void main() {
     }, sizes: {'SE': smallPhone});
     await close(tester, rig);
   });
+
+  // The reset is what a person looks for in the value: it takes all the width the title leaves, the title whole first.
+  testWidgets(
+    'on a 390-point phone the value is whole; at the largest text the '
+    'title stays whole and the value ends in an ellipsis',
+    (tester) async {
+      await tester.runAsync(loadRealFonts);
+      final rig = await phone(tester);
+      setPhone(tester, (
+        size: const Size(390, 844),
+        top: 47,
+        bottom: 34,
+        keyboard: 336,
+      ));
+      RenderParagraph paragraph(String text) => tester.renderObject(
+        find.descendant(of: accountsRow(), matching: find.text(text)),
+      );
+      for (final (scale, valueWhole) in [(1.0, true), (2.0, false)]) {
+        await openSettings(tester, rig.app, scale: scale);
+        expect(value(tester), 'Limited · resets in 3h 11m');
+        expect(
+          paragraph('Accounts').didExceedMaxLines,
+          isFalse,
+          reason: '×$scale',
+        );
+        expect(
+          paragraph('Limited · resets in 3h 11m').didExceedMaxLines,
+          !valueWhole,
+          reason: '×$scale',
+        );
+      }
+      await close(tester, rig);
+    },
+  );
 
   group('a computer whose Harness is from before accounts', () {
     /// What its `usage_read` answers: Claude at [used] of its week, [session] of its 5-hour window when given, and Codex
