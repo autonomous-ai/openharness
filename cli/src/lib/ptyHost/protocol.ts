@@ -231,7 +231,8 @@ export interface PtyOpReplies {
   paneState: { state: PaneStateInfo | 'gone' }
   /** A pane the host does not have is a `no_pane` failure, never a null `info`. */
   paneInfo: { info: PaneInfo }
-  capture: { text: string }
+  /** How the pane is drawn, all three together; a host of an older build says none. */
+  capture: { text: string; cols?: number; rows?: number; alternate?: boolean }
   write: Record<string, never>
   paste: Record<string, never>
   key: Record<string, never>

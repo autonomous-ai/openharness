@@ -1,0 +1,58 @@
+❯ hello there
+
+● Done.
+
+✻ Churned for 0s · done 1:02
+  PM
+
+❯ hello there
+
+● Done.
+
+✻ Worked for 0s · done 1:02
+  PM
+
+❯ DO:AskUserQuestion
+  {"questions":[{"question"
+  :"Which colour should the
+  page header have from
+  now on?","header":"Page",
+  "multiSelect":false,"opti
+  ons":[{"label":"Keep the
+  one we have
+  now","description":"made
+  up: keep the one we have
+  now"},{"label":"A dark
+  blue, as in the logo of
+  the
+  page","description":"made
+  up: a dark blue, as in
+  the logo of the
+  page"},{"label":"No
+  colour at
+  all","description":"made
+  up: no colour at
+  all"}]}]}
+
+────────────────────────────
+  Ask · Page
+
+  │ Which colour should
+  │ the page header have
+  │ from now on?
+  ❯ 1. Keep the one we
+       have now
+       made up: keep the
+       one we have now
+    2. A dark blue, as in
+       the logo of the
+       page
+       made up: a dark
+       blue, as in the
+       logo of the page
+    3. No colour at all
+       made up: no colour
+       at all
+    4. Type something else
+
+  esc to cancel

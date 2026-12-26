@@ -49,7 +49,8 @@ export interface FleetLocal {
   desk(): string[]
   /** Deliver text into a local agent. The SAME path the web and the WiFi device use. */
   sendTurn: (agentId: string, text: string) => void
-  stopTurn: (agentId: string) => void
+  /** False when the Stop failed (core/api.ts `turns.stop`). */
+  stopTurn: (agentId: string) => Promise<boolean>
   answer: (agentId: string, requestId: string, answers: Record<string, string>) => void
   answerReviewed?: (answer: ReviewedAnswer) => Promise<boolean>
   /** Recaps of a local agent's last `n` completed turns. */
@@ -104,7 +105,7 @@ const REFUSED = { turn: 'a turn', stop: 'a Stop', answer: 'an answer' } as const
  *  answer by then is one that does not hold it. */
 const PLACE_WAIT_MS = 2_000
 /** [then] of [value] now, or once it resolves: only an agent the core is asked about again waits (placeLocal). */
-export const when = <T, R>(value: T | Promise<T>, then: (value: T) => R): R | Promise<R> =>
+export const when = <T, R>(value: T | Promise<T>, then: (value: T) => R | Promise<R>): R | Promise<R> =>
   value instanceof Promise ? value.then(then) : then(value)
 
 /** Each other machine's agents, as last read. `asked` throttles the round; `at` ages the answer; `refusedSince` is the
@@ -627,10 +628,11 @@ export class FleetRouter implements FleetRouting {
     return { agentId: this.lastTurn.agentId, agoMs: Date.now() - this.lastTurn.at }
   }
 
-  /** False when refused: its agent's machine is not known, has no lane, or did not answer its last request. */
+  /** False when refused: its agent's machine is not known, has no lane, or did not answer its last request; or when it
+   *  failed on this computer. What came of one on another is not told here. */
   stopTurn(agentId: string): boolean | Promise<boolean> {
     return when(this.placeLocal(agentId), (local) => {
-      if (local) { this.local.stopTurn(agentId); return true }
+      if (local) return this.local.stopTurn(agentId)
       const lane = this.laneTo(agentId, 'stop')
       if (!lane || this.unanswered(agentId, lane, 'stop')) return false
       lane.fleet.stopTurn(lane.machineId, agentId)

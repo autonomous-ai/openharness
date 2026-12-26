@@ -14,7 +14,8 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Tool permission, edit approval, plan approval | permission | — | inline in the reader's specs |
 | Remote hook confirmation (`A hook run for this remote session requires confirmation`) | permission: the notice of a permission ask in a session that runs elsewhere, whose pane draws the ordinary permission prompt | — | none (linux-x64 103550211, 103550270, 109221281) |
 | AskUserQuestion | question | — | `question-*` |
-| Folder trust | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt` |
+| Folder trust, also of a repository, a worktree, the home folder and changed settings | `trust` | `Trust this folder?` | `trust-2.1.347-*`, `trust-2.1.351-100x30.txt`, `trust-*2.1.358-*` |
+| A folder added to the session | `trust` | `Trust this folder?` | `add-dir-*2.1.358-*` |
 | `.mcp.json` servers, one and several | `trust` | `Trust this folder?` | `mcp-approve-one-2.1.351-*`, `mcp-approve-several-2.1.351-*` |
 | External CLAUDE.md imports | `trust` | `Trust this folder?` | `claudemd-external-imports-2.1.351-*` |
 | Sign-in | `sign_in` | `Sign in` | `sign-in-2.1.347-*` |
@@ -503,6 +504,8 @@ its lines, under the blank row under its `Ask · Fruits` line. A question of one
 | ask-wrapped-2.1.357-{80x30,60x30,43x30}.txt, ask-wrapped-light-2.1.357-60x30.txt | 80, 60, 43 × 30 | the question over two or three gutter rows, its three options and `Type something else` |
 | ask-run-2.1.357-{80x30,43x30}.txt | 80, 43 × 30 | a made-up run of 133 letters after `Which of these fruits go with`: broken inside at the gutter's wrap, two cells short of the frame |
 | ask-run-alone-2.1.357-{80x30,43x30}.txt | the same | the run first, alone at its row's start |
+| ask-tworow-2.1.358-{42x39,48x45}.txt | 42, 48 × 39, 45: the terminals of a 6.1 and a 6.9 inch phone | a made-up answer of two rows over its description (#6254), two cells short of the pane |
+| ask-tworow-nodesc-2.1.358-42x39.txt | 42 × 39 | the same answer with an empty description: Claude Code refuses an answer without one |
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
@@ -530,6 +533,30 @@ right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
 |---|---|
 | stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
 | stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |
+
+## Claude Code 2.1.358 as a Stop comes, and a second after its key (#6216)
+
+Captured by the tester with `tmux capture-pane -e -p`, an 80 × 24 pane, a stand-in model, no account, made-up words; only the
+folder's name is written over, with one of the same length. Each turn waits on a `sleep`, but in `queued` on the model.
+
+| File | Shows |
+|---|---|
+| stop-draft, stop-draft-ended | words in the box, and after Esc: the turn over, the words whole. `esc to interrupt` leaves the footer as soon as the box holds a word |
+| stop-draft-permission-ended, stop-draft-question-ended | after one Esc at a permission and at a question over the same words (`draft-permission`, `draft-question` below): the dialog closed, the turn over, the words whole. A second Esc 1.5 s later does nothing more |
+| stop-list, stop-list-closed | the `/` list, drawn over the box in place of the spinner, and after Esc: the list closed, the `/` left, the turn going on |
+| stop-vim-insert, stop-vim-normal, stop-vim-ended | Vim's insert mode, after one Esc (insert mode left, the turn going on) and after a second (the turn over) |
+| stop-scrolled, stop-scrolled-ended | its own view scrolled up, where the footer alone says that a turn runs, and after Esc |
+| stop-queued, stop-queued-next | a message in its own queue, and after Esc: the turn over, the queued message at work as the next turn. Ctrl-C does the same |
+| stop-subagents, stop-subagents-ended | its turn over and a sub-agent at work, and after Ctrl-C: `Background agents stopped`. Esc does nothing there |
+| stop-scrolled-draft, stop-scrolled-draft-ended | its view scrolled up and words in the box: neither the spinner nor the hint shows. After one Esc the turn is over, the words whole, the view still scrolled up |
+| stop-scrolled-draft-idle | the same with no turn running, where an Esc does nothing |
+| stop-reduced-motion | reduced motion, words in the box: `● Working…` in the spinner's colour, in its place |
+| stop-narrow-permission, stop-narrow-question, each with `-ended` (44 × 24) | a permission and a question over words, `accept edits on` in a footer with no room for the hint, and after one Esc (a container, a stand-in model): the turn over, the footer as it was |
+| stop-form | an MCP server's form open in a turn. Esc closes it and the turn goes on; the next Esc ends the turn |
+| stop-subagents-command | a sub-agent at work and a command in the box, the words it can take offered after the cursor in a grey of their own |
+| stop-subagents-draft | the same with words in the box, which Ctrl-C only empties: the sub-agent runs on |
+| stop-stream-draft (42 × 24 too), stop-stream-draft-ended | an answer streaming, its first paragraph out, with words in the box: no spinner and no hint. After one Esc the turn is over, the words whole |
+| stop-stream-vim-insert, stop-stream-vim-normal, stop-stream-vim-ended | the same in Vim's insert mode with an empty box, after one Esc (the hint shows then) and after a second |
 
 ## Claude Code 2.1.358 with a long folder in a choice (#6172)
 
@@ -577,6 +604,7 @@ is drawn again as with no draft, `❯` on its first row and its own footer.
 | File | Shows |
 |---|---|
 | `draft-permission-2.1.358-{160x50,100x30,80x24,40x24}.txt` | a Bash permission over the draft `half a made-up sentence` |
+| `draft-mcp-form-2.1.358-80x24.txt` | an MCP server's form over the same draft, `esc to decline` in its last row (#6216) |
 | `draft-question-2.1.358-{160x50,80x24,40x24}.txt` | an AskUserQuestion over the same draft |
 | `draft-{permission,question}-cleared-2.1.358-80x24.txt` | the same two, the box cleared with Ctrl+U |
 
@@ -628,6 +656,7 @@ capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaw
 | File | Shows | Reached by |
 |---|---|---|
 | `ticks-asked-2.1.357-80x24.txt` | the question, no tab bar (`Ask · Fruits`), its unnumbered `Submit` row under the choices | the ask |
+| `ticks-asked-2.1.358-{42x39,48x45}.txt` | the same at a 6.1 and a 6.9 inch phone's width, over `space to toggle · esc to cancel` (#6254) | the ask |
 | `ticks-at-submit-2.1.357-80x24.txt` | Apple ticked, the cursor on `Submit`, `enter to confirm` | `1`, then Tab |
 | `ticks-at-submit-2.1.358-80x24.txt` | the same on 2.1.358 | `1`, then Tab |
 | `ticks-at-submit-2.1.339-80x24.txt` | the same on 2.1.339, its footer `Enter to confirm` | `1`, then Tab |
@@ -690,9 +719,50 @@ again at each width, back at 100 columns as at first.
 | File | Shows |
 |---|---|
 | permission-width-2.1.358-{100x40,60x40,43x40}.txt | the lead's own command: its folder's row and its third row wrap at 60 and 43 |
+| permission-one-row-2.1.358-120x30.txt | another command, of 81 cells, on one row: behind a gutter, as every command over 80 cells is. Its work folder's name was put for another of the same length |
 | permission-width-edit-2.1.358-{100x40,60x40,43x40}.txt | the lead's own Edit: its second row wraps at each, and at 43 its question too, before `notes.txt?` |
 | permission-subagent-width-2.1.358-{100x40,60x40,43x40}.txt | a background subagent's command: at 43 its heading stands in two columns over two rows |
 | permission-subagent-edit-2.1.358-{100x40,43x40}.txt | a background subagent's Edit: at 43 `Edit file · from the general-purpose` stands whole and `agent` under its `·`. Its work folder's name was put for another of the same length |
+
+## Claude Code 2.1.358 start screens (#6250)
+
+Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway
+`HOME`, a local stand-in of the Messages API with a made-up token. Format: `tmux capture-pane -p -e -J -S -100`; the API
+key's prefix is written as `x`s, nothing else was edited. At 220 × 50, 80 × 24 and 28 × 60 but where one is named; at
+28 columns Claude Code wraps the rows itself, so `-J` does not join them. None was answered.
+
+The folder's trust has new words: `Trust this folder?`, the folder, `Files here can run code without asking.`, then
+`❯ No, exit` and `Yes, I trust this folder`. "Quick safety check: …" is gone (2.1.351 still had it).
+
+| File | Shows |
+|---|---|
+| `trust-2.1.358-*` | a folder it has not seen |
+| `trust-home-2.1.358-80x24.txt` | the home folder: `Yes lasts for this session only.` |
+| `trust-repository-2.1.358-*` | a folder inside a repository: `Trust this repository?` |
+| `trust-worktree-2.1.358-*` | a worktree of a repository not trusted: `Opened from <worktree>` |
+| `trust-home-repository-2.1.358-*` | the home folder is the repository: `Trust this repository and your home folder?` |
+| `trust-permissions-2.1.358-80x24.txt` | trusted by a folder above, with permissions in its own settings: `An earlier Yes doesn't cover it.`, `❯ No, continue without its permissions` |
+| `trust-worktree-permissions-2.1.358-80x24.txt` | the same of a worktree whose own path is trusted, its repository not |
+| `add-dir-2.1.358-*` | `--add-dir` of a folder it has not seen: `Adding a new directory:`, `❯ No, start without it`, `Yes, add it` |
+| `add-dir-typed-2.1.358-80x24.txt` | `/add-dir` in a session: `❯ No, leave it out` |
+| `mcp-approve-one-2.1.358-*`, `mcp-approve-several-2.1.358-*`, `claudemd-external-imports-2.1.358-*`, `sign-in-2.1.358-*`, `bypass-warning-2.1.358-*`, `apikey-approve-2.1.358-*` | their words are 2.1.351's; at 28 columns each wraps and was not read |
+
+From the binary's strings alone: `Trust every worktree listed in this folder, now or later?`, `Yes, I trust this folder
+and its repository`, `Add and trust this folder?` and `Files here can run code and change settings without asking.`, none
+of them reached. Two start screens are not read: the costly resume, whose title and row (`Continue this conversation?`,
+`Compact, then continue`) are gone from 2.1.358 for words no capture has, as the lister says; and the theme picker
+(`Choose the text style that looks best with your terminal`), before the sign-in in a home with nothing set up.
+
+## A pane made narrower, not drawn anew yet (#6247)
+
+A dialog of 2.1.358 as captured at the first width, printed into a pane of that width on tmux 3.8's alternate screen, the pane
+then resized with nothing drawing it anew. A card waits until the pane is drawn anew.
+
+| File | Shows |
+|---|---|
+| permission-redraw-row-2.1.358-120to43x40.txt | a command on one row |
+| permission-redraw-rows-2.1.358-100to43x40.txt | a command behind its gutter; its project folder's name was put for another of the same length |
+| permission-redraw-edit-2.1.358-100to43x40.txt | the Edit of `permission-width-edit-2.1.358-100x40.txt` |
 
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 

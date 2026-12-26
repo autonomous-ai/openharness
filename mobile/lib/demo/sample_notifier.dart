@@ -175,6 +175,10 @@ class SampleNotifier extends AppNotifier {
   /// Tells every screen the sample's state moved.
   void changed() => notifyListeners();
 
+  /// What a sample computer tells, heard as a real computer's frames are.
+  Future<void> told(String machineId, Map<String, dynamic> event) =>
+      machineEvent(machineId, event);
+
   // Everything below would start real work — a sign-in, a sign-out, a fetch of the account's
   // machines, a link with a password — and the sample has none of it to do.
 

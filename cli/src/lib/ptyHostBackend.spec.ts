@@ -466,6 +466,16 @@ describe('PtyHostBackend capture', () => {
     expect(await captured({ mode: 'detection', historyLines: 40, ansi: false })).toEqual({ op: 'capture', pane: '%1', visible: false, historyLines: 40, ansi: false })
   })
 
+  it('says how its pane is drawn where the host does: one of an older build doesn\'t', async () => {
+    const pane = { cols: 43, rows: 40, alternate: true }
+    const { backend } = await ready({ capture: { state: 'ok', value: { text: 'screen', ...pane } } })
+    expect(await backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen', pane })
+    const older = await ready({ capture: { state: 'ok', value: { text: 'screen' } } })
+    expect(await older.backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen' })
+    const some = await ready({ capture: { state: 'ok', value: { text: 'screen', cols: 43, rows: 40 } } })
+    expect(await some.backend.capture(PANE)).toEqual({ state: 'succeeded', value: 'screen' })
+  })
+
   it('a failed capture says why', async () => {
     const { backend } = await ready({ capture: { state: 'failed', dispatch: 'not_started', code: 'no_pane', reason: 'no pane %1' } })
     expect(await backend.capture(PANE)).toEqual({ state: 'failed', reason: 'no pane %1' })

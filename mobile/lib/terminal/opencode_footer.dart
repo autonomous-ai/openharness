@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:xterm/xterm.dart';
 
 /// The model OpenCode's composer footer says it runs, as people know it, and its effort: `Big Pickle` from
@@ -10,14 +12,25 @@ import 'package:xterm/xterm.dart';
 /// OpenCode's own providers' names come off the end; any other provider stays, as it may be part of the name.
 ///
 /// The variant after it (`· high`) is OpenCode's effort; none is its Default, and comes back null.
-({String name, String? effort})? opencodeFooter(Terminal terminal) {
+///
+/// Each row is read to [cols], the computer's own width where the screen here is wider: a row that runs to that edge is
+/// cut there, and what it held from its last `·` or padded column on is no name or effort (#6210: a 28-column pane named
+/// `Big Pickle Open`).
+({String name, String? effort})? opencodeFooter(
+  Terminal terminal, {
+  int? cols,
+}) {
+  final edge = math.max(
+    1,
+    math.min(cols ?? terminal.viewWidth, terminal.viewWidth),
+  );
   final lines = terminal.buffer.lines;
   final bottom = lines.length;
   final top = bottom - terminal.viewHeight < 0
       ? 0
       : bottom - terminal.viewHeight;
   for (var index = bottom - 1; index >= top; index--) {
-    final text = lines[index].getText().replaceAll('┃', '').trim();
+    final text = _toEdge(lines[index], edge).replaceAll('┃', '').trim();
     if (!text.contains('·') || !RegExp(r'^(Build|Plan)\b').hasMatch(text)) {
       continue;
     }
@@ -40,4 +53,15 @@ import 'package:xterm/xterm.dart';
     return (name: target, effort: effort);
   }
   return null;
+}
+
+/// [line] to the column [edge], less the part a cut there leaves unfinished.
+String _toEdge(BufferLine line, int edge) {
+  final text = line.getText(0, edge);
+  final last = line.getCodePoint(edge - 1);
+  final cut =
+      (last != 0 && last != 0x20) || (edge > 1 && line.getWidth(edge - 2) == 2);
+  if (!cut) return text;
+  final finished = RegExp(r'·|\s{3,}').allMatches(text).lastOrNull?.end;
+  return finished == null ? '' : text.substring(0, finished);
 }

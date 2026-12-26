@@ -29,6 +29,11 @@ describe('Kilo\'s pane', () => {
     expect(read(fixture(name))).toEqual({ pane: { idle: false, plan: false, dialog: false, draft: false }, teamHold: 'team_waiting_idle', messageHold: null })
   })
 
+  // Made from the capture.
+  it('waits while a turn runs, whatever is drawn under its footer', () => {
+    expect(read(`${fixture('working').trimEnd()}\n\n  A made-up row`).pane.idle).toBe(false)
+  })
+
   it('is idle after a turn, its answer above its empty box', () => {
     expect(read(fixture('after-turn'))).toEqual(IDLE)
   })

@@ -266,6 +266,24 @@ describe('a pane read from its launch until it binds (#5650)', () => {
         expect(vi.getTimerCount()).toBe(0)
       })
 
+      it('an approval gone as its pane changed its size closes at that read\'s look', async () => {
+        const t = launching('claude')
+        const pane = { cols: 100, rows: 40, alternate: true }
+        t.deps.capture = async (target, lines) => { t.reads.push({ at: Date.now(), target, lines }); return { text: t.state.screen ?? '', pane: { ...pane } } }
+        t.state.screen = APPROVAL
+        t.watcher.readLaunch(t.row)
+        await t.advance(90 * MINUTE)
+        const [asked] = t.calls.filter(([what]) => what === 'question').map(([, id]) => id)
+        const read = t.reads.length
+        t.state.screen = NONE
+        pane.cols = 43
+        t.watcher.clientCame()
+        await t.advance(60 * MINUTE)
+        expect(t.calls).toEqual([['question', asked], ['gone', asked, 'a1']])
+        expect(t.reads).toHaveLength(read + 2)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
       it('two joins before its read give it one read', async () => {
         const t = await heldPastCap()
         const read = t.reads.length

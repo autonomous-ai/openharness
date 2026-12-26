@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -14,6 +16,7 @@ import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import 'chat_fixture.dart' show chatEvent;
+import 'watch_computer.dart';
 
 /// How often a computer says an agent works (`TURN_HEARTBEAT_MS`, cli/src/core/turns/heartbeats.ts).
 const beat = Duration(seconds: 5);
@@ -40,6 +43,7 @@ class ChatPhone {
         )
         line =
         EdgeConn.new,
+    LocalKeyValueStore? storage,
   }) {
     conn = line(
       {
@@ -71,6 +75,7 @@ class ChatPhone {
         ),
       ],
       conn: conn,
+      storage: storage,
     )..syncClock = tester.binding.clock.now;
   }
 
@@ -117,6 +122,29 @@ class ChatPhone {
     await goLive(session);
     session.status = TerminalSessionStatus.controlling;
     await show(isActive: isActive);
+  }
+
+  /// The computer, a [WatchComputer], read as the app reads it: its terminal's capabilities and its agents. Chat UI on.
+  Future<WatchComputer> readsComputer() async {
+    setPhone(tester, largePhone);
+    await chatViewStore.setChatByDefault(true);
+    final computer = (conn as WatchComputer)..app = app;
+    unawaited(app.reloadMachineData('m'));
+    await frames(tester);
+    return computer;
+  }
+
+  /// The chat as the app opens it itself, on a [WatchComputer]: the computer read, then a person arriving on agent `a`
+  /// ([AppNotifier.selectAgent]) with no session adopted. [session] is the pane's.
+  Future<void> openWatched() async {
+    await readsComputer();
+    await show();
+    unawaited(app.selectAgent('m', 'a'));
+    await tester.pump();
+    session = app.paneOfAgent('m', 'a')!.session!;
+    // The open waits for the panel's measure, and falls back when the chat shows none.
+    await tester.pump(const Duration(seconds: 2));
+    await frames(tester);
   }
 
   /// The page of [agentId], on the screen or beside the one that is.

@@ -168,9 +168,10 @@ describe('the dialogs at Claude Code\'s launch that wait on the person', () => {
       .map(size => [`mcp-approve-${servers}-2.1.351-${size}.txt`, 'trust', 'trust_open'] as const)),
   ]
 
+  // 2.1.358's are startDialogs358.spec.ts's (#6250).
   it('reads every launch dialog capture here', () => {
     expect(LAUNCH_DIALOGS.map(([name]) => name).sort())
-      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in|mcp-approve)-/.test(name)).sort())
+      .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => /^(?:trust|sign-in|mcp-approve)-/.test(name) && !name.includes('-2.1.358-')).sort())
   })
 
   it.each(LAUNCH_DIALOGS)('reads %s as the %s dialog, held, and no question', (name, dialog, messageHold) => {
@@ -299,7 +300,7 @@ describe('whose permission it is', () => {
       'permission-long-2.1.357-80x24', 'permission-ordinary-2.1.357-100x30', 'permission-ordinary-2.1.357-80x24', 'permission-ordinary-2.1.209-100x40', 'permission-reason-braces-2.1.357-100x30',
       'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
       'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24',
-      'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40',
+      'permission-one-row-2.1.358-120x30', 'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40', 'permission-redraw-row-2.1.358-120to43x40', 'permission-redraw-rows-2.1.358-100to43x40',
       ...['alone-2.1.357-43x30', 'alone-2.1.357-80x30', 'cut-2.1.357-43x30', 'cut-2.1.357-60x30', 'cut-2.1.357-80x30', 'edge-2.1.357-60x30',
         'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`),
       ...['in', 'ls'].map(name => `permission-long-folder-${name}-2.1.358-43x70`),
@@ -309,7 +310,7 @@ describe('whose permission it is', () => {
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-ask-rule-edit-2.1.358-80x30', 'permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
       'permission-edit-path100-2.1.357-80x24', 'permission-edit-path160-2.1.357-100x30', 'permission-edit-path160-2.1.357-80x24',
-      'permission-width-edit-2.1.358-100x40', 'permission-width-edit-2.1.358-60x40', 'permission-width-edit-2.1.358-43x40'],
+      'permission-width-edit-2.1.358-100x40', 'permission-width-edit-2.1.358-60x40', 'permission-width-edit-2.1.358-43x40', 'permission-redraw-edit-2.1.358-100to43x40'],
     'Create file': ['permission-create-2.1.357-100x30', 'permission-create-space-2.1.357-80x24', 'permission-create-space-edge-2.1.357-80x24'],
     'Overwrite file': ['permission-overwrite-2.1.358-100x40'],
     // 2.1.209 draws it over a box.

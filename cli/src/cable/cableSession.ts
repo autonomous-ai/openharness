@@ -605,7 +605,7 @@ export interface CableHost {
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
-  /** False when refused: nothing was sent, and the dial is told. */
+  /** False when refused or failed, and the dial is told. */
   stopTurn(agentId: string): boolean | Promise<boolean>
   /**
    * The user answered a `question`. `answers` is keyed by the QUESTION keys the daemon itself asked with
@@ -1247,6 +1247,8 @@ export class CableSession {
   private drivingSince = 0
   /** While the app is rebuilding the dial's machine/list state, focus reports describe that rebuild. */
   private drivingAppFocus = false
+  /** The last Stop pressed on each agent whose answer is out. */
+  private readonly stops = new Map<string, object>()
   /** A hand's turn waiting out SWIPE_REST_MS. One per dial: a later turn ends it. */
   private swipeRest: { agentId: string; timer: ReturnType<typeof setTimeout> } | null = null
   /** The dial may echo a focus command after its write promise resolves; consume that one echo. */
@@ -2517,7 +2519,18 @@ export class CableSession {
           await this.toast({ kind: 'stop_in_app', app: this.hostId(agentId) })
           return
         }
-        if (!await this.host.stopTurn(agentId)) await this.notAnswered(agentId)
+        // Not awaited, as `turn.send`: it answers once the turn is seen to end, or not. Told once: pressed again
+        // meanwhile, the last press speaks for them all.
+        const press = {}
+        this.stops.set(agentId, press)
+        void Promise.resolve(this.host.stopTurn(agentId))
+          .catch((error: unknown) => { this.log(`cable: turn.stop → failed · ${errorKind(error)}`); return false })
+          .then((stopped) => {
+            if (this.stops.get(agentId) !== press) return
+            this.stops.delete(agentId)
+            return stopped ? undefined : this.notAnswered(agentId)
+          })
+          .catch((error: unknown) => this.fault(error))
         return
       }
       case 'draft.command': {
@@ -5322,9 +5335,9 @@ export class CableSession {
     await this.send({ t: 'toast', text: toastText(line) })
   }
 
-  /** Words, a Stop or an answer the router refused: its agent's machine could not be reached (#5598). An agent the host
-   *  cannot describe (the fleet off) is named by the ring the dial holds; one the ring lacks too is refused by Harness,
-   *  never "Not sent:  did not answer." with no name (#5598 review). */
+  /** Words, a Stop or an answer the router refused, as its agent's machine could not be reached (#5598), or a Stop that
+   *  failed on this computer (#6216). An agent the host cannot describe (the fleet off) is named by the ring the dial holds;
+   *  one the ring lacks too is refused by Harness, never "Not sent:  did not answer." with no name (#5598 review). */
   private notAnswered(agentId: string): Promise<void> {
     const name = this.whoIs(agentId).name || this.lastRing.find((a) => a.id === agentId)?.name
     return this.toast(name ? { kind: 'no_answer', name } : { kind: 'refused', app: 'harness' })

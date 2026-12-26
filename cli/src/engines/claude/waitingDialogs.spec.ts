@@ -10,8 +10,10 @@ import { screen } from './screen.js'
  * never offered as a Reply. A narrow pane wraps a title and a short one cuts it, so each is read from any two of its own
  * lines; and only the kind's code leaves the reader, never a word of the screen.
  */
-const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp) =>
-  ['100x30', '80x24', '60x20'].map(size => [`${screenName}-2.1.351-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
+const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp, version = '2.1.351', shapes = ['100x30', '80x24', '60x20']) =>
+  shapes.map(size => [`${screenName}-${version}-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
+/** 2.1.358's, with the 28 columns that wrap its rows (#6250). */
+const SHAPES_358 = ['220x50', '80x24', '28x60']
 
 /** Screens no capture reached (#5622): built from the 2.1.351 binary's own strings (__fixtures__/README.md), with a
  *  person's values as `<account>`, `<model>`, `<setting>`, `<host>` and `N`. The account dialog at 2.1.351 has no title
@@ -45,6 +47,9 @@ const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, tit
   ...sizes('fullscreen-offer', 'renderer', 'renderer_open', /^\s*Try the new fullscreen renderer\?/),
   // A third trust check, beside the folder and a `.mcp.json`'s servers: files a CLAUDE.md imports from outside the folder.
   ...sizes('claudemd-external-imports', 'trust', 'trust_open', /^\s*Allow external CLAUDE\.md file imports\?/),
+  ...sizes('bypass-warning', 'bypass', 'bypass_open', /^\s*WARNING: Claude Code\b/, '2.1.358', SHAPES_358),
+  ...sizes('apikey-approve', 'api_key', 'api_key_open', /^\s*Detected a custom\b/, '2.1.358', SHAPES_358),
+  ...sizes('claudemd-external-imports', 'trust', 'trust_open', /^\s*Allow external CLAUDE\.md\b/, '2.1.358', SHAPES_358),
   // Mid-session: a message another session sent, held for the person; an MCP server's form and its URL to open.
   ...sizes('cross-session-held', 'held_message', 'held_message_open', /^\s*Held message from another session/),
   ...sizes('mcp-elicitation-form', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” requests your input/),
@@ -147,6 +152,12 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(read.messageHold).not.toBe('draft_open')
   })
 
+  // An ending Claude Code offers for typed words is dim, as its placeholder is: the words before it are still a draft.
+  it('reads a dialog over words with a dim end as over a draft', () => {
+    const dim = rows.with(rule + 1, `${rows[rule + 1]}\u001b[0;2mand more\u001b[0m`)
+    expectWaiting(dim.join('\n'), 'draft', 'draft_open')
+  })
+
   it.each(['one-2.1.358-80x24', 'one-2.1.358-40x24', 'two-2.1.358-80x24', 'two-2.1.358-40x24'])('reads it over pictures alone: %s', (name) => {
     expectWaiting(own(`pictures-permission-over-${name}.txt`), 'draft', 'draft_open')
   })
@@ -242,6 +253,21 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(read(tall.toSpliced(mark, 1).slice(dashed + 1))).not.toBe('draft')
     // As a reply could write it, in by two columns.
     expect(read(tall.with(mark, ` ${tall[mark]}`).slice(dashed + 1))).not.toBe('draft')
+  })
+
+  // Made from the capture. An MCP server's form says more in that sentence: it is no dialog of this kind but its turn's (#6216),
+  // whatever its notice row says and wherever a narrow pane cuts it, until the cut leaves the two one.
+  it('reads an MCP server\'s form over a draft as its turn\'s, by the same rows', () => {
+    const form = own('draft-mcp-form-2.1.358-80x24.txt').split('\n'), foot = form.findIndex((row) => plain(row).includes('Send or clear your message'))
+    const says = (words: string, notice = form[foot + 1]!) => screen.inspect(form.with(foot, `\u001b[39m  \u001b[38;5;248m${words}`).with(foot + 1, notice).join('\n'))
+    const whole = `${WORDS.trim()} · esc to decline`, effort = `\u001b[39m${' '.repeat(60)}\u001b[38;5;248m◐ medium · /effort`
+    expect(foot).toBeGreaterThan(0)
+    for (const read of [says(whole), says(whole, effort), says(`${whole.slice(0, -4)}…`, effort)]) expect(read).toMatchObject({ dialog: null, turn: { drawn: true } })
+    expect(says(`${WORDS.trim().slice(0, -3)}…`, effort).dialog).toBe('draft')
+    // With no rule at the pane's edge over it, as a reply sets its rows in, it is neither.
+    const reply = form.map((row, index) => index < foot && /^─{6,}/.test(plain(row)) ? '● made-up words' : row).join('\n')
+    expect(screen.inspect(reply)).toMatchObject({ dialog: null })
+    expect(screen.inspect(reply).turn?.drawn).not.toBe(true)
   })
 
   it.each(['typed-both-2.1.358-80x24', 'typed-rows-2.1.358-80x24'])('reads the same words typed into an idle box as a draft: %s', (name) => {
