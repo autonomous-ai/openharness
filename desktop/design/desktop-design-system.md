@@ -1024,7 +1024,8 @@ sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
 **Phone usage in Accounts** (`mobile/lib/phone/accounts_page.dart`, #6278): the phone has no Usage page. Settings has one
 `Accounts` row under the account, also with no computer and in the sample; its value is the account closest to its end
 on the person's own computers, as its row says it: `Limited · resets in 2h` before any that runs, else the fullest week,
-`26% used`, and nothing while nothing is read. The row stands at once and only its value fills in; a read that fails
+`26% used`, and nothing while nothing is read. A phone settings row's value takes all the width its title leaves, the
+title whole first, so `Limited · resets in 3h 11m` is whole on a 390-point phone; a longer one ends in an ellipsis. The row stands at once and only its value fills in; a read that fails
 keeps it, until its reset passes. A computer shared with the person never counts. A computer whose Harness is from before accounts has, in
 place of its accounts, one quiet line per engine: `Claude Code: 40% used · resets in 3d 9h`, `Codex: Not signed in`,
 its own reason it couldn't be read, or `No answer`; no row, switch or sheet, then `Update Harness on <computer>.` With
