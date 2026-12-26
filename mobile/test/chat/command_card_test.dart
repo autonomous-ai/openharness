@@ -152,6 +152,10 @@ class _Phone {
   Future<void> asks(Map<String, dynamic> permission) =>
       _event('commander_question', permission);
 
+  /// The card stands a while: whatever the page waits on of its own is over, so only what the computer says next draws it
+  /// again.
+  Future<void> stands() => tester.pump(const Duration(seconds: 15));
+
   Future<void> gone(String id) =>
       _event('commander_question_close', {'requestId': id});
 
@@ -296,6 +300,28 @@ Map<String, dynamic> _asking(int words, {String id = 'q', int long = 0}) {
 Finder _button(String label) =>
     find.widgetWithText(OutlinedButton, label).hitTestable();
 
+/// [permission] with its second answer in [words]: the computer reads a question's answers again under the same id, and
+/// one of them comes in its own words a moment after the first reading.
+Map<String, dynamic> _secondSaid(
+  Map<String, dynamic> permission,
+  String words,
+) {
+  final asked = Map<String, dynamic>.of(
+    (permission['questions'] as List).single as Map<String, dynamic>,
+  );
+  return {
+    ...permission,
+    'questions': [
+      {
+        ...asked,
+        'options': [...asked['options'] as List]..[1] = words,
+      },
+    ],
+  };
+}
+
+const _ownWords = 'Yes, and always allow access to build/ from this project';
+
 void main() {
   setUpAll(loadRealFonts);
   setUp(() async {
@@ -382,6 +408,119 @@ void main() {
       findsOneWidget,
     );
     expect(_inTerminal.hitTestable(), findsOneWidget);
+    await phone.close();
+  });
+
+  for (final (answer, sent) in [
+    ('1. Yes', 'Yes'),
+    ('2. $_ownWords', _ownWords),
+  ]) {
+    testWidgets('the same question with other words for an answer is drawn '
+        'again, and $answer answers it as it reads now', (tester) async {
+      final phone = await open(tester);
+      final first = _permission('rm -rf build');
+      await phone.asks(first);
+      expect(
+        _button("2. Yes, and don't ask again for rm commands"),
+        findsOneWidget,
+      );
+
+      await phone.stands();
+      final now = _secondSaid(first, _ownWords);
+      await phone.asks(now);
+      expect(_button('2. $_ownWords'), findsOneWidget);
+      expect(
+        find.textContaining("don't ask again for rm commands"),
+        findsNothing,
+      );
+
+      await tester.tap(_button(answer));
+      await frames(tester);
+      expect(phone.answers, [
+        {
+          'agentId': 'a',
+          'requestId': 'q_run',
+          'answers': {'Approve Bash': sent},
+          'expectedQuestions': [(now['questions'] as List).single],
+          'selectedLabels': {
+            'Approve Bash': [sent],
+          },
+        },
+      ]);
+      await phone.close();
+    });
+  }
+
+  testWidgets('what the computer said of an answer to the old words goes when '
+      'they change', (tester) async {
+    final phone = await open(
+      tester,
+      reply: (_) => throw WsRequestFailure(
+        responseType: 'question_response_result',
+        code: 'STALE_QUESTION',
+        detail: 'That question changed before your answer arrived.',
+      ),
+    );
+    final first = _permission('rm -rf build');
+    await phone.asks(first);
+    await tester.tap(_button('1. Yes'));
+    await frames(tester);
+    expect(
+      find.text('That question changed before your answer arrived.'),
+      findsOneWidget,
+    );
+
+    await phone.stands();
+    await phone.asks(_secondSaid(first, _ownWords));
+    expect(_button('2. $_ownWords'), findsOneWidget);
+    expect(
+      find.text('That question changed before your answer arrived.'),
+      findsNothing,
+    );
+    await phone.close();
+  });
+
+  testWidgets('said again as it was, the card stays as it is and answers the '
+      'same', (tester) async {
+    final phone = await open(
+      tester,
+      reply: (_) => throw WsRequestFailure(
+        responseType: 'question_response_result',
+        code: 'STALE_QUESTION',
+        detail: 'The question changed. Check the terminal.',
+      ),
+    );
+    await phone.asks(_permission('rm -rf build'));
+    await tester.tap(_button('1. Yes'));
+    await frames(tester);
+    await phone.stands();
+    // A reconnect's re-announce: the card is not drawn anew, so what the computer said stays on it.
+    await phone.asks(_permission('rm -rf build'));
+    expect(
+      find.text('The question changed. Check the terminal.'),
+      findsOneWidget,
+    );
+    await tester.tap(_button('1. Yes'));
+    await frames(tester);
+    expect(phone.answers, hasLength(2));
+    expect(phone.answers.last, phone.answers.first);
+    await phone.close();
+  });
+
+  testWidgets('a new question is a card of its own, answered by its id', (
+    tester,
+  ) async {
+    final phone = await open(tester);
+    await phone.asks(_permission('rm -rf build'));
+    await phone.asks(_permission('rm -rf dist', id: 'q_next'));
+    expect(find.text('Approve Bash: rm -rf dist'), findsOneWidget);
+    expect(find.text('Approve Bash: rm -rf build'), findsNothing);
+    await tester.tap(_button('1. Yes'));
+    await frames(tester);
+    expect(phone.answers.single['requestId'], 'q_next');
+    expect(phone.answers.single['expectedQuestions'], [
+      (_permission('rm -rf dist')['questions'] as List).single,
+    ]);
     await phone.close();
   });
 
