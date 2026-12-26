@@ -989,7 +989,9 @@ class _TerminalPageState extends State<TerminalPage>
       accountSaid:
           agent != null &&
           notifier.accountLine(widget.machineId, agent, h24: false) != null,
-      asked: _askedBy(machine, agent)?.requestId,
+      // What it asks, not only its id: the computer may tell other answers under the same one, and the card drawn and
+      // the answer sent are the ones it tells now.
+      asked: _askedBy(machine, agent)?.fingerprint,
       agentsFromCache: machine?.agentsFromCache ?? true,
       agentLoadStatus: machine?.agentLoadStatus,
       machinePresent: machine != null,
