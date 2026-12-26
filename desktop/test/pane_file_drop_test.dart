@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -37,6 +38,11 @@ void drop(DropTarget target, DropItem file) {
     ),
   );
 }
+
+/// A dropped file's path as this computer writes one: a real file's name is read from its path by the system's separator,
+/// whatever name it is given, so '/work/one.txt' on Windows would be named by its whole path.
+String _onThisComputer(String name) =>
+    Platform.isWindows ? 'C:\\work\\$name' : '/work/$name';
 
 DropItemFile _file(String path) => DropItemFile.fromData(
   utf8.encode('longer than the head that is read'),
@@ -266,7 +272,7 @@ void main() {
       final pane = await _LatePaste.mounted(tester);
       pane.session.terminal.textInput('see');
       pane.session.terminal.textInput('\r');
-      pane.dropAll([for (final name in files) _file('/work/$name')]);
+      pane.dropAll([for (final name in files) _file(_onThisComputer(name))]);
       await tester.pump(const Duration(milliseconds: 20));
       pane.read.completeError(PlatformException(code: 'late'));
       await tester.pump(const Duration(milliseconds: 20));
