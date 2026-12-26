@@ -78,6 +78,14 @@ void main() {
     expect(reading(const []).figure, isNull);
   });
 
+  // Every screen calls a figure that is not the week "Session", whatever the lab calls the window (#6267): Codex's
+  // is labelled from its length, "5h", while Accounts says Session.
+  test('a figure that is not the week says Session, whatever its window is called', () {
+    expect(figureUsed(const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8)), '8% used');
+    expect(figureUsed(const UsageWindow(label: 'Session', usedPercent: 9)), 'Session 9% used');
+    expect(figureUsed(const UsageWindow(label: '5h', usedPercent: 9)), 'Session 9% used');
+  });
+
   group('CLI-reported windows', () {
     test('maps Claude windows and preserves CLI account identity', () {
       final reading = claudeUsageFromAnswer(
