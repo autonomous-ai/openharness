@@ -6,9 +6,10 @@ import 'usage_accounts.dart';
 import 'usage_source.dart';
 import 'usage_window.dart';
 
-/// What each agent account has spent, for the usage page.
+/// What each agent account has spent, for the model sheets and for what a Harness from before accounts says on Accounts
+/// (`AppNotifier.olderUsage`).
 ///
-/// Each machine is read on its own (`usage_read`), when asked: the page asks every machine as it
+/// Each machine is read on its own (`usage_read`), when asked: a screen asks every machine as it
 /// opens ([refresh]) and one machine when its turn ends ([turnEnded]). A machine is read at most
 /// once per [machineCap]; a trigger inside it arms one trailing read at its end, so a busy hour's
 /// last turn still shows. Neither vendor pushes, and a page nobody has open needs no figures, so
@@ -134,6 +135,18 @@ class UsageController extends ChangeNotifier {
   /// has anything to say" looks like once [hasAnswer] is true.
   List<MachineUsage> get machines => [..._remote.values];
 
+  /// [machineId]'s last answer: null before one came, or once it is no longer kept.
+  MachineUsage? answerOf(String machineId) => _remote[machineId];
+
+  /// Whether [machineId] was read and never answered: no answer at all, which an older CLI's silence also is.
+  bool unanswered(String machineId) {
+    final pace = _paces[machineId];
+    return pace != null &&
+        pace.lastStart != null &&
+        !pace.reading &&
+        !_remote.containsKey(machineId);
+  }
+
   /// Whether the page has anything at all to say — figures, or a reason there
   /// are none. False only before the first read lands.
   ///
@@ -184,11 +197,14 @@ class UsageController extends ChangeNotifier {
   /// loses its figures and its waiting read, as the Desktop forgets a machine's usage row, so its
   /// card cannot pass for a live one; a redialling one keeps both. Its pacing stays: a machine
   /// that comes back still waits out its cap. One back from a redial is asked the read that
-  /// waited for it.
+  /// waited for it, and one listed for the first time is asked.
   void machinesChanged() {
     if (_disposed) return;
     if (_forgetUnkept()) notifyListeners();
     final listed = {...?_machineIds?.call()};
+    for (final id in listed) {
+      if (!_paces.containsKey(id)) unawaited(_ask(id));
+    }
     for (final id in [..._paces.keys]) {
       final pace = _paces[id]!;
       if (pace.queued && !pace.reading && listed.contains(id)) {

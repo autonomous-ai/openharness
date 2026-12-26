@@ -453,6 +453,7 @@ void main() {
     testWidgets('it is asked nothing in a pocket, or with Settings closed; its '
         'turn ending asks it again, once a minute at most', (tester) async {
       final rig = await older(tester, usage(40));
+      rig.app.syncClock = tester.binding.clock.now;
       await openSettings(tester, rig.app);
       expect(reads(rig, 'old'), 1);
 

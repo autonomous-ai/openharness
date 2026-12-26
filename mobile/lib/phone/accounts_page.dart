@@ -12,6 +12,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/usage/usage_controller.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
 import 'phone_header.dart';
@@ -23,7 +24,8 @@ import 'tty.dart';
 
 /// The Settings ▸ Accounts row, in Usage's place (#6278): its value is the account closest to its end, as the page's rows
 /// say it. While Settings is in front it holds each of the person's own computers' lists open, so they are read as it
-/// opens, and not again within a minute; a computer shared with them is never among them.
+/// opens, and not again within a minute, and what a Harness from before accounts says ([AppNotifier.olderUsage]); a
+/// computer shared with them is never among them.
 class AccountsSettingsRow extends StatefulWidget {
   const AccountsSettingsRow({super.key, required this.notifier});
 
@@ -52,7 +54,22 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _notifier.addListener(_openEach);
+    _comeInFront();
+  }
+
+  void _comeInFront() {
+    _inFront = true;
+    _notifier.openOlderUsage(this);
     _openEach();
+  }
+
+  void _goAway() {
+    _inFront = false;
+    _notifier.closeOlderUsage(this);
+    for (final form in _forms.values) {
+      _notifier.accounts.closeFor(form);
+    }
+    _forms.clear();
   }
 
   /// Holds open each own computer not held yet: one may be linked, or listed, while Settings is open.
@@ -65,23 +82,14 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
     }
   }
 
-  void _closeEach() {
-    for (final form in _forms.values) {
-      _notifier.accounts.closeFor(form);
-    }
-    _forms.clear();
-  }
-
   /// In a pocket nothing is asked for it; back in front, each list older than a minute is read.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.hidden || AppLifecycleState.paused:
-        _inFront = false;
-        _closeEach();
+        if (_inFront) _goAway();
       case AppLifecycleState.resumed:
-        _inFront = true;
-        _openEach();
+        if (!_inFront) _comeInFront();
       case AppLifecycleState.inactive || AppLifecycleState.detached:
         break;
     }
@@ -91,7 +99,7 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _notifier.removeListener(_openEach);
-    _closeEach();
+    _goAway();
     super.dispose();
   }
 
@@ -110,7 +118,8 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
 
   /// Of the accounts signed in on the person's own computers, the one closest to its end as of [now], as its row says it:
   /// Limited before any that runs, else the fullest week. One account on two computers is one figure, its newest
-  /// ([AccountsController.usageOf]). Null while nothing is read: no figure is never 0%.
+  /// ([AccountsController.usageOf]); an older Harness's figure counts as its line says it. Null while nothing is read: no
+  /// figure is never 0%.
   String? _closestToEnd(DateTime now) {
     ({bool limited, double used, String line})? closest;
     void consider(bool limited, double used, String line) {
@@ -135,6 +144,15 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
           }
         }
       }
+    }
+    for (final account in _notifier.olderUsage.accounts) {
+      final reading = account.reading, figure = reading.figureAt(now);
+      if (!reading.hasFigures || figure == null) continue;
+      consider(
+        reading.limitedUntil(now) != null,
+        figure.usedPercent,
+        reading.figureLine(now)!,
+      );
     }
     return closest?.line;
   }
@@ -243,6 +261,7 @@ class _AccountsPageState extends State<AccountsPage>
   void _comeInFront() {
     _accounts.open();
     _automatic.open();
+    widget.notifier.openOlderUsage(this);
     _redraw ??= Timer.periodic(
       const Duration(minutes: 1),
       (_) => setState(() {}),
@@ -252,6 +271,7 @@ class _AccountsPageState extends State<AccountsPage>
   void _goAway() {
     _accounts.close();
     _automatic.close();
+    widget.notifier.closeOlderUsage(this);
     _redraw?.cancel();
     _redraw = null;
   }
@@ -344,6 +364,7 @@ class _AccountsPageState extends State<AccountsPage>
     return _ComputerAccounts(
       key: ValueKey('accounts-$id'),
       accounts: _accounts,
+      olderUsage: widget.notifier.olderUsage,
       machine: machine,
       adding: _adding,
       addError: _addError,
@@ -426,6 +447,7 @@ class _ComputerAccounts extends StatelessWidget {
   const _ComputerAccounts({
     super.key,
     required this.accounts,
+    required this.olderUsage,
     required this.machine,
     required this.adding,
     required this.addError,
@@ -434,6 +456,9 @@ class _ComputerAccounts extends StatelessWidget {
   });
 
   final AccountsController accounts;
+
+  /// What a Harness from before accounts says of its accounts' usage, in place of its accounts.
+  final UsageController olderUsage;
   final MachineState machine;
 
   /// Where an account is being added, on any computer: nothing here can be pressed meanwhile.
@@ -484,9 +509,10 @@ class _ComputerAccounts extends StatelessWidget {
         if (isAway)
           const _Line('Offline')
         else ...[
-          if (status == AccountsStatus.unsupported)
-            _Line(updateLine(_name))
-          else if (status == AccountsStatus.failed)
+          if (status == AccountsStatus.unsupported) ...[
+            for (final line in _olderLines(DateTime.now())) _Line(line),
+            _Line(updateLine(_name)),
+          ] else if (status == AccountsStatus.failed)
             _Line(unreadLine(_name))
           else if (status == AccountsStatus.reading && engines.isEmpty)
             const Padding(
@@ -533,6 +559,16 @@ class _ComputerAccounts extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  /// What [machine], from before accounts, said each of its accounts used, or that it gave no answer (#6278). Lines, not
+  /// rows: nothing can be done with them from here.
+  List<String> _olderLines(DateTime now) {
+    final answer = olderUsage.answerOf(_id);
+    if (answer == null) return [if (olderUsage.unanswered(_id)) kNoAnswer];
+    return [
+      for (final reading in answer.readings) ?olderUsageLine(reading, now),
+    ];
   }
 
   /// An engine's name, with how many of its agents are still moving to another account when any are and `Add account`

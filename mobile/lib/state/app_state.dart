@@ -98,6 +98,7 @@ import 'session_content_search.dart';
 import 'waiting_messages_store.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
+import '../usage/usage_controller.dart';
 import '../phone/phone_name_store.dart';
 import '../phone/phone_status.dart' show PhoneActivity, phoneActivityOf;
 import '../phone/voice_input_controller.dart';
@@ -2543,6 +2544,7 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.reset();
     _accounts?.reset();
     _automaticSwitch?.reset();
+    _forgetOlderUsage();
     expandedMachines.clear();
     selectedMachineId = null;
     // ⚠️ The saved session goes too. The socket that said so (a refresh refused, 4403) is the only
@@ -2885,6 +2887,7 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.reset();
     _accounts?.reset();
     _automaticSwitch?.reset();
+    _forgetOlderUsage();
     // The account's device notices go with it: the next sign-in may be another account's, and what
     // is still pending comes back from its own log once it registers.
     _clearDeviceNotices();
@@ -3822,8 +3825,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages] and an
-  /// agent page's Interrupt read: a field only so a test under a fake clock moves it.
+  /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages], an
+  /// agent page's Interrupt and [olderUsage]'s minute read: a field only so a test under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
@@ -7257,9 +7260,75 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Set by the open Usage page: a machine's turn ended, so its accounts spent
-  /// some of their allowance.
+  /// Set while [olderUsage] asks ([openOlderUsage]): a machine's turn ended, so its accounts spent some of their
+  /// allowance.
   void Function(String machineId)? onTurnEnded;
+
+  UsageController? _olderUsage;
+
+  /// What is open that shows [olderUsage]: Settings, Accounts.
+  final _olderUsageOpen = <Object>{};
+
+  /// What the person's own computers whose Harness is from before accounts say their accounts used (`usage_read`): no
+  /// accounts service is there to say it (#6278). One for Settings and Accounts, so going from one to the other asks
+  /// nothing twice; it asks only while one of them is in front ([openOlderUsage]), each computer once a minute at most.
+  UsageController get olderUsage => _olderUsage ??= UsageController(
+    readMachine: readMachineUsage,
+    machineIds: () => _beforeAccounts(usageMachineIds),
+    machineIdsKept: () => _beforeAccounts(usageMachineIdsKept),
+    now: () => syncClock(),
+  )..addListener(notifyListeners);
+
+  /// Of [ids], the person's own computers whose Harness is from before accounts. Never one shared with them.
+  Iterable<String> _beforeAccounts(Iterable<String> ids) {
+    final own = {for (final each in accountsMachines) each.machine.machineId};
+    return ids.where(
+      (id) =>
+          own.contains(id) &&
+          accounts.statusOf(id) == AccountsStatus.unsupported,
+    );
+  }
+
+  /// [form] came in front: [olderUsage] asks its computers, and again as a turn ends on one, until every form that shows
+  /// it is gone or in a pocket ([closeOlderUsage]).
+  void openOlderUsage(Object form) {
+    if (!_olderUsageOpen.add(form) || _olderUsageOpen.length > 1) return;
+    final created = _olderUsage == null;
+    final usage = olderUsage;
+    onTurnEnded = usage.turnEnded;
+    // A computer found to be from before accounts is asked as its list says so.
+    addListener(usage.machinesChanged);
+    // After the frame that opened it: with nobody to ask, the answer lands at once, and a redraw asked for inside a build
+    // is refused.
+    scheduleMicrotask(() {
+      if (!identical(_olderUsage, usage) || _olderUsageOpen.isEmpty) return;
+      created ? unawaited(usage.refresh()) : usage.resume();
+    });
+  }
+
+  void closeOlderUsage(Object form) {
+    if (!_olderUsageOpen.remove(form) || _olderUsageOpen.isNotEmpty) return;
+    final usage = _olderUsage;
+    if (usage == null) return;
+    _unhook(usage);
+    usage.pause();
+  }
+
+  void _unhook(UsageController usage) {
+    if (onTurnEnded == usage.turnEnded) onTurnEnded = null;
+    removeListener(usage.machinesChanged);
+  }
+
+  /// The person signed out: what their computers said goes, and what is open asks the next account's only once it opens
+  /// again.
+  void _forgetOlderUsage() {
+    final usage = _olderUsage;
+    _olderUsage = null;
+    _olderUsageOpen.clear();
+    if (usage == null) return;
+    _unhook(usage);
+    usage.dispose();
+  }
 
   /// Media uses the existing machine-scoped, encrypted file RPC. It is never
   /// queued for a disconnected machine or resolved against this app's cwd.
@@ -14005,6 +14074,7 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.dispose();
     _accounts?.dispose();
     _automaticSwitch?.dispose();
+    _olderUsage?.dispose();
     for (final (follow, _) in _cloneFollows.values) {
       follow.dispose();
     }

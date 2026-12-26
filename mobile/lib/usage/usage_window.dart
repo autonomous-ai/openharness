@@ -187,6 +187,12 @@ class ProviderUsage {
       windows.where((each) => each.label == kWeeklyWindowLabel).firstOrNull ??
       windows.firstOrNull;
 
+  /// [figure] while it still says what is used [now]: none once its window has started over (#6267).
+  UsageWindow? figureAt(DateTime now) {
+    final figure = this.figure, resetsAt = figure?.resetsAt;
+    return resetsAt != null && !resetsAt.isAfter(now) ? null : figure;
+  }
+
   /// Until when the account is stopped as of [now] ([spentUntil]). Null while it runs.
   DateTime? limitedUntil(DateTime now) => spentUntil(windows, now);
 
