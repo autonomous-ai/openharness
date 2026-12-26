@@ -41,7 +41,7 @@ export function fakeCore(over: Overrides = {}): CoreApi {
       ...over.agents,
     },
     turns: {
-      send: vi.fn(), stop: vi.fn(), recent: vi.fn(async () => []), asks: vi.fn(async () => []),
+      send: vi.fn(), stop: vi.fn(async () => true), recent: vi.fn(async () => []), asks: vi.fn(async () => []),
       deliver: vi.fn(), cancelDelivery: vi.fn(() => false), onDelivery: vi.fn(() => () => {}),
       ...over.turns,
     },

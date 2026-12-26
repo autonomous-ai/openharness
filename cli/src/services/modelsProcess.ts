@@ -100,7 +100,7 @@ export function modelsCoreApi(dataDir: string, ask: (query: string, payload?: Pa
       activity: UNASKED.activity,
       summaries: UNASKED.summaries,
     },
-    turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
+    turns: { send: () => {}, stop: async () => false, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
     questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory: () => undefined, lastTurn: UNASKED.lastTurn },
 

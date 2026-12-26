@@ -358,6 +358,12 @@ describe('the core\'s doors, across the link', () => {
       f.answer('openQuestion', answer)
       expect(await api.questions.open('a1')).toBeNull()
     }
+    // A Stop says whether it did what was asked: one the core did not answer, as its link broke, did not.
+    for (const [answer, ok] of [[{ ok: true }, true], [{ ok: false }, false], [{ error: 'QUERY_FAILED' }, false], [new Error('the core went away'), false]] as const) {
+      f.answer('stop', answer)
+      expect(await api.turns.stop('a1')).toBe(ok)
+      expect(f.queries.at(-1)).toEqual(['stop', { agentId: 'a1' }])
+    }
     // The account through the link every service in its own process uses (services/accountLink.ts).
     f.answer('access_token', { token: 'secret' })
     expect(await api.account.accessToken({ force: true })).toBe('secret')
@@ -371,7 +377,6 @@ describe('the core\'s doors, across the link', () => {
     expect(await api.account.machines()).toEqual({ status: 502, body: {} })
     api.agents.setRuntime('a1', 'opus', 'high')
     api.turns.send('a1', 'hello')
-    api.turns.stop('a1')
     api.questions.answer('a1', 'r1', { q: 'Coffee' })
     api.clients.sendLocal({ type: 'dial_focus', payload: {} })
     expect(api.clients.sendToWindow('w1', { type: 'dial_form', payload: {} })).toBe(true)
@@ -383,7 +388,6 @@ describe('the core\'s doors, across the link', () => {
     expect(f.notices).toEqual([
       ['setRuntime', { agentId: 'a1', model: 'opus', effort: 'high' }],
       ['turn', { agentId: 'a1', text: 'hello' }],
-      ['stop', { agentId: 'a1' }],
       ['answer', { agentId: 'a1', requestId: 'r1', answers: { q: 'Coffee' } }],
       ['sendLocal', { frame: { type: 'dial_focus', payload: {} } }],
       ['sendToWindow', { connId: 'w1', frame: { type: 'dial_form', payload: {} } }],
@@ -396,8 +400,9 @@ describe('the core\'s doors, across the link', () => {
     // Gone from the core: told nothing, and a bridge's ask says it did not go.
     f.options().onDisconnected!()
     api.turns.send('a1', 'lost')
+    expect(await api.turns.stop('a1')).toBe(false)
     expect(api.clients.sendToWindow('w1', { type: 'dial_form', payload: {} })).toBe(false)
-    expect(f.notices).toHaveLength(8)
+    expect(f.notices).toHaveLength(7)
   })
 
   // A dial says hello before its process is connected to a core that just started (2026-10-09, a user's

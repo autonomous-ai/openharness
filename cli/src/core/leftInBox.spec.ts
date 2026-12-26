@@ -15,7 +15,7 @@ import { LeftInBox, MARK_MAX_MS, MAX_STOPS } from './leftInBox.js'
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
 const rule = '─'.repeat(60)
 const screens = {
-  claude: (...rows: string[]) => ['● Done.', '', rule, `❯ ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  ? for shortcuts'].join('\n'),
+  claude: (...rows: string[]) => ['● Done.', '', '✻ Brewed for 3s · done 8:41 AM', '', rule, `❯ ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  ? for shortcuts'].join('\n'),
   codex: (...rows: string[]) => ['• Done.', '', rule, `\u001b[1m›\u001b[22m ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  gpt-5.2 default · ~/work'].join('\n'),
   agy: (...rows: string[]) => ['  Done.', '', rule, `> ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, ...rows[0] ? [] : ['? for shortcuts      Gemini 4 Neon · high']].join('\n'),
 }
@@ -23,6 +23,8 @@ const screens = {
  *  (engines/codex/__fixtures__/stop-message-waiting-*): its Stop reads both (#6069). */
 const codexAtWork = (waiting: string[]) => ['• Working \u001b[2m(2s • \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m · 1 background terminal running · /ps to view…', '', ...waiting.length
   ? ['• Messages to be submitted after next tool call (press esc to interrupt and send', '  immediately)', ...waiting.map((text) => `  ↳ ${text.replaceAll('\n', '\n    ')}`), ''] : [], ''].join('\n')
+/** What each draws there: Claude Code's spinner a blank row over its box, agy's right on it, or on the rows of its queue. */
+const atWorkOf = { codex: codexAtWork, claude: () => '✻ Working… (3s)\n\n', agy: (waiting: string[]) => ['⠋ Working…', ...waiting.map((text) => `▸ ${text.split('\n')[0]}`), ''].join('\n') }
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
 /** The permission an engine itself draws: agy's own, as its reader reads no other engine's dialog as one (#6060). */
 const permissionOf = (engine: string): string => engine === 'agy'
@@ -46,7 +48,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
   const drawn = (): string => {
     const screen = screens[engine](...t.box.split('\n'))
     // Between what it said and its box: its Stop reads up from the box, and a row of the conversation ends that read.
-    return engine === 'codex' && t.working ? screen.replace('• Done.\n\n', (said) => said + codexAtWork(t.queue)) : screen
+    return t.working ? screen.replace(/^(.*Done\.\n\n)(?:✻ Brewed.*\n\n)?/, (_all, said: string) => said + atWorkOf[engine](t.queue)) : screen
   }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
@@ -922,9 +924,8 @@ const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
 describe('the two routes into one box', () => {
   beforeEach(() => { vi.useFakeTimers() })
-  // Codex's Stop presses nothing on a box no turn reads: the words stay there, unsent, and an idle Codex is not quit (#6069).
+  // A Stop presses nothing on a box no turn reads: the words stay there, unsent, and an idle engine is not quit (#6069, #6216).
   const stopping = ['claude', 'codex'] as const
-  const stopKeys = { claude: ['C-c'], codex: [] }
   afterEach(() => { vi.useRealTimers() })
 
   it('a person\'s message left there is sent before the dial\'s, each alone', async () => {
@@ -984,7 +985,7 @@ describe('the two routes into one box', () => {
     r.whileTyping()
     r.t.readable = true
     await pass(5_000)
-    expect(r.t).toMatchObject({ box: 'from the dial', sent: [], keys: stopKeys[engine] })
+    expect(r.t).toMatchObject({ box: 'from the dial', sent: [], keys: [] })
     expect(r.events).toEqual(['d1 queued', 'd1 unknown'])
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
@@ -1012,7 +1013,7 @@ describe('the two routes into one box', () => {
     await pass(100)
     r.t.leased = () => { r.input.cancel('a1') }
     await pass(20_000)
-    expect(r.t.keys).toEqual(stopKeys[engine])
+    expect(r.t.keys).toEqual([])
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
@@ -1023,7 +1024,7 @@ describe('the two routes into one box', () => {
     await pass(100)
     r.input.cancel('a1')
     await pass(2_000)
-    expect(r.t.keys).toEqual(stopKeys[engine])
+    expect(r.t.keys).toEqual([])
     expect(r.events.at(-1)).toBe('d1 unknown')
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
@@ -1154,13 +1155,15 @@ describe('the two routes into one box', () => {
     r.input.cancel('a1')
     r.input.submit('a1', 'by delivery', 'd1')
     await pass(PANE_WAIT_MAX_MS + 5_000)
-    expect(r.said.slice(2)).toEqual([messageBehindText('claude', true)])
+    // The dialog stays open here, so the Stop says the turn goes on under it (#6069).
+    expect(r.said.slice(2)).toEqual([inlineSubmission.stop('claude')!.notStoppedText, messageBehindText('claude', true)])
     r.t.dialog = null
     r.input.onTurnEnded('a1')
     await pass(1_000)
-    expect(r.said.slice(3)).toEqual([messageBehindText('claude')])
-    // Its Stop is Esc, as the person would press at the dialog (#6141); the words stay in the box (a real Claude Code 2.1.358).
-    expect(r.t).toMatchObject({ box: 'the first ask', sent: [], keys: ['Escape'] })
+    expect(r.said.slice(4)).toEqual([messageBehindText('claude')])
+    // Its Stop is Esc, as the person would press at the dialog (#6141), and again as this one stays; the words stay in the box
+    // (a real Claude Code 2.1.358).
+    expect(r.t).toMatchObject({ box: 'the first ask', sent: [], keys: ['Escape', 'Escape'] })
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
@@ -1185,16 +1188,17 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
   /** `reply`: a program's `harness reply` for the person, which Agent Messages types too (messages/mailbox.ts). */
   type From = 'app' | 'teammate' | 'dial' | 'reply'
   type StopKey = (r: ReturnType<typeof build>, key: string) => void
-  /** agy's Ctrl-C: the queue is back in place of what the box held, which stays with none. */
+  /** agy's Esc: the queue is back in place of what the box held, which stays with none. */
   const replaces: StopKey = ({ t }) => {
     t.working = false
     if (t.queue.length) t.box = t.queue.splice(0).join('\n')
   }
   /** Claude Code's: what it queued goes as a turn of its own, and its box stays as it is. */
-  const runs: StopKey = ({ t }) => {
+  const runs: StopKey = ({ t, input }) => {
     const queued = t.queue.splice(0).join('\n')
     t.working = false
-    if (queued) { t.sent.push(queued); t.began!(queued) }
+    // The end it writes of the turn stopped comes first: what it draws next is another's (#6216).
+    if (queued) { input.onTurnEnded('a1'); t.sent.push(queued); t.began!(queued) }
     // Stopped before it said anything, a prompt is put back in the box.
     else if (!t.box) t.box = t.sent.at(-1) ?? ''
   }
@@ -1206,8 +1210,10 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     else replaces(r, key)
   }
   const ways = { agy: replaces, claude: runs, codex }
-  /** The key of a Stop that finds nothing the engine holds for later: Codex's box is kept by it (#6069). */
-  const aloneKey = { agy: 'C-c', claude: 'C-c', codex: 'Escape' }
+  /** The key of a Stop that finds nothing the engine holds for later: the box is kept by it (#6069, #6216). */
+  const aloneKey = 'Escape'
+  /** With a message waiting: Codex's Ctrl-C gives it back to the box, which agy's Esc does. */
+  const queuedKey = { agy: 'Escape', claude: 'Escape', codex: 'C-c' }
   /** [a]'s agent under a daemon of its own, its engine queueing what it is sent in a turn. */
   const driven = (engine: keyof typeof ways, stopped: StopKey, a?: ReturnType<typeof agent>) => {
     const r = build(engine, a)
@@ -1242,10 +1248,10 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.t.queue).toEqual(words)
       await r.stop()
       await pass(30 * 60_000)
-      expect(r.t).toMatchObject({ box: left, sent: [], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: left, sent: [], keys: [queuedKey[engine]] })
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ box: '', sent: [left], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      expect(r.t).toMatchObject({ box: '', sent: [left], queue: ['go on'], keys: [queuedKey[engine], 'Enter'] })
       expect(r.said).toEqual([])
       r.done()
     })
@@ -1256,7 +1262,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.stop()
       await r.send('go on', from)
       await pass(5_000)
-      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1'], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1'], queue: ['go on'], keys: [queuedKey[engine], 'Enter'] })
       r.done()
     })
 
@@ -1307,7 +1313,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.t.box).toBe(box)
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ sent: [`${box}go on`], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ sent: [`${box}go on`], keys: [queuedKey[engine]] })
       r.done()
     })
 
@@ -1317,7 +1323,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.stop()
       await r.send('the build is red')
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: [queuedKey[engine]] })
       r.done()
     })
 
@@ -1328,7 +1334,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.t.box = 'review 3f2a9c1 later. '
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1 later. go on'], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1 later. go on'], keys: [queuedKey[engine]] })
       r.done()
     })
 
@@ -1339,7 +1345,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.stop()
       await r.stop()
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nthe build is red', sent: [], keys: engine === 'codex' ? ['C-c'] : ['C-c', 'C-c'] })
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nthe build is red', sent: [], keys: [queuedKey[engine]] })
       await r.send('go on', 'app')
       await pass(5_000)
       expect(r.t).toMatchObject({ sent: ['review 3f2a9c1\nthe build is red'], queue: ['go on'] })
@@ -1386,7 +1392,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const r = atWork(engine)
       await hold(r, 'review 3f2a9c1', 'teammate')
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], queue: [], keys: [aloneKey[engine]] })
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], queue: [], keys: [aloneKey] })
       await r.send('go on', 'app')
       await pass(5_000)
       expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
@@ -1402,7 +1408,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         for (const text of others) await r.send(text)
         await hold(r, LAST, 'teammate')
         await pass(3_000)
-        expect(r.t).toMatchObject({ box: others.join('\n'), sent: [], queue: [], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ box: others.join('\n'), sent: [], queue: [], keys: [queuedKey[engine]] })
         // Its mailbox has it again (messages/mailbox.ts), and tries it as a message of its own.
         const id = `team:msg:${others.length + 1}`
         expect(r.events.filter((event) => event.startsWith(id) && !event.endsWith('queued'))).toEqual([`${id} rejected`])
@@ -1415,7 +1421,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
           const others = await back(r, OTHERS.slice(0, count), hold)
           await r.send(LAST)
           await pass(5_000)
-          expect(r.t).toMatchObject({ box: '', sent: [others], queue: [LAST], keys: ['C-c', 'Enter'] })
+          expect(r.t).toMatchObject({ box: '', sent: [others], queue: [LAST], keys: [queuedKey[engine], 'Enter'] })
           expect(r.said).toEqual([])
           r.done()
         })
@@ -1427,7 +1433,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         await pass(5_000)
         await r.send(LAST)
         await pass(5_000)
-        expect(r.t).toMatchObject({ box: '', sent: [others], queue: ['go on', LAST], keys: ['C-c', 'Enter'] })
+        expect(r.t).toMatchObject({ box: '', sent: [others], queue: ['go on', LAST], keys: [queuedKey[engine], 'Enter'] })
         r.done()
       })
     })
@@ -1436,7 +1442,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     it('a Stop whose key was refused left the last one alone in the box: nothing moved, and it goes before the person\'s next message', async () => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')
-      r.whileTyping(() => { r.t.dialog = permission })
+      r.whileTyping(() => { r.t.dialog = permissionOf(engine) })
       await r.send('see the log')
       r.whileTyping()
       r.t.enterLease = false
@@ -1456,10 +1462,10 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await held[0][1](r, 'see the log', 'teammate')
       await pass(30_000)
       expect(r.events.at(-1)).toBe('team:msg:2 unknown')
-      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nsee the log', sent: [], queue: [], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nsee the log', sent: [], queue: [], keys: [queuedKey[engine]] })
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nsee the log'], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nsee the log'], queue: ['go on'], keys: [queuedKey[engine], 'Enter'] })
       r.done()
     })
 
@@ -1471,7 +1477,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await hold(r, 'from the person', from)
       await r.send('go on', 'app')
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: [aloneKey[engine]] })
+      expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: [aloneKey] })
       expect(r.said.at(-1)).toContain('prompt still holds an earlier one')
       r.done()
     })
@@ -1481,16 +1487,17 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.send('review 3f2a9c1')
       await r.stop()
       await r.send('go on', 'app')
-      // The turn went on under the dialog: the Stop says so first (#6069).
-      const notStopped = engine === 'codex' ? [inlineSubmission.policy('codex')!.stop!.notStoppedText] : []
-      expect(r.said).toEqual([...notStopped, messageHoldText(engine, 'permission_open')])
+      await pass(5_000)
+      // The turn went on under the dialog: the Stop says so first (#6069). Codex's queue would be sent by a second key; agy
+      // gets one, as its turn still shows (#6216).
+      expect(r.said).toEqual([inlineSubmission.stop(engine)!.notStoppedText, messageHoldText(engine, 'permission_open')])
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: engine === 'codex' ? ['C-c'] : ['Escape', 'Escape'] })
       Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
       await r.send('go on', 'app')
       await pass(5_000)
       expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
-      expect(r.said).toHaveLength(notStopped.length + 1)
+      expect(r.said).toHaveLength(2)
       r.done()
     })
 
@@ -1505,7 +1512,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.t.readable = true
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'], keys: [queuedKey[engine], 'Enter'] })
       r.done()
     })
 
@@ -1524,7 +1531,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         become(r, now)
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: [queuedKey[engine]] })
         r.done()
       })
 
@@ -1535,7 +1542,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         await r.stop()
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: [queuedKey[engine]] })
         r.done()
       })
 
@@ -1547,7 +1554,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         r.done()
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: [queuedKey[engine]] })
         expect(r.said).toEqual([messageBehindText(engine)])
         r.done()
       })
@@ -1561,7 +1568,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const r = atWork(engine)
       await r.send(WORDS)
       await r.stop()
-      expect(r.t).toMatchObject({ box: WORDS, keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: WORDS, keys: [queuedKey[engine]] })
       return r
     }
     /** The daemon that takes over: the same pane, row and terminal, and nothing in memory. */
@@ -1576,7 +1583,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.t.session.wordsInBox).toEqual({ process: r.t.session.processIdentity, at: expect.any(Number) })
       const b = await restarted(r), next = await b.ask('go on')
       await pass(60_000)
-      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: ['C-c'] })
+      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: [queuedKey[engine]] })
       expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
       b.t.box = ''
       await pass(2_000)
@@ -1589,7 +1596,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const b = await restarted(await putBack())
       await b.send('see the log')
       expect(b.events).toEqual(['team:msg:1 queued', 'team:msg:1 rejected'])
-      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: ['C-c'] })
+      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: [queuedKey[engine]] })
       b.done()
     })
 
@@ -1688,6 +1695,19 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const { r, heard } = await stopped('agy', 'teammate', (late, key) => { setTimeout(ways.agy, 600, late, key) })
       expect(heard).toEqual(['rejected'])
       expect(r.t.box).toBe(HELD.teammate)
+      r.done()
+    })
+
+    // The key would put what waits in place of them.
+    it('agy, the person\'s words behind it as the Stop comes: no key goes in, and they are told', async () => {
+      const r = atWork('agy')
+      await r.send(HELD.teammate)
+      r.whileTyping(() => { r.t.box += ' and mine'; r.input.cancel('a1') })
+      await r.send(LAST)
+      r.whileTyping()
+      await pass(3_000)
+      expect(r.t).toMatchObject({ box: `${LAST} and mine`, queue: [HELD.teammate], sent: [], keys: [] })
+      expect(r.said).toEqual([inlineSubmission.stop('agy')!.unsentText])
       r.done()
     })
 
@@ -2000,7 +2020,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const second = await r.ask('two')
       await pass(30_000)
       expect(r.t).toMatchObject(engine === 'claude' ? { box: '', sent: ['one'] } : { box: 'one', sent: [] })
-      expect(r.t.keys).toEqual(['C-c'])
+      expect(r.t.keys).toEqual([queuedKey[engine]])
       expect(first.told()).toEqual([['sent']])
       expect(second.told()).toEqual([['refused', STOPPED]])
       r.done()
@@ -2014,7 +2034,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.ask('two')
       await pass(30_000)
       expect(r.t).toMatchObject(engine === 'claude' ? { box: '', sent: ['review 3f2a9c1'] } : { box: 'review 3f2a9c1', sent: [] })
-      expect(r.t.keys).toEqual(['C-c'])
+      expect(r.t.keys).toEqual([queuedKey[engine]])
       r.done()
     })
 
@@ -2041,20 +2061,20 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       return r
     }
 
-    // Codex's Ctrl-C put it back in the box, the message awaiting its turn: the person is told it waits there.
+    // The key put it back in the box, the message awaiting its turn: the person is told it waits there.
     it('queued when the Stop came, it was said to be sent as it was typed: said to wait in the box at most, and it is never sent by Harness', async () => {
       const r = atWork(engine), first = await r.ask('from the app')
       await r.stop()
       await pass(30 * 60_000)
       expect(first.told()).toEqual([['sent']])
       expect(first.counted).toEqual(['cancelled'])
-      expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: [queuedKey[engine]] })
       // The next is typed into the box as it stands, and goes with it: its turn is what the box was read to hold, then the
       // message (#6124); agy's begins while the message is still being written.
       const next = await r.ask('what is wrong with this row?')
       expect(r.t.sent).toEqual(['from the appwhat is wrong with this row?'])
       expect(next.told()).toEqual([['sent']])
-      expect(r.said).toEqual(engine === 'codex' ? [messageStillWaitsText('codex')] : [])
+      expect(r.said).toEqual([messageStillWaitsText(engine)])
       r.done()
     })
 
@@ -2067,7 +2087,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await pass(60_000)
       expect(first.told()).toEqual([['cancelled']])
       expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
-      expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: [aloneKey[engine]] })
+      expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: [aloneKey] })
       r.t.box = ''
       await pass(2_000)
       expect(next.told().slice(1)).toEqual([['sent']])
@@ -2083,7 +2103,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.send('from the dial', 'dial')
       r.input.onTurnEnded('a1'); r.deviceInput.onTurnEnded('a1')
       await pass(5_000)
-      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1'], queue: ['go on', 'the build is red', 'from the dial'], keys: ['C-c', 'Enter'] })
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1'], queue: ['go on', 'the build is red', 'from the dial'], keys: [queuedKey[engine], 'Enter'] })
       expect(next.told()).toEqual([['sent']])
       expect(r.outcomes).toHaveLength(1)
       r.done()
@@ -2099,7 +2119,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         await pass(ms)
         expect(next.told()).toEqual([['refused', messageHoldText(engine, hold)]])
         expect(next.counted).toEqual(['held'])
-        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: [queuedKey[engine]] })
         r.done()
       })
   })
@@ -2186,7 +2206,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     await r.send('go on', 'app')
     await pass(1_000)
     expect(r.said).toEqual([messageBehindText('agy')])
-    expect(r.t).toMatchObject({ box: '[Pasted text #1 +32 lines]', sent: [], keys: ['C-c'] })
+    expect(r.t).toMatchObject({ box: '[Pasted text #1 +32 lines]', sent: [], keys: ['Escape'] })
     // Cleared by hand, it goes in.
     r.t.box = ''
     await pass(2_000)
@@ -2201,7 +2221,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     vi.spyOn(r.deps.submission, 'read').mockResolvedValue(null as never)
     await r.send('the build is red')
     expect(r.events.slice(-2)).toEqual(['team:msg:2 queued', 'team:msg:2 rejected'])
-    expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+    expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['Escape'] })
     r.done()
   })
 
@@ -2401,7 +2421,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nthe build is red'] })
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nthe build is red'], queue: ['go on'], keys: ['C-c'] })
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nthe build is red'], queue: ['go on'], keys: ['Escape'] })
       r.done()
     })
 

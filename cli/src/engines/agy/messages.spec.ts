@@ -11,7 +11,7 @@ import { messageBehindText, messageHoldText, messageWaitsText, type MessageHold 
 import type { RegisteredSession } from '../../lib/registry.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
-import { submissionPolicy } from '../submissionPolicies.js'
+import { stopPolicy, submissionPolicy } from '../submissionPolicies.js'
 import { agySubmission } from './submission.js'
 
 const fixture = (name: string): string => {
@@ -48,7 +48,7 @@ function agy(screen: string, ...next: string[]) {
   const { input } = createInput({
     readScreen: readInlineScreen,
     // As on macOS and Linux: on Windows agy's own code names no key (submission.spec.ts).
-    submission: createSubmissions({ policy: submissionPolicy, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
+    submission: createSubmissions({ policy: submissionPolicy, stop: stopPolicy, seesTurns: () => false, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
       inline: () => agySubmission({ platform: 'darwin' }) }),
     resolve, byAgent: resolve, markWordsInBox: () => {},
     terminal: {
@@ -261,7 +261,7 @@ describe('what became of a message to agy', () => {
     await pass(50)
     a.input.cancel('h1')
     await pass(LONG)
-    expect(a.t).toMatchObject({ pane: ['half a thought', 'Enter', 'C-c'], told: [] })
+    expect(a.t).toMatchObject({ pane: ['half a thought', 'Enter', 'Escape'], told: [] })
     expect(from === 'team' ? a.heard() : a.t.said).toEqual(from === 'team' ? ['queued', 'unknown cancelled_after_paste'] : ['cancelled'])
   })
 
@@ -289,7 +289,7 @@ describe('what became of a message to agy', () => {
     input.onTurnStarted('h1', HEADED)
     app(SHORT)
     await pass(1)
-    expect(t.pane).toEqual(['C-c', HEADED, 'Enter', SHORT, 'Enter', 'M-m'])
+    expect(t.pane).toEqual(['Escape', HEADED, 'Enter', SHORT, 'Enter', 'M-m'])
     input.onTurnEnded('h1')
     await pass(LONG)
     expect(heard()).toEqual(['queued', 'delivered', 'started'])
@@ -302,7 +302,7 @@ describe('what became of a message to agy', () => {
     t.onPaste = () => { t.onPaste = undefined; input.cancel('h1') }
     app('half a thought')
     await pass(1_000)
-    expect(t).toMatchObject({ pane: ['half a thought', 'C-c'], said: ['cancelled'], told: [] })
+    expect(t).toMatchObject({ pane: ['half a thought', 'Escape'], said: ['cancelled'], told: [] })
     app(SHORT)
     await pass(10_000)
     expect(t.pane).toHaveLength(2)
@@ -310,7 +310,7 @@ describe('what became of a message to agy', () => {
     t.next = [WORKING]
     t.screen = fixture('idle-after-cancel-110x32')
     await pass(2_000)
-    expect(t.pane).toEqual(['half a thought', 'C-c', SHORT, 'Enter'])
+    expect(t.pane).toEqual(['half a thought', 'Escape', SHORT, 'Enter'])
     expect(t.told).toHaveLength(1)
   })
 })

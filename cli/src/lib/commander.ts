@@ -1189,8 +1189,8 @@ export class CommanderMirror {
     this.fullTexts.set(sessionId, kept)
   }
 
-  /** Turn cancelled (web/device C-c). The claude turn is killed with no end_turn line, so no turn_ended
-   *  fires and the recap flow never closes the device's busy tile — it would spin "Working…" forever. Abort
+  /** Turn stopped by the person: an end told as aborted comes here, and so does a Stop with no end to tell
+   *  (core/turns/cancel.ts). It gets no recap, which is what closes the device's busy tile otherwise. Abort
    *  any in-flight recap (so a killed turn can't emit a late summary + beep) and send a bare `done`, which
    *  the device treats as "clear the processing status, keep the last card" (no recap, no beep). The session
    *  stays alive; the next prompt reopens a fresh turn. Mirrors forget() but WITHOUT dropping the state. */

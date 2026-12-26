@@ -54,6 +54,7 @@ final _cut = {
   'mcp-elicitation-form-text-2.1.358-40x24',
   'mcp-elicitation-form-text-2.1.358-80x24',
   'mcp-elicitation-form-text-required-2.1.358-80x24',
+  'stop-form-2.1.358-80x24',
 };
 
 /// Those cut above their question: nothing to show, today as before.
@@ -146,9 +147,9 @@ void main() {
     // #6144's two of Claude Code's question back at the bottom after a scroll, whole, #6158's 36 of Claude Code's tab
     // bar, its Submit tab and a question's own Submit row, eleven of 2.1.358's MCP forms, #6173's question over a
     // cleared draft, #6176's Codex approval over a message put back, #6177's four of a fetch an ask rule raised,
-    // #6254's twelve of boxes to tick over `space to toggle` and its five at the phones' widths, and #6262's fifteen of
-    // Codex's forms of questions.
-    expect(read, hasLength(214));
+    // #6216's form of an MCP server that a Stop closes, #6254's twelve of boxes to tick over `space to toggle` and its
+    // five at the phones' widths, and #6262's fifteen of Codex's forms of questions.
+    expect(read, hasLength(215));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.

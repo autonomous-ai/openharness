@@ -169,7 +169,8 @@ export type TerminalCreateResult<Ref extends TerminalRuntimeRef = TerminalRuntim
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
 export type TerminalReadResult<T> =
-  | { state: 'succeeded'; value: T }
+  /** [pane]: a sized capture's alone. */
+  | { state: 'succeeded'; value: T; pane?: PaneDrawn }
   | { state: 'failed'; reason: string }
 
 export type TerminalLogicalKey =
@@ -212,7 +213,15 @@ export interface TerminalCaptureOptions {
   mode?: TerminalCaptureMode
   historyLines?: number
   ansi?: boolean
+  /** Ask how the pane is drawn too, of the text's own moment. */
+  sized?: boolean
 }
+
+/** How a pane was drawn as it was captured: its size, and whether on its alternate screen. */
+export interface PaneDrawn { cols: number; rows: number; alternate: boolean }
+
+/** A pane's text and how it was drawn; no `pane` where its terminal can't say it. */
+export interface SizedCapture { text: string; pane?: PaneDrawn }
 
 export interface TerminalProcessExpectation {
   engine: AgentEngine

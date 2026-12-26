@@ -335,3 +335,8 @@ Codex draws that bullet as `•` or `◦`, whichever it is at a redraw; it stays
 
 Real captures (`tmux capture-pane -e`) of Codex in a container, in `/tmp/work` on a stand-in model, with no account. Nothing in them is
 written over.
+
+## Codex 0.180.0 with its list open while it thinks (#6216)
+
+`stop-list-open-thinking-0.180.0-80x24.txt`: a turn waiting on the model with the `/` list open. Its working line stays over the box.
+Captured by the tester as above; only the folder's name is written over, with one of the same length.

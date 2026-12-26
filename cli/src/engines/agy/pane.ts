@@ -66,21 +66,39 @@ export interface AgyTall { above: number; rows: string[]; columns: number }
 /** `top`: the row of its top rule. `text`: '' for agy's placeholder. */
 interface Box { top: number; shell: boolean; text: string; tall?: AgyTall; tray: string[]; footer: string; list: boolean }
 
-/** [background]: what runs on with no turn at work ([leftRunning]). */
-export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean; background?: number } {
+/** [background]: what runs on with no turn at work ([leftRunning]). [waiting]: messages wait in its queue. [turn]: whether a
+ *  turn is drawn at work, whatever the box holds; none with no box on screen. */
+export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean; background?: number; waiting?: true; turn?: ScreenReading['turn'] } {
   const { lines, raw } = screenLines(capture)
   const box = liveBox(lines, raw)
   if (!box) return { pane: { idle: false, plan: false, dialog: dialogOpen(lines), draft: false }, composer: 'absent', activity: null, working: false }
   const draft = box.shell || box.text !== ''
   const background = leftRunning(lines, box)
+  // Under an open list its `esc to cancel` closes the list, in a turn or not.
+  const idle = HINT.test(box.footer) && !draft
+  const drawn = (WORKING_ROW.test(box.footer) && !box.list && !box.shell) || spins(lines, box)
   return {
-    pane: { idle: HINT.test(box.footer) && !draft, plan: false, dialog: false, draft },
+    pane: { idle, plan: false, dialog: false, draft },
     // Shell mode's box is no composer: a message typed there would run as a command.
     composer: box.list ? 'popup' : box.shell ? 'absent' : 'ready',
     activity: box.tray.length ? { label: 'background task', indicator: box.tray.join(' ') } : null,
     working: !draft && WORKING_ROW.test(box.footer),
     ...(background > 0 && { background }),
+    // One being sent too: until the agent reads it, a Stop puts it back in the box.
+    ...(drawn && over(lines, box).some((row) => QUEUED.test(row)) && { waiting: true as const }),
+    turn: { drawn, ...(!drawn && (box.tray.some((row) => row.startsWith('● Agent(')) ? { agents: true as const } : idle && { empty: true as const })) },
   }
+}
+
+/** agy's spinner right over its box: a turn at work, also where a status line of the person's takes the place of its own row. */
+function spins(lines: string[], box: Box): boolean {
+  return over(lines, box).some((row) => SPINNER.test(row))
+}
+
+/** The rows right over its box, down from the last blank one. */
+function over(lines: string[], box: Box): string[] {
+  const above = lines.slice(0, box.top)
+  return above.slice(above.lastIndexOf('') + 1)
 }
 
 /** How many commands the tray says run on after the turn, a waiting sub-agent's among them (#6127). 0 too where that can't
@@ -88,8 +106,7 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
  *  that is neither, a sub-agent at work among them. Nor is a folded tray counted: past 4 rows, 2 in a short pane, agy ends it
  *  `↓ 7 more`, and what is folded may be a sub-agent at work. */
 function leftRunning(lines: string[], box: Box): number {
-  const over = lines.slice(0, box.top)
-  if (WORKING_ROW.test(box.footer) || over.slice(over.lastIndexOf('') + 1).some((row) => SPINNER.test(row))) return 0
+  if (WORKING_ROW.test(box.footer) || spins(lines, box)) return 0
   const counts = box.tray.map((row) => RUNNING_ROW.test(row) ? 1 : Number(WAITING_HELPER.exec(row)?.[1] ?? 0))
   return counts.includes(0) ? 0 : counts.reduce((sum, count) => sum + count, 0)
 }

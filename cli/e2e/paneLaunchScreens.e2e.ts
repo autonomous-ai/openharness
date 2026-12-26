@@ -16,7 +16,7 @@ import { updateWaiting } from './harness/updateWaiting.js'
 type Engine = 'claude' | 'codex'
 
 /** Words of each fake engine's launch screen (harness/fakeEngine.mjs) that no frame or log line may hold. */
-const WORDS: Record<Engine, string> = { claude: 'Quick safety check', codex: 'Update available' }
+const WORDS: Record<Engine, string> = { claude: 'Files here can run code', codex: 'Update available' }
 const KIND: Record<Engine, string> = { claude: 'trust', codex: 'update' }
 /** The launch read's first window is 10.5 s from the create, and a screen drawn after it is read at the back-off's first
  *  step, 1 min on: a loaded runner can start the fake engine past the window, so the ring is waited for up to that read

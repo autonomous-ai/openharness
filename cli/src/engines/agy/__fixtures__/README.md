@@ -13,6 +13,11 @@ sent, at 110 the agent has read it.
 `-two` holds two messages, `-theirs` one the person queued, `-at` one typed with a space behind it. A text taller than the box, `-wide`
 (1,182 letters in one line) and `-many-lines` (31), shows its last rows under `↑ N more lines`, which counts rows as wrapped. What was typed for the rest is in `stopped-typed.json`.
 
+`working-draft` at 80 columns and `stopped-draft` are a turn with words in the box and the same a second after Esc, `working-queued`
+at 80 and `stopped-queued` one with a message in its queue, which Esc puts back in the box, `working-sending` one whose message has its
+key pressed and is not read yet, which Esc puts back too (`stopped-sending`), over any words that are there (`working-sending-draft`), `working-list` and
+`working-list-closed` one with the `/` list open and after Esc, which only closes it (#6216).
+
 `background-*` (#6127) are a turn that is over with something left: `-waiting` a command, `-helper-waiting` a sub-agent that ended its own
 turn to wait for its command, `-helper-working` one at work, `-tasks-open` the `/tasks` list over the first, `-folded` 11 commands, of which the tray
 shows 4 at 130 × 40 and 2 at 42 × 24, over `↓ 7 more` and `↓ 9 more`. They ran in `/tmp/work` on a

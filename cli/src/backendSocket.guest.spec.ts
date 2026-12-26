@@ -162,7 +162,7 @@ describe('a guest session', () => {
     const asking = createQuestions({
       questionControlFor: () => undefined, readQuestion: async () => ({ question: null, dialog: null }),
       resolve: (id) => ({ agentId: id, sessionId: id, engine: 'claude' }) as RegisteredSession,
-      terminal: { captureTerminal: async () => null, submitTerminal: async () => true, keyTerminal: async () => true },
+      terminal: { captureSized: async () => null, submitTerminal: async () => true, keyTerminal: async () => true },
       acquireTerminalControl: () => null, clients: socket, agentIdFor: (sessionId) => sessionId, sessionTurnOpen: () => true,
       liveTurn: () => undefined,
       someoneCanAnswer: () => socket.hasRemoteApp(), followedByTool: () => false, deviceInput: { setUserAction: () => {} }, waitOver: () => {},

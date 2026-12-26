@@ -1,0 +1,60 @@
+[38;5;174mWelcome[39m [38;5;174mto[39m [38;5;174mClaude[39m [38;5;174mCode
+[38;5;248mv2.1.358
+
+[39m [1mClaude Code can be used 
+[0m [1mwith your Claude 
+[0m [1msubscription or[0m [1mbilled [0m   
+ [1mbased[0m [1mon API usage through 
+[0m [1myour Console account.
+[0m                          
+ Select login method:
+
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mClaude account with 
+[39m      [38;5;153msubscription · 
+[39m      [38;5;248mIndividual, Team, or 
+[39m      [38;5;248mEnterprise[39m           
+   [38;5;248m2. [39mAnthropic Console    
+      account · [38;5;248mAPI usage [39m 
+      [38;5;248mbilling[39m              
+   [38;5;248m3. [39m3rd-party platform ·
+      [38;5;248mBedrock, Microsoft [39m  
+      [38;5;248mFoundry, Google Vertex
+[39m      [38;5;248mAI[39m                 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

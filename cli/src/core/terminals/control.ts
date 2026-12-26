@@ -10,7 +10,7 @@
 import { isTerminalEngine } from '../../engines/types.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
-import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type SizedCapture, type SubmitOptions, type TerminalActionResult, type TerminalCaptureOptions } from '../../lib/terminalTypes.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
 
 export type TerminalControlBackend = Pick<TerminalBackendCoordinator,
@@ -67,7 +67,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     controlLeases.delete(agentId)
     if (pinnedControls.has(agentId)) invalidControls.add(agentId)
   }
-  const captureTerminal = async (target: string, historyLines?: number): Promise<string | null> => {
+  const readTerminal = async (target: string, options: TerminalCaptureOptions): Promise<SizedCapture | null> => {
     const session = terminalSession(target)
     if (!session) return null
     // Registry rows (including their runtime/process objects) can change in place while tmux reads.
@@ -85,10 +85,14 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if ((activeLease || pinned) && !leased) return null
     if (!current()) return null
     const result = leased
-      ? await terminals.captureLease(leased.value, { historyLines })
-      : await terminals.capture(session, { historyLines })
-    return result.state === 'succeeded' && current() ? result.value : null
+      ? await terminals.captureLease(leased.value, options)
+      : await terminals.capture(session, options)
+    return result.state === 'succeeded' && current() ? { text: result.value, pane: result.pane } : null
   }
+  const captureTerminal = async (target: string, historyLines?: number): Promise<string | null> =>
+    (await readTerminal(target, { historyLines }))?.text ?? null
+  /** The same with how the pane is drawn: the questions' reads alone ask for it (lib/questionController.ts). */
+  const captureSized = (target: string, historyLines?: number): Promise<SizedCapture | null> => readTerminal(target, { historyLines, sized: true })
   const terminalActionSucceeded = (result: Awaited<ReturnType<typeof terminals.submitText>>): boolean =>
     result.state === 'succeeded'
   const submitTerminalAction = async (target: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
@@ -116,14 +120,14 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     if (!succeeded && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return succeeded
   }
-  const keyTerminalAction = async (target: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
+  const keyTerminalAction = async (target: string, key: string, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> => {
     const session = terminalSession(target)
     if (!session) return terminalActionNotStarted('terminal session is unavailable')
     const lease = await leasedTerminal(session)
     if (!lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     const current = () => !refused?.(session.agentId) && allowed?.() !== false
     if (!current()) return terminalActionNotStarted('terminal control revoked')
-    const result = await terminals.sendLegacyKeyLease(lease.value, key, current)
+    const result = await (leaveScroll ? terminals.sendLegacyKeyLease(lease.value, key, current, leaveScroll) : terminals.sendLegacyKeyLease(lease.value, key, current))
     if (result.state !== 'succeeded' && pinnedControls.has(session.agentId)) invalidateTerminalControl(session.agentId)
     return result
   }
@@ -160,7 +164,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
   const terminalGone = async (session: RegisteredSession): Promise<boolean> =>
     (await terminals.validate(session)).state === 'gone'
   return {
-    pinnedControls, pinTerminalControl, invalidateTerminalControl, captureTerminal, submitTerminalAction,
+    pinnedControls, pinTerminalControl, invalidateTerminalControl, captureTerminal, captureSized, submitTerminalAction,
     submitTerminal, typeTerminal, keyTerminalAction, keyTerminal, terminalShell, validateTerminal, terminalGone,
   }
 }

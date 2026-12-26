@@ -696,7 +696,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       await daemon.hooksInstalled(['claude'])
       const line = dialogLine('trust')
       /** Words of the fake's trust screen (harness/fakeEngine.mjs) that the row's line does not have. */
-      const MARKER = 'Quick safety check'
+      const MARKER = 'Files here can run code'
       /** Each look's line in B's log: what it found at a dialog and read. */
       const looks = (): string[] => [...daemon.log().matchAll(/\[dialogs\] look · (\d+ found · \d+ read)/g)].map(([, said]) => said!)
 
