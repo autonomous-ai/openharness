@@ -209,6 +209,64 @@ void main() {
     expect(lastUsageSummary.value, 'Limited · resets in 21m');
   });
 
+  // The Settings row is drawn long after the page read it: its Limited and countdown are of the moment it is drawn, so
+  // once the spent window starts over it says the week, never a frozen "Limited · resets in 21m" (#6267).
+  testWidgets("the Settings row's Limited ends with its reset", (tester) async {
+    final now = tester.binding.clock.now();
+    await openPage(tester, [
+      MachineUsage(
+        machineName: 'Studio',
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'claude',
+            fetchedAt: now,
+            windows: [
+              UsageWindow(
+                label: 'Session',
+                usedPercent: 100,
+                resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+              ),
+              UsageWindow(
+                label: kWeeklyWindowLabel,
+                usedPercent: 8,
+                resetsAt: now.add(const Duration(days: 3, hours: 9)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ]);
+    final settings = _Usage(const []);
+    addTearDown(settings.dispose);
+    Widget row() => MaterialApp(
+      theme: buildAppTheme(brightness: Brightness.dark),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => buildUsageSettingsRow(
+            context,
+            settings,
+            now: tester.binding.clock.now,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(row());
+    expect(find.text('Limited · resets in 21m'), findsOneWidget);
+
+    await tester.pump(const Duration(minutes: 11));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(row());
+    expect(find.text('Limited · resets in 10m'), findsOneWidget);
+
+    await tester.pump(const Duration(minutes: 11));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(row());
+    expect(find.textContaining('Limited'), findsNothing);
+    expect(find.text('8% used'), findsOneWidget);
+  });
+
   // A card is expired only once its week is over (#6267): a 5-hour window that started over leaves the week standing.
   testWidgets('a window over while the week stands is not expired', (
     tester,
