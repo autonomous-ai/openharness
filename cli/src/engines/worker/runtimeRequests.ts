@@ -1,5 +1,5 @@
 import type { ServiceRequests } from '../../core/api.js'
-import type { EngineRuntime } from '../facets/runtime.js'
+import type { EngineRuntime, RuntimeContext, RuntimeNames } from '../facets/runtime.js'
 import { fillConfiguredEffort } from '../kit/runtime.js'
 import { EngineReadError, type ReaderEngine, type ReaderErrorCode } from './protocol.js'
 import { runtimeContext, runtimeOperation, RUNTIME_CAPABILITIES, RUNTIME_IN_FLIGHT, RUNTIME_READ,
@@ -10,9 +10,23 @@ const loadRuntime = {
   codex: async () => (await import('../codex/runtimeProfile.js')).runtime,
 }
 
+/** The names are for show, and an engine may read a file for them: one that fails or is not there soon is left out, never
+ * the answer it stands beside. Well inside RUNTIME_WAIT_MS, past which the worker ends. */
+const NAMES_WAIT_MS = 300
+
+async function namesOf(adapter: EngineRuntime, { session, state }: RuntimeContext, waitMs: number): Promise<RuntimeNames> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([adapter.names?.(session, state) ?? {},
+      new Promise<RuntimeNames>(resolve => { timer = setTimeout(resolve, waitMs, {}) })])
+  } catch { return {} }
+  finally { clearTimeout(timer) }
+}
+
 export interface RuntimeRequestDeps {
   load?: () => Promise<EngineRuntime>
   recycle?: () => void
+  namesWaitMs?: number
 }
 
 /** Each operation starts from a supplied value, so reconnecting never loses an acknowledged profile. */
@@ -47,7 +61,7 @@ export function engineRuntimeRequests(engine: ReaderEngine, deps: RuntimeRequest
         if (closed?.aborted) return failure('ENGINE_UNAVAILABLE')
         const answer: RuntimeAnswer = { state, cliVersion: session.cliVersion, control: control ?? null,
           selectedModel: adapter.selectedModel(session, state), supportsControl: adapter.supportsControl(session),
-          ...await adapter.names?.(session, state), ...extra }
+          ...await namesOf(adapter, context, deps.namesWaitMs ?? NAMES_WAIT_MS), ...extra }
         const reply = { version: RUNTIME_VERSION, answer }
         return Buffer.byteLength(JSON.stringify(reply)) <= RUNTIME_REPLY_BYTES ? reply : failure('ENGINE_REPLY_TOO_LARGE')
       })()])

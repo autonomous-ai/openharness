@@ -21,7 +21,7 @@ afterEach(async () => {
 function setup(engine: 'claude' | 'codex', over: Partial<RegisteredSession> = {}) {
   const s = { agentId: 'agent', sessionId: 'session', engine, model: null, cliVersion: engine === 'claude' ? '2.1.357' : '0.180.0',
     cwd: null, transcriptPath: null, codexHome: null, boundAt: 1, ...over } as RegisteredSession
-  const changed = vi.fn(), worker = engineRuntimeRequests(engine), adapter = runtimeFor(engine)!
+  const changed = vi.fn(), worker = engineRuntimeRequests(engine, { namesWaitMs: 4_000 }), adapter = runtimeFor(engine)!
   const read = async (_engine: string, context: RuntimeContext, operation: RuntimeOperation): Promise<RuntimeAnswer> => {
     const reply = await worker[RUNTIME_READ]({ version: 1, context, operation }, { owner: true, local: true }) as { answer: RuntimeAnswer }
     expect(runtimeAnswer(reply.answer, context, operation), JSON.stringify(reply)).toBe(true)
@@ -249,6 +249,12 @@ describe('Codex: its model, and its own default effort', () => {
     const missing = setup('codex', { codexHome: join(tmpdir(), 'codex-names-not-there') })
     await missing.say(turn('gpt-6.2-sol'))
     expect(missing.names()).toEqual({ modelId: 'gpt-6.2-sol' })
+  })
+
+  it('reads a home\'s catalog once for all who ask at one time', async () => {
+    const home = await codexHome([sol]), names = runtimeFor('codex')!.names!
+    const ask = () => names({ ...setup('codex', { codexHome: home }).s }, { model: 'gpt-6.2-sol', effort: 'auto', mode: 'unknown', cliVersion: null, observedAt: null })
+    expect(await Promise.all([ask(), ask(), ask()])).toEqual(Array(3).fill({ modelId: 'gpt-6.2-sol', modelEffort: 'medium' }))
   })
 
   it('follows a catalog written anew', async () => {
