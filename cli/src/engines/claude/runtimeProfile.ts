@@ -189,7 +189,8 @@ function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRe
     if (control) control.modelConfirmed = true
   }
   const effort = text(evidence.effort)
-  if (effort) {
+  // Harness's own switch types /effort after /model, and only that one's answer ends it.
+  if (effort && !(control && evidence.switched === true)) {
     showEffort(state, effort)
     if (control) control.effortConfirmed = control.target.effort === 'auto' || state.effort === control.target.effort
   }

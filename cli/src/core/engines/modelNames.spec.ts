@@ -162,6 +162,17 @@ describe('Claude Code: the version its replies name', () => {
     expect(quoted.selected()).toBe('opus@medium')
   })
 
+  it('leaves the effort of a switch Harness makes to its own /effort', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-5', 'medium'))
+    t.sessions.beginControl(t.s, { sessionId: 'agent', engine: 'claude', model: 'sonnet', effort: 'high', id: 'runtime-v1:agent:claude:sonnet@high' })
+    await t.say(switched('`Sonnet 5.6` for this session only with `high` effort'))
+    const confirmed = t.sessions.waitForProfile('session', 100)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await confirmed).toBe(false)
+    expect(t.selected()).toBe('sonnet@medium')
+  })
+
   it('takes a switch Harness made as the engine confirms it', async () => {
     const t = setup('claude')
     await t.say(reply('claude-opus-5-5', 'high'))
