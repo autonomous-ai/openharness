@@ -198,6 +198,44 @@ void main() {
     await close(tester, rig);
   });
 
+  testWidgets('a value it kept is not said once its reset has passed', (
+    tester,
+  ) async {
+    var at = DateTime.now();
+    final rig = await phone(
+      tester,
+      first: FakeAccounts({
+        'claude': [
+          accountJson(
+            'system',
+            usage: [
+              windowJson(
+                100,
+                at: justNow,
+                resetsAt: inThreeHours,
+                window: 'five_hour',
+              ),
+            ],
+          ),
+        ],
+      }),
+    );
+    rig.app.syncClock = () => at;
+    await openSettings(tester, rig.app);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+
+    // Its list is read again with nothing to say, and then its 5-hour window starts over.
+    rig.conn('m').answers['accounts_list'] = (_) => throw refusal('INTERNAL');
+    rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await frames(tester);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+    at = inThreeHours.add(const Duration(minutes: 1));
+    await openSettings(tester, rig.app);
+    expect(value(tester), isNull);
+    await close(tester, rig);
+  });
+
   testWidgets('after a sign-out, nothing of that account is said', (
     tester,
   ) async {
@@ -396,6 +434,28 @@ void main() {
       await frames(tester);
       expect(find.byType(BottomSheet), findsNothing);
       expect(reads(rig, 'old'), 1, reason: 'Accounts over Settings asks again');
+      await close(tester, rig);
+    });
+
+    testWidgets('a pull on Accounts reads it again', (tester) async {
+      var at = DateTime.now();
+      final rig = await older(tester, usage(40));
+      rig.app.syncClock = () => at;
+      await openSettings(tester, rig.app);
+      await openAccounts(tester);
+      expect(reads(rig, 'old'), 1);
+
+      rig.conn('old').answers['usage_read'] = (_) => usage(55);
+      at = at.add(const Duration(minutes: 1));
+      await tester.fling(find.text('Mac Studio'), const Offset(0, 400), 1000);
+      await frames(tester, count: 12);
+      expect(reads(rig, 'old'), 2);
+      await tester.ensureVisible(on('old', find.text('Old Mac')));
+      await frames(tester);
+      expect(
+        on('old', find.text('Claude Code: 55% used · resets in 3d 9h')),
+        findsOneWidget,
+      );
       await close(tester, rig);
     });
 
