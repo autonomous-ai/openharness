@@ -90,6 +90,7 @@ class QuestionPaneView {
     this.command = false,
     this.tabbed = false,
     this.noteOpen = false,
+    this.own = true,
   });
 
   final QuestionPaneKind kind;
@@ -103,11 +104,12 @@ class QuestionPaneView {
   /// again first ([readQuestionPane]).
   final String? focused;
 
-  /// Each answer is one tap: open, not several answers at once, and — for an
+  /// Each answer is one tap: open and [own], not several answers at once, and — for an
   /// MCP form — not while one of its fields has the caret, which only the
   /// keyboard can fill in.
   bool get tappable =>
       answerable &&
+      own &&
       !multi &&
       !noteOpen &&
       (kind != QuestionPaneKind.elicitation || focused != null);
@@ -157,6 +159,10 @@ class QuestionPaneView {
   /// ⚠️ **For whoever shows [asked] in place of the pane.** Over the pane itself the dialog is in sight, and is
   /// answered as ever.
   final bool whole;
+
+  /// Its [rows] are its answers, every one: a pane too low for them all may have numbered rows of what it shows in the
+  /// place of the first, whose digits then press those out of sight.
+  final bool own;
 
   /// It asks to run a command, whose rows [question] keeps as the engine draws them.
   final bool command;
@@ -301,6 +307,19 @@ final RegExp _leftOut = RegExp(
   r'^\s*(?:\[… \d+ lines?\]|[↑↓] \d+ more\b|[↑↓] \d+\. |\+\d+ more\b|option \d+/\d+\b)',
 );
 
+/// Of those, what says the first answers may be out of sight: Claude Code's `↑ 3. Blue`, the first row it draws (its
+/// `↑ 3 more lines` counts the conversation's), and Codex's mark on a later answer.
+final RegExp _scrolled = RegExp(r'^\s*(?:↑ \d+\. |option (?!1/)\d+/\d+\b)');
+
+/// Claude Code's `+3 more options` under a list too long for the pane, alone or after `↑ 2 more lines · `.
+final RegExp _moreAnswers = RegExp(r'(?:^\s*|· )\+\d+ ');
+
+/// Claude Code's `↑ 3 more lines` under a dialog cut at the pane's top.
+final RegExp _moreLines = RegExp(r'^\s*↑ \d+ more line');
+
+/// An answer with the engine's mark on it.
+final RegExp _marked = RegExp(r'^\s*[❯›]\s*\d+\. ');
+
 /// The start of the commands an answer would let run unasked.
 final RegExp _codexAllowed = RegExp(r'commands that start with `([^`]*)`');
 
@@ -428,16 +447,19 @@ final RegExp _footerHint = RegExp(
 );
 
 /// The review step's own anchor, in place of the footer it does not paint.
-final RegExp _reviewPrompt = RegExp(
-  r'ready to submit your answers',
-  caseSensitive: false,
-);
+const String _reviewPrompt = 'Ready to submit your answers?';
 
-/// The row that makes a review a review.
-final RegExp _submitRow = RegExp(r'^submit answers$', caseSensitive: false);
+/// The two rows under it, all there is to the pane's end.
+final List<RegExp> _reviewRows = [
+  RegExp(r'^[❯›> ] 1\. Submit answers$'),
+  RegExp(r'^[❯›> ] 2\. Cancel$'),
+];
 
-/// How far under its prompt a review's rows may run.
-const int _maxReviewScan = 10;
+/// Its tab bar, right under its rule.
+final RegExp _reviewTabs = RegExp(r'^←\s.*✔ Submit\s+→$');
+
+/// A row between the two: its heading, what it says of a question not answered, or a question and its answer, indented.
+final RegExp _reviewSaid = RegExp(r'^(?:$|Review your answers$|⚠ | )');
 
 /// How far above the footer a dialog's rows may run before this stops looking.
 const int _maxRowScan = 40;
@@ -517,7 +539,7 @@ QuestionPaneView? parseQuestionLines(
   if (engine == QuestionEngine.claude) {
     final elicitation = _parseElicitation(lines, drawn, top);
     if (elicitation != null) return elicitation;
-    final review = _parseReview(lines);
+    final review = _parseReview(lines, top);
     if (review != null) return review;
   }
 
@@ -621,6 +643,40 @@ QuestionPaneView? parseQuestionLines(
       .toList(growable: false);
   if (answerable.isEmpty) return null;
 
+  // It asks to be let do something, by any answer in sight, and is no question of the model's.
+  final codex = engine == QuestionEngine.codex;
+  final lets =
+      approval ||
+      !enterSubmits &&
+          !asyncQuestion &&
+          rows.any((row) => _letsOrNot.hasMatch(row.label)) &&
+          (codex ||
+              !rows.any(
+                (row) =>
+                    _chatRow.hasMatch(row.label) ||
+                    _typeRow.hasMatch(row.label),
+              ));
+  // Codex's mark on a later row, or on none: a low pane may have rows of its command in the place of those over it. Its
+  // approval of a tool has the mark further in, over another footer.
+  final mark = approval || lines[footer].contains('to confirm')
+      ? _codexMark
+      : _codexToolMark;
+  // A list scrolled past its first answer: the numbers over those in sight are of the question's words.
+  // Claude Code's mark takes the place of its `↑`, and the count under the list doesn't say which side is left out.
+  final list = drawn.sublist(start, footer + 1);
+  final scrolled =
+      list.any(_scrolled.hasMatch) ||
+      list.any(_moreAnswers.hasMatch) &&
+          (!_marked.hasMatch(lines[start]) ||
+              rowsAt.skip(1).any((at) => _marked.hasMatch(lines[at]))) ||
+      // Over the pane's top, where a list cut there has only what was said before it.
+      !lets && start < top && list.any(_moreLines.hasMatch);
+  final own =
+      inOrder &&
+      !scrolled &&
+      _areAnswers(lines, rowsAt) &&
+      _areTogether(lines, rowsAt, further: lets || codex) &&
+      (!lets || !codex || mark.hasMatch(lines[start]));
   final dialog = drawn.sublist(asked.from, footer + 1);
   return QuestionPaneView(
     question: asked.text,
@@ -630,20 +686,8 @@ QuestionPaneView? parseQuestionLines(
     partial: false,
     whole:
         asked.whole &&
-        inOrder &&
-        _areAnswers(lines, rowsAt) &&
+        own &&
         !dialog.any(_leftOut.hasMatch) &&
-        (!approval ||
-            engine != QuestionEngine.codex ||
-            _codexMark.hasMatch(lines[start])) &&
-        // An approval's mark on a later row: a low pane may have rows of its command in the place of those over it. Its
-        // other dialogs of a yes have another footer.
-        (engine != QuestionEngine.codex ||
-            enterSubmits ||
-            asyncQuestion ||
-            !lines[footer].contains('to confirm') ||
-            !rows.any((row) => _yes.hasMatch(row.label)) ||
-            !rowsAt.any((at) => at > start && lines[at].startsWith('›'))) &&
         !dialog.any(_turned.hasMatch) &&
         !((approval || asked.command) &&
             _letsDo(drawn.sublist(asked.from, start), engine).any(
@@ -656,6 +700,7 @@ QuestionPaneView? parseQuestionLines(
         !(approval &&
             engine == QuestionEngine.codex &&
             lines.take(start).any(_drawnWider.hasMatch)),
+    own: own,
     command: asked.command,
     tabbed: asked.tabbed,
     // A narrow pane breaks the footer at a `|`.
@@ -712,6 +757,23 @@ bool _areAnswers(List<String> lines, List<int> at) {
     final words = _row.firstMatch(line)?.group(2);
     if (words != null && line.length - words.length <= column) return false;
     if (line.length - line.trimLeft().length < column) return true;
+  }
+  return true;
+}
+
+/// Whether the answers on lines [at] stand together, with nothing between them but the rows they wrap onto: a blank row,
+/// or one of other words, ends what the dialog says over them. Claude Code draws a rule over its row to chat, and
+/// an older one what an answer to a question says right under its number, not [further] in.
+bool _areTogether(List<String> lines, List<int> at, {required bool further}) {
+  final column = lines[at.first].indexOf(RegExp(r'\d')) - (further ? 0 : 1);
+  for (var i = at.first + 1; i < at.last; i++) {
+    if (at.contains(i)) continue;
+    final line = lines[i];
+    if (_claudeFrame.hasMatch(line) &&
+        _chatRow.hasMatch(_row.firstMatch(lines[i + 1])?.group(2) ?? '')) {
+      continue;
+    }
+    if (line.length - line.trimLeft().length <= column) return false;
   }
   return true;
 }
@@ -1039,46 +1101,41 @@ QuestionPaneRow _wholeAnswer(List<String> lines, int at) {
 /// The review step, which closes a multi-question dialog.
 ///
 /// ⚠️ **It paints no footer** — `Ready to submit your answers?` over
-/// `1. Submit answers` / `2. Cancel` is the whole frame — so it is anchored on
+/// `1. Submit answers` / `2. Cancel` ends the whole frame — so it is anchored on
 /// that line instead, and only when it is the last thing on screen. Anchoring
 /// only on a footer made the pad vanish the moment the caret reached Submit,
 /// which is exactly when it is still needed. Measured on pane %8.
 ///
-/// Claude Code's alone, and not over a footer: a command Codex asks about can
-/// print the same two lines right over its answers, whose digits they then took.
+/// ⚠️ **Every row of it is accounted for, from the rule over it to the pane's
+/// last.** A command, a file or a plan an approval shows can hold the same lines
+/// over its answers, whose digits they then took. Its own rows start in the
+/// first column, where no approval has a word of what it shows.
 ///
 /// Returned as an ordinary question: the pad drives it exactly as it drives any
 /// other, and calling it something else would only make the caller ask why.
-QuestionPaneView? _parseReview(List<String> lines) {
-  final at = lines.lastIndexWhere((l) => _reviewPrompt.hasMatch(l));
+QuestionPaneView? _parseReview(List<String> lines, int top) {
+  final at = lines.lastIndexOf(_reviewPrompt);
   if (at < 0) return null;
-  final rows = <QuestionPaneRow>[];
-  var sawSubmit = false;
-  for (var i = at + 1; i < lines.length && i - at <= _maxReviewScan; i++) {
-    final line = lines[i].trim();
-    if (line.isEmpty) continue;
-    if (_footer.hasMatch(line)) return null;
-    final row = _parseRow(lines[i], QuestionEngine.claude);
-    if (row == null) {
-      // Anything else under the prompt means this review has been answered and
-      // what follows is the engine's output.
-      if (_trailingChrome.hasMatch(line) || _looksLikeFooterTail(line)) {
-        continue;
-      }
-      return null;
-    }
-    rows.add(row);
-    if (_submitRow.hasMatch(row.label)) sawSubmit = true;
+  final under = [
+    for (final line in lines.skip(at + 1))
+      if (line.isNotEmpty) line,
+  ];
+  if (under.length != _reviewRows.length ||
+      under.indexed.any((row) => !_reviewRows[row.$1].hasMatch(row.$2))) {
+    return null;
   }
-  // Both halves matter: the prompt alone appears in scrollback too, and it is
-  // the Submit row still being drawn under it that says this one is live.
-  if (!sawSubmit || rows.isEmpty) return null;
+  final frame = lines.lastIndexWhere(_claudeFrame.hasMatch, at);
+  if (frame < 0 || !_reviewTabs.hasMatch(lines[frame + 1])) return null;
+  if (lines.sublist(frame + 2, at).any((line) => !_reviewSaid.hasMatch(line))) {
+    return null;
+  }
   return QuestionPaneView(
-    question: lines[at].trim(),
-    rows: rows,
+    question: lines[at],
+    rows: [for (final line in under) _parseRow(line, QuestionEngine.claude)!],
     multi: false,
     enterSubmits: false,
     partial: false,
+    whole: frame >= top,
   );
 }
 
@@ -1100,6 +1157,11 @@ final RegExp _elicitationFooter = RegExp(
 
 final RegExp _yes = RegExp(r'^Yes\b'), _no = RegExp(r'^No\b');
 
+/// An answer that lets something be done, or doesn't.
+final RegExp _letsOrNot = RegExp(
+  r'^(?:Yes|No|Allow|Always allow|Approve|Deny|Cancel)\b',
+);
+
 /// The titles of Codex's own approvals, which all draw a No: with none in sight, a low pane hides some of the answers.
 final RegExp _codexAllows = RegExp(
   r'^(?:Would you like to |Do you want to approve network access to )',
@@ -1109,6 +1171,7 @@ final RegExp _codexAllows = RegExp(
 /// of its command stands: the rows from it down are Codex's. With the mark
 /// further down, a low pane may have rows of the command in their place.
 final RegExp _codexMark = RegExp(r'^› 1\. ');
+final RegExp _codexToolMark = RegExp(r'^  › 1\. ');
 
 /// The elicitation's title — `MCP server “claude.ai Supabase” requests your
 /// input` — which a narrow pane wraps after `requests`.
@@ -1278,7 +1341,7 @@ questionAnswerLines(Terminal terminal, QuestionPaneView view) {
       <
         ({String number, int first, int last, ({int start, int end})? columns})
       >[];
-  final from = total - _bufferScan < 0 ? 0 : total - _bufferScan;
+  final from = math.max(0, total - math.max(_bufferScan, terminal.viewHeight));
   for (var i = total - 1; i >= from && wanted.isNotEmpty; i--) {
     final line = text(i);
     final match = _row.firstMatch(line);
@@ -1329,7 +1392,7 @@ questionAnswerLines(Terminal terminal, QuestionPaneView view) {
 List<({String number, int first, int last, ({int start, int end})? columns})>
 _elicitationAnswerLines(Terminal terminal, String Function(int i) text) {
   final total = terminal.buffer.lines.length;
-  final from = total - _bufferScan < 0 ? 0 : total - _bufferScan;
+  final from = math.max(0, total - math.max(_bufferScan, terminal.viewHeight));
   for (var i = total - 1; i >= from; i--) {
     final line = text(i);
     if (!_elicitationButtons.hasMatch(line)) continue;
@@ -1522,6 +1585,10 @@ const int _maxQueuedCountGap = 2;
 /// and a button pressing a key into either would type into whatever is there
 /// now. The slack is for queued follow-up messages, which the same block can
 /// list under the question.
+///
+/// Its rows are indented, from its heading on: the next row that isn't, but for
+/// the rule over it, is the composer. An approval's mark on its first answer is
+/// drawn as one, and has the approval's footer under it.
 const int _maxQueuedComposerScan = 10;
 
 /// Read Codex's queued async questions off the buffer, or null if none wait.
@@ -1558,6 +1625,11 @@ QueuedQuestions? _queuedAt(List<String> lines, int hintAt, String keyText) {
     if (lines[i].trim().isNotEmpty) return null;
   }
   if (count <= 0) return null;
+  final over = lines.lastIndexWhere(
+    (line) => line.isNotEmpty && !line.startsWith(' '),
+    hintAt,
+  );
+  if (over < 0 || !_codexQueue.hasMatch(lines[over])) return null;
 
   var live = false;
   for (
@@ -1565,14 +1637,16 @@ QueuedQuestions? _queuedAt(List<String> lines, int hintAt, String keyText) {
     i < lines.length && i - hintAt <= _maxQueuedComposerScan;
     i++
   ) {
-    if (_composer.hasMatch(lines[i])) {
-      live = true;
-      break;
+    final line = lines[i];
+    if (line.isEmpty || line.startsWith(' ') || _ruleTop.hasMatch(line)) {
+      continue;
     }
-    // A dialog under the hint means the question has already been opened.
-    if (_footer.hasMatch(lines[i])) return null;
+    live = _composer.hasMatch(line);
+    break;
   }
-  if (!live) return null;
+  // A dialog under the hint means the question has already been opened, or that
+  // the hint is a word of what the dialog shows.
+  if (!live || lines.skip(hintAt + 1).any(_footer.hasMatch)) return null;
 
   final key = KeyChord.parse(keyText);
   // A key this cannot press is no key at all — see [KeyChord].

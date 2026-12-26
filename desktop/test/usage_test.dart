@@ -63,6 +63,24 @@ void main() {
     );
   });
 
+  // How old a figure is, said in the tooltip alone (#6267): nothing while fresh, then minutes, hours, days, rounded down.
+  test('a reading says how old it is from 2 minutes', () {
+    final now = DateTime(2026, 9, 8, 12);
+    for (final (ago, said) in const [
+      (Duration(minutes: 1, seconds: 59), null),
+      (Duration(minutes: 2), 'Read 2 min ago'),
+      (Duration(minutes: 59, seconds: 59), 'Read 59 min ago'),
+      (Duration(hours: 1), 'Read 1h ago'),
+      (Duration(hours: 23, minutes: 59), 'Read 23h ago'),
+      (Duration(days: 1), 'Read 1d ago'),
+      (Duration(days: 3, hours: 5), 'Read 3d ago'),
+    ]) {
+      expect(readAgeLine(now.subtract(ago), now), said, reason: '$ago');
+    }
+    // A clock behind the computer that read it says nothing.
+    expect(readAgeLine(now.add(const Duration(hours: 1)), now), isNull);
+  });
+
   // An account's one figure is its week, however full its 5-hour window is (#6267).
   test("an account's figure is its week, else the one window there is", () {
     ProviderUsage reading(List<UsageWindow> windows) => ProviderUsage(

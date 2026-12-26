@@ -694,7 +694,7 @@ void main() {
       await window.show();
       for (final opens in [window.openChip, window.openModels]) {
         await opens();
-        expect(window.said('default').last, '73% used · 2h ago');
+        expect(window.said('default').last, '73% used · resets in 3h 0m');
         // Its week is spent too: until the later reset (#6267).
         expect(window.said('full').last, 'Limited · resets in 3h 0m');
         expect(window.said('out').last, 'Sign in to see usage');

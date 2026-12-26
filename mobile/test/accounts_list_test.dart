@@ -1098,8 +1098,8 @@ void main() {
       expect(line([windowJson(99.6, at: _ago(minute))]), '99% used');
     });
 
-    test('says the age of an old figure, and nothing of a window that is '
-        'over', () {
+    test('says the reset of an old figure, never its age, and nothing of a '
+        'window that is over (#6267)', () {
       expect(
         line([
           windowJson(
@@ -1108,7 +1108,7 @@ void main() {
             resetsAt: _in(const Duration(hours: 1)),
           ),
         ]),
-        '84% used · 2h ago',
+        '84% used · resets in 1h 0m',
       );
       expect(
         line([

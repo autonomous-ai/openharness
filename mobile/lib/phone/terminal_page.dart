@@ -118,14 +118,12 @@ import 'voice_input_controller.dart';
 /// rest (#5676).
 const _sharedChatEngines = {'claude', 'codex'};
 
-/// The chip in Chat UI's composer: the engine as people know it, then the model and effort the daemon saw it running
-/// (`Claude Opus 5.5 · Medium`) — read the way the desktop reads it — or the grid model it was moved to.
-///
-/// OpenCode's own footer comes first for an OpenCode agent ([opencodeOnScreen], `terminal/opencode_footer.dart`): it
-/// names the model as people know it (`DeepSeek V4.1 Flash Free`) where the machine has only its id
-/// (`opencode/deepseek-v4.1-flash-free`), and it is the one place that names any before OpenCode's first session.
+/// The chip in Chat UI's composer: the model and effort as the Model sheet names them ([chatAgentModel]), after the
+/// engine's word wherever the model doesn't say it (`OpenCode Big Pickle`, `Claude Qwen-35B`); alone where it does
+/// ([_modelSaysEngine]: `Opus 5.6` and `high`, drawn `Opus 5.6 · High`). Where nothing names a model, the engine as
+/// people know it (`Claude`).
 @visibleForTesting
-String? chatModelChip(
+({String name, String? effort})? chatModelChip(
   Agent? agent,
   ({String name, String? effort})? Function() opencodeOnScreen,
 ) {
@@ -134,21 +132,26 @@ String? chatModelChip(
     agent.engine,
     displayName: agent.engineDisplayName,
   ).label;
-  final grid = agent.gridModel;
-  if (grid != null && grid.isNotEmpty) return '$engine $grid';
-  final reported = runtimeModelDetails(
-    agent.selectedModel,
-    agentId: agent.id,
-    engine: agent.engine,
-  );
-  final running =
-      (agent.engine == 'opencode' ? opencodeOnScreen() : null) ??
-      (reported == null
-          ? null
-          : (name: reported.name, effort: reported.effort as String?));
-  return running == null
-      ? engine
-      : '$engine ${modelLabelWithEffort(running.name, running.effort)}';
+  final model = chatAgentModel(agent, opencodeOnScreen);
+  if (model == null) return (name: engine, effort: null);
+  return _modelSaysEngine(agent)
+      ? model
+      : (name: '$engine ${model.name}', effort: model.effort);
+}
+
+/// Whether [agent]'s model is its engine's own family, which names the engine without its word: a Claude model on
+/// Claude Code, a GPT one on Codex. Told by the id the way [modelDisplayName] tells them, which renames only the ids it
+/// knows; a local model never is.
+bool _modelSaysEngine(Agent agent) {
+  final id = agent.modelId;
+  if (id == null || agent.gridModel != null) return false;
+  final name = modelDisplayName(id);
+  final gpt = name.startsWith('GPT-');
+  return switch (agent.engine) {
+    'claude' => name != id && !gpt,
+    'codex' => name != id && gpt,
+    _ => false,
+  };
 }
 
 /// One agent's terminal, filling the phone. The header says whose it is and whether it is live;
@@ -333,6 +336,11 @@ typedef _PageFacts = ({
   String? branch,
   String? agentName,
   String? agentEngine,
+  String? agentEngineName,
+  String? agentModelId,
+  String? agentModelName,
+  String? agentModelEffort,
+  String? agentGridModel,
   AgentProject? agentProject,
   String? agentConversation,
   bool agentPresent,
@@ -982,6 +990,14 @@ class _TerminalPageState extends State<TerminalPage>
       branch: agent?.gitContext?.branchLabel,
       agentName: agent?.displayName,
       agentEngine: agent?.engine,
+      // The chat's model chip ([chatModelChip]). Left out, it named the model the chat opened on after a switch made
+      // in the Model sheet, until the chat was opened again (phone 107, Claude Code 2.1.358). OpenCode's footer redraws
+      // the chip through the terminal's own ticks.
+      agentEngineName: agent?.engineDisplayName,
+      agentModelId: agent?.modelId,
+      agentModelName: agent?.modelName,
+      agentModelEffort: agent?.modelEffort,
+      agentGridModel: agent?.gridModel,
       agentProject: agent?.displayProject,
       agentConversation: agent?.sessionId,
       agentPresent: agent != null,
@@ -989,7 +1005,9 @@ class _TerminalPageState extends State<TerminalPage>
       accountSaid:
           agent != null &&
           notifier.accountLine(widget.machineId, agent, h24: false) != null,
-      asked: _askedBy(machine, agent)?.requestId,
+      // What it asks, not only its id: the computer may tell other answers under the same one, and the card drawn and
+      // the answer sent are the ones it tells now.
+      asked: _askedBy(machine, agent)?.fingerprint,
       agentsFromCache: machine?.agentsFromCache ?? true,
       agentLoadStatus: machine?.agentLoadStatus,
       machinePresent: machine != null,
@@ -1986,7 +2004,8 @@ class _TerminalPageState extends State<TerminalPage>
     ];
   }
 
-  /// A tap on an answer's band: it presses that answer, as a tap on its row does ([_onLineTap]).
+  /// A tap on an answer's band: it presses that answer. No other row does: one of what the dialog shows, or of the talk
+  /// over it, may be numbered alike.
   void _onAnswerBand(TerminalLineBand band) {
     final view = _questionWatcher?.view;
     if (view == null || !_answersTappable(view)) return;
@@ -1998,25 +2017,6 @@ class _TerminalPageState extends State<TerminalPage>
       }
     }
   }
-
-  /// A tap on a row of the terminal while a question is open: on an answer's own line —
-  /// `❯ 1. Yes`, `  2. Yes, and don't ask again` — it presses that answer.
-  bool _onLineTap(String line) {
-    final view = _questionWatcher?.view;
-    if (view == null || !view.tappable) return false;
-    final number = _optionLine.firstMatch(line)?.group(1);
-    if (number == null) return false;
-    for (final key in questionKeys(view)) {
-      if (key.number == number) {
-        HapticFeedback.selectionClick();
-        _tapAnswer(view, key);
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static final _optionLine = RegExp(r'^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s');
 
   /// The dialog [view] as [session]'s screen has it now, or null where an answer to [view] is no answer to it: it went,
   /// another came, or less of it is there.
@@ -2572,9 +2572,6 @@ class _TerminalPageState extends State<TerminalPage>
       ],
     ),
   );
-
-  String? _chatModelOnScreen(Agent? agent) =>
-      chatModelChip(agent, _opencodeOnScreen);
 
   /// The model and effort OpenCode's footer names, kept between reads: the footer is off the screen while OpenCode
   /// redraws, as the terminal first fills and each time the keyboard resizes it (45 rows to 24 and back, measured on a
@@ -4503,7 +4500,6 @@ class _TerminalPageState extends State<TerminalPage>
                                                             session,
                                                           ),
                                                         ),
-                                                  onLineTap: _onLineTap,
                                                   // The open question's answers, each a band
                                                   // across its lines — see [_answersOnScreen].
                                                   // Not under Chat UI, whose card
@@ -4730,6 +4726,10 @@ class _TerminalPageState extends State<TerminalPage>
                                 // would go into them.
                                 final blocked = _chatBlocked = signInNow();
                                 final said = _sentLine(blocked ? null : chat);
+                                final chip = chatModelChip(
+                                  agent,
+                                  _opencodeOnScreen,
+                                );
                                 final composer = ChatComposer(
                                   working: chat.working,
                                   focusNode: _messageBox,
@@ -4756,7 +4756,13 @@ class _TerminalPageState extends State<TerminalPage>
                                       : null,
                                   onAttached: blocked ? null : _onAttached,
                                   onRemoveAttached: _attachments.remove,
-                                  model: _chatModelOnScreen(agent),
+                                  model: chip == null
+                                      ? null
+                                      : modelLabelWithEffort(
+                                          chip.name,
+                                          chip.effort,
+                                        ),
+                                  modelShort: chip?.name,
                                   onModel: blocked
                                       ? null
                                       : () => unawaited(

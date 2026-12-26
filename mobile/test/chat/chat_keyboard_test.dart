@@ -63,6 +63,7 @@ const _askSeveral =
 /// Codex with a question in its queue, over its composer.
 const _queued =
     '\x1b[H\x1b[2J • Working (12s · esc to interrupt)\r\n\r\n'
+    '• Queued follow-up inputs\r\n'
     '  ? 1 question\r\n'
     '    shift+← to answer\r\n\r\n'
     '› Ask Codex to do anything\r\n';

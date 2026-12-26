@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/terminal/key_hints.dart';
 import 'package:xterm/xterm.dart';
@@ -6,6 +8,116 @@ import 'package:xterm/xterm.dart';
 /// writes them (`shift+←`), as 0.161.0 does (`⇧←`), and the screens that must
 /// never grow a button.
 void main() {
+  test('a draft with a numbered row leaves the keys that are offered', () {
+    const rule = '────────────────────────────';
+    expect(
+      parseKeyHints([
+        '• Queued follow-up inputs',
+        '  ? 1 question',
+        '    ⇧← to answer',
+        '',
+        rule,
+        '› 1. Milk',
+        rule,
+        '  gpt-6.2 · /work',
+      ]),
+      hasLength(1),
+    );
+    for (final draft in [
+      ['❯ 1. Milk'],
+      ['❯ To buy:', '  1. Milk', '  2. Eggs'],
+    ]) {
+      expect(
+        parseKeyHints([
+          rule,
+          ...draft,
+          rule,
+          '  ⏵⏵ auto mode on (shift+tab to cycle)',
+        ]),
+        hasLength(1),
+        reason: '$draft',
+      );
+    }
+  });
+
+  // An approval's keys are on its answers and its footer, and the footer has a blank row over it.
+  test('no words in an approval offer a key, nor any words one that answers it', () {
+    const claude = '../cli/src/engines/claude/__fixtures__';
+    const codex = '../cli/src/engines/codex/__fixtures__';
+    final escapes = RegExp(
+      '\x1b\\[[0-9;:?]*[A-Za-z]|\x1b\\]8;[^\x1b\x07]*(?:\x1b\\\\|\x07)',
+    );
+    final answer = RegExp(r'^\s*[❯›]?\s*\d+\. (?:Yes|No|Allow|Deny)\b');
+    var seen = 0;
+    for (final (folder, name) in [
+      (claude, r'^permission-.*\.txt$'),
+      (codex, r'^approval-.*\.txt$'),
+    ]) {
+      for (final file in Directory(folder).listSync().whereType<File>()) {
+        if (!RegExp(name).hasMatch(file.uri.pathSegments.last)) continue;
+        final lines = [
+          for (final line
+              in file.readAsStringSync().replaceAll(escapes, '').split('\n'))
+            line.trimRight(),
+        ];
+        final rows = [
+          for (final (i, line) in lines.indexed)
+            if (answer.hasMatch(line)) i,
+        ];
+        if (rows.length < 2) continue;
+        seen++;
+        for (final words in [
+          'shift+tab to cycle',
+          '⌥+↓ main prompt',
+          'ctrl+m to answer',
+        ]) {
+          for (final at in [
+            for (var i = rows.first - 4; i <= rows.last + 1; i++)
+              if (i > 0) i,
+          ]) {
+            expect(
+              parseKeyHints([
+                ...lines.take(at),
+                '     $words',
+                ...lines.skip(at),
+              ]),
+              isEmpty,
+              reason: '${file.path}: $words over row $at',
+            );
+          }
+          for (final at in rows) {
+            expect(
+              parseKeyHints([...lines]..[at] = '${lines[at]} `$words`'),
+              isEmpty,
+              reason: '${file.path}: $words in row $at',
+            );
+          }
+        }
+      }
+    }
+    expect(seen, greaterThan(60));
+    // A key that types a letter, or a Return, is an answer wherever it stands.
+    for (final key in [
+      'ctrl+m',
+      'ctrl+j',
+      'shift+enter',
+      'ctrl+return',
+      'alt+enter',
+      '⌥⏎',
+      'shift+1',
+      'shift+y',
+      'alt+ctrl+m',
+      '⌥1',
+      '⌥+esc',
+      'shift+escape',
+      'alt+y',
+      'alt+ctrl+o',
+      'ctrl+[',
+    ]) {
+      expect(parseKeyHints(['  $key to answer']), isEmpty, reason: key);
+    }
+  });
+
   /// What pressing [hint] sends to the pane.
   String bytesOf(KeyHint hint) {
     final terminal = Terminal(maxLines: 100)..resize(80, 10);

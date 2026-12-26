@@ -327,6 +327,54 @@ void main() {
     await close(tester, rig);
   });
 
+  // An old reading says when its week starts over as a fresh one does: an hour count beside it read as nothing (#6267).
+  testWidgets('an old reading says its reset, not how old it is', (
+    tester,
+  ) async {
+    await loadPictureFonts(tester);
+    final week = now.add(const Duration(days: 3, hours: 9, minutes: 50));
+    final rig = await phone(
+      tester,
+      first: FakeAccounts(
+        {
+          'claude': [
+            accountJson(
+              'system',
+              name: 'Own',
+              usage: [
+                windowJson(
+                  4,
+                  at: now.subtract(const Duration(hours: 14)),
+                  resetsAt: week,
+                ),
+              ],
+            ),
+            accountJson(
+              'work',
+              number: 1,
+              name: 'Work',
+              usage: [
+                windowJson(
+                  1,
+                  at: now.subtract(const Duration(hours: 2)),
+                  resetsAt: week,
+                ),
+              ],
+            ),
+          ],
+        },
+        newAgents: {'claude': 'work'},
+      ),
+    );
+    await openAccounts(tester, rig.app);
+    expect(rows(tester, 'm'), [
+      'System default · Own | 4% used · resets in 3d 9h',
+      'Work | 1% used · resets in 3d 9h | Active',
+    ]);
+    await takePicture(tester, 'phone-accounts-old');
+    await close(tester, rig);
+  });
+
   testWidgets('the row is not there with nobody’s own computer, nor in the '
       'sample', (tester) async {
     setPhone(tester, largePhone);

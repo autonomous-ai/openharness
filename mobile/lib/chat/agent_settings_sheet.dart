@@ -49,6 +49,31 @@ Future<void> showAgentSettingsSheet(
   ),
 );
 
+/// What the chat's model chip and this sheet call [agent]'s model, by the Desktop's one rule ([agentModel], #6271): a
+/// Local model by its name alone; else the model and effort the machine names (`Opus 5.6`, `high`).
+///
+/// OpenCode's own footer comes first for an OpenCode agent ([onScreen], `terminal/opencode_footer.dart`): it names the
+/// model as people know it (`DeepSeek V4.1 Flash Free`) where the machine has only its id
+/// (`opencode/deepseek-v4.1-flash-free`), and it is the one place that names any before OpenCode's first session.
+///
+/// Both of those are bounded as the machine's id is ([runtimeModelId]): one that fails is shown as no name — the
+/// machine's model for a footer, the engine for a Local model — never part of the label.
+({String name, String? effort})? chatAgentModel(
+  Agent agent,
+  ({String name, String? effort})? Function()? onScreen,
+) {
+  final grid = agent.gridModel;
+  if (grid != null) {
+    final local = runtimeModelId(grid);
+    return local == null ? null : agentModel(local: local);
+  }
+  final footer = agent.engine == 'opencode' ? onScreen?.call() : null;
+  final shown = runtimeModelId(footer?.name);
+  return shown != null
+      ? (name: shown, effort: runtimeEffort(footer?.effort))
+      : agentModel(observed: agent.modelName, effort: agent.modelEffort);
+}
+
 class AgentSettingsSheet extends StatefulWidget {
   const AgentSettingsSheet({
     super.key,
@@ -191,6 +216,10 @@ class _AgentSettingsSheetState extends State<AgentSettingsSheet> {
             agentId: widget.agentId,
             engine: agent?.engine,
           );
+          // What the chip names it, under the Model heading.
+          final model = agent == null
+              ? null
+              : chatAgentModel(agent, widget.liveModel);
           final choices = _choices;
           // What the agent's screen names, matched to a row by its name: OpenCode cuts a long one short with `…`.
           final live = running == null ? widget.liveModel?.call() : null;
@@ -259,7 +288,14 @@ class _AgentSettingsSheetState extends State<AgentSettingsSheet> {
                           ],
                         ),
                       ),
-                    const ModelSectionHeading(caption: 'Model', first: true),
+                    ModelSectionHeading(
+                      caption: 'Model',
+                      detail: model == null
+                          ? null
+                          : modelLabelWithEffort(model.name, model.effort),
+                      detailShort: model?.name,
+                      first: true,
+                    ),
                     if (!_loaded)
                       const ModelSectionNote('Asking the agent…')
                     else if (choices == null || choices.isEmpty)

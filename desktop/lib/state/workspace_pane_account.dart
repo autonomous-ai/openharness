@@ -178,7 +178,7 @@ class PaneAccount {
       : usage.figure;
 
   /// What a screen reader names the field: `Work, 65% used`, or `Work, Limited` (#6267).
-  String get label => switch (figure?.split(' · ').first) {
+  String get label => switch (figure) {
     null => usage.name,
     final figure when !WorkspaceSubscriptionAccount.isPercent(figure) =>
       '${usage.name}, $figure',

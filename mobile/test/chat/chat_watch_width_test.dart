@@ -381,7 +381,8 @@ void main() {
           );
           await phone.open();
 
-          expect(find.text(shown), findsOneWidget);
+          // By its whole label: Ahem's wide letters leave the effort no room on the chip itself (#6271).
+          expect(find.bySemanticsLabel('Model, $shown'), findsOneWidget);
           await phone.close();
         },
       );

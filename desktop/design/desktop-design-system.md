@@ -728,6 +728,18 @@ has no bubble: sent while a question is open, or while the chat's lines are
 being read or couldn't be. A `/` or `!` command has none either: the line says
 only why it waits. The terminal view, which has no bubbles, says all of it.
 
+**Phone chat's model chip** (`mobile/lib/chat/chat_composer.dart`, #6271): the
+model by the pane header's rule, never `Auto`: alone where the model is its engine's
+own family (a Claude model on Claude Code, a GPT one on Codex: `Opus 5.6 · High`),
+after the engine's word anywhere else, a local model too (`OpenCode Big Pickle`,
+`Claude Qwen-35B`); with no model named, the engine (`Claude`). A local model's name or
+OpenCode's footer that a model id's bound refuses counts as no name. The Model
+sheet it opens names the same model under its Model heading, and nothing there
+when none is named. Short of room, with Bold Text too, the effort goes first, then
+the name is cut at its end, so the engine's word stays; VoiceOver and TalkBack read
+the whole label. Pictures:
+`mobile/test/chat/chat_model_label_test.dart` with `HARNESS_PHONE_PICTURES`.
+
 **Phone chat's waiting message** (`mobile/lib/chat/chat_view.dart`, #6149): a
 message the agent hasn't read yet stands at the chat's foot, under `Working…`,
 as the person's own bubble with `Waiting` under its right edge, in the meta size
@@ -984,7 +996,7 @@ Settings ▸ Terminal.
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of its week (`Work · 37% used`; a
-plan with no week `Work · Session 9% used`), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
+plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
 with two or more accounts of that engine. It is asked once as the menu opens
 (`accounts_list {agentId}`), never on a timer; with no answer, or one that
 names no account, there is no row. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
@@ -1835,8 +1847,8 @@ API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-i
 also while its folder's disk doesn't answer. Where its computer says why, the line is
 the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
 waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
-0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset, from an hour on with its age
-in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
+0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset and keeps its reset however old,
+`61% used · resets in 3d 9h`, never its age; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour: never the 5-hour figure in its place. At any limit, the 5-hour one
 too, or its 5-hour window or week is spent, the line is `Limited · resets in 21m` in `usageCritical`, over the week's bar, until the later reset; then the week's line again. An account with
 no name, or an email for one, also says its number, `Account 3`. One that is
@@ -1983,8 +1995,8 @@ set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in 
 Each engine has its authentic provider icon and the percentage used of the week of the account in use on this
 computer, as its Account row says it. Until this computer has told its accounts, and where its Harness has none, each distinct
 account the computers report has one instead. The account's name, what is used and each window with its
-reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on each window's line says
-its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
+reset stay in the tooltip, with the reading's age from 2 minutes, `Read 2h ago`: the one place that says it. The
+bar's figure and each line keep their reset however old, `61%` and `Session — 61% used · resets in 1h 5m`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
 80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. An account at any limit, the
 5-hour one too, or its 5-hour window or week is spent, says `Limited` in place of its percent, in `usageCritical`, until the later reset; its tooltip is as
@@ -1999,7 +2011,7 @@ Where this computer has 2 or more accounts of an engine, its control shows each 
 in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading, `Limited`
 for one at its limit, which a screen reader hears with its line, `Work, Limited · resets in 21m`. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
-would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, named as the
+would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, with `Read 2h ago` under it from 2 minutes, named as the
 Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
 lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
@@ -2067,7 +2079,8 @@ row. While its 5-hour window or its week is spent and resets ahead (one model's 
 says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
 and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
 figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
-heads with `Weekly` and that line; it says `Expired. Pull down to refresh.` only once its week has started over, not a
+heads with `Weekly` and that line; under the week's bar it says `Resets in 3d 8h`, and while Limited the week's own
+figure with its reset, `8% used · resets in 3d 8h`, so the card never says two resets. It says `Expired. Pull down to refresh.` only once its week has started over, not a
 shorter window, which is left out of its list until the next read.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,

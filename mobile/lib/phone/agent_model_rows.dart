@@ -26,14 +26,18 @@ class ModelSectionHeading extends StatelessWidget {
     super.key,
     required this.caption,
     this.detail,
+    this.detailShort,
     this.first = false,
   });
 
   final String caption;
 
-  /// The quieter line under [caption] — a shared grid's name. Null leaves it
+  /// The quieter line under [caption] — a shared grid's name, the agent's model. Null leaves it
   /// out.
   final String? detail;
+
+  /// What the line shows where [detail] has no room ([ModelLabelText]).
+  final String? detailShort;
 
   /// The first heading in the sheet sits tighter to the title above it; every
   /// later one opens a gap, which is what parts one section from the last.
@@ -64,10 +68,9 @@ class ModelSectionHeading extends StatelessWidget {
           if (detail != null)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text(
+              child: ModelLabelText(
                 detail!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                short: detailShort,
                 style: TextStyle(
                   color: AppPalette.textSecondary,
                   fontSize: 12.5,
@@ -260,6 +263,42 @@ class ModelSectionNote extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A model's label on one line, `Opus 5.6 · High`: short of room it shows [short], the name without its effort, and
+/// only a name that has no room either is cut (#6271), as the Desktop's pane header does.
+class ModelLabelText extends StatelessWidget {
+  const ModelLabelText(this.label, {super.key, this.short, this.style});
+
+  final String label;
+  final String? short;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final short = this.short;
+      // Measured in the style [Text] draws it in: iOS's Bold Text too, whose letters are wider.
+      var drawn = DefaultTextStyle.of(context).style.merge(style);
+      if (MediaQuery.boldTextOf(context)) {
+        drawn = drawn.merge(const TextStyle(fontWeight: FontWeight.bold));
+      }
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: drawn),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      final fits = painter.width <= constraints.maxWidth;
+      painter.dispose();
+      return Text(
+        fits || short == null ? label : short,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    },
+  );
 }
 
 /// The sheet's own title: "Model", centred, and Done at its end to put the sheet away.
