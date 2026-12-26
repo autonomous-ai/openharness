@@ -890,6 +890,245 @@ void main() {
     await close(tester, rig);
   });
 
+  group("an account's sheet says its limits first (#6278)", () {
+    final inTwoDays = now.add(const Duration(days: 2, hours: 4, minutes: 50));
+
+    /// Mac Studio with `Work`, read as [usage] says, and new agents on System default.
+    FakeAccounts studioWith(List<Json> usage) => FakeAccounts(
+      {
+        'claude': [
+          accountJson('system', name: 'Own'),
+          accountJson('work', number: 1, name: 'Work', usage: usage),
+        ],
+      },
+      newAgents: {'claude': 'system'},
+    );
+
+    /// The labels of the open sheet and its details, top to bottom, each with its value when it has one.
+    List<String> sheet(WidgetTester tester) {
+      final lines = [
+        for (final label in [
+          '5-hour limit',
+          'Week',
+          'Fable week',
+          'Use on Mac Studio',
+          'Rename',
+          'Pause',
+          'Sign in again',
+          'Remove…',
+        ])
+          if (find.text(label).evaluate().isNotEmpty) label,
+      ];
+      return lines.sortedBy<num>(
+        (label) => tester.getTopLeft(find.text(label)).dy,
+      );
+    }
+
+    /// What stands at the end of [label]'s line, or null for nothing.
+    String? valueOf(WidgetTester tester, String label) {
+      final line = tester.getRect(find.text(label));
+      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+        final at = tester.getRect(find.byWidget(text));
+        if (text.data != label &&
+            (at.center.dy - line.center.dy).abs() < 2 &&
+            at.left > line.left) {
+          return text.data;
+        }
+      }
+      return null;
+    }
+
+    Future<void> closeSheet(WidgetTester tester) async {
+      await tester.tapAt(const Offset(20, 80));
+      await frames(tester);
+    }
+
+    testWidgets('its 5-hour limit, its week and each model’s week, over what '
+        'can be done', (tester) async {
+      await loadPictureFonts(tester);
+      final rig = await phone(
+        tester,
+        first: studioWith([
+          windowJson(
+            100,
+            at: justNow,
+            resetsAt: inThreeHours,
+            window: 'five_hour',
+          ),
+          windowJson(26, at: justNow, resetsAt: inTwoDays),
+          windowJson(
+            40,
+            at: justNow,
+            resetsAt: inTwoDays,
+            window: 'model',
+            model: 'Fable',
+          ),
+        ]),
+      );
+      await openAccounts(tester, rig.app);
+      await tapAndWait(tester, row('m', 'Work'));
+      expect(sheet(tester), [
+        '5-hour limit',
+        'Week',
+        'Fable week',
+        'Use on Mac Studio',
+        'Rename',
+        'Pause',
+        'Sign in again',
+        'Remove…',
+      ]);
+      expect(valueOf(tester, '5-hour limit'), 'Limited · resets in 3h 11m');
+      expect(valueOf(tester, 'Week'), '26% used · resets in 2d 4h');
+      expect(valueOf(tester, 'Fable week'), '40% used · resets in 2d 4h');
+      await takePicture(tester, 'phone-account-sheet');
+
+      // A line is no button.
+      await tester.tap(find.text('Week'));
+      await frames(tester);
+      expect(find.text('Use on Mac Studio'), findsOneWidget);
+      expect(rig.conn('m').payloadsOf('accounts_update'), isEmpty);
+      await close(tester, rig);
+    });
+
+    testWidgets('read late, it fills the values in, and no row moves', (
+      tester,
+    ) async {
+      final service = studioWith(const []);
+      final rig = await phone(tester, first: service);
+      await openAccounts(tester, rig.app);
+      await tapAndWait(tester, row('m', 'Work'));
+      expect(sheet(tester).take(2), ['5-hour limit', 'Week']);
+      expect(valueOf(tester, '5-hour limit'), isNull);
+      expect(valueOf(tester, 'Week'), isNull);
+      final before = {
+        for (final label in sheet(tester))
+          label: tester.getRect(find.text(label)),
+      };
+
+      service.engines['claude']![1]['usage'] = [
+        windowJson(40, at: now, resetsAt: inThreeHours, window: 'five_hour'),
+        windowJson(20, at: now, resetsAt: inTwoDays),
+        windowJson(
+          10,
+          at: now,
+          resetsAt: inTwoDays,
+          window: 'model',
+          model: 'Fable',
+        ),
+      ];
+      await tester.runAsync(() => rig.app.accounts.refresh());
+      await frames(tester);
+      expect(valueOf(tester, '5-hour limit'), '40% used · resets in 3h 11m');
+      expect(valueOf(tester, 'Week'), '20% used · resets in 2d 4h');
+      expect(find.text('Fable week'), findsNothing, reason: 'next time');
+      expect({
+        for (final label in sheet(tester))
+          label: tester.getRect(find.text(label)),
+      }, before);
+      await tester.tapAt(before['Remove…']!.center);
+      await frames(tester);
+      expect(find.text('Remove Work?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await frames(tester);
+
+      await tapAndWait(tester, row('m', 'Work'));
+      expect(valueOf(tester, 'Fable week'), '10% used · resets in 2d 4h');
+      await close(tester, rig);
+    });
+
+    testWidgets('with no 5-hour limit: no line when that is known as it opens, '
+        'else an empty one', (tester) async {
+      final service = studioWith([
+        windowJson(26, at: justNow, resetsAt: inTwoDays),
+      ]);
+      final rig = await phone(tester, first: service);
+      await openAccounts(tester, rig.app);
+      await tapAndWait(tester, row('m', 'Work'));
+      expect(sheet(tester).take(2), ['Week', 'Use on Mac Studio']);
+      expect(find.text('5-hour limit'), findsNothing);
+      await closeSheet(tester);
+
+      // Read as it opened with nothing; then a reading with no 5-hour window.
+      final later = studioWith(const []);
+      final second = await phone(tester, first: later);
+      await openAccounts(tester, second.app);
+      await tapAndWait(tester, row('m', 'Work'));
+      later.engines['claude']![1]['usage'] = [
+        windowJson(26, at: now, resetsAt: inTwoDays),
+      ];
+      await tester.runAsync(() => second.app.accounts.refresh());
+      await frames(tester);
+      expect(find.text('5-hour limit'), findsOneWidget);
+      expect(valueOf(tester, '5-hour limit'), isNull);
+      expect(find.textContaining('0% used'), findsNothing);
+      expect(valueOf(tester, 'Week'), '26% used · resets in 2d 4h');
+      await tester.pumpWidget(const SizedBox());
+      second.app.dispose();
+      await close(tester, rig);
+    });
+
+    testWidgets('a row with nothing to do opens its details alone', (
+      tester,
+    ) async {
+      final rig = await phone(
+        tester,
+        first: FakeAccounts({
+          'claude': [
+            {
+              ...accountJson(
+                'system',
+                usage: [windowJson(26, at: justNow, resetsAt: inTwoDays)],
+              ),
+              'key': null,
+            },
+          ],
+        }),
+      );
+      await openAccounts(tester, rig.app);
+      await tapAndWait(tester, row('m', 'System default'));
+      expect(sheet(tester), ['5-hour limit', 'Week']);
+      expect(valueOf(tester, 'Week'), '26% used · resets in 2d 4h');
+      await close(tester, rig);
+    });
+
+    testWidgets('it holds at the largest text on a small phone, light and '
+        'dark', (tester) async {
+      final rig = await phone(
+        tester,
+        first: studioWith([
+          windowJson(
+            100,
+            at: justNow,
+            resetsAt: inThreeHours,
+            window: 'five_hour',
+          ),
+          windowJson(26, at: justNow, resetsAt: inTwoDays),
+          windowJson(
+            40,
+            at: justNow,
+            resetsAt: inTwoDays,
+            window: 'model',
+            model: longName,
+          ),
+        ]),
+      );
+      await expectNoLayoutErrors(tester, (scale, brightness) async {
+        await tester.pumpWidget(
+          phoneApp(
+            textScale: scale,
+            brightness: brightness,
+            AccountsPage(notifier: rig.app),
+          ),
+        );
+        await frames(tester);
+        await tapInView(tester, row('m', 'Work'));
+        await frames(tester);
+        expect(find.text('Week'), findsOneWidget);
+      }, sizes: {'SE': smallPhone});
+      await close(tester, rig);
+    });
+  });
+
   testWidgets('the page holds at the largest text and with names nobody '
       'designs for', (tester) async {
     final rig = await phone(
