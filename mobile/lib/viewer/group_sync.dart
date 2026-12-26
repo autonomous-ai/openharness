@@ -17,8 +17,10 @@ import 'viewer_key_store.dart';
 /// (`group_sync`, sealed): the phone learns every machine's key and pins it — no password for those —
 /// and the machine learns the phone and every machine the phone linked, and passes them on.
 ///
-/// By product decision this favours ease over strictness: what an authenticated peer sends is taken
-/// as-is. The relay still cannot add anyone, since rosters only cross sealed sessions.
+/// By product decision this favours ease over strictness: the members an authenticated peer sends are
+/// taken as-is. Its removals are not: those come from the device log, signed by the device that made
+/// them (device_log_sync.dart), whose entries ride this same swap. The relay still cannot add anyone,
+/// since rosters only cross sealed sessions.
 
 /// A device's entry for ITSELF is stamped older than anything, so any removal beats it — see
 /// groupSyncer.ts `SELF_STAMP`.
@@ -131,14 +133,13 @@ class GroupRoster {
 }
 
 class GroupMerge {
-  const GroupMerge(this.roster, this.upserted, this.dropped);
+  const GroupMerge(this.roster, this.upserted);
   final GroupRoster roster;
   final List<GroupMember> upserted;
-  final List<GroupMember> dropped;
 }
 
-/// trustGroup.ts `mergeRoster`, line for line: the newest entry for a key wins, a tombstone beats
-/// every entry it is not older than, and a device never takes itself in.
+/// trustGroup.ts `mergeRoster`: the newest entry for a key wins, a tombstone beats every entry it is
+/// not older than, and a device never takes itself in.
 GroupMerge mergeGroupRoster(
   GroupRoster local,
   GroupRoster incoming,
@@ -160,14 +161,7 @@ GroupMerge mergeGroupRoster(
     final existing = members[m.pub];
     if (existing == null || m.at > existing.at) members[m.pub] = m;
   }
-  final dropped = <GroupMember>[];
-  for (final pub in [...members.keys]) {
-    final tomb = tombs[pub];
-    if (tomb != null && tomb >= members[pub]!.at) {
-      members.remove(pub);
-      if (before[pub] case final prev?) dropped.add(prev);
-    }
-  }
+  members.removeWhere((pub, m) => (tombs[pub] ?? 0) >= m.at);
   final removed = [
     for (final e in tombs.entries) GroupTombstone(e.key, e.value),
   ]..sort((a, b) => b.at.compareTo(a.at));
@@ -180,7 +174,7 @@ GroupMerge mergeGroupRoster(
     for (final m in roster.members)
       if (before[m.pub] == null || !before[m.pub]!.sameAs(m)) m,
   ];
-  return GroupMerge(roster, upserted, dropped);
+  return GroupMerge(roster, upserted);
 }
 
 /// One roster swap with a machine, as the app calls it — `DirectLink.syncGroup`.
@@ -191,16 +185,11 @@ typedef GroupSync = Future<GroupSyncOutcome> Function(
 
 /// What one exchange changed on this phone.
 class GroupSyncOutcome {
-  const GroupSyncOutcome({this.pinned = const [], this.unpinned = const []});
+  const GroupSyncOutcome({this.pinned = const []});
   static const none = GroupSyncOutcome();
 
   /// Machines this phone can now reach without their password.
   final List<String> pinned;
-
-  /// Machines the group removed; this phone no longer dials them.
-  final List<String> unpinned;
-
-  bool get changed => pinned.isNotEmpty || unpinned.isNotEmpty;
 }
 
 /// Swaps rosters with one machine over a short-lived sealed session of its own, then pins what it
@@ -221,6 +210,10 @@ Future<GroupSyncOutcome> syncTrustGroup({
   /// Keys a fork put out of trust here until reviewed (device_log_sync.dart): never pinned or seeded.
   /// Asked again after [onDevlog], which can suspend a key in this very exchange.
   Future<Set<String>> Function()? suspended,
+
+  /// Keys the device log has taken out: in no roster of this phone's, whatever a peer's still says.
+  /// Asked again as [suspended] is.
+  Future<Set<String>> Function()? removed,
 }) async {
   WebSocketChannel? channel;
   try {
@@ -232,6 +225,7 @@ Future<GroupSyncOutcome> syncTrustGroup({
       keys,
       selfPub,
       await suspended?.call() ?? const {},
+      await removed?.call() ?? const {},
     );
     final self = GroupMember(
       pub: selfPub,
@@ -265,21 +259,26 @@ Future<GroupSyncOutcome> syncTrustGroup({
 
     final incoming = GroupRoster.parse(reply);
     final theirs = GroupMember.tryParse(reply['self']);
+    final gone = await removed?.call() ?? const <String>{};
     // The machine may describe only itself, as the key this phone dialed and verified.
     final members = [
-      ...incoming.members,
+      for (final m in incoming.members)
+        if (!gone.contains(m.pub)) m,
       if (theirs != null &&
+          !gone.contains(theirs.pub) &&
           theirs.machineId == machineId &&
           theirs.pub == b64e(pin.pub))
         theirs,
     ];
+    // As the roster is now: the log just heard can have taken a key out of it.
+    final suspendedNow = await suspended?.call() ?? const <String>{};
     final merged = mergeGroupRoster(
-      local,
-      GroupRoster(members, incoming.removed),
+      await _seeded(keys, selfPub, suspendedNow, gone),
+      GroupRoster(members, const []),
       selfPub,
     );
     await keys.writeGroupRoster(merged.roster.toJson());
-    return await _apply(keys, merged, await suspended?.call() ?? const {});
+    return await _apply(keys, merged, suspendedNow);
   } catch (_) {
     return GroupSyncOutcome.none;
   } finally {
@@ -293,15 +292,20 @@ Future<GroupRoster> _seeded(
   ViewerKeyStore keys,
   String selfPub,
   Set<String> suspended,
+  Set<String> removed,
 ) async {
-  final stored = GroupRoster.parse(await keys.groupRoster());
+  final read = GroupRoster.parse(await keys.groupRoster());
+  final stored = GroupRoster([
+    for (final m in read.members)
+      if (!removed.contains(m.pub)) m,
+  ], read.removed);
   // Only pins the roster does not name yet: a pin's `linkedAt` is when THIS device pinned it (the
   // group's own pins included), and folding that in again would restamp the member as new on every
   // swap and push the change around the whole group.
   final known = {for (final m in stored.members) m.pub};
   final pins = [
     for (final p in await keys.peers())
-      if (!known.contains(b64e(p.pub)) && !suspended.contains(b64e(p.pub)))
+      if (!{...known, ...suspended, ...removed}.contains(b64e(p.pub)))
         ?GroupMember.tryParse({
           'pub': b64e(p.pub),
           'machineId': p.machineId,
@@ -318,7 +322,7 @@ Future<GroupSyncOutcome> _apply(
   GroupMerge merged,
   Set<String> suspended,
 ) async {
-  final pinned = <String>[], unpinned = <String>[];
+  final pinned = <String>[];
   for (final m in merged.upserted) {
     final id = m.machineId;
     if (!m.isMachine || id == null || suspended.contains(m.pub)) continue;
@@ -327,14 +331,7 @@ Future<GroupSyncOutcome> _apply(
     await keys.pin(id, b64d(m.pub), label: m.label);
     pinned.add(id);
   }
-  for (final m in merged.dropped) {
-    final id = m.machineId;
-    if (id == null) continue;
-    final current = await keys.peer(id);
-    if (current == null || b64e(current.pub) != m.pub) continue;
-    if (await keys.unlink(id)) unpinned.add(id);
-  }
-  return GroupSyncOutcome(pinned: pinned, unpinned: unpinned);
+  return GroupSyncOutcome(pinned: pinned);
 }
 
 /// select → hello/welcome → one sealed `group_sync` → its sealed `_result`.

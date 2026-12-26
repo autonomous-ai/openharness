@@ -334,7 +334,7 @@ void main() {
         for (final file in Directory(folder).listSync().whereType<File>())
           if (file.uri.pathSegments.last.startsWith('low-')) file,
     ];
-    expect(captures, hasLength(55));
+    expect(captures, hasLength(67));
     for (final file in captures) {
       final name = file.uri.pathSegments.last.replaceAll('.txt', '');
       // Its rows are all drawn too, but not whole at any size: it names a command it would let run again.
@@ -351,6 +351,40 @@ void main() {
         reason: name,
       );
     }
+  });
+
+  group('a form of Codex whose question is on pages', () {
+    test('takes a tap where its first answer is drawn, and none where its list '
+        'is scrolled', () {
+      for (final (name, taps) in [
+        ('low-four-page-1-0.180.0-42x12', true),
+        ('low-four-page-2-0.180.0-42x12', true),
+        ('low-four-page-2-third-0.180.0-42x12', false),
+        ('low-four-page-2-last-0.180.0-42x12', false),
+        ('low-long-page-1-0.180.0-80x24', true),
+        ('low-long-page-2-0.180.0-80x24', true),
+        ('low-long-page-2-third-0.180.0-80x24', false),
+        ('low-long-page-2-last-0.180.0-80x24', false),
+      ]) {
+        final view = _codex(_capture('$_codexCaptures/$name.txt'));
+        expect(view.tappable, taps, reason: name);
+      }
+    });
+
+    test('is not whole, with every answer of it drawn', () {
+      final view = _codex([
+        '• Working (1s • esc to interrupt)',
+        '',
+        '  Question 1/1 (1 unanswered) · page 2/2 (alt+pgup/alt+pgdn)',
+        '  the shed have?',
+        '',
+        '  › 1. Red   Warm',
+        '    2. Blue  Cold',
+        '',
+        '  tab to add notes | enter to submit answer | esc to interrupt',
+      ]);
+      expect((view.tappable, view.whole), (true, false));
+    });
   });
 
   test('Claude Code\'s "Type something else" is not offered as an answer', () {
@@ -1109,6 +1143,38 @@ void main() {
             expect(view?.own ?? false, isFalse, reason: '$name $said $last');
           }
         }
+      },
+    );
+
+    test(
+      'with its first answers over the screen, has none of a row said before '
+      'it',
+      () {
+        const screen = [
+          "   2. Yes, and don't ask again for touch commands in /tmp/h/work",
+          '   3. Yes, and switch to auto mode',
+          ' ❯ 4. No',
+          ' ↑ 35 more lines',
+          ' Enter to select · Esc to cancel',
+        ];
+        for (final said in ['   1. No, stop here', '   1. Yes', ' ❯ 1. Yes']) {
+          final view = parseQuestionLines(
+            ['Some reply:', said, ...screen],
+            QuestionEngine.claude,
+            screen: screen.length,
+          );
+          expect(view?.tappable ?? false, isFalse, reason: said);
+        }
+        // Its own first answer, on the screen.
+        final whole = ['   1. Yes', ...screen];
+        expect(
+          parseQuestionLines(
+            ['Some reply:', ...whole],
+            QuestionEngine.claude,
+            screen: whole.length,
+          )?.tappable,
+          isTrue,
+        );
       },
     );
 

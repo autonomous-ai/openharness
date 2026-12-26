@@ -7,6 +7,8 @@ import 'package:flutter/widgets.dart'
 
 import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/logging/app_log.dart';
+import 'package:harness_mobile/terminal/question_pane.dart'
+    show QuestionPaneView;
 
 import 'voice_language_store.dart';
 import 'voice_mic_mode.dart';
@@ -202,6 +204,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// What ran in an agent's pane as the words in hand were begun there, or first sent there from another's page
   /// ([beginWords]): they are meant for that, however long they are spoken, heard out or held.
   final meantFor = <({String machineId, String agentId}), String>{};
+
+  /// The agent whose page the last take was let go of on, and the question open there: words that wait to be sent again
+  /// are still for that one.
+  ({String machineId, String agentId, QuestionPaneView? asked})? saidTo;
 
   /// An empty take is with the backend's second transcriber — the one wait a swipe down on the
   /// mic can call off, as it can a take being recorded: it runs as long as the backend's 110 s

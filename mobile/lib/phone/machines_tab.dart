@@ -498,8 +498,7 @@ class _ConnectBarState extends State<_ConnectBar> {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tty.ground,
-        // The new-device banner's rule: the list scrolls under this edge, and without it the last
-        // row ran into the button.
+        // The list scrolls under this edge, and without it the last row ran into the button.
         border: Border(top: BorderSide(color: tty.dim.withValues(alpha: 0.25))),
       ),
       child: Padding(

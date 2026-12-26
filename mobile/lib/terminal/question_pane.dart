@@ -302,9 +302,10 @@ final RegExp _codexDollar = RegExp(r'^\s*\$(?: |$)');
 final RegExp _codexEnvironment = RegExp(r'^Environment: ');
 final RegExp _codexReason = RegExp(r'^Reason: ');
 
-/// What an engine draws for the rows it left out: of a command, of a dialog longer than the pane, of its answers.
+/// What an engine draws for the rows it left out: of a command, of a dialog longer than the pane, of its answers, of a
+/// question on pages (Codex's).
 final RegExp _leftOut = RegExp(
-  r'^\s*(?:\[… \d+ lines?\]|[↑↓] \d+ more\b|[↑↓] \d+\. |\+\d+ more\b|option \d+/\d+\b)',
+  r'^\s*(?:\[… \d+ lines?\]|[↑↓] \d+ more\b|[↑↓] \d+\. |\+\d+ more\b|option \d+/\d+\b|(?:Question \d+/\d+\b.*· )?page \d+/\d+\b)',
 );
 
 /// Of those, what says the first answers may be out of sight: Claude Code's `↑ 3. Blue`, the first row it draws (its
@@ -670,7 +671,7 @@ QuestionPaneView? parseQuestionLines(
           (!_marked.hasMatch(lines[start]) ||
               rowsAt.skip(1).any((at) => _marked.hasMatch(lines[at]))) ||
       // Over the pane's top, where a list cut there has only what was said before it.
-      !lets && start < top && list.any(_moreLines.hasMatch);
+      start < top && list.any(_moreLines.hasMatch);
   final own =
       inOrder &&
       !scrolled &&

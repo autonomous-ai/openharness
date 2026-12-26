@@ -137,6 +137,8 @@ class _Line extends EdgeConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    // Each page reads its computer's accounts ahead, for its menu (#6277): no part of what a chat reads.
+    if (type == 'accounts_list') throw refusal('UNSUPPORTED');
     final unanswered = <Future<Map<String, dynamic>>>[
       _lost.future,
       if (dead || !ready)

@@ -4,10 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
+import 'package:harness_mobile/viewer/device_history.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/group_sync.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
+
+import '../e2ee/machine_session.dart' as ms;
+import 'roster_swap_socket.dart';
 
 /// The viewer's half of the device key log (`lib/viewer/device_log_sync.dart`), against a backend
 /// that keeps the log honestly — or is told to lie.
@@ -146,7 +150,7 @@ class _Backend {
     await _push(e);
   }
 
-  Future<void> removeBy(String target, E2eeIdentity by) async {
+  Future<void> removeBy(String target, E2eeIdentity by, {int at = 2000}) async {
     final t = state.active[target]!;
     final e = await signDevLogEntry(
       nextDevLogEntry(
@@ -157,7 +161,7 @@ class _Backend {
         machineId: t.machineId,
         label: t.label,
         signer: b64e(by.pub),
-        at: 2000,
+        at: at,
       ),
       by,
     );
@@ -215,7 +219,6 @@ void main() {
   late _Backend backend;
   late ViewerKeyStore keys;
   late List<DevLogMember> announced;
-  late List<DeviceRemovalNotice> removed;
   late int signedOut;
   late E2eeIdentity box2, box3;
 
@@ -225,17 +228,22 @@ void main() {
     append: backend.append,
     label: () => 'my-phone',
     onAnnounce: announced.add,
-    onRemoved: removed.add,
     onSignedOut: () async => signedOut++,
     now: () => 5000,
     sleep: (_) async {},
   );
 
+  /// Who took each device out whose removal is red ({pub: signer}), as the file on disk has it.
+  Future<Map<Object?, Object?>> red() async => {
+    for (final d
+        in (await keys.deviceLog() as Map)['removedByNew'] as List? ?? const [])
+      if (d case {'pub': final pub, 'removedBy': final signer}) pub: signer,
+  };
+
   setUp(() async {
     backend = _Backend();
     keys = ViewerKeyStore(storage: _Memory());
     announced = [];
-    removed = [];
     signedOut = 0;
     box2 = await E2eeIdentity.fromSeed(List.filled(32, 2));
     box3 = await E2eeIdentity.fromSeed(List.filled(32, 3));
@@ -474,6 +482,255 @@ void main() {
     await log.refresh().timeout(const Duration(seconds: 5));
   });
 
+  group('a removal reaches this app from the log alone', () {
+    late E2eeIdentity tablet;
+    late ViewerDeviceLog log;
+
+    // box3 was on the account before this app; box2 came after it, and nobody has looked at it.
+    setUp(() async {
+      tablet = await E2eeIdentity.fromSeed(List.filled(32, 9));
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      await backend.add(tablet, 'machine', 'd' * 32, 'tablet');
+      log = makeLog();
+      await log.register();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await log.refresh();
+    });
+
+    /// [teller] swaps rosters with this app and says [removed] is gone; [tail] is what its own log has
+    /// that this app's does not.
+    Future<void> tell(
+      E2eeIdentity teller,
+      E2eeIdentity removed, {
+      List<DevLogEntry> tail = const [],
+      List<GroupMember> members = const [],
+    }) async {
+      await keys.pin(ms.machineId, teller.pub);
+      final socket = rosterSwapSocket(
+        teller,
+        (_) => {
+          'members': [for (final m in members) m.toJson()],
+          'removed': [
+            {
+              'pub': b64e(removed.pub),
+              'at': DateTime.now().millisecondsSinceEpoch,
+            },
+          ],
+          'devlog': {
+            'acct': _acct,
+            'head': backend.state.head.toJson(),
+            'frozen': false,
+            if (tail.isNotEmpty) 'tail': [for (final e in tail) e.toJson()],
+          },
+        },
+      );
+      await syncTrustGroup(
+        machineId: ms.machineId,
+        keys: keys,
+        accessToken: 't',
+        wsBaseUrl: 'wss://relay.test',
+        autonomousEnv: 'prod',
+        label: 'my-phone',
+        socket: socket.factory,
+        devlog: await log.gossip(),
+        onDevlog: log.heard,
+        suspended: log.suspendedPubs,
+        removed: log.removedPubs,
+      );
+    }
+
+    Future<List<String>> removals(ViewerDeviceLog log) async => [
+      for (final r in (await log.history()).rows)
+        if (r.op == 'removed') historySentence(r),
+    ];
+
+    for (final known in [true, false]) {
+      test(
+        'told by ${known ? 'a known computer' : 'a new one, also once it is known'}: '
+        'nothing is taken out, also after a restart',
+        () async {
+          await tell(known ? box3 : box2, tablet);
+          Future<void> read(ViewerDeviceLog log, String label) async {
+            // A new name has the log's keys put in the trust group again.
+            await backend.add(box3, 'machine', _mid3, label);
+            await log.refresh();
+            await pumpEventQueue(times: 200);
+            await log.refresh();
+            expect(backend.state.active, contains(b64e(tablet.pub)));
+            expect(b64e((await keys.peer('d' * 32))!.pub), b64e(tablet.pub));
+            expect(await removals(log), isEmpty);
+          }
+
+          await read(log, 'one');
+          await log.dismiss(pub: b64e(box2.pub));
+          await read(log, 'two');
+          await read(makeLog(), 'three');
+        },
+      );
+
+      test(
+        'signed by ${known ? 'a known computer' : 'a new one'} while this list is frozen: out in that '
+        'swap too',
+        () async {
+          final all = backend.entries;
+          backend.lie = [...all.take(all.length - 1)];
+          await log.refresh();
+          expect((await log.list()).frozen, isNotNull);
+          await backend.removeBy(b64e(tablet.pub), known ? box3 : box2);
+          await tell(known ? box3 : box2, tablet, tail: [all.last]);
+          expect(await keys.peer('d' * 32), isNull);
+          expect((await log.history()).red, hasLength(known ? 0 : 1));
+          expect((await log.list()).frozen, isNotNull);
+        },
+      );
+
+      test(
+        'signed by ${known ? 'a known computer' : 'a new one'}: out in the swap that brings it, '
+        'also while the backend holds it back',
+        () async {
+          backend.lie = [...backend.entries];
+          final by = known ? box3 : box2;
+          await backend.removeBy(b64e(tablet.pub), by);
+          // Its roster can still name the key, by a clock ahead of this app's.
+          final still = GroupMember(
+            pub: b64e(tablet.pub),
+            kind: 'machine',
+            label: 'tablet',
+            at: DateTime.now().millisecondsSinceEpoch + 3600000,
+            machineId: 'd' * 32,
+          );
+          await tell(
+            by,
+            tablet,
+            tail: [backend.entries.last],
+            members: [still],
+          );
+          Future<void> gone() async {
+            expect(await keys.peer('d' * 32), isNull);
+            final roster = GroupRoster.parse(await keys.groupRoster());
+            expect(
+              roster.members.map((m) => m.pub),
+              isNot(contains(b64e(tablet.pub))),
+            );
+          }
+
+          await gone();
+          await tell(box3, tablet, members: [still]);
+          await gone();
+          expect(await removals(log), [
+            'tablet removed by ${known ? 'box3' : 'box2'}',
+          ]);
+          expect((await log.history()).red, hasLength(known ? 0 : 1));
+          expect(await removals(makeLog()), hasLength(1));
+        },
+      );
+    }
+
+    /// An entry by [signer] that takes the tablet out, next in [log].
+    Future<DevLogEntry> removal(DevLogState log, E2eeIdentity signer) async =>
+        signDevLogEntry(
+          nextDevLogEntry(
+            log,
+            op: 'remove',
+            pub: b64e(tablet.pub),
+            kind: 'machine',
+            machineId: 'd' * 32,
+            label: 'tablet',
+            signer: b64e(signer.pub),
+            at: 3000,
+          ),
+          signer,
+        );
+
+    /// The list is reviewed: the tablet is trusted again, and this app takes nothing out itself.
+    Future<void> reviewed() async {
+      final before = backend.entries.length;
+      expect(await log.rebaseline(confirm: true), isNotNull);
+      await pumpEventQueue(times: 400);
+      expect(b64e((await keys.peer('d' * 32))!.pub), b64e(tablet.pub));
+      expect(backend.entries, hasLength(before));
+    }
+
+    for (final (what, continues) in [
+      ('another past', false),
+      ('another account', false),
+      ('a list the backend does not have', true),
+    ]) {
+      test(
+        'a removal from $what, handed over by a computer: '
+        '${continues ? 'out until' : 'still here, also after'} the list is reviewed',
+        () async {
+          final DevLogEntry entry;
+          if (what == 'another account') {
+            final other = _Backend('other');
+            await other.add(box3, 'machine', _mid3, 'box3');
+            await other.add(tablet, 'machine', 'd' * 32, 'tablet');
+            for (
+              var n = 0;
+              other.state.head.seq < backend.state.head.seq;
+              n++
+            ) {
+              await other.add(box3, 'machine', _mid3, 'name $n');
+            }
+            entry = await removal(other.state, box3);
+          } else {
+            final past = (await applyDevLogEntries(DevLogState.empty(_acct), [
+              for (final e in backend.entries) e.toJson(),
+            ])).state;
+            if (!continues) {
+              past.head = DevLogHead(past.head.seq, b64e(List.filled(32, 7)));
+            }
+            entry = await removal(past, box2);
+          }
+          await log.heard(b64e(box3.pub), {
+            'acct': _acct,
+            'head': DevLogHead(entry.seq, devLogHash(entry)).toJson(),
+            'frozen': false,
+            'tail': [entry.toJson()],
+          });
+          await pumpEventQueue(times: 200);
+          expect((await log.list()).frozen, isNotNull);
+          expect(await keys.peer('d' * 32), continues ? isNull : isNotNull);
+          await reviewed();
+        },
+      );
+    }
+
+    test('another account’s removal served while this list is frozen counts for nothing', () async {
+      final other = _Backend('other');
+      await other.add(box3, 'machine', _mid3, 'box3');
+      await other.add(tablet, 'machine', 'd' * 32, 'tablet');
+      final entry = await removal(other.state, box3);
+      backend.lie = [...backend.entries.take(1)];
+      await log.refresh();
+      expect((await log.list()).frozen, isNotNull);
+      final served = ViewerDeviceLog(
+        keys: keys,
+        fetch: (_) async => (
+          acct: _acct,
+          head: backend.state.head,
+          entries: <Object?>[entry.toJson()],
+        ),
+        append: backend.append,
+        label: () => 'my-phone',
+        now: () => 5000,
+        sleep: (_) async {},
+      );
+      await served.refresh();
+      expect(await keys.peer('d' * 32), isNotNull);
+    });
+
+    test('the person’s own Remove that has not landed is asked again after a review', () async {
+      backend.refuse = 'BUSY';
+      expect(await log.remove(b64e(tablet.pub)), 'BUSY');
+      backend.refuse = null;
+      expect(await log.rebaseline(confirm: true), isNotNull);
+      await pumpEventQueue(times: 400);
+      expect(backend.state.active, isNot(contains(b64e(tablet.pub))));
+      expect(await keys.peer('d' * 32), isNull);
+    });
+  });
+
   group('what is new, and what stays visible', () {
     test('a key the pins and roster held before the log read that adds it is still announced and pending', () async {
       final log = makeLog();
@@ -579,7 +836,7 @@ void main() {
     });
   });
 
-  group('removal notices', () {
+  group('a removal by a new device', () {
     late E2eeIdentity tablet;
     setUp(() async {
       tablet = await E2eeIdentity.fromSeed(List.filled(32, 9));
@@ -599,74 +856,321 @@ void main() {
       return log;
     }
 
-    test('none for a removal this app signed', () async {
-      final log = await joined();
-      expect(await log.remove(b64e(box2.pub)), isNull);
-      expect(removed, isEmpty);
-    });
+    test(
+      'none of one this app signed, a sign-out, or one by a device looked at',
+      () async {
+        final log = await joined();
+        await log.dismiss();
+        await backend.add(tablet, 'viewer', '', 'tablet');
+        await log.refresh();
+        // New here, it signs itself out.
+        await backend.removeBy(b64e(tablet.pub), tablet);
+        await backend.removeBy(b64e(box3.pub), box2);
+        await log.refresh();
+        expect(await log.remove(b64e(box2.pub)), isNull);
+        expect(await red(), isEmpty);
+        expect((await log.history()).red, isEmpty);
+      },
+    );
 
-    test('a device that removed itself signed out', () async {
-      final log = await joined();
+    // This app's clock says 5000.
+    for (final (name, at) in [
+      ('long before now', 1),
+      ('now', 5000),
+      ('far ahead of now', 9007199254740991),
+    ]) {
+      test('by a signer nobody looked at is red, its time $name', () async {
+        final log = await joined();
+        await backend.removeBy(b64e(box3.pub), box2, at: at);
+        await log.refresh();
+        expect(await red(), {b64e(box3.pub): b64e(box2.pub)});
+        final history = await log.history();
+        expect(history.red.single, same(history.rows.first));
+        expect(history.rows.first.op, 'removed');
+      });
+    }
+
+    test(
+      'one the signer made and signed out after, all in one read, is red',
+      () async {
+        final log = makeLog();
+        await log.register();
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await backend.removeBy(b64e(box3.pub), box2);
+        await backend.removeBy(b64e(box2.pub), box2);
+        await log.refresh();
+        expect(await red(), {b64e(box3.pub): b64e(box2.pub)});
+      },
+    );
+
+    test('with an entry before it missing, it is red once the list can be read past it, never lost', () async {
+      DevLogEntry? missing;
+      final log = ViewerDeviceLog(
+        keys: keys,
+        fetch: (since) async {
+          final got = (await backend.fetch(since))!;
+          return (
+            acct: got.acct,
+            head: got.head,
+            entries: [
+              for (final e in got.entries)
+                if (DevLogEntry.parse(e)!.seq != missing?.seq) e,
+            ],
+          );
+        },
+        append: backend.append,
+        label: () => 'my-phone',
+        now: () => 5000,
+        sleep: (_) async {},
+      );
+      await log.register();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await log.refresh();
       await backend.add(tablet, 'viewer', '', 'tablet');
-      await backend.removeBy(b64e(tablet.pub), tablet);
+      missing = backend.entries.last;
+      await backend.removeBy(b64e(box3.pub), box2, at: 6000);
       await log.refresh();
-      expect(removed.single.selfRemoved, isTrue);
-      expect(removed.single.label, 'tablet');
+      await log.refresh();
+      expect((await log.list()).frozen, isNotNull);
+      expect(await red(), {b64e(box3.pub): b64e(box2.pub)});
     });
 
-    test('a removal by a trusted key is normal, naming the signer', () async {
+    test(
+      'kept in the file until seen itself, also when its signer was looked at',
+      () async {
+        final log = await joined();
+        await backend.removeBy(b64e(box3.pub), box2);
+        await log.refresh();
+        await log.dismiss(pub: b64e(box2.pub));
+        expect((await makeLog().history()).red, hasLength(1));
+        await log.seeRemoval(b64e(box3.pub));
+        expect((await makeLog().history()).red, isEmpty);
+        expect(await red(), isEmpty);
+      },
+    );
+
+    test('at most 32 are kept, the oldest first out', () async {
+      final all = [
+        for (var i = 0; i < 34; i++)
+          await E2eeIdentity.fromSeed(List.filled(32, 60 + i)),
+      ];
+      for (final (i, id) in all.indexed) {
+        await backend.add(id, 'viewer', '', 'phone $i');
+      }
       final log = await joined();
-      await log.dismiss();
-      await backend.removeBy(b64e(box3.pub), box2);
+      for (final id in all) {
+        await backend.removeBy(b64e(id.pub), box2);
+      }
       await log.refresh();
-      expect(removed.single.signerLabel, 'box2');
-      expect(removed.single.signerPending, isFalse);
-      expect(removed.single.selfRemoved, isFalse);
+      expect((await red()).keys, [for (final id in all.skip(2)) b64e(id.pub)]);
     });
 
-    test('a removal by a signer nobody looked at is red', () async {
-      final log = await joined();
-      await backend.removeBy(b64e(box3.pub), box2);
+    /// The backend serves another log from here on, and this app reviews it.
+    Future<void> review(ViewerDeviceLog log) async {
       await log.refresh();
-      expect(removed.single.signerPending, isTrue);
-    });
+      final preview = await log.rebaseline(confirm: false);
+      await log.rebaseline(confirm: true, expectedHead: preview!.head);
+      expect((await log.list()).frozen, isNull);
+    }
 
-    // #6200: the band of a removal stays till it is seen, so the file keeps what was told.
-    test('kept in the file until seen, red while its signer is new', () async {
+    test('one first read in a review of a frozen list is red, once', () async {
       final log = await joined();
-      await backend.removeBy(b64e(box3.pub), box2);
+      final honest = [...backend.entries];
+      backend.lie = honest.sublist(0, 2);
       await log.refresh();
-      var listing = await makeLog().list();
-      expect(listing.removed.single.pub, b64e(box3.pub));
-      expect(listing.removed.single.red, isTrue);
-      // Its signer seen, the removal still waits, no longer red.
-      await log.dismiss(pub: b64e(box2.pub));
-      listing = await makeLog().list();
-      expect(listing.removed.single.red, isFalse);
+      expect((await log.list()).frozen, isNotNull);
+      backend.lie = null;
+      await backend.add(tablet, 'viewer', '', 'tablet');
+      await backend.removeBy(b64e(box3.pub), tablet);
+      final preview = await log.rebaseline(confirm: false);
+      await log.rebaseline(confirm: true, expectedHead: preview!.head);
+      expect((await log.list()).frozen, isNull);
+      expect(await red(), {b64e(box3.pub): b64e(tablet.pub)});
       await log.seeRemoval(b64e(box3.pub));
-      expect((await makeLog().list()).removed, isEmpty);
+      await review(log);
+      expect(await red(), isEmpty);
     });
 
-    test('a file from before it kept removals holds none, and what it told is not told again', () async {
-      final log = await joined();
-      await backend.removeBy(b64e(box3.pub), box2);
+    for (final (name, place) in [
+      ('the first', (int own) => 1),
+      ('its own', (int own) => own),
+    ]) {
+      test(
+        'one read while frozen is red whatever place it gives itself: $name',
+        () async {
+          Object? extra;
+          final log = ViewerDeviceLog(
+            keys: keys,
+            fetch: (since) async => extra == null
+                ? backend.fetch(since)
+                : (
+                    acct: _acct,
+                    head: const DevLogHead(1, 'x'),
+                    entries: [extra],
+                  ),
+            append: backend.append,
+            label: () => 'my-phone',
+            now: () => 5000,
+            sleep: (_) async {},
+          );
+          await log.register();
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(tablet, 'viewer', '', 'tablet');
+          await log.refresh();
+          final target = backend.state.active[b64e(tablet.pub)]!;
+          final loose = await signDevLogEntry(
+            DevLogEntry(
+              v: 1,
+              acct: _acct,
+              seq: place(backend.state.active[b64e(box2.pub)]!.seq),
+              prev: devLogHash(backend.entries.first),
+              op: 'remove',
+              pub: target.pub,
+              kind: target.kind,
+              machineId: target.machineId,
+              label: target.label,
+              signer: b64e(box2.pub),
+              at: 2000,
+            ),
+            box2,
+          );
+          extra = loose.toJson();
+          await log.refresh();
+          expect((await log.list()).frozen, isNotNull);
+          await log.refresh();
+          extra = null;
+          final history = await log.history();
+          expect(history.red.map((r) => (r.op, r.pub)), [
+            ('removed', target.pub),
+          ]);
+          expect(history.rows, contains(same(history.red.single)));
+
+          // Put back by the reviewed list, it is new. It was taken out, and did not leave.
+          await log.rebaseline(confirm: true);
+          expect((await log.list()).pending, contains(target.pub));
+          final back = await log.history();
+          expect(back.red.single.pending, isFalse);
+          expect(
+            back.rows
+                .where((r) => r.pub == target.pub && !back.red.contains(r))
+                .map((r) => r.op),
+            ['added'],
+          );
+        },
+      );
+    }
+
+    test('one closed while frozen is not told again by the review', () async {
+      Object? extra;
+      final log = ViewerDeviceLog(
+        keys: keys,
+        fetch: (since) async => extra == null
+            ? backend.fetch(since)
+            : (acct: _acct, head: const DevLogHead(1, 'x'), entries: [extra]),
+        append: backend.append,
+        label: () => 'my-phone',
+        now: () => 5000,
+        sleep: (_) async {},
+      );
+      await log.register();
+      await backend.add(box2, 'machine', _mid2, 'box2');
       await log.refresh();
-      final before = Map<String, Object?>.from(await keys.deviceLog() as Map)
-        ..remove('removed');
-      await keys.writeDeviceLog(before);
-      removed.clear();
+      await backend.removeBy(b64e(box3.pub), box2);
+      extra = backend.entries.last.toJson();
+      await log.refresh();
+      expect((await log.list()).frozen, isNotNull);
+      await log.refresh();
+      expect(await red(), {b64e(box3.pub): b64e(box2.pub)});
+      await log.seeRemoval(b64e(box3.pub));
+      extra = null;
+      await log.rebaseline(confirm: true);
+      expect((await log.list()).frozen, isNull);
+      expect(await red(), isEmpty);
+    });
+
+    test('a review that has the devices in another order: one looked at stays known', () async {
+      final log = await joined();
+      await log.dismiss(pubs: [b64e(box2.pub)], confirm: true);
+      final me = await keys.identity();
+      final other = _Backend();
+      await other.add(box2, 'machine', _mid2, 'box2');
+      await other.add(box3, 'machine', _mid3, 'box3');
+      await other.add(me, 'viewer', '', 'my-phone');
+      await other.removeBy(b64e(box3.pub), box2);
+      await other.removeBy(b64e(box2.pub), box2);
+      backend = other;
       final again = makeLog();
       await again.refresh();
-      expect((await again.list()).removed, isEmpty);
-      expect(removed, isEmpty);
+      expect((await again.list()).frozen, isNotNull);
+      await again.rebaseline(confirm: true);
+      expect((await again.list()).frozen, isNull);
+      expect(await red(), isEmpty);
+      expect((await again.list()).departed, isEmpty);
     });
 
-    test('a removal from before this app joined is not kept', () async {
-      await backend.removeBy(b64e(box3.pub), box3);
+    test('one the history that can be read does not have is a row of its own, until it is seen', () async {
+      final log = await joined();
+      await backend.removeBy(b64e(box3.pub), box2, at: 6000);
+      for (var i = 0; i < 70; i++) {
+        await backend.add(box2, 'machine', _mid2, 'name $i');
+      }
+      await log.refresh();
+      backend.offline = true;
+      final offline = makeLog();
+      var history = await offline.history();
+      expect(history.complete, isFalse);
+      expect(history.red.single, same(history.rows.first));
+      expect(historySentence(history.rows.first), 'box3 removed by box2');
+      expect(history.rows.first.at, 6000);
+      await offline.seeRemoval(b64e(box3.pub));
+      history = await offline.history();
+      expect(history.red, isEmpty);
+      expect(history.rows.where((r) => r.op == 'removed'), isEmpty);
+    });
+
+    test('of the file of a build before, those red when they were told are taken over', () async {
+      final log = await joined();
+      await backend.removeBy(b64e(box3.pub), box2);
+      await log.refresh();
+      Map<String, Object?> was(
+        String pub, {
+        bool isNew = true,
+        bool self = false,
+      }) => {
+        'pub': pub,
+        'label': 'x',
+        'kind': 'viewer',
+        'fingerprint': '',
+        'signer': b64e(box2.pub),
+        'signerLabel': 'box2',
+        'signerFingerprint': '',
+        'signerPending': isNew,
+        'selfRemoved': self,
+        'at': 1,
+      };
+      await keys.writeDeviceLog({
+        ...await keys.deviceLog() as Map<String, Object?>
+          ..remove('removedByNew'),
+        'removed': [
+          was(b64e(box3.pub)),
+          was('known', isNew: false),
+          was('own', self: true),
+          'junk',
+        ],
+        'removedOver': 3,
+      });
+      expect((await makeLog().history()).red, hasLength(1));
+      await makeLog().seeRemoval('nobody');
+      expect(await red(), {b64e(box3.pub): b64e(box2.pub)});
+      expect(await keys.deviceLog() as Map, isNot(contains('removed')));
+    });
+
+    test('one from before this app joined is not kept', () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.removeBy(b64e(box3.pub), box2);
       final log = makeLog();
       await log.register();
-      expect((await log.list()).removed, isEmpty);
-      expect(removed, isEmpty);
+      expect(await red(), isEmpty);
     });
 
     test('a removal applied while frozen still says so, and is kept for the history', () async {
@@ -676,7 +1180,7 @@ void main() {
       backend.lie = null;
       await backend.removeBy(b64e(box3.pub), box2);
       await log.refresh();
-      expect(removed.single.signerPending, isTrue);
+      expect(await red(), {b64e(box3.pub): b64e(box2.pub)});
       expect(((await keys.deviceLog())! as Map)['looseRemoved'], hasLength(1));
       expect(
         (await log.history()).rows
@@ -780,7 +1284,7 @@ void main() {
           box3,
         ); // the suspended key tries to take out a trusted machine
         await log.refresh();
-        expect(removed, isEmpty);
+        expect(await red(), isEmpty);
         expect(
           (await log.list()).members.map((r) => r.member.pub),
           contains(b64e(box2.pub)),
@@ -1040,7 +1544,6 @@ void main() {
       append: backend.append,
       label: () => 'my-phone',
       onAnnounce: announced.add,
-      onRemoved: removed.add,
       onSignedOut: () async => signedOut++,
       now: () => 5000,
       sleep: (_) async {},
@@ -1314,8 +1817,6 @@ void main() {
       );
       await backend._push(lie);
       await log.refresh();
-      expect(removed.single.label, 'box2');
-      expect(removed.single.kind, 'machine');
       final h = await log.history();
       expect(h.rows.first.label, 'box2');
       expect(h.rows.first.kind, 'machine');
@@ -1332,7 +1833,6 @@ void main() {
       append: backend.append,
       label: () => 'my-phone',
       onAnnounce: announced.add,
-      onRemoved: removed.add,
       onSignedOut: () async => signedOut++,
       now: () => 5000,
       sleep: (_) async {},
@@ -1484,7 +1984,6 @@ void main() {
           append: (e) => at().append(e),
           label: () => 'my-phone',
           onAnnounce: announced.add,
-          onRemoved: removed.add,
           onSignedOut: () async => signedOut++,
           now: () => 5000,
           sleep: (_) async {},
@@ -1722,18 +2221,20 @@ void main() {
       await backend.add(box2, 'machine', _mid2, 'box2');
       await backend.add(box3, 'machine', _mid3, 'box3');
       await log.register(freshSignIn: true);
-      await backend.removeBy(b64e(box2.pub), box3);
+      final added = await E2eeIdentity.fromSeed(List.filled(32, 9));
+      await backend.add(added, 'viewer', '', 'tablet');
+      await backend.removeBy(b64e(box2.pub), added);
       await log.refresh();
-      expect((await log.list()).removed.map((r) => r.pub), [b64e(box2.pub)]);
+      expect((await red()).keys, [b64e(box2.pub)]);
       final other = _Backend('acct-2');
       await other.add(phone, 'viewer', '', 'theirs');
       current = other;
       await log.register(freshSignIn: true);
       expect(((await file())['state'] as Map)['acct'], 'acct-2');
-      expect((await log.list()).removed, isEmpty);
+      expect(await red(), isEmpty);
       current = backend;
       await log.register(freshSignIn: true);
-      expect((await log.list()).removed.map((r) => r.pub), [b64e(box2.pub)]);
+      expect((await red()).keys, [b64e(box2.pub)]);
     });
 
     test('a file from before it recorded its sign-in starts over for a sign-in by hand to another account', () async {
@@ -1955,7 +2456,6 @@ void main() {
           append: (e) => at().append(e),
           label: () => 'my-phone',
           onAnnounce: announced.add,
-          onRemoved: removed.add,
           onSignedOut: () async => signedOut++,
           now: () => now,
           sleep: (_) async {},
@@ -2041,6 +2541,21 @@ void main() {
         await backend.removeBy(b64e(evil.pub), box2);
         await log.refresh();
         expect((await file())['looseRemoved'], hasLength(1));
+        expect(await departed(log), [b64e(evil.pub)]);
+      });
+
+      test('taken out by this app on its own: flagged as any other', () async {
+        final group = mergeGroupRoster(
+          GroupRoster.parse(await keys.groupRoster()),
+          GroupRoster(const [], [GroupTombstone(b64e(evil.pub), 5000)]),
+          b64e((await keys.identity()).pub),
+        );
+        await keys.writeGroupRoster(group.roster.toJson());
+        await backend.add(box2, 'machine', _mid2, 'renamed');
+        await log.refresh();
+        await pumpEventQueue(times: 200);
+        await log.refresh();
+        expect(backend.state.active[b64e(evil.pub)], isNull);
         expect(await departed(log), [b64e(evil.pub)]);
       });
 
@@ -2602,7 +3117,6 @@ void main() {
       append: (e) => at().append(e),
       label: () => 'my-phone',
       onAnnounce: announced.add,
-      onRemoved: removed.add,
       onSignedOut: () async => signedOut++,
       now: () => 5000,
       sleep: (_) async {},
@@ -2811,6 +3325,15 @@ void main() {
         expect(
           [d.pub, d.label, d.removedBy, d.selfRemoved],
           [b64e(phone.pub), 'phone', '', false],
+        );
+        // The list has no row of it: it is one of its own, until its Got it.
+        final row = (await log.history()).rows.first;
+        expect(historySentence(row), 'phone removed');
+        expect((row.pending, row.active), (true, false));
+        await log.dismiss(pubs: [b64e(phone.pub)]);
+        expect(
+          (await log.history()).rows.map((r) => r.pub),
+          isNot(contains(b64e(phone.pub))),
         );
       });
 

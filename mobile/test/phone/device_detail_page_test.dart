@@ -44,8 +44,9 @@ void main() {
     self: self,
   );
 
-  DeviceLogRow app() => row(
+  DeviceLogRow app({bool pending = false}) => row(
     member(pubOf(2), label: 'iPad', addedAt: addedAt.millisecondsSinceEpoch),
+    pending: pending,
   );
 
   /// The detail pushed over a page with an "Opened" marker, so a pop is something to see.
@@ -54,8 +55,6 @@ void main() {
     DevicesApp notifier,
     DeviceLogRow row, {
     int? lastSeen,
-    bool isNew = false,
-    VoidCallback? onMine,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -68,8 +67,6 @@ void main() {
                     notifier: notifier,
                     row: row,
                     lastSeen: lastSeen,
-                    isNew: isNew,
-                    onMine: onMine,
                   ),
                 ),
               ),
@@ -112,7 +109,7 @@ void main() {
   });
 
   testWidgets('a device another of the person’s devices confirmed says where, '
-      'in place of a banner', (tester) async {
+      'and offers no It’s mine', (tester) async {
     final notifier = DevicesApp();
     addTearDown(notifier.dispose);
     final r = app();
@@ -190,23 +187,17 @@ void main() {
     );
   });
 
-  testWidgets('It’s mine dismisses the notice, tells the opener, and closes', (
-    tester,
-  ) async {
+  testWidgets('It’s mine settles the device and closes', (tester) async {
     final notifier = DevicesApp();
     addTearDown(notifier.dispose);
-    final r = app();
-    notifier.newDevices.add(r.member);
-    var mine = 0;
-    await pump(tester, notifier, r, isNew: true, onMine: () => mine++);
+    final r = app(pending: true);
+    await pump(tester, notifier, r);
 
     await tester.tap(find.byKey(const Key('device-detail-mine')));
     await tester.pumpAndSettle();
 
-    expect(notifier.newDevices, isEmpty);
     // Nothing on this page said the key was suspended: "mine" vouches for nothing it did not show.
     expect(notifier.dismissed, [(pub: r.member.pub, liftSuspension: false)]);
-    expect(mine, 1);
     expect(find.byType(DeviceDetailPage), findsNothing);
     expect(notifier.removed, isEmpty);
   });
@@ -223,8 +214,7 @@ void main() {
       pending: true,
       suspended: true,
     );
-    notifier.newDevices.add(r.member);
-    await pump(tester, notifier, r, isNew: true);
+    await pump(tester, notifier, r);
     expect(find.textContaining('Not trusted here'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('device-detail-mine')));
@@ -269,8 +259,8 @@ void main() {
       'no second tap', (tester) async {
     final notifier = DevicesApp()..removeGate = Completer<void>();
     addTearDown(notifier.dispose);
-    final r = app();
-    await pump(tester, notifier, r, isNew: true);
+    final r = app(pending: true);
+    await pump(tester, notifier, r);
 
     await tester.tap(find.byKey(const Key('device-detail-remove')));
     await tester.pumpAndSettle();
