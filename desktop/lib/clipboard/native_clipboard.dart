@@ -32,6 +32,9 @@ class NativeClipboard {
   /// The code of a read given up on: the app that owns the clipboard did not supply what it copied in time.
   static const timedOut = 'CLIPBOARD_TIMED_OUT';
 
+  /// The code of a picture the Mac runner could not read or convert.
+  static const readFailed = 'CLIPBOARD_READ_FAILED';
+
   /// Whether the clipboard says it holds text; macOS only. It never waits for the text.
   static Future<bool> hasText() async {
     try {
@@ -87,13 +90,17 @@ class NativeClipboard {
   ///
   /// Returns `null` on any platform without a native handler for this channel (a browser) or when the
   /// clipboard genuinely holds no image, so call sites can use one check to fall through to
-  /// today's text-paste behavior either way.
+  /// today's text-paste behavior either way. Throws [timedOut] and [readFailed].
   static Future<Uint8List?> readImagePng() async {
     if (!_hasRunner) return null;
     Uint8List? bytes;
     try {
-      bytes = await _channel.invokeMethod<Uint8List>('readImagePng');
-    } on MissingPluginException {
+      bytes = await _logTimeout(
+        'picture',
+        () => _channel.invokeMethod<Uint8List>('readImagePng'),
+      );
+    } on PlatformException catch (error) {
+      if (error.code == timedOut || error.code == readFailed) rethrow;
       bytes = null;
     } catch (_) {
       bytes = null;

@@ -94,13 +94,23 @@ class TerminalClientDescriptor {
   }
 }
 
-/// A paste whose clipboard is still being read, and what came after it, in its order ([TerminalSession.readPaste]).
+/// A paste whose clipboard is still being read, or whose picture is on its way to the agent, and what came after it, in
+/// its order ([TerminalSession.readPaste]).
 class _ReadingPaste {
   /// [ends]: it sends or ends a line. [again]: it is one more paste. [go] is told whether it goes or is dropped.
   final waiting = <({bool ends, bool again, void Function(bool goes) go})>[];
 
   /// Its answer comes too late: a key dropped it, or the stream it was for ended.
   bool dropped = false;
+
+  /// Done once the clipboard was read, for the paste behind it to be read at once.
+  final read = Completer<void>();
+
+  /// What was read, while it uploads.
+  Object? picture;
+
+  /// Says that a line did not go, as this picture is still on its way.
+  void Function()? kept;
 
   /// Whether a message sent now takes a paste with it: no line ended since the last one.
   bool get attached {
@@ -478,6 +488,9 @@ class TerminalSession extends ChangeNotifier {
   Future<void> _inputSendTail = Future<void>.value();
   _ReadingPaste? _readingPaste;
 
+  /// A picture that uploads for longer than [_pictureWait]: keys go meanwhile, but no line does until it is through.
+  _ReadingPaste? _slowPicture;
+
   bool get acceptsInput =>
       !readOnly &&
       !watching &&
@@ -825,6 +838,8 @@ class TerminalSession extends ChangeNotifier {
         if (!_matchesStream(payload)) return true;
         final bytesWritten = (payload['bytesWritten'] as num?)?.toInt();
         final totalBytes = (payload['totalBytes'] as num?)?.toInt();
+        // Until its begin is answered, what comes is about an upload cancelled before it.
+        if (_activeUpload?.beginAccepted.isCompleted == false) return true;
         if (bytesWritten != null) _activeUpload?.ack(bytesWritten);
         if (bytesWritten != null &&
             totalBytes != null &&
@@ -839,8 +854,11 @@ class TerminalSession extends ChangeNotifier {
       case 'terminal_paste_image_result':
       case 'terminal_paste_file_result':
         if (!_matchesStream(payload)) return true;
-        if (_activeUpload?.finished.isCompleted == false) {
-          _activeUpload!.finished.complete(true);
+        final upload = _activeUpload;
+        if (upload != null &&
+            upload.beginAccepted.isCompleted &&
+            !upload.finished.isCompleted) {
+          upload.finished.complete(true);
         }
         return true;
       case 'terminal_link_mode':
@@ -1326,6 +1344,7 @@ class TerminalSession extends ChangeNotifier {
     final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
+    if (_keptBack()) return false;
     // Taken now: what lands while this is on its way out goes with the next one. The box gives the text up now too.
     final reading = _readingPaste;
     final attached = reading == null ? _attached : reading.attached;
@@ -1390,60 +1409,124 @@ class TerminalSession extends ChangeNotifier {
     return left;
   }
 
-  /// Reads a paste, its text or its picture, and hands it to [deliver], which answers whether its pane still takes it. If not, what waited goes
-  /// nowhere either.
+  /// How long what comes after a picture waits for its upload: a slow link is not to look like a dead keyboard.
+  static const _pictureWait = Duration(seconds: 5);
+
+  /// Reads a paste, its text or its picture, and hands it to [deliver], which answers whether its pane still takes it,
+  /// for a picture once the agent has it. If not, [refused] is told. [kept] is told of each line that did not go, as the
+  /// picture is slower than [_pictureWait].
   ///
   /// A Mac reads it off the main thread, for up to 2 s when the app that owns the clipboard is late (#6256), and takes
-  /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why), what was typed goes up to
-  /// the first key that ends a line: an agent would get half a prompt, a shell would run half a command. Other systems
-  /// have no such limit on the read, so nothing waits for it there.
+  /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why, and whether anything that
+  /// waited was lost), or its picture does not
+  /// reach the agent, what was typed goes up to the first key that ends a line: an agent would get half a prompt, a
+  /// shell would run half a command. Other systems have no such limit on the read, so nothing waits for it there.
+  ///
+  /// [uploading]: the picture on its way when this was asked for. The same one again is a held ⌘V, and goes once.
   Future<void> readPaste({
     required Future<Object?> Function() read,
-    required bool Function(Object? value) deliver,
-    required void Function(PlatformException error) unread,
+    required FutureOr<bool> Function(Object? value) deliver,
+    required void Function() refused,
+    required void Function() kept,
+    required void Function(PlatformException error, bool lost) unread,
+    Object? uploading,
   }) async {
     if (!acceptsInput) return;
-    if (_readingPaste?.waiting case final waiting?) {
-      // A held ⌘V is one paste; one after something else is its own.
-      if (waiting.isNotEmpty && !waiting.last.again) {
+    if (_readingPaste case final before?) {
+      // A held ⌘V is one paste; one after something else is its own, and so is what was copied during an upload.
+      final waiting = before.waiting;
+      if (waiting.isEmpty ? before.picture != null : !waiting.last.again) {
+        final same = waiting.isEmpty ? before.picture : null;
+        // The clipboard as it is now, not as it is once an upload is through. While its owner is late it is asked once.
+        final copied = before.read.future.then((_) => read())..ignore();
         waiting.add((
           ends: false,
           again: true,
           go: (goes) {
             if (!goes) return;
-            unawaited(readPaste(read: read, deliver: deliver, unread: unread));
+            unawaited(
+              readPaste(
+                read: () => copied,
+                deliver: deliver,
+                refused: refused,
+                kept: kept,
+                unread: unread,
+                uploading: same,
+              ),
+            );
           },
         ));
       }
       return;
     }
     final reading = _ReadingPaste();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
-      _readingPaste = reading;
-    }
+    final holds = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+    if (holds) _readingPaste = reading;
     try {
       final value = await read();
+      reading.read.complete();
+      // An upload takes no place among the keys: those before it are to have left.
+      if (holds && value is Uint8List) await _inOrder(() async => true);
       if (reading.dropped) return;
+      // A paste typed as keys does not wait for itself.
       _readingPaste = null;
-      deliver(value) ? _letGo(reading, pasted: true) : _drop(reading);
+      final again =
+          uploading is Uint8List &&
+          value is Uint8List &&
+          listEquals(uploading, value);
+      final FutureOr<bool> delivered = again ? true : deliver(value);
+      final bool pasted;
+      if (delivered is Future<bool>) {
+        if (holds) {
+          reading.picture = value;
+          _readingPaste = reading;
+        }
+        final through = await delivered
+            .then<bool?>((through) => through)
+            .timeout(_pictureWait, onTimeout: () => null);
+        if (reading.dropped || !holds) return;
+        if (through == null) {
+          _slowPicture = reading..kept = kept;
+          if (_letGo(reading, pasted: false, again: true)) kept();
+          pasted = await delivered;
+          if (!identical(_slowPicture, reading)) return;
+          _slowPicture = null;
+        } else {
+          pasted = through;
+          _letGo(reading, pasted: pasted, again: true);
+        }
+      } else {
+        pasted = delivered;
+        pasted ? _letGo(reading, pasted: true) : _drop(reading);
+      }
+      if (!pasted) refused();
     } on PlatformException catch (error) {
       if (reading.dropped) return;
-      _letGo(reading, pasted: false);
-      unread(error);
+      unread(error, _letGo(reading, pasted: false));
     } finally {
       // Any other error of the read: nothing may wait for ever.
       if (identical(_readingPaste, reading)) _drop(reading);
     }
   }
 
-  /// Lets go what waited for [reading], in its order.
-  void _letGo(_ReadingPaste reading, {required bool pasted}) {
+  /// Whether a line is kept back for a picture still on its way, which is said.
+  bool _keptBack() {
+    _slowPicture?.kept?.call();
+    return _slowPicture != null;
+  }
+
+  /// Lets go what waited for [reading], in its order; one more paste goes when [again], which it does when [pasted].
+  /// Answers whether something did not go.
+  bool _letGo(_ReadingPaste reading, {required bool pasted, bool? again}) {
     _readingPaste = null;
-    var goes = true;
+    var goes = true, lost = false;
     for (final waited in reading.waiting) {
       goes = goes && (pasted || !waited.ends);
-      waited.go(goes && (pasted || !waited.again));
+      final went = goes && ((again ?? pasted) || !waited.again);
+      lost |= !went;
+      waited.go(went);
     }
+    return lost;
   }
 
   /// What waited for [reading] goes nowhere, nor does its paste.
@@ -1573,6 +1656,11 @@ class TerminalSession extends ChangeNotifier {
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
   /// own Cancel affordance on the upload-progress overlay. A no-op if nothing is uploading.
   Future<void> cancelUpload() async {
+    _slowPicture = null;
+    if (_readingPaste case final paste? when paste.picture != null) {
+      paste.dropped = true;
+      _letGo(paste, pasted: false, again: true);
+    }
     final upload = _activeUpload;
     final currentStreamId = streamId;
     if (upload == null) return;
@@ -1848,13 +1936,29 @@ class TerminalSession extends ChangeNotifier {
           ends: _endsLine.hasMatch(data),
           again: false,
           go: (goes) {
-            if (goes) _onTerminalOutput(data);
+            if (goes) {
+              _onTerminalOutput(data);
+            } else {
+              // After the stream's end is known, if that is why.
+              scheduleMicrotask(() {
+                if (!_disposed) _noteNotSent(data);
+              });
+            }
           },
         ));
         return;
       }
+      // The person drops the paste they made: what came before the first Enter goes without it.
       reading.dropped = true;
       _letGo(reading, pasted: false);
+      if (reading.picture != null) unawaited(cancelUpload());
+    }
+    if (_slowPicture != null && !_drawing) {
+      if (_interrupts.contains(data)) {
+        unawaited(cancelUpload());
+      } else if (_endsLine.hasMatch(data) && _keptBack()) {
+        return;
+      }
     }
     _noteSent(data);
     _onThisConnection();
@@ -2431,6 +2535,7 @@ class TerminalSession extends ChangeNotifier {
   /// terminal from her (#5348). Only the next open can say who holds it now.
   void _endStream() {
     _drop(_readingPaste);
+    _slowPicture = null;
     streamId = null;
     linkMode = null;
     watching = false;
@@ -2480,6 +2585,7 @@ class TerminalSession extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _drop(_readingPaste);
+    _slowPicture = null;
     _cancelTimers();
     _typing.reset();
     _remoteCursorVisible.dispose();

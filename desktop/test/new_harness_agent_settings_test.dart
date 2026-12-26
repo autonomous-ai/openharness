@@ -223,33 +223,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
   });
 
-  testWidgets('Enter does not start a harness while a paste is read', (
-    tester,
-  ) async {
-    final connection = _Profiles('m');
-    final app = createApp(connectionForTest: (_) => connection);
-    seedMixedAgents(app);
-    app.machineStates['m']!.localOnly = true;
-    app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
-    await app.agentPreference.remember('codex');
-    await app.projectHistory.select('m', '/work/openharness');
-    addTearDown(app.dispose);
-    final map = MemoryKeymap();
-    addTearDown(map.dispose);
-    app.adoptSessionForTest(terminal('a0', []));
-    await configured.mount(tester, app, map);
-    await key(tester, LogicalKeyboardKey.keyN, cmd: true);
-    final read = lateFieldRead();
-    final reading = NativeClipboard.readText();
-    await startHarness(tester);
-    expect(connection.creates, isEmpty);
-    read.complete('late');
-    await reading;
-    await startHarness(tester);
-    expect(connection.creates, hasLength(1));
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(milliseconds: 200));
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  for (final (what, method, paste) in [
+    ('text', 'readText', NativeClipboard.readText),
+    ('a picture', 'readImagePng', NativeClipboard.readImagePng),
+  ]) {
+    testWidgets('Enter does not start a harness while a paste is read: $what', (
+      tester,
+    ) async {
+      final connection = _Profiles('m');
+      final app = createApp(connectionForTest: (_) => connection);
+      seedMixedAgents(app);
+      app.machineStates['m']!.localOnly = true;
+      app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+      await app.agentPreference.remember('codex');
+      await app.projectHistory.select('m', '/work/openharness');
+      addTearDown(app.dispose);
+      final map = MemoryKeymap();
+      addTearDown(map.dispose);
+      app.adoptSessionForTest(terminal('a0', []));
+      await configured.mount(tester, app, map);
+      await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+      final read = lateFieldRead(method);
+      final reading = paste();
+      await startHarness(tester);
+      expect(connection.creates, isEmpty);
+      read.complete(null);
+      await reading;
+      await startHarness(tester);
+      expect(connection.creates, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 200));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
 
   testWidgets('account discovery ignores replies from the previous machine', (
     tester,

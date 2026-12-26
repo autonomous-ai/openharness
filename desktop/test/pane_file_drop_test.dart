@@ -57,12 +57,14 @@ class _LatePaste {
     pane._drop = find.byKey(ValueKey('pane-file-drop-$id'));
     unawaited(
       pane.session.readPaste(
+        refused: () {},
+        kept: () {},
         read: () => pane.read.future,
         deliver: (text) {
           unawaited(pane.session.pasteText(text! as String));
           return true;
         },
-        unread: (_) {},
+        unread: (_, _) {},
       ),
     );
     return pane;

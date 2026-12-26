@@ -987,7 +987,7 @@ void main() {
   );
   onPlatform(
     TargetPlatform.macOS,
-    'one picture is captured at Cmd+V and keys wait only for conversion',
+    'one picture is captured at Cmd+V and keys wait until the agent has it',
     (tester) async {
       final app = createApp();
       app.stateOf('m')!.terminalImagePasteAvailable = true;
@@ -1021,17 +1021,27 @@ void main() {
         controls.where((c) => c == 'terminal_chunked_upload_begin'),
         hasLength(1),
       );
-      expect(input(frames), 'a');
       await session.handleFrame('terminal_chunked_upload_begin_result', {
         'streamId': session.streamId,
         'accepted': true,
       });
       await tester.pump();
       expect(frames.last.bytes, [1]);
+      expect(input(frames), isEmpty);
       await session.handleFrame('terminal_paste_image_result', {
         'streamId': session.streamId,
         'outcome': 'clipboard',
       });
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(input(frames), 'a');
+      // The second ⌘V came after a word, so it is a paste of its own.
+      expect(snapshots, [1, 2]);
+      expect(
+        controls.where((c) => c == 'terminal_chunked_upload_begin'),
+        hasLength(2),
+      );
+      await session.cancelUpload();
+      await tester.pump();
       await tester.pumpWidget(const SizedBox());
       session.dispose();
       app.dispose();
@@ -1149,7 +1159,12 @@ void main() {
       await tester.pump();
 
       expect(input(frames), 'a');
-      expect(find.textContaining('Try Paste again'), findsOneWidget);
+      expect(
+        find.text(
+          'Could not read the clipboard. Some of what you typed was not sent.',
+        ),
+        findsOneWidget,
+      );
       conversion.complete(Uint8List.fromList([1]));
       await tester.pump();
       expect(controls, isNot(contains('terminal_chunked_upload_begin')));
@@ -1161,7 +1176,7 @@ void main() {
 
   onPlatform(
     TargetPlatform.macOS,
-    'composer takes the draft now and sends it after conversion',
+    'composer takes the draft now and sends it once the agent has the picture',
     (tester) async {
       final app = createApp();
       app.stateOf('m')!.terminalImagePasteAvailable = true;
@@ -1185,10 +1200,8 @@ void main() {
       await tester.enterText(find.byType(TextField), 'next');
       conversion.complete(Uint8List.fromList([1]));
       await tester.pump();
-      expect(
-        controls,
-        containsAllInOrder(['terminal_chunked_upload_begin', 'message']),
-      );
+      expect(controls, contains('terminal_chunked_upload_begin'));
+      expect(controls, isNot(contains('message')));
       expect(app.sentMessages.box('m', 'a0'), 'next');
       await session.handleFrame('terminal_chunked_upload_begin_result', {
         'streamId': session.streamId,
@@ -1199,6 +1212,8 @@ void main() {
         'streamId': session.streamId,
         'outcome': 'clipboard',
       });
+      await tester.pump();
+      expect(controls, contains('message'));
       await tester.pumpWidget(const SizedBox());
       session.dispose();
       app.dispose();
