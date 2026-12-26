@@ -386,6 +386,30 @@ void main() {
       'Session — 20% used · resets in 2h 0m',
       'Weekly — 60% used · resets in 5h 0m',
     ]);
+    // With another account beside it, each one's tooltip says how old its figure is, as one alone does (#6267).
+    final several = WorkspaceSubscriptionUsage.fromAccounts(
+      [
+        EngineAccounts(
+          engine: AccountEngine.claude,
+          accounts: [claude, account(AccountEngine.claude, inUse: false)],
+        ),
+      ],
+      usageOf: (each) => each.inUse
+          ? read(96, ago: hours)
+          : read(4, ago: const Duration(minutes: 1)),
+      now: now,
+    ).accounts.single;
+    expect(several.figures, '96% · 4%');
+    expect(several.detail.split('\n'), [
+      'Claude Code',
+      'Account 1 — 96% used · resets in 2h 0m',
+      'Read 2h ago',
+      'System default — 4% used · resets in 2h 0m',
+    ]);
+    expect(several.perAccount.map((each) => each.tooltip), [
+      'Account 1 · 96% used · resets in 2h 0m\nRead 2h ago',
+      'System default · 4% used · resets in 2h 0m',
+    ]);
     // At its reset it is none.
     final over = of(claude, read(96, ago: hours, resets: now)).accounts.single;
     expect((over.figure, over.tone), ('—', WorkspaceUsageTone.normal));
