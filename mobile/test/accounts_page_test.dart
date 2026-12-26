@@ -1023,9 +1023,10 @@ void main() {
       expect(sheet(tester).take(2), ['5-hour limit', 'Week']);
       expect(valueOf(tester, '5-hour limit'), isNull);
       expect(valueOf(tester, 'Week'), isNull);
+      // Where each row starts: a label's own width may round differently once its value is beside it (real fonts).
       final before = {
         for (final label in sheet(tester))
-          label: tester.getRect(find.text(label)),
+          label: tester.getTopLeft(find.text(label)),
       };
 
       service.engines['claude']![1]['usage'] = [
@@ -1046,9 +1047,10 @@ void main() {
       expect(find.text('Fable week'), findsNothing, reason: 'next time');
       expect({
         for (final label in sheet(tester))
-          label: tester.getRect(find.text(label)),
+          label: tester.getTopLeft(find.text(label)),
       }, before);
-      await tester.tapAt(before['Remove…']!.center);
+      // Where Remove… stood as it opened: still Remove… there.
+      await tester.tapAt(before['Remove…']! + const Offset(8, 8));
       await frames(tester);
       expect(find.text('Remove Work?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
