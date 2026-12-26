@@ -1069,6 +1069,7 @@ class _TerminalPageState extends State<TerminalPage>
       }
     }
     if (facts == _facts) return;
+    _readAccounts();
     // A conversation begun meanwhile, on the computer say, is no new session: no task is offered in it.
     if (facts.agentConversation != null && _offersFirstTask) {
       _spendFirstSessionLine();
@@ -1093,11 +1094,7 @@ class _TerminalPageState extends State<TerminalPage>
     _chatChosen = _chatViewStore.showsChat(widget.machineId, widget.agentId);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
-    final listed = widget.notifier
-        .stateOf(widget.machineId)
-        ?.agents
-        .where((a) => a.id == widget.agentId)
-        .firstOrNull;
+    final listed = _listed;
     // After the first frame: the probe notifies as it starts, and a page built inside another
     // widget's build would mark that one dirty mid-build.
     if (listed != null && AppNotifier.changeAgentTarget(listed) != null) {
@@ -1121,9 +1118,35 @@ class _TerminalPageState extends State<TerminalPage>
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     // A session already taking input when the page comes ticks nothing to raise from.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _raiseForFirstSession();
+      if (!mounted) return;
+      _raiseForFirstSession();
+      _readAccounts();
     });
   }
+
+  /// Whether this agent's computer was asked for its accounts, for its menu: see [_showActions].
+  bool _accountsRead = false;
+
+  void _readAccounts() {
+    if (_accountsRead || _shared) return;
+    final machine = widget.notifier.stateOf(widget.machineId);
+    final agent = _listed;
+    if (agent == null) return;
+    _accountsRead = AgentAccountLine.readAhead(
+      widget.notifier.accounts,
+      this,
+      widget.machineId,
+      agent,
+      own: machine?.machine.isOwn ?? false,
+    );
+  }
+
+  /// This agent as its computer lists it now.
+  Agent? get _listed => widget.notifier
+      .stateOf(widget.machineId)
+      ?.agents
+      .where((a) => a.id == widget.agentId)
+      .firstOrNull;
 
   @override
   void didChangeDependencies() {
@@ -1228,6 +1251,7 @@ class _TerminalPageState extends State<TerminalPage>
 
   @override
   void dispose() {
+    if (_accountsRead) widget.notifier.accounts.closeFor(this);
     _ownChat?.removeListener(_readOwed);
     _tickerMode?.removeListener(_readOwed);
     _chatViewStore.removeListener(_onChatView);
@@ -4942,13 +4966,7 @@ class _TerminalPageState extends State<TerminalPage>
                             // The agent as it is NOW, not as this build read it: a fact the
                             // page does not rebuild for (a Stop queued for after it finishes)
                             // still has to be right in the menu that opens.
-                            final current =
-                                widget.notifier
-                                    .stateOf(widget.machineId)
-                                    ?.agents
-                                    .where((a) => a.id == widget.agentId)
-                                    .firstOrNull ??
-                                agent;
+                            final current = _listed ?? agent;
                             if (current == null) return;
                             _showActions(
                               machineName: machine?.machine.displayName ?? '',
@@ -5168,7 +5186,8 @@ class _TerminalPageState extends State<TerminalPage>
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
     // The account it runs on: the phone has no footer to say it, and a switch that went through leaves the page no line
-    // (#5852). Filled in once its computer has said it; a door to its accounts.
+    // (#5852). A door to its accounts, there from the start or not at all (#6277): where the phone knows already that its
+    // computer has two ([_readAccounts]). Its value fills in once its computer has said it.
     final account = shared
         ? null
         : AgentAccountLine.of(
@@ -5179,44 +5198,13 @@ class _TerminalPageState extends State<TerminalPage>
                 widget.notifier.stateOf(widget.machineId)?.machine.isOwn ??
                 false,
           );
+    final hasAccount = account?.hasChoice ?? false;
     // Handed on to its accounts' sheet, which closes it.
     var accountHandedOn = false;
     // Another account's agent: chat or terminal, and Paste while this phone controls it. Nothing
     // else that reads or changes the owner's harness, as the Desktop's shared pane offers none
     // (#5592).
-    List<PhoneSheetAction> agentRows() => [
-      if (account?.line(DateTime.now()) case final line?)
-        PhoneSheetAction(
-          icon: LucideIcons.userRound300,
-          label: 'Account',
-          value: line,
-          chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them, where its
-          // computer doesn't say they switch (#5982).
-          onTap: () {
-            final line = account!, engine = line.engine;
-            if (widget.notifier.accounts.switchesAgents(
-              widget.machineId,
-              engine,
-            )) {
-              accountHandedOn = true;
-              unawaited(
-                showAgentAccounts(
-                  context,
-                  notifier: widget.notifier,
-                  machineId: widget.machineId,
-                  agentId: agent.id,
-                  engine: engine,
-                  line: line,
-                ),
-              );
-            } else {
-              Navigator.of(context).push(
-                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
-              );
-            }
-          },
-        ),
+    List<PhoneSheetAction> agentRows(Agent agent) => [
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
       if (_showsChat)
         PhoneSheetAction(
@@ -5230,7 +5218,40 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Show chat',
           onTap: () => _setShowsChat(true),
         ),
-      // First, because it is the one used mid-conversation: iOS has no paste gesture on a
+      if (hasAccount)
+        PhoneSheetAction(
+          icon: LucideIcons.userRound300,
+          label: 'Account',
+          value: account!.line(DateTime.now()),
+          chevron: true,
+          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them: where its
+          // computer doesn't say they switch (#5982), or hasn't said which it runs on.
+          onTap: () {
+            final engine = account.engine;
+            if (account.line(DateTime.now()) != null &&
+                widget.notifier.accounts.switchesAgents(
+                  widget.machineId,
+                  engine,
+                )) {
+              accountHandedOn = true;
+              unawaited(
+                showAgentAccounts(
+                  context,
+                  notifier: widget.notifier,
+                  machineId: widget.machineId,
+                  agentId: agent.id,
+                  engine: engine,
+                  line: account,
+                ),
+              );
+            } else {
+              Navigator.of(context).push(
+                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
+              );
+            }
+          },
+        ),
+      // High up, because it is the one used mid-conversation: iOS has no paste gesture on a
       // terminal (long-press is selection there), and the soft keyboard has no paste key.
       // Hidden rather than dimmed while the stream is read-only: reclaiming is the header's
       // job, and a paste that silently goes nowhere is worse than no row.
@@ -5269,61 +5290,64 @@ class _TerminalPageState extends State<TerminalPage>
       // Each screen is a door rather than a list of its own — the lists belong on the pages behind
       // them, where they have room for every row and do not push the rest of this sheet down. The
       // chevron is what tells a door from an action.
-      rows: () => (
-        actions: const [],
-        sections: [
-          if (agentRows() case final rows when rows.isNotEmpty)
-            PhoneSheetSection(actions: rows),
-          // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
-          // the computers are a row in Settings.
-          PhoneSheetSection(
-            actions: [
-              // In the sample: the way back out, where a person looks for "what else can I do".
-              if (SampleMode.maybeOf(context) case final sample?)
-                PhoneSheetAction(
-                  icon: LucideIcons.logOut300,
-                  label: 'Leave the sample',
-                  onTap: () => sample.leave(),
-                ),
-              if (SampleMode.maybeOf(context) == null)
-                PhoneSheetAction(
-                  icon: LucideIcons.messageSquareText300,
-                  label: 'Rate task outcome',
-                  onTap: () => showTaskFeedback(
-                    context,
-                    choice: () => widget.notifier.api.productUsageSettings(),
-                    send: widget.notifier.api.productUsageFeedback,
-                  ),
-                ),
-              PhoneSheetAction(
-                icon: LucideIcons.settings300,
-                label: 'Settings',
-                chevron: true,
-                onTap: () => Navigator.of(context).push(
-                  phoneRoute(
-                    (_) =>
-                        SettingsPage(notifier: widget.notifier, large: false),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (!shared)
+      rows: () {
+        final now = _listed ?? agent;
+        return (
+          actions: const [],
+          sections: [
+            if (agentRows(now) case final rows when rows.isNotEmpty)
+              PhoneSheetSection(actions: rows),
+            // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
+            // the computers are a row in Settings.
             PhoneSheetSection(
               actions: [
-                // Above Stop while it works: stopping once it is done, rather than mid-task — and,
-                // once queued, the way to call it off.
-                if (AppNotifier.canStopAfterTask(agent) &&
-                    (agent.closePlanState == 'waiting' || _agentWorking))
-                  _stopAfterAction(agent),
-                _stopAction(agent),
-                // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
-                // leaves the list ([confirmPurgeAgent]).
-                _purgeAction(agent),
+                // In the sample: the way back out, where a person looks for "what else can I do".
+                if (SampleMode.maybeOf(context) case final sample?)
+                  PhoneSheetAction(
+                    icon: LucideIcons.logOut300,
+                    label: 'Leave the sample',
+                    onTap: () => sample.leave(),
+                  ),
+                if (SampleMode.maybeOf(context) == null)
+                  PhoneSheetAction(
+                    icon: LucideIcons.messageSquareText300,
+                    label: 'Rate task outcome',
+                    onTap: () => showTaskFeedback(
+                      context,
+                      choice: () => widget.notifier.api.productUsageSettings(),
+                      send: widget.notifier.api.productUsageFeedback,
+                    ),
+                  ),
+                PhoneSheetAction(
+                  icon: LucideIcons.settings300,
+                  label: 'Settings',
+                  chevron: true,
+                  onTap: () => Navigator.of(context).push(
+                    phoneRoute(
+                      (_) =>
+                          SettingsPage(notifier: widget.notifier, large: false),
+                    ),
+                  ),
+                ),
               ],
             ),
-        ],
-      ),
+            if (!shared)
+              PhoneSheetSection(
+                actions: [
+                  // Above Stop while it works: stopping once it is done, rather than mid-task — and,
+                  // once queued, the way to call it off.
+                  if (AppNotifier.canStopAfterTask(now) &&
+                      (now.closePlanState == 'waiting' || _agentWorking))
+                    _stopAfterAction(now),
+                  _stopAction(now),
+                  // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
+                  // leaves the list ([confirmPurgeAgent]).
+                  _purgeAction(now),
+                ],
+              ),
+          ],
+        );
+      },
     );
     unawaited(
       closed.whenComplete(() {

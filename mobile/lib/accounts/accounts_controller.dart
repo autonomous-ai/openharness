@@ -131,8 +131,8 @@ class AccountsController extends ChangeNotifier {
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
 
-  /// The open forms for a new agent, agents' menus, Find and All harnesses, each with the computer whose accounts it
-  /// shows.
+  /// The open forms for a new agent, agents' pages and menus, Find and All harnesses, each with the computer whose
+  /// accounts it shows.
   final _forms = <Object, String>{};
 
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
@@ -215,12 +215,12 @@ class AccountsController extends ChangeNotifier {
     return _readList(machineId);
   }
 
-  /// How old a list may be for Find and All harnesses: they open often, and a computer reads its sign-ins and usage for
-  /// each list.
+  /// How old a list may be for Find, All harnesses and an agent's page: they open often, and a computer reads its
+  /// sign-ins and usage for each list.
   static const _namesKept = Duration(minutes: 1);
 
-  /// [form] is Find or All harnesses, which name the accounts of [machineId]'s agents: a list read within [_namesKept]
-  /// names them as it is. A reconnect while it is open reads, as for every form.
+  /// [form] is Find or All harnesses, which name the accounts of [machineId]'s agents, or the page of one, whose menu
+  /// does: a list read within [_namesKept] names them as it is. A reconnect while it is open reads, as for every form.
   void openForNames(Object form, String machineId) {
     _forms[form] = machineId;
     final readAt = _lists[machineId]?.readAt;

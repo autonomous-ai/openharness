@@ -21,6 +21,7 @@ import 'tty_controls.dart';
 /// One action in a phone sheet.
 class PhoneSheetAction {
   const PhoneSheetAction({
+    this.id,
     required this.icon,
     required this.label,
     required this.onTap,
@@ -32,6 +33,9 @@ class PhoneSheetAction {
     this.quiet = false,
   });
 
+  /// What tells this row from its sheet's others while it is open, where [label] is somebody's own words and may stand
+  /// there twice; else the label does.
+  final Object? id;
   final IconData icon;
   final String label;
 
@@ -118,10 +122,11 @@ typedef PhoneSheetRows = ({
 /// sheet down itself: its rows are read once, as it opens, and something that ends under it — a
 /// Change agent — would otherwise leave it saying what is no longer true.
 ///
-/// [rows], with [rebuildOn]: the rows read again each time [rebuildOn] changes, in place of
-/// [actions] and [sections] — for a sheet whose rows wait on an answer asked as it opens (a
-/// computer's Harness OS status, `machine_actions.dart`), which would otherwise only show the
-/// next time it is opened.
+/// [rows], in place of [actions] and [sections]: rows that are read again while the sheet is open, each time [rebuildOn]
+/// changes and at a tap. ⚠️ **None comes, goes or moves then (#6277):** a tap meant for one landed on the row that had
+/// come in over it. Those it opened with stay where they are and take on their value, whether they can be tapped and
+/// what a tap does; one that comes later is there the next time. A tap on one that is gone, or can't be done by then and
+/// isn't drawn dimmed yet, says so. Null: nothing they act on is left.
 Future<void> showPhoneSheet(
   BuildContext context, {
   required String title,
@@ -131,19 +136,31 @@ Future<void> showPhoneSheet(
   String? titleBranch,
   void Function(Route<void> route)? onShown,
   Listenable? rebuildOn,
-  PhoneSheetRows Function()? rows,
+  PhoneSheetRows? Function()? rows,
 }) {
+  final opened = rows?.call() ?? (actions: actions, sections: sections);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  // The page can go from under it, with what the rows are read from.
+  Map<Object, PhoneSheetAction> read() =>
+      _byId(context.mounted ? rows?.call() : null);
   Widget menu(BuildContext sheetContext) {
-    final now = rows?.call() ?? (actions: actions, sections: sections);
+    final now = read();
     return _TmuxMenu(
       title: title,
       place: place,
       branch: titleBranch,
-      actions: now.actions,
-      sections: now.sections,
+      actions: opened.actions,
+      sections: opened.sections,
+      asItIs: (action) => now[action.id ?? action.label] ?? action,
       onAction: (action) {
+        final its = rows == null ? action : read()[action.id ?? action.label];
         Navigator.of(sheetContext).pop();
-        action.onTap();
+        if (its != null && its.enabled) return its.onTap();
+        final what = action.label.replaceFirst(RegExp(r'…$'), '');
+        if (messenger == null || !messenger.mounted) return;
+        messenger.showSnackBar(
+          SnackBar(content: Text("$what isn't available now.")),
+        );
       },
     );
   }
@@ -162,6 +179,15 @@ Future<void> showPhoneSheet(
   onShown?.call(route);
   return Navigator.of(context, rootNavigator: true).push(route);
 }
+
+Map<Object, PhoneSheetAction> _byId(PhoneSheetRows? rows) => {
+  if (rows != null)
+    for (final action in [
+      ...rows.actions,
+      for (final section in rows.sections) ...section.actions,
+    ])
+      action.id ?? action.label: action,
+};
 
 /// The route [showPhoneSheet] pushes, around content of the caller's own — for a sheet that is not
 /// a menu of actions. Push it on the root navigator; held, it can be taken away again
@@ -210,6 +236,7 @@ class _TmuxMenu extends StatefulWidget {
     this.branch,
     required this.actions,
     required this.sections,
+    required this.asItIs,
     required this.onAction,
   });
 
@@ -220,6 +247,9 @@ class _TmuxMenu extends StatefulWidget {
   final String? branch;
   final List<PhoneSheetAction> actions;
   final List<PhoneSheetSection> sections;
+
+  /// A row as it is drawn by now, in the place it opened at.
+  final PhoneSheetAction Function(PhoneSheetAction action) asItIs;
   final void Function(PhoneSheetAction action) onAction;
 
   @override
@@ -334,7 +364,8 @@ class _TmuxMenuState extends State<_TmuxMenu> {
     );
   }
 
-  Widget _item(Tty tty, PhoneSheetAction action, {VoidCallback? onTap}) {
+  Widget _item(Tty tty, PhoneSheetAction opened, {VoidCallback? onTap}) {
+    final action = widget.asItIs(opened);
     if (action.quiet) {
       return TtyTap(
         onTap: action.enabled ? (onTap ?? () => widget.onAction(action)) : null,
