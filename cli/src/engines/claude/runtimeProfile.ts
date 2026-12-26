@@ -51,9 +51,12 @@ function claudeAliasForModel(model: string): string | null {
 /** [model] with its version, as people know it: no date, no context size, so a reply and a banner name one model alike.
  * Null for an alias ("opus", "default"), which names no version. */
 function versionedId(model: string | null): string | null {
-  const id = model?.replace(/\[1m\]$/i, '').replace(/^(claude-[a-z]+-\d[\d-]*?)-\d{8}$/i, '$1')
-  return id && /\d/.test(id) ? id : null
+  const id = model?.replace(/\[1m\]$/i, '').replace(/^(claude-.+)[-@]\d{8}$/i, '$1')
+  return isModelId(id) && /\d/.test(id) ? id : null
 }
+
+/** What a `/model` prints in its own record, never a tool's result or a prompt that quotes the words. */
+const isSwitch = (content: unknown): boolean => typeof content === 'string' && content.startsWith('<local-command-stdout>Set model to ')
 
 function claudeEfforts(model: string, cliVersion: string | null = null): string[] {
   // `[1m]` marks the 1M-context variant, not a different model — strip it so `claude-opus-5[1m]` gets
@@ -158,7 +161,8 @@ function decode(raw: Record<string, unknown>): RuntimeRecord | null {
     ?? (CLAUDE_EFFORTS.has(replyEffort) ? replyEffort : null)
     ?? (confirmsClaudeAutoEffort(content) ? 'auto' : null)
   const version = parseVersion(cliVersion) ? cliVersion : null
-  return version || model || setModel || effort ? { version, model, setModel, nextModel, effort } : null
+  const switched = isSwitch(message?.content) || isSwitch(raw.content)
+  return version || model || setModel || effort ? { version, model, setModel, nextModel, effort, ...(switched ? { switched } : {}) } : null
 }
 
 function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRecord): void {
@@ -171,9 +175,8 @@ function reduce({ session, state, control }: RuntimeContext, evidence: RuntimeRe
     state.observedAt = Date.now()
   }
   if (evidence.setModel === true) {
-    // The version goes with the model it belonged to, also when the words name a model this does not know. A reply that
-    // only quotes such words ran the model it names.
-    if (!model) state.modelId = versionedId(text(evidence.nextModel))
+    // The version goes with the model it belonged to, also when the words name a model this does not know.
+    if (evidence.switched === true) state.modelId = versionedId(text(evidence.nextModel))
     const nextModel = control?.target.model ?? (text(evidence.nextModel) || state.model)
     state.model = nextModel
     if (!control && nextModel && state.effort && !claudeEfforts(nextModel, session.cliVersion).includes(state.effort)) {
@@ -199,10 +202,10 @@ function pane({ state }: RuntimeContext, paneText: string): void {
   const drawn = (model: string): void => { if (state.modelId === undefined) state.modelId = versionedId(model) }
   paneText = stripAnsi(paneText)
   const currentUi = currentPaneUi(paneText)
-  const banner = !state.model ? claudeStartupBanner(paneText) : null
-  if (banner) {
+  const banner = !state.model || state.modelId === undefined ? claudeStartupBanner(paneText) : null
+  if (banner) drawn(banner.model)
+  if (banner && !state.model) {
     state.model = banner.model
-    drawn(banner.model)
     if (banner.effort) showEffort(state, banner.effort)
     state.observedAt = Date.now()
   }
@@ -281,7 +284,8 @@ export const runtime: EngineRuntime = {
   },
   // No effort of its own: a reply records the level it ran at, and `selectedModel` then says it.
   names(_session, state) {
-    const id = state.modelId === undefined ? versionedId(state.model) : state.modelId
-    return isModelId(id) ? { modelId: id } : {}
+    // Never a version beside another model: a relaunch's banner can name one before its first reply does.
+    const family = (model: string) => claudeAliasForModel(model) ?? versionedId(model)
+    return state.model && state.modelId && family(state.model) === family(state.modelId) ? { modelId: state.modelId } : {}
   },
 }

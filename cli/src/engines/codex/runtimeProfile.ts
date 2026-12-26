@@ -98,6 +98,7 @@ export async function codexCatalog(session: RuntimeSession): Promise<CodexCatalo
 }
 
 const MAX_CATALOGS = 32
+const MAX_CATALOG_BYTES = 8 * 1024 * 1024
 const defaults = new Map<string, { stamp: string; efforts: Map<string, string> }>()
 
 /** The level Codex runs [model] at when none was chosen, as its catalog says; null when it says none. Asked with every
@@ -105,7 +106,7 @@ const defaults = new Map<string, { stamp: string; efforts: Map<string, string> }
 async function defaultEffort(session: RuntimeSession, model: string): Promise<string | null> {
   const home = sessionCodexHome(session)
   const file = await stat(join(home, 'models_cache.json')).catch(() => null)
-  if (!file) return null
+  if (!file?.isFile() || file.size > MAX_CATALOG_BYTES) return null
   const stamp = `${file.mtimeMs}:${file.size}`
   let kept = defaults.get(home)
   if (kept?.stamp !== stamp) {

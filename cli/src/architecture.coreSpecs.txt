@@ -169,6 +169,7 @@ core/engines/liveTransport.spec.ts
 core/engines/liveWatcher.fs.spec.ts
 core/engines/liveWatcher.spec.ts
 core/engines/modelControls.spec.ts
+core/engines/modelNames.spec.ts
 core/engines/nativeControls.spec.ts
 core/engines/nativeControls.stop.spec.ts
 core/engines/otherStreams.fileId.spec.ts

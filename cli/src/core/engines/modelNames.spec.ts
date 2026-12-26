@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -71,7 +71,10 @@ describe('Claude Code: the version its replies name', () => {
   })
 
   it('names it from a reply, without its date or its context size', async () => {
-    for (const id of ['claude-opus-5-6', 'claude-opus-5-6-20261101', 'claude-opus-5-6[1m]', 'claude-opus-5-6-20261101[1m]']) {
+    const old = setup('claude')
+    await old.say(reply('claude-3-5-haiku-20241022'))
+    expect(old.names()).toEqual({ modelId: 'claude-3-5-haiku' })
+    for (const id of ['claude-opus-5-6@20261101', 'claude-opus-5-6', 'claude-opus-5-6-20261101', 'claude-opus-5-6[1m]', 'claude-opus-5-6-20261101[1m]']) {
       const t = setup('claude')
       await t.say(reply(id, 'high'))
       expect(t.names(), id).toEqual({ modelId: 'claude-opus-5-6' })
@@ -82,7 +85,7 @@ describe('Claude Code: the version its replies name', () => {
     expect(other.names()).toEqual({ modelId: 'us.anthropic.claude-opus-5-6-v1:0' })
   })
 
-  it('names it from the banner alone, and from the id its start gave', async () => {
+  it('names it from the banner alone, and not from a model only its row remembers', async () => {
     const t = setup('claude')
     await t.pane('Claude Code v2.1.357\nOpus 5.6 (1M context) · Claude Max\n❯ ')
     expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
@@ -92,7 +95,19 @@ describe('Claude Code: the version its replies name', () => {
     const started = setup('claude', { model: 'claude-sonnet-5-6[1m]' })
     const staged = started.sessions.stage(started.s, true, true)
     await staged.config(); staged.commit()
+    expect(started.names()).toEqual({})
+    await started.pane('Claude Code v2.1.357\nSonnet 5.6 · Claude Max\n❯ ')
     expect(started.names()).toEqual({ modelId: 'claude-sonnet-5-6' })
+  })
+
+  it('never shows a version beside another model, as after a start on another one', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-5', 'high'))
+    await t.pane('Sonnet 5.6 with high effort\n❯ ')
+    expect(t.selected()).toBe('sonnet@high')
+    expect(t.names()).toEqual({})
+    await t.say(reply('claude-sonnet-5-6', 'high'))
+    expect(t.names()).toEqual({ modelId: 'claude-sonnet-5-6' })
   })
 
   it('drops the version at once on a switch to an alias, until a reply names the new one, whatever an old banner says', async () => {
@@ -135,8 +150,29 @@ describe('Claude Code: the version its replies name', () => {
     const t = setup('claude')
     await t.say(reply('claude-opus-5-6', 'high'))
     await t.say(reply('claude-opus-5-6', 'high', 'Set model to Opus 5'))
+    expect(await frames(t, () => t.say({ type: 'user', message: { content: 'Set model to foo bar' } },
+      { type: 'user', message: { content: [{ type: 'tool_result', content: '<local-command-stdout>Set model to Opus 5.5</local-command-stdout>' }] } }))).toBe(0)
     await t.say(reply('<synthetic>', undefined, 'Quota exceeded'))
     expect(t.names()).toEqual({ modelId: 'claude-opus-5-6' })
+  })
+
+  it('follows a real session\'s own /model records', async () => {
+    const t = setup('claude'), seen: (string | undefined)[] = []
+    const file = await readFile(new URL('../../engines/claude/__fixtures__/restart-effort-2.1.357.jsonl', import.meta.url), 'utf8')
+    for (const line of file.split('\n').filter(Boolean)) {
+      await t.say(JSON.parse(line))
+      if (!seen.length || t.names().modelId !== seen.at(-1)) seen.push(t.names().modelId)
+    }
+    expect(seen).toEqual([undefined, 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5'])
+  })
+
+  it('keeps an overlong id from ending the switch it came with', async () => {
+    const t = setup('claude')
+    await t.say(reply('claude-opus-5-5', 'high'))
+    t.sessions.beginControl(t.s, { sessionId: 'agent', engine: 'claude', model: 'sonnet', effort: 'high', id: 'runtime-v1:agent:claude:sonnet@high' })
+    await t.say(switched(`claude-opus-5-${'x'.repeat(3_000)}`))
+    expect(t.selected()).toBe('sonnet@high')
+    expect(t.names()).toEqual({})
   })
 
   it('sends no frame for a turn that changes neither', async () => {
@@ -205,6 +241,11 @@ describe('Codex: its model, and its own default effort', () => {
       await t.say(turn('gpt-6.2-sol'))
       expect(t.names(), JSON.stringify(models)).toEqual({ modelId: 'gpt-6.2-sol' })
     }
+    const huge = await codexHome([sol])
+    await truncate(join(huge, 'models_cache.json'), 9 * 1024 * 1024)
+    const big = setup('codex', { codexHome: huge })
+    await big.say(turn('gpt-6.2-sol'))
+    expect(big.names()).toEqual({ modelId: 'gpt-6.2-sol' })
     const missing = setup('codex', { codexHome: join(tmpdir(), 'codex-names-not-there') })
     await missing.say(turn('gpt-6.2-sol'))
     expect(missing.names()).toEqual({ modelId: 'gpt-6.2-sol' })

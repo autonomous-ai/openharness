@@ -23,7 +23,7 @@ export interface RuntimeState {
    * the session has shown none of its own, and a later read may change it; an effort the session showed is never replaced. */
   settingsEffort?: string
   /** The model id the session last named with its version; null once it switched to one it has not named. Absent, nothing
-   * named one yet. Kept by an engine whose [model] can be an alias (Claude Code). */
+   * named one yet, and [model] may be only what its row remembered. Kept by an engine whose [model] can be an alias (Claude Code). */
   modelId?: string | null
 }
 
