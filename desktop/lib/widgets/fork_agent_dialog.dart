@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../clipboard/native_clipboard.dart';
 import '../core/agent_names.dart';
 import '../shortcuts/app_keymap.dart';
 import '../state/app_state.dart';
@@ -145,7 +146,7 @@ class _ForkAgentPromptState extends State<_ForkAgentPrompt> {
   }
 
   void _submit() {
-    if (_busy || _composing) return;
+    if (_busy || _composing || NativeClipboard.reading) return;
     if (!_attempt.awaitingConfirmation && _name.text.trim().isEmpty) {
       setState(() => _error = 'Name cannot be empty');
       _nameFocus.requestFocus();

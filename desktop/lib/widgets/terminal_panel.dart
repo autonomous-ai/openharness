@@ -2344,8 +2344,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       if (acceptsPicture &&
           !kIsWeb &&
           defaultTargetPlatform == TargetPlatform.macOS) {
+        // A clipboard that never answers is said as one that is late (#6256): what waited behind it goes as after
+        // any read that failed.
         return NativeClipboard.readTerminalPaste().timeout(
           const Duration(seconds: 5),
+          onTimeout: () =>
+              throw PlatformException(code: NativeClipboard.timedOut),
         );
       }
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
@@ -2356,26 +2360,30 @@ class _TerminalPanelState extends State<TerminalPanel>
       return null;
     }
 
-    void deliver(Object? value) {
+    // Whether it went: reading crosses a platform boundary, and the pane may have changed agents, become read only,
+    // closed, or reconnected in that time. Text goes only to the pane that still owns the paste; a picture to the
+    // session it was read for, while that stream lives.
+    bool deliver(Object? value) {
       if (value is String && value.isNotEmpty) {
-        if (!stillOwnsPaste()) return;
+        if (!stillOwnsPaste()) return false;
         _controller.clearSelection();
         if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
           unawaited(target.pasteText(value));
         } else {
           target.terminal.paste(value);
         }
-        return;
+        return true;
       }
       // Empty Ctrl-V in a shell would change its mode to quoted-insert.
-      if (isTerminalEngine(target.engineId)) return;
+      if (isTerminalEngine(target.engineId)) return true;
       if (value is Uint8List && value.isNotEmpty) {
+        if (!target.acceptsInput || target.streamId != streamId) return false;
         if (mounted && identical(widget.session, target) && widget.readOnly) {
-          return;
+          return false;
         }
         if (value.length <= terminalLocalImagePasteMaxPayloadBytes) {
           unawaited(_uploadPicture(target, value));
-          return;
+          return true;
         }
         if (guest && stillOwnsPaste()) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -2390,31 +2398,24 @@ class _TerminalPanelState extends State<TerminalPanel>
           );
         }
       }
-      if (!guest && stillOwnsPaste()) {
-        target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
-      }
+      if (!stillOwnsPaste()) return false;
+      if (!guest) target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      return true;
     }
 
-    try {
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
-        await target.readPaste(capture, deliver);
-      } else {
-        final value = await capture();
-        if (stillOwnsPaste()) deliver(value);
-      }
-    } on PlatformException catch (error) {
-      if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('Could not read the clipboard. Try Paste again.'),
-          ),
-        );
-      }
-    } on TimeoutException {
-      if (stillOwnsPaste()) {
-        sayIfClipboardUnread(PlatformException(code: NativeClipboard.timedOut));
-      }
-    }
+    await target.readPaste(
+      read: capture,
+      deliver: deliver,
+      unread: (error) {
+        if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(
+              content: Text('Could not read the clipboard. Try Paste again.'),
+            ),
+          );
+        }
+      },
+    );
   }
 
   Future<void> _uploadPicture(TerminalSession target, Uint8List bytes) async {

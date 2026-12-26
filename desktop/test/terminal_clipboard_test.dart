@@ -1119,6 +1119,46 @@ void main() {
     },
   );
 
+  // A picture's read waits as text's does (#6256): what was typed goes once it fails, up to the first Enter.
+  onPlatform(
+    TargetPlatform.macOS,
+    'a picture read that fails late sends what was typed, but no Enter and nothing after it',
+    (tester) async {
+      final app = createApp();
+      app.stateOf('m')!.terminalImagePasteAvailable = true;
+      final frames = <TerminalBinaryFrame>[];
+      final controls = <String>[];
+      final session = liveSession(
+        'a0',
+        frames,
+        engine: 'claude',
+        controls: controls,
+      );
+      final conversion = Completer<Uint8List>();
+      clipboard = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(imageChannel, (_) => conversion.future);
+      await mount(tester, app, session);
+      await key(tester, LogicalKeyboardKey.keyV, cmd: true);
+      tester.testTextInput.enterText('a');
+      await key(tester, LogicalKeyboardKey.enter);
+      tester.testTextInput.enterText('b');
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(input(frames), isEmpty, reason: 'waiting behind the picture');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+
+      expect(input(frames), 'a');
+      expect(find.textContaining('Try Paste again'), findsOneWidget);
+      conversion.complete(Uint8List.fromList([1]));
+      await tester.pump();
+      expect(controls, isNot(contains('terminal_chunked_upload_begin')));
+      await tester.pumpWidget(const SizedBox());
+      session.dispose();
+      app.dispose();
+    },
+  );
+
   onPlatform(
     TargetPlatform.macOS,
     'composer takes the draft now and sends it after conversion',

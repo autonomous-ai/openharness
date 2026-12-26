@@ -44,10 +44,17 @@ class NativeClipboard {
   static Future<String?> readText() =>
       _logTimeout('text', () => _channel.invokeMethod<String>('readText'));
 
+  static var _reads = 0;
+
+  /// Whether a read that waits for the clipboard's owner is under way. A text field takes keys meanwhile, so Enter
+  /// would send its text without the paste: what sends on Enter asks this first (#6256).
+  static bool get reading => _reads > 0;
+
   static Future<T?> _logTimeout<T>(
     String what,
     Future<T?> Function() read,
   ) async {
+    _reads++;
     try {
       return await read();
     } on PlatformException catch (error) {
@@ -55,6 +62,8 @@ class NativeClipboard {
         appLog.warn('clipboard', 'gave up on reading $what: its owner is late');
       }
       rethrow;
+    } finally {
+      _reads--;
     }
   }
 

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/clipboard/native_clipboard.dart';
 import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/engine_availability.dart';
 import 'package:harness/state/new_harness.dart';
@@ -11,6 +12,7 @@ import 'package:harness/ws/ws_conn.dart';
 
 import 'keymap_host_test.dart' show MemoryKeymap, key;
 import 'keymap_runtime_test.dart' as configured;
+import 'support/late_field_read.dart';
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
 import 'swarm_screen_test.dart' show terminal;
@@ -217,6 +219,34 @@ void main() {
     expect(connection.creates.single['codexHome'], '/profiles/m/work');
     expect(connection.creates.single['permissionMode'], 'readOnly');
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('Enter does not start a harness while a paste is read', (
+    tester,
+  ) async {
+    final connection = _Profiles('m');
+    final app = createApp(connectionForTest: (_) => connection);
+    seedMixedAgents(app);
+    app.machineStates['m']!.localOnly = true;
+    app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+    await app.agentPreference.remember('codex');
+    await app.projectHistory.select('m', '/work/openharness');
+    addTearDown(app.dispose);
+    final map = MemoryKeymap();
+    addTearDown(map.dispose);
+    app.adoptSessionForTest(terminal('a0', []));
+    await configured.mount(tester, app, map);
+    await key(tester, LogicalKeyboardKey.keyN, cmd: true);
+    final read = lateFieldRead();
+    final reading = NativeClipboard.readText();
+    await startHarness(tester);
+    expect(connection.creates, isEmpty);
+    read.complete('late');
+    await reading;
+    await startHarness(tester);
+    expect(connection.creates, hasLength(1));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 200));
   });
