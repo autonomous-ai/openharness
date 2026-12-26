@@ -2067,3 +2067,31 @@ test('a path the stop of a long list names is printed as the store was asked for
   assert.ok(long.out.includes(`stopped at 1 countries: more than 40 pages at ${at}`), long.out);
   assert.doesNotMatch(long.out, control);
 });
+
+test('a set with more pictures than Apple takes stops the save, named, before any picture is fetched, in a dry run too', async (t) => {
+  for (const extra of [['--dry-run'], []]) {
+    const r = await rig(t, (s) => {
+      const set = s.sets.find((x) => x.displayType === 'APP_IPHONE_67');
+      assert.ok(set);
+      for (let i = 0; i < 9; i++) addShot(s, set, `more-${i}.png`, png(1290, 2796, `more ${i}`));
+    });
+    const res = await go(r, args(r, ...extra));
+    assert.equal(res.code, 1, `${extra}:\n${res.out}`);
+    assert.match(res.out, /stopped at 4 save: the store shows 11 pictures in APP_IPHONE_67; a set takes at most 10/);
+    assert.equal(count(res, 'GET', /^\/image\//), 0);
+    assert.equal(res.writes.length, 0);
+  }
+});
+
+test('more picture sets than Apple has display types stop the save, named, before any picture is fetched, in a dry run too', async (t) => {
+  for (const extra of [['--dry-run'], []]) {
+    const r = await rig(t, (s) => {
+      for (let i = 0; i < 31; i++) addShot(s, addSet(s, 'loc-live', `APP_MADE_UP_${i}`), `made-up-${i}.png`, OLD_61);
+    });
+    const res = await go(r, args(r, ...extra));
+    assert.equal(res.code, 1, `${extra}:\n${res.out}`);
+    assert.match(res.out, /stopped at 4 save: the store shows 34 picture sets; Apple has 33 display types/);
+    assert.equal(count(res, 'GET', /^\/image\//), 0);
+    assert.equal(res.writes.length, 0);
+  }
+});
