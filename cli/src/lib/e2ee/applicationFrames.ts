@@ -116,6 +116,8 @@ export const encryptDownFrameFor = (type: string, peer: { strictDown: boolean })
  * machine relaying for its app — rather than being broadcast to every window and web client of this
  * machine. Here and not in core.ts's pinned set: the reply is the same frame, only its route changes. */
 const QUESTION_RESULT = 'question_response_result'
+/** How a Stop that named its request ended (core/turns/cancel.ts), to who asked alone. */
+const CANCEL_RESULT = 'cancel_result'
 /**
  * Replies a daemon used to send in the clear, and to every web client: sealed to the requester now.
  * Only the replies. Their requests keep the rule they had (sealed only where STRICT_DOWN_TYPES says, to
@@ -138,5 +140,5 @@ const SEALED_REPLIES = new Set([
 ])
 export const encryptRpcResult = (type: string): boolean =>
   ENCRYPTED_RPC_RESULT_TYPES.has(type) || MACHINE_RESULTS.has(type) || FLEET_RESULTS.has(type) || SHARE_RESULT_TYPES.has(type)
-  || PAIR_RESULTS.has(type) || type === LOCAL_PAIR_RESULT || type === QUESTION_RESULT || type === PLATE_RESULT || AGENT_MESSAGES_RESULT_TYPES.has(type)
+  || PAIR_RESULTS.has(type) || type === LOCAL_PAIR_RESULT || type === QUESTION_RESULT || type === CANCEL_RESULT || type === PLATE_RESULT || AGENT_MESSAGES_RESULT_TYPES.has(type)
   || SEALED_REPLIES.has(type) || AGENT_BROWSER_UP_TYPES.has(type)

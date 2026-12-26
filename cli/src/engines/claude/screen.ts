@@ -1,11 +1,11 @@
 import { activity, backgroundCommands, ownTurn } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi, stripColours } from '../kit/pane.js'
-import { approves, askBar, cells, claudeTop, heldCard, isApprovalDialog, leastCells, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { approves, askBar, cells, claudeTop, heldCard, isApprovalDialog, leastCells, locateQuestionPane, mostCells, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
-import { maskPaneView } from '../../lib/paneQuestionMask.js'
+import { cutFolder, maskPaneView, shownWords } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
 import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
@@ -36,15 +36,20 @@ function leadsWidth(capture: string, start: number): number {
     ? cells(lines[top].trimEnd()) : 0
 }
 
+/** A rule from the pane's first column on, its rows' own edge. */
+const DRAWN_RULE_RE = /^([\u2500\u2594\u254c])\1+$/
+
 /** How wide a pane the permission whose first row is at [start] is drawn for, its frame's width, and whether it is still to be
  *  drawn anew: a letter stands in the last column, which Claude Code leaves free (#6247). Only its frame, its rules and its
- *  boxes start in the first. Neither where its frame is off the pane. */
-function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'undrawn'> {
+ *  boxes start in the first. Whether nothing stands there, not a blank: no row under its frame is a cut one. None of them
+ *  where its frame is off the pane. */
+function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'undrawn' | 'uncut'> {
   const lines = plainRows(capture), top = claudeTop(lines, start)
   if (top < 0) return {}
   const frame = cells(lines[top].trimEnd())
   const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(line.trimEnd()) >= frame)
-  return { frame, ...(full && { undrawn: true }) }
+  const uncut = lines.slice(top + 1).every((line) => DRAWN_RULE_RE.test(line) || mostCells(line) < frame)
+  return { frame, ...(full && { undrawn: true }), ...(uncut && { uncut: lines.length - top - (lines.at(-1) === '' ? 1 : 0) }) }
 }
 
 /** Whether row [i] holds a link: put on one row or without its count, a heading would lose it. */
@@ -92,9 +97,6 @@ function requestCount(drawn: string, start: number): { capture: string; nth: num
     : { capture: rows.with(top + 1, stripAnsi(rows[top + 1]).slice(0, count[1].length)).join('\n'), nth, waiting }
 }
 
-/** The words of [view] a mask may hide one of. */
-const shownWords = (view: QuestionView): string => JSON.stringify([view.question, view.command, view.rows.map((row) => row.label)])
-
 export function questionPane(drawn: string, cols?: number): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
@@ -112,7 +114,7 @@ export function questionPane(drawn: string, cols?: number): PaneView {
   // A pane that starts at the dialog's row 1 has cut its question line, as Claude Code's fullscreen renderer cuts a dialog
   // taller than its pane (#4872): open, and too little to announce. Under the dialog's own rule a blank question is a
   // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
-  const view = found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view
+  const view = cutFolder(found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view, drawn, cols)
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).

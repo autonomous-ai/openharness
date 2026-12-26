@@ -29,9 +29,28 @@ describe('asynchronous question evidence', () => {
         return capture
       } })
     expect(await controller.answer(payload)).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith({ kind: 'select', row: question.rows[1] })
+    expect(apply).toHaveBeenCalledWith({ kind: 'select', row: question.rows[1] }, undefined)
     expect(sendKey).not.toHaveBeenCalled(); expect(sendText).not.toHaveBeenCalled()
     expect(release).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])("a form whose call is over at its review is not sent, and not said to be (review still drawn: %s)", async (stays) => {
+    const option = (number: string, label: string) => ({ number, label, checked: false })
+    const asks = (question: string): PaneView => ({ kind: 'question', question, multi: false, typeRow: null, rows: [option('1', 'Yes please'), option('2', 'Later')] })
+    const screens: PaneView[] = [asks('Tea?'), asks('Cake?'), { kind: 'review', submitRow: '1' }]
+    let at = 0
+    const onAnswered = vi.fn(), current = row()
+    const apply = vi.fn(async (step: { kind: string }) => {
+      if (step.kind !== 'review') { at++; return true }
+      if (!stays) at++
+      return false
+    })
+    const controller = new AskQuestionController({ getSession: () => current, onAnswered, capture: async () => capture, wait: async () => {},
+      questionControlFor: () => ({ apply, failure: () => 'over' }), readQuestion: async () => screens[at] ?? null,
+      sendKey: async () => true, sendText: async () => true })
+    expect(await controller.answer({ agentId: 'agent', answers: { 'Tea?': 'Later', 'Cake?': 'Later' } })).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(apply).toHaveBeenCalledTimes(3)
+    expect(onAnswered).not.toHaveBeenCalled()
   })
 
   // What lets a turn's end tell a question answered here, still drawn, from one still waiting (QuestionWatcher.noteAnswered).
@@ -1748,7 +1767,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
     // An answer to the id announced on the first rows is keyed into the scrolled ones.
     const { controller, apply } = answering([SCROLLED], () => HOOK, 'claude', w)
     expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1') })
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1') }, undefined)
   })
 
   it('announces nothing for a cut dialog with no hook question, or none that matches, and says so once', async () => {
@@ -1840,17 +1859,17 @@ describe('a cut Claude Code dialog and its hook question', () => {
     const hookQuestions = vi.fn(() => HOOK)
     const picked = answering([CUT], hookQuestions)
     expect(await picked.controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } })).toEqual({ ok: true })
-    expect(picked.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1') })
+    expect(picked.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1') }, undefined)
     expect(hookQuestions).toHaveBeenCalledWith('s1')
     // The form reviewed on a device: the question as announced, every option the hook's.
     const reviewed = answering([CUT], () => HOOK)
     expect(await reviewed.controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' },
       expectedQuestions: ASKED, selectedLabels: { [REGION]: ['us-east-1'] } })).toEqual({ ok: true })
-    expect(reviewed.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1') })
+    expect(reviewed.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1') }, undefined)
     // Words that name no option go to Claude Code's own Type something row.
     const typed = answering([CUT], () => HOOK)
     expect(await typed.controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'me-central-1' } })).toEqual({ ok: true })
-    expect(typed.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'text', row: option('5', 'Type something.'), text: 'me-central-1' })
+    expect(typed.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'text', row: option('5', 'Type something.'), text: 'me-central-1' }, undefined)
   })
 
   it('refuses an answer once the turn\'s end dropped the hook question', async () => {
@@ -1871,7 +1890,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
     const NEXT: QuestionView = { ...CUT, rows: [option('2', 'medium'), option('3', 'large'), option('4', 'Type something.'), option('5', 'Chat about this')] }
     const { controller, apply } = answering([CUT, NEXT], () => CALL)
     expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'sa-east-1' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('4', 'sa-east-1') })
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('4', 'sa-east-1') }, undefined)
     const { w, onQuestion } = watching([CUT, NEXT])
     w.noteHookQuestions('s1', CALL)
     await tick(w); await tick(w)
@@ -1911,7 +1930,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
         const { controller, apply } = answering([view], () => CACHE, 'claude', w)
         expect(await controller.answer({ requestId: onQuestion.mock.calls[0][1], sessionId: 's1', answers: { [LONG]: 'Postgres' },
           expectedQuestions: asked, selectedLabels: { [LONG]: ['Postgres'] } })).toEqual({ ok: true })
-        expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('2', 'Postgres') })
+        expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('2', 'Postgres') }, undefined)
       }
     })
 
@@ -1932,6 +1951,76 @@ describe('a cut Claude Code dialog and its hook question', () => {
 // A question cut at its top by a short pane, with no words of a hook to make it whole (#6154): told as one to answer on
 // the computer once it stood through a second read, and its words, read whole later, on the same id, so nothing rings
 // again. Codex has no hook words at all; Claude Code's are joined first, as before.
+// Codex's pane is read again once its record is, and can have another width by then (#6258).
+describe('a read of the pane that fails while an answer goes in', () => {
+  const card = { kind: 'question', question: 'Approve command: npm test', command: 'npm test', whole: true, multi: false, review: false, permission: true,
+    rows: [{ number: '1', label: 'Yes, proceed (y)', checked: false }, { number: '2', label: 'No (esc)', checked: false }] } as unknown as QuestionView
+  /** [reads]: what each read of the pane gives, an Error thrown; the last again and again. */
+  const answering = async (...reads: Array<PaneView | Error>) => {
+    const apply = vi.fn(async () => true); let read = 0
+    const controller = new AskQuestionController({ getSession: () => ({ agentId: 'a1', sessionId: 's1', engine: 'codex', active: true }) as RegisteredSession,
+      capture: async () => 'pane', sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => () => {}, wait: async () => {},
+      questionControlFor: () => ({ apply }) as never,
+      readQuestion: async () => { const now = reads[Math.min(read++, reads.length - 1)]; if (now instanceof Error) throw now; return now } })
+    return { said: await controller.answer({ agentId: 'a1', answers: { [card.question]: 'Yes, proceed (y)' } }), apply }
+  }
+  const FAILED = new Error('PANE_UNREAD')
+
+  it.each<[string, Array<PaneView | Error>]>([
+    ['before its key', [FAILED, card, null]],
+    ['after its key', [card, FAILED, null]],
+    ['twice, and once more later', [FAILED, FAILED, card, FAILED, null]],
+  ])('is read again: %s', async (_when, reads) => {
+    const { said, apply } = await answering(...reads)
+    expect(said).toEqual({ ok: true })
+    expect(apply).toHaveBeenCalledOnce()
+  })
+
+  it('is said after three in a row, nothing typed', async () => {
+    const { said, apply } = await answering(FAILED)
+    expect(said).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question could not be read.' })
+    expect(apply).not.toHaveBeenCalled()
+  })
+})
+
+// The engine's record can be read a moment after its dialog (#6258).
+describe('a command told with its yes left to the computer, then known whole', () => {
+  const rows = [{ number: '1', label: 'Yes, proceed (y)', checked: false }, { number: '2', label: 'No (esc)', checked: false }]
+  const known = { kind: 'question', question: 'Approve command: npm test', command: 'npm test', whole: true, rows, multi: false,
+    review: false, permission: true, dialog: 'npm test' } as unknown as QuestionView
+  const held = { ...known, whole: false, rows: [{ ...rows[0], onComputer: true as const }, rows[1]] }
+  const watching = (views: PaneView[]) => {
+    const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: views.at(-1)!, dialog: null }))
+    for (const view of views) readPane.mockResolvedValueOnce({ question: view, dialog: null })
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn()
+    const w = new QuestionWatcher({ getSession: () => ({ agentId: 'a1', sessionId: 's1', engine: 'codex', active: true }) as RegisteredSession,
+      capture: async () => 'pane', hasDevice: () => true, readPane, onQuestion, onQuestionGone })
+    ;(w as unknown as { watch: (id: string) => boolean }).watch('s1')
+    return { w, onQuestion, onQuestionGone, tick: () => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1') }
+  }
+  const told = (onQuestion: ReturnType<typeof vi.fn>) => onQuestion.mock.calls.map(([, , [asked], detail]) => [asked.options[0], detail.whole])
+
+  it('is told again once on its id, its yes free', async () => {
+    const { w, onQuestion, onQuestionGone, tick } = watching([held, held, known, known, held, known])
+    for (let read = 0; read < 7; read++) await tick()
+    expect(told(onQuestion)).toEqual([['Yes, proceed (y) (answer on the computer)', false], ['Yes, proceed (y)', true]])
+    expect(onQuestion.mock.calls[1][1]).toBe(onQuestion.mock.calls[0][1])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    w.stopAll()
+  })
+
+  // A command over several rows leaves its `don't ask again` to the computer in any case (#6253).
+  it('is told again so where another of its rows stays the computer\'s', async () => {
+    const always = { number: '2', label: "Yes, and don't ask again (p)", checked: false, onComputer: true as const }, no = { ...rows[1], number: '3' }
+    const { w, onQuestion, tick } = watching([held, held, known, known].map((view) => ({ ...view, rows: [view.rows[0], always, no] }) as QuestionView))
+    for (let read = 0; read < 6; read++) await tick()
+    expect(told(onQuestion)).toEqual([['Yes, proceed (y) (answer on the computer)', false], ['Yes, proceed (y)', true]])
+    expect(onQuestion.mock.calls[1][1]).toBe(onQuestion.mock.calls[0][1])
+    expect(onQuestion.mock.calls[1][2][0].options[1]).toBe("Yes, and don't ask again (p) (answer on the computer)")
+    w.stopAll()
+  })
+})
+
 describe('a cut question nobody can tell whole (#6154)', () => {
   const session = (engine: RegisteredSession['engine']) => ({ agentId: 'a1', sessionId: 's1', engine, active: true }) as RegisteredSession
   const tick = (w: QuestionWatcher) => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
@@ -3984,6 +4073,10 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       expect(inspect(pane).question).toMatchObject({ whole: true, rows: [{ label: 'Yes' }, { number: '2' }, { number: '3' }, { label: 'No' }] })
       return pane
     }
+    // The choice that names two commands and that folder, whole at 100 columns and broken at a phone's (#6258).
+    const NAMED = '   2. Yes, and don\'t ask again for touch * and echo * commands'
+    const twoIn = (folder = FOLDER) => inFolder(43, '   2. Yes, and don\'t ask again for touch *',
+      `      and echo * commands in ${folder.slice(0, 13)}`, `      ${folder.slice(13)}`)
     const ANOTHER: Array<[string, string, string, Partial<State>]> = [
       ['words a blank apart at one width, the last call still open', WIDE, APART, {}],
       ['words a blank apart at one width, after another width', NARROW, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
@@ -3998,6 +4091,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       ['a bar before the command at a new width', boxed(100, '\u2502 touch made.txt'), boxed(60, 'touch made.txt'), {}],
       ['another folder, its name broken at the new width', inFolder(100, `   2. Yes, and always allow access to ${FOLDER} from this project`),
         inFolder(43, '   2. Yes, and always allow access to', `      ${FOLDER.slice(0, 36)}`, `      ${FOLDER.slice(36, -2)}s- from this project`), {}],
+      ['two commands for another folder, its name broken at the new width', inFolder(100, `${NAMED} in`, `      ${FOLDER}`), twoIn(`${FOLDER.slice(0, -2)}s-`), {}],
       ['words a blank apart at a new width, on a row that breaks at neither', WIDE, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
       ['a row that reads as a status line at a new width', adding(100, 'wait (5s)'), adding(60, 'wait (9s)'), {}],
       ['an Edit\'s row a blank apart at a new width', adding(100, 'a b'), adding(60, 'ab'), {}],
@@ -4039,6 +4133,21 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       state.pane = after
       await t.polls(2)
       expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    // Opening the chat on a phone makes the pane narrow: its choice for that folder goes to the computer, the rest stays.
+    it('the same request, two commands for a folder whose name breaks at the new width', async () => {
+      const { t, state } = await told(inFolder(100, `${NAMED} in`, `      ${FOLDER}`))
+      state.pane = twoIn()
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(1)
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+      for (const cut of [`${NAMED.slice(6)} in ${FOLDER}`, `${NAMED.slice(6)} in\u2026`, `${NAMED.slice(6)} in\u2026 (answer on the computer)`]) {
+        expect(await first(t, 'plain', cut)).toMatchObject({ ok: false })
+      }
+      expect(t.apply).not.toHaveBeenCalled()
+      expect(await first(t, 'plain')).toEqual({ ok: true })
       t.watcher.stopAll()
     })
 
@@ -4219,34 +4328,16 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       })
     })
 
-    it.each([['at the width it was told', [], 0], ['back at it', [NARROW, WIDE], 0], ['at another width, once a poll', [NARROW], 5]])('a poll asks the records for its call: %s', async (_when, panes, times) => {
+    it.each([['at the width it was told', []], ['back at it', [NARROW, WIDE]], ['at another width', [NARROW]]])('a poll asks the records for its call once: %s', async (_when, panes) => {
       const { t, state } = await told(WIDE)
       for (const pane of panes) { state.pane = pane; await t.polls() }
       const asked = vi.fn(() => 'toolu_2')
       Object.defineProperty(state, 'call', { get: asked })
       await t.polls(5)
-      expect(asked).toHaveBeenCalledTimes(times)
+      expect(asked).toHaveBeenCalledTimes(5)
       t.watcher.stopAll()
     })
 
-    it('a poll asks the records for its call until they name one, and no more', async () => {
-      const { t, state } = await told(WIDE, { call: undefined })
-      const asked = vi.fn((): string | undefined => undefined)
-      Object.defineProperty(state, 'call', { get: asked })
-      await t.polls(2)
-      expect(asked).toHaveBeenCalledTimes(2)
-      asked.mockReturnValue('toolu_2')
-      await t.polls(5)
-      expect(asked).toHaveBeenCalledTimes(3)
-      t.watcher.stopAll()
-    })
-
-    // Their approvals say no width, so none is held over one.
-    it.each([['codex', 'approval-command-rows-0.180.0-100x30'], ['codex', 'approval-command-rows-0.180.0-80x24']] as const)('another engine\'s says no width: %s, %s', (engine, name) => {
-      const pane = readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
-      expect(screenFor(engine).inspect(pane).question).toMatchObject({ kind: 'question' })
-      expect(screenFor(engine).inspect(pane).question).not.toHaveProperty('drawn')
-    })
   })
 
   it.each([...AGENTS, ['the lead\'s own, taller than its pane', TALL]])('gets a new id over a restart, and the old one types nothing: %s', async (_what, pane) => {

@@ -29,10 +29,10 @@ vi.mock('../../lib/transcriptWaits.js', () => ({
 function setup() {
   const local = { on: vi.fn(), start: vi.fn(), stop: vi.fn(async () => {}), addSession: vi.fn(async () => {}),
     removeSession: vi.fn(async () => {}), hold: vi.fn(async () => null), tails: vi.fn(() => false),
-    setTail: vi.fn(), pollSession: vi.fn(async () => {}), pollAll: vi.fn(async () => {}) }
+    setTail: vi.fn(), pollSession: vi.fn(async () => {}), caughtUp: vi.fn(async () => true), pollAll: vi.fn(async () => {}) }
   const live = { stop: vi.fn(async () => {}), follow: vi.fn(async () => {}), changed: vi.fn(),
     removeSession: vi.fn(async () => {}), hold: vi.fn(async () => null), tails: vi.fn(() => false),
-    setTail: vi.fn(), pollSession: vi.fn(async () => {}), pollAll: vi.fn(async () => {}) }
+    setTail: vi.fn(), pollSession: vi.fn(async () => true), pollAll: vi.fn(async () => {}) }
   const events = new Map<string, (path: string) => void>()
   const signals = { add: vi.fn(), unwatch: vi.fn(async () => {}), close: vi.fn(async () => {}),
     on: vi.fn((name, handler) => { events.set(name, handler); return signals }) }
@@ -140,6 +140,12 @@ describe('live file signals', () => {
     p.watcher.setTail('s', 10)
     expect(p.local.setTail).toHaveBeenCalledWith('s', 10)
     expect(p.remote.setTail).toHaveBeenCalledWith('s', 10)
+    p.remote.pollSession.mockResolvedValueOnce(false)
+    expect(await p.watcher.caughtUp('s')).toBe(false)
+    p.bySession.mockReturnValueOnce({ ...p.session, engine: 'codex' })
+    expect(await p.watcher.caughtUp('s')).toBe(true)
+    p.bySession.mockReturnValueOnce({ ...p.session, engine: 'codex', interpretationHold: 'replacement pending' })
+    expect(await p.watcher.caughtUp('s')).toBe(false)
     await p.watcher.pollSession('s'); await p.watcher.pollAll()
     expect(p.local.pollSession).toHaveBeenCalledWith('s')
     expect(p.remote.pollSession).toHaveBeenCalledWith('s')

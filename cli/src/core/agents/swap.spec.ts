@@ -50,16 +50,17 @@ function setup(row: RegisteredSession | null = session(), over: Partial<PaneSwap
     respawn: vi.fn(async () => ({ state: 'succeeded' })),
     respawnRefusal: vi.fn(async (request: { env?: Record<string, string> }) => request.env ? 'too old' : null),
     isHeld: vi.fn(async (_runtime: unknown, _token: string) => true),
+    server: vi.fn(async (): Promise<string | null> => '41:9'),
   }
   latest = { backend: tmuxBackend as never, runtime }
   const deps: PaneSwapDeps = {
     byAgent: vi.fn(() => row ?? undefined),
     prepareSessionResume: vi.fn(),
     keepAbandonedConversation: vi.fn(),
+    serverOf: async (_agentId, { backend }) => backend === 'tmux' ? '41:9' : undefined,
     stopNative: vi.fn(async () => {}),
     stopBackgroundJob: stopBackgroundJob,
     askRunning: vi.fn(async () => null),
-    serverOf: vi.fn(async () => '4242:1766000000'),
     ...over,
   }
   return { deps, tmuxBackend, swap: createPaneSwap(deps) }
@@ -211,7 +212,7 @@ describe('the pane-process swap', () => {
     const prepared = swap.paneSwapDeps(session(), place(), {}, null, current)
     expect(prepared.isCurrent?.()).toBe(true)
     await prepared.holdOpen()
-    expect(tmuxBackend.holdOpen).toHaveBeenCalledWith(runtime, current)
+    expect(tmuxBackend.holdOpen).toHaveBeenCalledWith(runtime, current, '41:9')
     await prepared.terminate()
     const signalCurrent = vi.mocked(terminateDeletedAgent).mock.lastCall?.[1].current
     expect(signalCurrent?.()).toBe(true)
@@ -242,7 +243,31 @@ describe('the pane-process swap', () => {
     expect(await swapDeps.engineEnded()).toBe(true)
     paneState.mockResolvedValue('unknown')
     expect(await swapDeps.engineEnded()).toBe(false)
-    expect(paneState).toHaveBeenCalledWith(runtime)
+    expect(paneState).toHaveBeenCalledWith(runtime, '41:9')
+  })
+
+  // Not known is not another one: a restart is refused over either, and neither is the mark of a wait (#6146).
+  it.each<[string, string | undefined, string | null, string | true | undefined, string | null]>([
+    ['its own, which answers', '41:9', '41:9', undefined, '41:9'],
+    ['its own, when tmux does not answer now', '41:9', null, undefined, '41:9'],
+    ['none, when another answers', '41:9', '41:10', undefined, null],
+    ['none, with none on record, whichever answers', undefined, '41:9', undefined, null],
+    ['its own, where it waits for its engine', '41:9', '41:9', '41:9', '41:9'],
+    ['none, where it waits on another', '41:10', '41:10', '41:9', null],
+    ['none, where it waits on one nothing told', '41:9', '41:9', true, null],
+  ])('says which server the agent\'s pane is on: %s', async (_, record, now, awaitsEngine, said) => {
+    const row = session(awaitsEngine ? { processIdentity: null, awaitsEngine } : {}), serverOf = vi.fn(async () => record)
+    const { swap, tmuxBackend } = setup(row, { serverOf })
+    tmuxBackend.server.mockResolvedValue(now)
+    expect(await swap.paneSwapDeps(row, place()).server!()).toBe(said)
+    expect(serverOf).toHaveBeenCalledExactlyOnceWith('a1', runtime)
+    expect(tmuxBackend.server.mock.calls.length).toBeLessThanOrEqual(1)
+  })
+
+  it('needs no server for a pane whose backend gives no number out again', async () => {
+    const { swap, deps } = setup(session(), { serverOf: vi.fn(async () => undefined) })
+    expect(await swap.paneSwapDeps(session(), { backend: {}, runtime } as never).server!()).toBe(true)
+    expect(deps.serverOf).not.toHaveBeenCalled()
   })
 
   it('prepares the resume, holds the pane open and respawns it in the home folder, saying why when tmux will not', async () => {
@@ -258,7 +283,7 @@ describe('the pane-process swap', () => {
     expect(await swapDeps.respawnRefusal?.()).toBe('too old')
     expect(await swap.paneSwapDeps(session(), place()).respawnRefusal?.()).toBeNull()
     // Nor over a pane that may be someone else's: on another server than its own, or one nothing tells.
-    const waiting = session({ processIdentity: null, awaitsEngine: '7:1766000000' }), untold = createPaneSwap({ ...deps, serverOf: async () => null })
+    const waiting = session({ processIdentity: null, awaitsEngine: '7:1766000000' }), untold = createPaneSwap({ ...deps, serverOf: async () => undefined })
     expect(await swap.paneSwapDeps(waiting, place()).respawnRefusal?.()).toBe('Its terminal did not answer.')
     expect(await untold.paneSwapDeps(session(), place()).respawnRefusal?.()).toBe('Its terminal did not answer.')
     expect(await swapDeps.holdOpen()).toEqual({ ok: true })
@@ -266,13 +291,13 @@ describe('the pane-process swap', () => {
     expect(await swapDeps.holdOpen()).toEqual({ ok: false, reason: 'pane gone' })
     expect(await swapDeps.holdOpen()).toEqual({ ok: false, reason: 'could not re-arm remain-on-exit' })
     expect(await swapDeps.respawn(['claude', '--resume', 's1'])).toEqual({ ok: true })
-    expect(tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['claude', '--resume', 's1'], cwd: homedir(), env: { GRID_KEY: 'k' } })
+    expect(tmuxBackend.respawn).toHaveBeenCalledWith(runtime, { command: ['claude', '--resume', 's1'], server: '41:9', cwd: homedir(), env: { GRID_KEY: 'k' } })
     tmuxBackend.respawn.mockResolvedValueOnce({ state: 'failed', reason: 'busy' } as never).mockResolvedValueOnce({ state: 'unknown' } as never)
     // Refused, it never reached the pane; unanswered, it may have.
     expect(await swapDeps.respawn(['claude'])).toEqual({ ok: false, untouched: true, reason: 'busy' })
     expect(await swapDeps.respawn(['claude'])).toEqual({ ok: false, reason: 'tmux respawn-pane did not complete' })
     await swap.paneSwapDeps(session(), place()).respawn(['claude'])
-    expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, { command: ['claude'], cwd: homedir() })
+    expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, { command: ['claude'], server: '41:9', cwd: homedir() })
   })
 
   it('swaps a ptyhost pane through its own backend, which refuses no environment', async () => {
@@ -283,7 +308,7 @@ describe('the pane-process swap', () => {
     const swapDeps = swap.paneSwapDeps(session(), { backend: ptyBackend as never, runtime: pty }, { env: { GRID_KEY: 'k' }, clearPaneEnv: ['ANTHROPIC_BASE_URL'] }, null, current)
     expect(swapDeps.respawnRefusal).toBeUndefined()
     expect(await swapDeps.holdOpen()).toEqual({ ok: true })
-    expect(ptyBackend.holdOpen).toHaveBeenCalledWith(pty, current)
+    expect(ptyBackend.holdOpen).toHaveBeenCalledWith(pty, current, undefined)
     expect(await swapDeps.respawn(['claude'])).toEqual({ ok: true })
     // The grid's names leave what the pane was created with (tmux clears its session env instead).
     expect(ptyBackend.respawn).toHaveBeenCalledWith(pty, { command: ['claude'], current, cwd: homedir(), env: { GRID_KEY: 'k' }, clearEnv: ['ANTHROPIC_BASE_URL'] })
@@ -292,7 +317,7 @@ describe('the pane-process swap', () => {
     const waiting = swapDeps.waitForProcess()
     await vi.advanceTimersByTimeAsync(150 + ENGINE_SETTLE_MS)
     expect(await waiting).toEqual({ pid: 9, startMarker: 'm' })
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyBackend, pty, 'claude')
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyBackend, pty, 'claude', undefined)
     expect(tmuxBackend.holdOpen).not.toHaveBeenCalled()
     expect(tmuxBackend.respawn).not.toHaveBeenCalled()
     expect(tmuxBackend.respawnRefusal).not.toHaveBeenCalled()
@@ -325,7 +350,7 @@ describe('the pane-process swap', () => {
     vi.mocked(lookupPaneEngineProcess).mockResolvedValueOnce({ ok: true, identity: late })
     await swap.paneSwapDeps(bare, place()).terminate(250)
     expect(deps.stopNative).toHaveBeenCalledOnce()
-    expect(lookupPaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude')
+    expect(lookupPaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude', '41:9')
     expect(terminateDeletedAgent).toHaveBeenCalledExactlyOnceWith({ ...bare, processIdentity: late }, expect.any(Object), 250)
 
     vi.mocked(terminateDeletedAgent).mockClear()
@@ -412,7 +437,7 @@ describe('the pane-process swap', () => {
     await vi.advanceTimersByTimeAsync(150 + 300 + ENGINE_SETTLE_MS)
     expect(await waiting).toEqual(found)
     // Asked of the pane's own backend, about the pane being swapped.
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude')
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxBackend, runtime, 'claude', '41:9')
     const never = swap.paneSwapDeps(session(), place()).waitForProcess()
     // 150, 300, 600, then 750 ms at a time: the budget is spent on the look that crosses 8 s.
     await vi.advanceTimersByTimeAsync(9_000)

@@ -10,7 +10,7 @@ import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
 import { approves, CHAT_ROW, declines, isApprovalDialog, offersApproval, TYPE_ROW, heldCard, parseRow, walkKeys } from '../engines/kit/questionPane.js'
 import { stripAnsi } from '../engines/kit/pane.js'
-import { requestMark } from '../engines/kit/requestMark.js'
+import { lettersMark, requestMark } from '../engines/kit/requestMark.js'
 import { errorKind, sid } from './log.js'
 import { DIALOG_LINES } from './dialogLines.js'
 import { sameProcessIdentity } from './terminalRuntime.js'
@@ -32,7 +32,7 @@ const MAX_STEPS = 14         // hard bound on the drive loop (questions × keys)
 // The longest answer value a dialog asks for: its longest options joined, with headroom (a reviewed text answer is
 // capped at 1200 bytes). Every sender's answer reaches the core's own loop through answer(), so it is bounded there.
 const ANSWER_BYTES_MAX = 4096
-const CAPTURE_LINES = 60
+export const CAPTURE_LINES = 60
 
 function norm(value: string): string {
   return value.toLowerCase().replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim()
@@ -89,8 +89,9 @@ function offeredLabel(row: QuestionRow): string {
   return row.onComputer ? `${row.label}${ON_COMPUTER_MARK}` : row.label
 }
 
-/** A choice whose folder its pane broke inside the name, which stands cut there (engines/kit/questionPane.ts `doubt`). */
-const FOLDER_CUT = /^Yes, .*\u2026 (?:during this session|from this project)$/
+/** A choice whose folder its pane broke inside the name, which stands cut there (engines/kit/questionPane.ts `doubt`,
+ *  lib/paneQuestionMask.ts `IN_FOLDER`). */
+const FOLDER_CUT = /^Yes, (?:.*\u2026 (?:during this session|from this project)|and don't ask again for .* commands in\u2026)$/
 
 /** Whether [answer] is a choice a card left to the computer, whatever its pane shows since: its card may be told anew under
  *  its id, and its words begin with another choice's (matchRow). */
@@ -436,8 +437,8 @@ export interface AskQuestionDeps {
   wasLetGo?: (sessionId: string, view: QuestionView) => boolean
   /** Whether the pane is drawn anew as far as `view` goes (QuestionWatcher.isDrawn). */
   isDrawn?: (sessionId: string, read: PaneRead, view: PaneView) => boolean
-  /** The words the permission in `view` was told with under `requestId`, whatever its pane's width now (QuestionWatcher.heldQuestion). */
-  heldQuestion?: (sessionId: string, requestId: string, view: QuestionView) => string | undefined
+  /** The permission in `view` as it was told under `requestId`, whatever its pane's width now (QuestionWatcher.heldQuestion). */
+  heldQuestion?: (sessionId: string, requestId: string, view: QuestionView) => QuestionView | undefined
   /** Whether the card open under `requestId` was told with `options`, now or before (QuestionWatcher.toldChoices). */
   toldChoices?: (sessionId: string, requestId: string, options: readonly string[]) => boolean
   /** The call open in that asking (QuestionWatcherDeps.openCall). */
@@ -591,7 +592,9 @@ export class AskQuestionController {
       // A queued answer's line is the drive's own, by its code (logQueued).
       if (queued) return result
       const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? `refused · STALE_QUESTION, ${typedSaid(asked.keyed)}` : 'FAILED'
-      console.log(`[question] ${sessionId.slice(0, 8)} answered from device · ${outcome} (req=${requestId || 'none'})`)
+      // Counted by these words: an answer refused as its call was over, and one that went in with no record to tell (#6255).
+      const standing = native?.standing?.(), record = standing === 'over' ? ', its call over' : standing === 'unknown' ? ', record unknown' : ''
+      console.log(`[question] ${sessionId.slice(0, 8)} answered from device · ${outcome}${record} (req=${requestId || 'none'})`)
       return result
     } finally {
       this.driving.delete(terminalTarget)
@@ -618,16 +621,16 @@ export class AskQuestionController {
   ): Promise<QuestionAnswerResult> {
     const wait = this.deps.wait ?? sleep
     const apply = async (step: QuestionStep) => {
-      const outcome = await this.applyStep(terminalTarget, engine, step, wait, native)
-      // Refused, no key was typed. One that failed may have gone in.
-      if (outcome !== 'refused') {
+      const outcome = await this.applyStep(terminalTarget, engine, step, wait, native, lastAsked?.call)
+      // Refused or over, no key was typed. One that failed may have gone in.
+      if (outcome !== 'refused' && outcome !== 'over') {
         asked.keyed = true
         for (const owner of asked.owners) this.deps.onKeyed?.(owner, asked.requestId)
       }
       return outcome
     }
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
-      outcome === 'refused' ? BUSY : outcome === 'failed' ? KEYS_FAILED : null
+      outcome === 'refused' ? BUSY : outcome === 'over' ? STALE_CHANGED : outcome === 'failed' ? KEYS_FAILED : null
     // A step that would key a row answered on the computer is refused whole, before any key (#5640).
     const enter = async (step: QuestionStep) => {
       if (!keysOnComputer(step)) return notEntered(await apply(step))
@@ -648,6 +651,7 @@ export class AskQuestionController {
     let answered = 0
     let gone = 0
     let undrawn = 0
+    let unreadable = 0
 
     const generation = questionCaptureGeneration(this.deps.getSession(terminalTarget))
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -658,7 +662,13 @@ export class AskQuestionController {
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
       let read: PaneView | HeldBack
       try { read = await this.deps.readQuestion(current, capture?.text ?? '', capture?.pane?.cols) }
-      catch { return failed('The question could not be read.') }
+      // Its pane was changing, or its reader was away: looked at again, before a key and after one.
+      catch {
+        if (++unreadable >= SUBMIT_LOOKS) return failed('The question could not be read.')
+        await wait(STEP_MS)
+        continue
+      }
+      unreadable = 0
       if (read === 'scrolled' || read === 'draft') return failed(DIALOG_LINES[read])
       let view = read
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
@@ -682,8 +692,12 @@ export class AskQuestionController {
       // A permission whose pane has another width since it was told has the words of its card, so the rest of the drive
       // checks them letter for letter (#6172).
       const told = onScreen ? asked.owners.map((owner) => this.deps.heldQuestion?.(owner, asked.requestId, onScreen))
-        .find((words) => words !== undefined) : undefined
-      if (view?.kind === 'question' && told !== undefined) view = { ...view, question: told }
+        .find((card) => card !== undefined) : undefined
+      if (view?.kind === 'question' && told !== undefined) view = { ...view, question: told.question }
+      if (answered === 0 && view?.kind === 'question' && view.unrecorded) {
+        if (!Object.values(answers).some(declines)) return ON_COMPUTER
+        view = { ...heldCard(view), question: view.question }
+      }
       // A choice is sent by its own key, Claude Code's boxes to tick by the Enter or the review after them, its form by its
       // review alone: until that key ours never went in, and another hand ended a dialog that is over or gone (#6158).
       const form = !!lastAsked?.place
@@ -743,6 +757,7 @@ export class AskQuestionController {
         }
         const outcome = await apply({ kind: 'review', key: view.submitRow })
         if (outcome === 'refused') return BUSY
+        if (outcome === 'over') return STALE_CHANGED
         if (outcome === 'failed') return failed('The answers could not be submitted.')
         // Read the pane again: the review gone is the form submitted, and one still there is an answer not taken.
         submitUncertain = true
@@ -823,7 +838,7 @@ export class AskQuestionController {
       const same = !!expected && expected.multi === view.multi && JSON.stringify(expected.options) === JSON.stringify(view.rows.map(offeredLabel))
       // A permission's choices can change under its id as its pane changes size, and a phone may still show those it was told
       // with first: taken too, for a choice that stands now as it did.
-      const before = !same && !!expected && positional && view.permission === true && !view.multi && !expected.multi
+      const before = !same && !!expected && positional && isApprovalDialog(view) && !view.multi && !expected.multi
         && asked.owners.some((owner) => this.deps.toldChoices?.(owner, asked.requestId, expected.options))
       if (before && !(expected.options.includes(answers[expected.key]) && view.rows.filter((row) => !row.onComputer && row.label === answers[expected.key]).length === 1)) return ON_COMPUTER
       if (reviewed && !same && !before) {
@@ -874,6 +889,9 @@ export class AskQuestionController {
 
       const row = reviewed ? view.rows.find(row => offeredLabel(row) === picked.value) ?? null : matchRow(view.rows, picked.value, view.permission === true || approves(view))
       if (row) {
+        // By words alone, the choice as the card was told last, to the letter (#6255).
+        const was = told?.rows[view.rows.indexOf(row)]
+        if (!reviewed && told && !row.onComputer && (!was || offeredLabel(was) !== row.label)) return STALE_CHANGED
         const selected = await enter({ kind: 'select', row })
         if (selected) return selected
         continue
@@ -999,9 +1017,9 @@ export class AskQuestionController {
    * is typed again, since the port stays bound to that worker.
    */
   private async applyStep(target: string, engine: AgentEngine, step: QuestionStep, wait: (ms: number) => Promise<void>,
-    native?: QuestionControlSession): Promise<'done' | 'failed' | QuestionStepFailure> {
+    native?: QuestionControlSession, call?: string): Promise<'done' | 'failed' | QuestionStepFailure> {
     if (!native) return await this.applyLegacyStep(target, engine, step, wait) ? 'done' : 'failed'
-    if (await native.apply(step).catch(() => false)) return 'done'
+    if (await native.apply(step, call).catch(() => false)) return 'done'
     return native.failure?.() ?? 'failed'
   }
 
@@ -1051,6 +1069,8 @@ export class AskQuestionController {
 export interface QuestionWatcherDeps {
   /** The pane's question, and the dialog the person waits on there (#5479), from one read. [cols]: how wide it is, where known. */
   readPane(session: RegisteredSession, capture: string, cols?: number): PaneAsk | Promise<PaneAsk>
+  /** Reads the session's record to its end, or for a second: what a card `unrecorded` waits for before it is told first. */
+  readRecord?: (sessionId: string) => Promise<unknown>
   getSession: (sessionId: string) => RegisteredSession | undefined
   capture: CapturePane
   /** Skip the capture entirely when nobody is listening for [sessionId]'s question — nothing would consume it. */
@@ -1235,7 +1255,8 @@ export class QuestionWatcher {
    *  height (resized, #6258), its card with the pane's size then (told, #6247), and the choices it was told with, last
    *  the newest (choices). */
   private lastWords = new Map<string, Asked & { by: string; waiting: number; width?: number; missed?: boolean; keyed?: boolean; resized?: Resized; told: { view: QuestionView; size?: string; undrawn?: boolean }; choices: string[] }>()
-  /** sessionId → the permission last let go at another width than it was told at: its id, and its asking then (#6172). */
+  /** sessionId → the permission last let go at another width than it was told at, or as another call asks in its words: its id,
+   *  and its asking then (#6172, #6255). */
   private readonly letGoMoved = new Map<string, { id: string | undefined; asking: string | null }>()
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
@@ -1995,18 +2016,18 @@ export class QuestionWatcher {
    * bind (#5650) or a device that joins never names it anew, nor a pane resized as a read missed it. Told in doubt it is
    * still in doubt then, so the same one, unless fewer wait now: that total may rise with a request that comes; when it
    * falls, another may be drawn (#6172). One of the lead's at another width is held by its call (sameOverWidth), and let go
-   * there it is held no more. Undefined for anything else.
+   * there it is held no more. Nor is one of the lead's another call asks for (askedByAnother). Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
     const held = this.lastWords.get(sessionId), id = this.lastId.get(sessionId), told = held?.lead?.told.drawn?.width
     const moved = told !== undefined && view.drawn !== undefined && (view.drawn.width !== told || held?.width !== told)
     if (!held || this.letGoMoved.get(sessionId)?.id === id) return undefined
-    this.nameCall(sessionId, held)
+    const call = this.deps.openCall?.(sessionId), another = this.askedByAnother(sessionId, held, call)
     // Kept over a change of height, it is held no more once the records, a little behind the screen, name another call.
-    if (held.resized?.kept && held.resized.call !== (this.deps.openCall?.(sessionId) ?? held.resized.call)) return undefined
-    if ((moved ? this.sameOverWidth(sessionId, held, view) : held.by === heldBy(view)) && !this.askedAnew(sessionId)
+    if (held.resized?.kept && held.resized.call !== (call ?? held.resized.call)) return undefined
+    if (!another && (moved ? this.sameOverWidth(held, call, view) : held.by === heldBy(view)) && !this.askedAnew(sessionId)
       && (held.asking !== null || waitingWith(view) >= held.waiting)) return id
-    if (moved) this.letGoMoved.set(sessionId, { id, asking: held.asking })
+    if (moved || another) this.letGoMoved.set(sessionId, { id, asking: held.asking })
     return undefined
   }
 
@@ -2028,23 +2049,28 @@ export class QuestionWatcher {
     const { call = this.deps.asking?.(sessionId) === held.asking ? now : undefined, offered } = held.resized ?? {}
     const whole = offersYes(view) ? view : undefined
     if (call !== now || [told, offered ?? told].some((was) => !endsAlike(was, view) || !sameChoices(was, view))
-      || (whole && offered && (whole.mark === undefined || whole.mark !== offered.mark))) return undefined
+      || (whole && offered && !sameOffer(whole, offered))) return undefined
     return { call, offered: offered ?? whole, kept: true }
   }
 
-  /** Whether a permission of this asking was let go at another width: while that asking lasts, an id made of the words of
-   *  such a [view] may be one let go, as its pane goes back to the width that one was told at (#6172). */
+  /** Whether a permission of this asking was let go so: while that asking lasts, an id made of the words of such a [view] may
+   *  be the one let go, as its pane goes back to the width that one was told at (#6172). */
   wasLetGo(sessionId: string, view: QuestionView): boolean {
     const gone = this.letGoMoved.get(sessionId)
     return !!view.drawn && gone !== undefined && gone.asking === (this.deps.asking?.(sessionId) ?? null)
   }
 
-  /** The first call the records name once a permission was told with none named: its own while none settled since, else
-   *  another's, and its own is not known (null). Asked for until one is named. */
-  private nameCall(sessionId: string, { lead, asking }: Asked): void {
-    if (!lead || lead.call !== undefined) return
-    const call = this.deps.openCall?.(sessionId)
-    if (call !== undefined) lead.call = this.deps.asking?.(sessionId) === asking ? call : null
+  /**
+   * Whether the call the records name open now is another's than the permission held is for: the same words asked again, the
+   * first answered between two reads (#6255). Its own is the one named as it was told, once a read after says it again, as
+   * the records are read a little behind the screen. Told with none named, it is the first they name while no call settled
+   * since; else another's, and its own is not known (null).
+   */
+  private askedByAnother(sessionId: string, { lead, asking }: Asked, call: string | undefined): boolean {
+    if (!lead || call === undefined) return false
+    if (lead.call === undefined) lead.call = this.deps.asking?.(sessionId) === asking ? call : null
+    if (lead.call === call) lead.sure = true
+    return !!lead.sure && lead.call !== call
   }
 
   /**
@@ -2057,22 +2083,31 @@ export class QuestionWatcher {
   }
 
   /**
-   * The words the permission in [view] was told with, while [requestId] is the id it is held under: every client has them,
-   * wherever its pane breaks them now (#6172). Undefined for any other dialog (facets/screen.ts `drawn`).
+   * The permission in [view] as it was told last, while [requestId] is the id it is held under: every client has its words so,
+   * wherever its pane breaks them now (#6172), if not its choices, which can change under the id (toldChoices, #6255).
+   * Undefined for any other dialog (facets/screen.ts `drawn`).
    */
-  heldQuestion(sessionId: string, requestId: string, view: QuestionView): string | undefined {
+  heldQuestion(sessionId: string, requestId: string, view: QuestionView): QuestionView | undefined {
     if (!view.drawn || this.heldRequestId(sessionId, view) !== requestId) return undefined
-    return this.lastWords.get(sessionId)?.lead?.told.question
+    const words = this.lastWords.get(sessionId)
+    return words?.lead && { ...words.told.view, question: words.lead.told.question }
+  }
+
+  /** Whether [view] is a permission drawn at another width than the card held was told at. */
+  toldWiderOrNarrower(sessionId: string, view: PaneView): boolean {
+    const told = this.lastWords.get(sessionId)?.lead?.told.drawn?.width
+    return view?.kind === 'question' && told !== undefined && view.drawn !== undefined && view.drawn.width !== told
   }
 
   /**
    * Whether [view] is the permission of the lead's that is held, drawn at another width than it was told at, or back from
    * one (#6172): the records name its call as the one open, at this read as at each one there, and it says the same but for
-   * where its pane breaks it. The records are read a little behind the screen, so at the width of the last read, or the one
-   * it was told at, a row that breaks elsewhere is another request's.
+   * where its pane breaks it. With none named, Codex's is it with every row the same (#6255). The records are read a little
+   * behind the screen, so at the width of the last read, or the one it was told at, a row that breaks elsewhere is another
+   * request's.
    */
-  private sameOverWidth(sessionId: string, { lead, by, width }: Asked & { by: string; width?: number }, view: QuestionView): boolean {
-    if (!lead?.call || lead.call !== this.deps.openCall?.(sessionId)) return false
+  private sameOverWidth({ lead, by, width }: Asked & { by: string; width?: number }, call: string | undefined, view: QuestionView): boolean {
+    if (!lead || lead.call !== call || (!call && (view.frame !== undefined || by !== heldBy(view)))) return false
     if (view.drawn?.width === width) return by === heldBy(view)
     return view.drawn?.width === lead.told.drawn?.width ? heldBy(lead.told) === heldBy(view) : sameButBreaks(lead.told, view)
   }
@@ -2083,7 +2118,11 @@ export class QuestionWatcher {
    * call, or by a read with a row the look REDRAW_LOOK_MS on had none of, never by the time gone by alone: a card told
    * before this watch says the size then. A pane made taller alone cuts no row of what it had: at its look
    * the card told is drawn there, no other (#6258). The watch's first read knows the open card alone: any other permission waits for
-   * its look. The normal screen breaks its rows anew itself. The answer's reads are held to the same.
+   * its look. The normal screen breaks its rows anew itself, but with no frame nothing says its engine drew them anew (Codex
+   * takes up to 186 ms, engines/codex/launch.ts): that waits for the look too (#6255).
+   * One drawn anew before the first read after the change has no row more to show: it is known by its look, where the pane
+   * stands still since that read and no pane cut it, a row's end or its top (`uncut`): a wider drawing's rows are cut, and a frame drawn for a
+   * narrower pane is narrower than this one. The answer's reads are held to the same.
    */
   isDrawn(sessionId: string, { text, pane, at }: PaneRead, view: PaneView, drawn = this.watching.get(sessionId)?.drawn): boolean {
     const watch = this.watching.get(sessionId), size = pane && `${pane.cols}x${pane.rows}`, first = watch && size && !watch.size
@@ -2092,11 +2131,16 @@ export class QuestionWatcher {
     if (watch && size) {
       if (moved) {
         const taller = (watch.changed?.taller ?? !watch.changed) && madeTaller(before, size)
-        Object.assign(watch, { changed: { at: performance.now(), ...(taller && { taller }) }, undrawn: false })
+        Object.assign(watch, { changed: { at: performance.now(), text, ...(taller && { taller }) }, undrawn: false })
       }
       else if (watch.changed && at >= watch.changed.at + REDRAW_LOOK_MS) {
         const rows = stripAnsi(text).split('\n').map((row) => row.trimEnd()), { look } = watch.changed
-        if (!look) watch.changed.look = rows
+        const still = watch.changed.text === text, whole = view?.kind === 'question' && view.uncut !== undefined && view.uncut <= pane.rows && pane.edge
+        watch.changed.text = text
+        if (still && whole) watch.changed = undefined
+        // Just drawn, it has one look more to stand still.
+        else if (!look && whole && !watch.changed.settling) watch.changed.settling = true
+        else if (!look) watch.changed.look = rows
         // A row the pane lost, or a part of one, is no drawing.
         else if (rows.some((row) => !look.some((was) => was.includes(row)))) watch.changed = undefined
       }
@@ -2104,9 +2148,11 @@ export class QuestionWatcher {
     }
     const changed = moved || (!!watch?.changed && !(watch.changed.taller && watch.changed.look && view?.kind === 'question'
       && this.sameOverHeight(sessionId, view, drawn)))
+    const approval = view?.kind === 'question' && (view.permission || !(view.typeRow || view.enterSubmits)) && approves(view)
+    if ((view ? approval && !view.frame : this.lastId.has(sessionId)) && watch?.changed && at < watch.changed.at + REDRAW_LOOK_MS) return false
     if (pane?.alternate === false) return true
     if (!view) return !changed || !this.lastId.has(sessionId)
-    if (view.kind !== 'question' || (!view.permission && (view.typeRow || view.enterSubmits)) || !approves(view)) return true
+    if (!approval) return true
     const clean = !changed && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)
     if ((clean && !first) || this.isCard(sessionId, view, drawn)) return true
     if (first && clean) watch.first = { told: { view }, asking: this.cutAsking(sessionId, view).asking }
@@ -2120,7 +2166,7 @@ export class QuestionWatcher {
   private isCard(sessionId: string, view: QuestionView, drawn: string | undefined): boolean {
     // Back at a height that draws it whole, as it was told before a low one (#6258).
     const { resized, keyed, missed } = this.lastWords.get(sessionId) ?? {}
-    if (!keyed && !missed && drawn && drawn === this.lastId.get(sessionId) && resized?.kept && resized.call === this.deps.openCall?.(sessionId) && view.mark !== undefined && view.mark === resized.offered?.mark) return true
+    if (!keyed && !missed && drawn && drawn === this.lastId.get(sessionId) && resized?.kept && resized.call === this.deps.openCall?.(sessionId) && resized.offered && sameOffer(view, resized.offered)) return true
     const held = this.watching.get(sessionId)?.first ?? this.lastWords.get(sessionId), letters = (text = '') => text.replace(/[\s❯›\u2500-\u257f]+/g, '')
     if (!held || !sameButBreaks(held.told.view, view) || (held.asking === null && (held.keyed || held.missed))) return false
     if (held.lead?.call) return this.heldRequestId(sessionId, view) !== undefined
@@ -2348,8 +2394,13 @@ export class QuestionWatcher {
     let queued: QueuedReading | undefined
     if (launch) launch.reads++
     try {
-      capture = await readSized(this.deps, terminalTarget)
-      if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture.text, capture.pane?.cols))
+      for (let waited = false; ; waited = true) {
+        capture = await readSized(this.deps, terminalTarget)
+        if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture.text, capture.pane?.cols))
+        // Not told yet, it waits for its record once: a phone keeps the choices a card was told with first.
+        if (waited || pending.cancelled || !this.deps.readRecord || view?.kind !== 'question' || !view.unrecorded || this.last.get(sessionId) === fingerprintOf(view)) break
+        await this.deps.readRecord(sessionId)
+      }
     } catch {
       capture = null
     } finally {
@@ -2366,7 +2417,7 @@ export class QuestionWatcher {
     const watch = this.watching.get(sessionId), first = watch?.read === false
     const anew = !watch || this.isDrawn(sessionId, capture, view, cardBefore)
     if (watch) {
-      const found = !anew && !watch.undrawn
+      const found = !anew && (!watch.undrawn || (!!watch.changed?.settling && !watch.changed.look))
       Object.assign(watch, { read: true, undrawn: !anew, first: found ? watch.first : undefined })
       if (found || (watch.changed && watch.changed.look === undefined)) {
         // It has its look soon after, and spends nothing of its window.
@@ -2447,6 +2498,11 @@ export class QuestionWatcher {
     const same = this.last.get(sessionId) === fingerprint
     if (same && (held || namedByWords(view))) {
       if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+      // Told with a row left to the computer that is no longer (#6258: the engine's record was read since): told again on
+      // its id, as a cut question's words are.
+      const told = this.toldOf(sessionId), words = this.lastWords.get(sessionId)
+      if (told && words && !told.cut
+        && told.rows.some((row) => row.onComputer && view.rows.some((now) => now.number === row.number && !now.onComputer))) this.announce(sessionId, told.id, view, words)
       return
     }
     // The same dialog, its command no longer known whole: the engine's record may not have been readable this once, so the
@@ -2456,7 +2512,7 @@ export class QuestionWatcher {
       return
     }
     if (held) {
-      // A folder's choice is the computer's where the pane breaks its name: told again in the card's place.
+      // A choice may be the computer's where the pane breaks its folder or its command: told again in the card's place.
       const words = this.lastWords.get(sessionId)!
       const seen = this.last.has(sessionId) && (!words.lead || view.rows.every((row, i) => offeredLabel(row) === offeredLabel(words.told.view.rows[i])))
       this.last.set(sessionId, fingerprint)
@@ -2746,12 +2802,12 @@ export class QuestionWatcher {
 interface Watch {
   read: boolean
   cut?: { view: QuestionView; reads: number }
-  /** The pane's size at the last read; when a read found it changed and what the look after it showed, until the pane is
+  /** The pane's size at the last read; when a read found it changed, what the last read showed and what the look after it did, until the pane is
    *  known drawn anew, and whether it was made [taller] alone; whether the last read found it not drawn anew; the look that read asked for (isDrawn, #6247). */
   size?: string
   /** The permission its first read found, while it waits for its look. */
   first?: Asked & { told: { view: QuestionView }; keyed?: boolean; missed?: boolean }
-  changed?: { at: number; look?: string[]; taller?: true }
+  changed?: { at: number; text: string; settling?: true; look?: string[]; taller?: true }
   undrawn?: boolean
   look?: NodeJS.Timeout
   /** The card the last read found drawn, by its id: none after a read that found another thing or could not read, or a poll that read nothing (#6258). */
@@ -2779,8 +2835,8 @@ interface Asked {
   asking: string | null
   own?: string
   /** Of a permission of the lead's (facets/screen.ts `drawn`): as it was told, and its call, once the records named one
-   *  (nameCall, #6172). */
-  lead?: { told: QuestionView; call?: string | null }
+   *  (askedByAnother, #6172), and whether that is known for its own. */
+  lead?: { told: QuestionView; call?: string | null; sure?: true }
 }
 
 /** A permission's call, once the records named one, and its dialog as it offered a yes, by which its card is kept as its pane
@@ -2912,18 +2968,31 @@ function endsAlike(a: QuestionView, b: QuestionView): boolean {
   return short.filter((line) => line.trim()).length > 1 && short.every((line, i) => i ? line === end[i] : line.trimStart() === end[i].trimStart())
 }
 
-/** Whether each choice both views draw says the same. */
+/** Whether each choice both views draw says the same, one cut before its folder by its letters. */
 const sameChoices = (a: QuestionView, b: QuestionView): boolean =>
-  a.rows.every((row) => b.rows.every((other) => other.number !== row.number || other.label === row.label))
+  a.rows.every((row) => b.rows.every((other) => other.number !== row.number || (row.letters ?? other.letters
+    ? (row.letters ?? lettersMark(row.label)) === (other.letters ?? lettersMark(other.label)) : other.label === row.label)))
 
 /** Whether two views are one permission but for where its pane breaks it (#6172): its choices, which are read alike at every
  *  width, to the letter, but where a folder's name is cut out of one, and its question and every row it is drawn with, that
- *  name's too, but for their breaks. */
+ *  name's too, but for their breaks. Codex's pane doesn't say how it broke a row (#6255): at another width its command is
+ *  the same one only read whole at both, whatever its record says of it (`unrecorded`), and on one row, to the letter, its
+ *  edits never, and any other with every row the same. A choice of it that names its command may then be the computer's at
+ *  one width alone. */
 function sameButBreaks(a: QuestionView, b: QuestionView): boolean {
+  const codex = b.drawn !== undefined && b.frame === undefined
+  if (codex && (a.drawn?.width === b.drawn?.width || (b.command === undefined && b.drawn?.rows !== null))) return heldBy(a) === heldBy(b)
   return a.rows.length === b.rows.length
-    && a.rows.every((row, i) => offeredLabel(row) === offeredLabel(b.rows[i]) || FOLDER_CUT.test(row.label) || FOLDER_CUT.test(b.rows[i].label))
-    && unbroken(a.question, b.question) && unbroken(a.drawn?.rows ?? '', b.drawn?.rows ?? '')
+    && a.rows.every((row, i) => codex ? row.label === b.rows[i].label
+      : offeredLabel(row) === offeredLabel(b.rows[i]) || FOLDER_CUT.test(row.label) || FOLDER_CUT.test(b.rows[i].label))
+    && (codex ? [a, b].every((one) => one.whole || one.unrecorded) && b.drawn?.rows !== null && a.question === b.question && !a.question.includes('\n') : unbroken(a.question, b.question))
+    && unbroken(a.drawn?.rows ?? '', b.drawn?.rows ?? '')
 }
+
+/** Whether a whole card is the one that offered its yes before: by its mark, or at another width letter for letter, as that
+ *  width's own card was known by (#6258). */
+const sameOffer = (a: QuestionView, b: QuestionView): boolean => a.mark !== undefined
+  && (a.mark === b.mark || (!!a.drawn && !!b.drawn && a.drawn.width !== b.drawn.width && sameButBreaks(a, b)))
 
 /** Whether [a] and [b] are the same letters and blanks but where a row of either breaks: there the other may go on with
  *  blanks or none, as a pane breaks a row at a blank or inside a word. */

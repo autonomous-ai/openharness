@@ -20,6 +20,7 @@ import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { within } from '../../lib/pathContainment.js'
 import { matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
@@ -507,7 +508,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
               if (typeof published === 'object') return
             } catch (error) { console.warn(`[restart] ${sid(agentId)} home · not saved · ${errorKind(error)}`) }
             // A row others settled can name an engine that has ended since: only its pane says that it runs.
-            const found = await lookupPaneEngineProcess(place.backend, place.runtime, engine)
+            const found = await lookupPaneEngineProcess(place.backend, place.runtime, engine, paneServers.of(agentId, place.runtime))
             proven = found.ok || found.unknown
           })
           over = true
@@ -529,7 +530,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       // First: the row's end forgets what its agent was sent.
       await gate.refuseQueued(agentId)
       const engineGone = async () => {
-        const pane = await place.backend.paneState(place.runtime)
+        const pane = await place.backend.paneState(place.runtime, paneServers.of(agentId, place.runtime))
         return pane !== 'unknown' && (pane === 'gone' || pane.dead || pane.engineExit != null) ? { alive: pane !== 'gone' && !pane.dead } : null
       }
       const pane = await step('look', engineGone)

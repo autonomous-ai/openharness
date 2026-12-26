@@ -375,7 +375,8 @@ describe('Claude Code 2.1.358: a command as the width changes, and at a row\'s l
     ['long', ['100'], true, ['touch', ' site/pages/garden/spring/lists/of/seeds/and/tools/for/the/summer/beds/and/the/greenhouse.txt', ` ${LIST}`]],
     ['long', ['120'], true, ['touch site/pages/garden/spring/lists/of/seeds/and/tools/for/the/summer/beds/and/the/greenhouse.txt', ` ${LIST}`]],
     ['breaks', ['41', '43'], false, [FIRST, ' touch', ` ${TODAY}`, ` ${WEEK}`, END]],
-    ['breaks', ['60'], false, [FIRST, ` touch ${TODAY}`, ` ${WEEK}`, END]],
+    // Its second choice names a folder broken inside its name there: that choice alone is the computer's.
+    ['breaks', ['60'], true, [FIRST, ` touch ${TODAY}`, ` ${WEEK}`, END]],
     ['breaks', ['80', '81', '100', '120'], true, [FIRST, ` touch ${TODAY} ${WEEK}`, END]],
   ])('%s at %j columns keeps its rows behind the gutter', (name, widths, whole, rows) => {
     for (const width of widths) expect(at(name, width)).toMatchObject({ command: rows.join('\n'), whole })

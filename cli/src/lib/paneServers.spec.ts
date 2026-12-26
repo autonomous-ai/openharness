@@ -49,6 +49,19 @@ describe('a pane on one tmux server is one agent\'s', () => {
     expect(moved.mock.calls).toEqual([['number', pane('%1')]])
   })
 
+  it('is known on another server once the agent\'s own process is seen there, and not by its number', () => {
+    paneServers.made('agent', pane('%1'), '10:1')
+    paneServers.keep([row('agent', '%1')])
+    paneServers.seen('agent', pane('%1'), '20:2', false)
+    expect(known('agent')).toBe('10:1')
+    paneServers.seen('agent', pane('%1'), '20:2', true)
+    expect(known('agent')).toBe('20:2')
+    // Nor there while it is another's.
+    paneServers.made('maker', pane('%1'), '30:3')
+    paneServers.seen('agent', pane('%1'), '30:3', true)
+    expect([known('agent'), known('maker')]).toEqual(['20:2', '30:3'])
+  })
+
   it('is the next one\'s as soon as the first is gone, or has left it', () => {
     paneServers.made('first', pane('%1'), '10:1')
     paneServers.keep([row('next', '%1')])

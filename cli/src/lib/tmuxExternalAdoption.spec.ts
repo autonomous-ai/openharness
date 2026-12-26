@@ -36,27 +36,27 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('external adoption on a private tm
     const folder = join(tmux.root, "work '; dollars$"); mkdirSync(folder)
     const output = join(tmux.root, 'literal-result'), value = "an apostrophe ' and ; $literal"
     const request = { command: ['/bin/sh', '-c', 'printf "%s\\n" "$SAMPLE" "$PWD" "$1" > "$2"; exec sleep 30', 'fixture', value, output],
-      cwd: folder, env: { SAMPLE: value }, expectedHeldToken: randomUUID(), current: () => true, onDispatch }
+      cwd: folder, env: { SAMPLE: value }, expects: { is: 'waiting' as const, token: randomUUID() }, current: () => true, onDispatch }
     expect(await backend.isHeld(pane, token)).toBe(true)
     expect(await backend.respawn(pane, request)).toMatchObject({ dispatch: 'not_started' })
     expect(existsSync(output)).toBe(false)
     expect(await backend.isHeld(pane, token)).toBe(true)
-    expect(await backend.respawn(pane, { ...request, expectedHeldToken: token })).toMatchObject({ state: 'succeeded' })
+    expect(await backend.respawn(pane, { ...request, expects: { is: 'waiting', token: token } })).toMatchObject({ state: 'succeeded' })
     // The shell creates its redirected file before printf fills it; existence is not completion.
     await vi.waitFor(() => expect(readFileSync(output, 'utf8').split('\n')).toEqual([value, folder, value, '']))
     expect(await backend.isHeld(pane, token)).toBe(false)
     expect(await backend.killHeld(pane, token, () => true)).toMatchObject({ dispatch: 'not_started' })
-    await backend.kill(pane)
+    await tmux.run('kill-pane', '-t', pane.paneId)
   })
 
   it('cannot cancel a replacement waiting shell, and an uncommitted dispatch never replaces its pane', async () => {
     const token = randomUUID(), next = randomUUID(), pane = await waiting(token)
-    expect(await backend.respawn(pane, { command: ['/bin/false'], expectedHeldToken: token, onDispatch: () => { throw new Error('disk full') } }))
+    expect(await backend.respawn(pane, { command: ['/bin/false'], expects: { is: 'waiting', token: token }, onDispatch: () => { throw new Error('disk full') } }))
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'disk full' })
     expect(await backend.isHeld(pane, token)).toBe(true)
-    expect(await backend.respawn(pane, { command: ['/bin/false'], expectedHeldToken: token, current: () => false })).toMatchObject({ dispatch: 'not_started' })
+    expect(await backend.respawn(pane, { command: ['/bin/false'], expects: { is: 'waiting', token: token }, current: () => false })).toMatchObject({ dispatch: 'not_started' })
     expect(await backend.killHeld(pane, token, () => false)).toMatchObject({ dispatch: 'not_started' })
-    expect(await backend.respawn(pane, { command: heldPaneArgv('Replacement intent.', next), expectedHeldToken: token })).toMatchObject({ state: 'succeeded' })
+    expect(await backend.respawn(pane, { command: heldPaneArgv('Replacement intent.', next), expects: { is: 'waiting', token: token } })).toMatchObject({ state: 'succeeded' })
     expect(await backend.killHeld(pane, token, () => true)).toMatchObject({ dispatch: 'not_started' })
     expect(await backend.isHeld(pane, next)).toBe(true)
     expect(await backend.killHeld(pane, next, () => true)).toMatchObject({ state: 'succeeded' })

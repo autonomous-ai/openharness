@@ -31,7 +31,7 @@ async function loadRegistryModule() {
 }
 
 const succeeded = (paneId: string): TerminalCreateResult<TmuxRuntimeRef> =>
-  ({ state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId } })
+  ({ state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId }, server: '41:9' })
 
 /** `results[N]` is what `create()` answers on its (N+1)th call; the last entry repeats past that. */
 function fakeTmux(results: Array<TerminalCreateResult<TmuxRuntimeRef>>) {
@@ -133,7 +133,7 @@ describe('createAndRegisterPane', () => {
     expect(tmuxBackend.create).toHaveBeenCalledTimes(2)
     expect(tmuxBackend.create).toHaveBeenNthCalledWith(2, expect.objectContaining({ label: 'harness-claude-1-r2' }))
     expect(tmuxBackend.kill).toHaveBeenCalledTimes(1)
-    expect(tmuxBackend.kill).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%1' })
+    expect(tmuxBackend.kill).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%1' }, undefined, '41:9')
   })
 
   it('gives the retry pane a launch file of its own, as the first pane\'s shell removed its file on reading it', async () => {
@@ -200,7 +200,7 @@ describe('createAndRegisterPane', () => {
       detail: 'Registry persistence unavailable: registry storage has no available space (ENOSPC)' })
     expect(tmuxBackend.create).toHaveBeenCalledTimes(1)
     expect(tmuxBackend.kill).toHaveBeenCalledTimes(1)
-    expect(tmuxBackend.kill).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%1' })
+    expect(tmuxBackend.kill).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%1' }, undefined, '41:9')
   })
 
   it('a create whose pending row cannot be saved says whether its pane closed', async () => {

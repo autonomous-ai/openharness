@@ -51,8 +51,8 @@ function controlClient() {
     },
   })
   vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
-    const callback = args.at(-1) as (error: null, stdout: Buffer) => void
-    callback(null, Buffer.from(`${metadata.trim()}|10:1\n`))
+    const callback = args.at(-1) as (error: null, stdout: string, stderr: string) => void
+    callback(null, `${metadata.trim()}|10:1\n`, '')
     return child
   }) as typeof execFile)
   vi.mocked(spawn).mockImplementation(() => {

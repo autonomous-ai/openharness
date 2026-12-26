@@ -18,6 +18,9 @@ export interface LiveTurn {
   readonly call?: string
   /** That call is a question of the model's own to the person. Only Claude Code's reader says it. */
   readonly question?: true
+  /** The commands of the calls open in this turn, each to its letter; null where that isn't known (kit/questionPane.ts
+   *  `besideRecord`). Content: kept in memory, never logged. Absent when the engine's reader doesn't say them. */
+  readonly commands?: readonly string[] | null
 }
 
 export interface LiveRead {

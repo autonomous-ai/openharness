@@ -109,7 +109,7 @@ describe('a Claude Code permission with a key in it', () => {
     const view = read('claude', capture)
     const { controller, apply, sendText } = answering('claude', [capture])
     expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: 'No' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[2] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[2] }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 })
@@ -127,7 +127,7 @@ describe('a pane question with a key in it', () => {
     const { controller, apply, sendKey, sendText } = answering(engine, [capture])
     expect(await controller.answer({ agentId: 'agent', answers: { [question]: option } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledOnce()
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: read(engine, capture).rows[0] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: read(engine, capture).rows[0] }), undefined)
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()
   })
@@ -138,7 +138,7 @@ describe('a pane question with a key in it', () => {
     const { controller, apply, sendText } = answering(engine, [capture])
     expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: options[1] } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledOnce()
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 
@@ -154,7 +154,7 @@ describe('a pane question with a key in it', () => {
     const { controller, apply, sendText } = answering('claude', [capture])
     expect(await controller.answer({ agentId: 'agent',
       answers: { [view.question]: Buffer.from(label).subarray(0, 80).toString() } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 
@@ -285,7 +285,7 @@ describe('two tabbed questions that mask to the same words', () => {
     expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?'])
     expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
       answers: { [announced[0].shaped.key]: 'Red' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }), undefined)
 
     // The dialog moved on to the second tab: a question of its own, announced under an id of its own.
     pane = () => tabbed(2, OTHER_KEY)
@@ -295,8 +295,8 @@ describe('two tabbed questions that mask to the same words', () => {
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledTimes(3)
-    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }))
+    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }), undefined)
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }), undefined)
     expect(sendText).not.toHaveBeenCalled()
     watcher.stopAll()
   })
@@ -337,7 +337,7 @@ describe('two Codex questions that mask to the same words', () => {
     await vi.advanceTimersByTimeAsync(1_500)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
       answers: { [announced[0].shaped.key]: 'Red' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }), undefined)
 
     pane = second
     await vi.advanceTimersByTimeAsync(1_500)
@@ -351,7 +351,7 @@ describe('two Codex questions that mask to the same words', () => {
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledTimes(2)
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 })

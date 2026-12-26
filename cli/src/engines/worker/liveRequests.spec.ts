@@ -579,7 +579,8 @@ describe('a record over a page goes to core slim', () => {
     for (const [i, row] of turns[engine].entries()) {
       const whole = JSON.stringify(row)
       const { events } = parser.ingest(whole)
-      const { identity: _identity, ...turn } = parser.snapshot()
+      // The open commands are said on the page's cursor alone.
+      const { identity: _identity, commands: _commands, ...turn } = parser.snapshot()
       const { identity: _frameIdentity, ...frameTurn } = read[i].turn
       expect(read[i].events).toEqual(events)
       expect(frameTurn).toEqual(turn)
@@ -589,6 +590,26 @@ describe('a record over a page goes to core slim', () => {
       if (slim[engine].has(row)) expect(JSON.parse(read[i].raw)).toEqual(slim[engine].get(row))
       else expect(read[i].raw).toBe(whole)
     }
+  })
+
+  it('says the open commands once a page, on its cursor (#6258)', async () => {
+    const t = await setup('codex', '')
+    await t.page()
+    const begun = line({ type: 'event_msg', payload: { type: 'task_started' } })
+    const turn = prompt('codex', 'go') + line({ type: 'response_item', payload: { type: 'function_call', call_id: 'a', name: 'exec_command', arguments: '{"cmd":"npm test"}' } })
+    await appendFile(t.file, begun + turn)
+    const { frames, cursor } = await t.page()
+    expect(cursor.turn.commands).toEqual(['npm test'])
+    expect(frames).toHaveLength(3)
+    // One attached to in its middle, as after a restart, is read from its start, over words sent since.
+    const over = line({ type: 'event_msg', payload: { type: 'task_complete' } })
+    const attached = async (content: string) => (await (await setup('codex', content)).page()).cursor.turn.commands
+    expect(await attached(begun + prompt('codex', 'before') + over + begun + turn + prompt('codex', 'and this'))).toEqual(['npm test'])
+    expect(await attached(begun + prompt('codex', 'before') + over + turn + prompt('codex', 'and this'))).toBeNull()
+    // A goal's next turn, whose name is read from the one before.
+    const goal = line({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<codex_internal_context source="goal">\n<objective>\nship it\n</objective>\n</codex_internal_context>' }] } })
+    expect(await attached(begun + goal + over + begun + goal + turn.slice(prompt('codex', 'go').length))).toEqual(['npm test'])
+    for (const frame of frames) expect(frame.turn).not.toHaveProperty('commands')
   })
 
   it('a record still over a page once slim goes whole', async () => {

@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { heldPaneFormat } from '../src/lib/nativePaneHold.js'
+import { paneStartFormat } from '../src/lib/nativePaneHold.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
 import { linkHome } from './harness/movedHomes.js'
@@ -379,7 +379,7 @@ describe('a restart into another home whose core stops in between', () => {
     install(m)
     m.gate.release()
     const token = savedRow(m).launch.nativeToken as string
-    await until('the guard to hold the launch', async () => (await m.d.tmux.run('display-message', '-p', '-t', m.pane, heldPaneFormat(token))) === '1', 30_000, 20)
+    await until('the guard to hold the launch', async () => (await m.d.tmux.run('display-message', '-p', '-t', m.pane, paneStartFormat({ is: 'waiting', token })!)) === '1', 30_000, 20)
     pendingOnDisk(m)
     await killCore(m)()
     await goesOn(m, 'a', { launches: 2, pane: m.pane })

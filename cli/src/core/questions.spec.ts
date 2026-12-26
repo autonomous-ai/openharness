@@ -32,6 +32,7 @@ function setup(over: Partial<QuestionDeps> = {}) {
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
     liveTurn: () => undefined,
+    caughtUp: vi.fn(async () => true),
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -417,8 +418,8 @@ describe('questions', () => {
     const held = vi.spyOn(asking.questionWatcher, 'heldRequestId').mockReturnValue('r1')
     expect(given(asking.questions).heldRequestId('s1', view)).toBe('r1')
     expect(held).toHaveBeenCalledWith('s1', view)
-    const words = vi.spyOn(asking.questionWatcher, 'heldQuestion').mockReturnValue('Which drink, then?')
-    expect(given(asking.questions).heldQuestion('s1', 'r1', view)).toBe('Which drink, then?')
+    const words = vi.spyOn(asking.questionWatcher, 'heldQuestion').mockReturnValue(view as never)
+    expect(given(asking.questions).heldQuestion('s1', 'r1', view)).toBe(view)
     expect(words).toHaveBeenCalledWith('s1', 'r1', view)
     const choices = vi.spyOn(asking.questionWatcher, 'toldChoices').mockReturnValue(true)
     expect(given(asking.questions).toldChoices('s1', 'r1', ['Tea'])).toBe(true)
@@ -593,6 +594,237 @@ describe('questions', () => {
     const answered = vi.spyOn(asking.questionWatcher, 'queuedAnswered').mockImplementation(() => {})
     controller.queuedAnswered('s1', 'qu_1')
     expect(answered).toHaveBeenCalledExactlyOnceWith('s1', 'qu_1')
+  })
+
+  // The engine writes a call before it draws its dialog, and its record is read a little behind the screen (#6258).
+  describe('a command\'s card beside its engine\'s record', () => {
+    const pane = readFileSync(new URL('../engines/codex/__fixtures__/approval-command-record-0.180.0-90x24.txt', import.meta.url), 'utf8')
+    const command = 'cd sub && ls -la  notes\ncat "a b"'
+    const codex = { agentId: 'a2', sessionId: 's2', engine: 'codex' } as RegisteredSession
+    const beside = (commands: () => readonly string[] | null, over: Partial<QuestionDeps> = {}, turnOpen = true) => {
+      const { deps, asking } = setup({ terminal: { captureSized: async () => ({ text: pane }), submitTerminal: async () => true, keyTerminal: async () => true },
+        liveTurn: () => ({ engine: 'codex', snapshot: () => ({ identity: 't', turnOpen, continued: false, commands: commands() }) }), ...over })
+      const said = (read: unknown) => {
+        const question = read as QuestionView
+        return { whole: question.whole, free: question.rows.filter((row) => !row.onComputer).map((row) => row.number) }
+      }
+      return { deps, told: async (session = codex) => said((await (given(asking.questionWatcher).readPane(session, pane) as Promise<PaneAsk>)).question),
+        answered: async (session = codex) => said(await given(asking.questions).readQuestion(session, pane)) }
+    }
+    const YES = { whole: true, free: ['1', '2', '3'] }, HELD = { whole: false, free: ['3'] }
+
+    it('is told with its yes where they are the same, by what is read already', async () => {
+      const { deps, told } = beside(() => [command])
+      expect(await told()).toEqual(YES)
+      expect(await beside(() => [`${command} --all`]).told()).toEqual(HELD)
+      expect(await beside(() => null).told()).toEqual(HELD)
+      expect(await beside(() => [command], {}, false).told()).toEqual(HELD)
+      expect(await beside(() => [command], { liveTurn: () => undefined }).told()).toEqual(HELD)
+      expect(await told({ ...codex, boundAt: null } as RegisteredSession)).toEqual(HELD)
+      expect(deps.caughtUp).not.toHaveBeenCalled()
+    })
+
+    // A phone draws a card anew by its id alone, so the first telling is the one it keeps.
+    describe('told first', () => {
+      const watched = (start: readonly string[] | null, caughtUp: (read: (commands: readonly string[]) => void) => Promise<boolean>) => {
+        vi.useFakeTimers()
+        let commands = start, drawn = pane
+        const caught = vi.fn(() => caughtUp((read) => { commands = read }))
+        const apply = vi.fn(async () => { drawn = '\n\n'; return true })
+        const { deps, asking } = setup({ resolve: () => ({ ...codex, active: true, boundAt: 1 }) as RegisteredSession, caughtUp: caught, questionControlFor: (() => ({ apply })) as never,
+          terminal: { captureSized: async () => ({ text: drawn }), submitTerminal: async () => true, keyTerminal: async () => true },
+          liveTurn: () => ({ engine: 'codex', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '1|', call: 'c1', commands }) }) })
+        const cards = () => vi.mocked(deps.clients.sendCommander).mock.calls.map(([frame]) => frame as { type: string; payload: { requestId: string; questions: { options: string[] }[] } })
+          .filter((frame) => frame.type === 'commander_question').map(({ payload }) => ({ id: payload.requestId, yes: !payload.questions[0].options[0].endsWith('(answer on the computer)') }))
+        /** As a phone answers: by the [nth] card told, with the choices that one had. */
+        const tapped = async (nth: number, row: number) => {
+          const { payload } = vi.mocked(deps.clients.sendCommander).mock.calls.map(([frame]) => frame as { type: string; payload: { requestId: string; questions: { key: string; options: string[] }[] } })
+            .filter((frame) => frame.type === 'commander_question')[nth], [asked] = payload.questions
+          const said = asking.answer({ agentId: 'a2', requestId: payload.requestId, answers: { [asked.key]: asked.options.at(row)! }, expectedQuestions: payload.questions } as never)
+          await vi.advanceTimersByTimeAsync(20_000)
+          return said
+        }
+        asking.questionWatcher.start('s2')
+        return { cards, caught, tapped, apply, read: (now: readonly string[]) => { commands = now }, draw: (now: string) => { drawn = now }, stop: () => asking.questionWatcher.stopAll() }
+      }
+      afterEach(() => { vi.useRealTimers() })
+
+      it('once, its record read to its end: with its yes', async () => {
+        const { cards, caught, stop } = watched([], async (read) => { read([command]); return true })
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(cards()).toEqual([{ id: expect.any(String), yes: true }])
+        expect(caught).toHaveBeenCalledOnce()
+        stop()
+      })
+
+      it('at once where its record is read already', async () => {
+        const { cards, caught, stop } = watched([command], async () => true)
+        await vi.advanceTimersByTimeAsync(1500)
+        expect(cards()).toEqual([{ id: expect.any(String), yes: true }])
+        expect(caught).not.toHaveBeenCalled()
+        stop()
+      })
+
+      it('after a second where its record is not read, and again on its id once it is', async () => {
+        const { cards, caught, read, stop } = watched(null, () => new Promise(() => {}))
+        await vi.advanceTimersByTimeAsync(2400)
+        expect(cards()).toEqual([])
+        await vi.advanceTimersByTimeAsync(200)
+        expect(cards()).toEqual([{ id: expect.any(String), yes: false }])
+        await vi.advanceTimersByTimeAsync(6000)
+        expect(cards()).toHaveLength(1)
+        expect(caught).toHaveBeenCalledOnce()
+        read([command])
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(cards()).toEqual([{ id: cards()[0].id, yes: false }, { id: cards()[0].id, yes: true }])
+        stop()
+      })
+
+      it('without its yes, and again with it: a no by the first goes in, its yes is still the computer\'s', async () => {
+        let late = true
+        const { read, tapped, apply, stop } = watched(null, () => late ? new Promise(() => {}) : Promise.resolve(true))
+        await vi.advanceTimersByTimeAsync(4000)
+        late = false
+        read([command])
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(await tapped(0, 0)).toMatchObject({ ok: false, detail: 'Answer it on the computer.' })
+        expect(apply).not.toHaveBeenCalled()
+        expect(await tapped(0, -1)).toEqual({ ok: true })
+        stop()
+      })
+
+      it('with its yes, its record not known since: a no goes in, its yes is the computer\'s', async () => {
+        const { read, tapped, apply, stop } = watched([command], async () => true)
+        await vi.advanceTimersByTimeAsync(4000)
+        read(['ls'])
+        expect(await tapped(0, 0)).toMatchObject({ ok: false, detail: 'Answer it on the computer.' })
+        expect(apply).not.toHaveBeenCalled()
+        expect(await tapped(0, -1)).toEqual({ ok: true })
+        stop()
+      })
+
+      it('not at all where it went while its record was read', async () => {
+        const { cards, draw, stop } = watched([], async () => { draw('\n\n'); return true })
+        await vi.advanceTimersByTimeAsync(6000)
+        expect(cards()).toEqual([])
+        stop()
+      })
+    })
+
+    it('is answered by the record read to its end first', async () => {
+      let commands = [command]
+      expect(await beside(() => commands).answered()).toEqual(YES)
+      expect(await beside(() => commands, { caughtUp: async () => { commands = ['ls']; return true } }).answered()).toEqual(HELD)
+      expect(await beside(() => commands, { caughtUp: async () => { commands = [command]; return true } }).answered()).toEqual(YES)
+    })
+
+    it('is the computer\'s to answer yes to where its record is not read to its end, within a second', async () => {
+      expect(await beside(() => [command], { caughtUp: async () => false }).answered()).toEqual(HELD)
+      expect(await beside(() => [command], { caughtUp: async () => { throw new Error('gone') } }).answered()).toEqual(HELD)
+      vi.useFakeTimers()
+      const answering = beside(() => [command], { caughtUp: () => new Promise(() => {}) }).answered()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await answering).toEqual(HELD)
+      vi.useRealTimers()
+    })
+
+    it('is answered as the pane is after that wait', async () => {
+      let shown = pane
+      const terminal = { captureSized: async () => ({ text: shown }), submitTerminal: async () => true, keyTerminal: async () => true }
+      const { asking } = setup({ terminal, caughtUp: async () => { shown = pane.replace('  $ cd sub && ls -la  notes', '  $ cd sub && ls -la  other'); return true },
+        liveTurn: () => ({ engine: 'codex', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, commands: [command, command.replace('notes', 'other')] }) }) })
+      expect(await given(asking.questions).readQuestion(codex, pane)).toMatchObject({ command: command.replace('notes', 'other') })
+    })
+
+    // One not bound to its conversation yet has no id but its agent's.
+    it('is read again by its agent, as its answer is typed', async () => {
+      const captureSized = vi.fn(async (target: string) => target ? { text: pane } : null)
+      const { answered } = beside(() => [command], { terminal: { captureSized, submitTerminal: async () => true, keyTerminal: async () => true } })
+      expect(await answered({ ...codex, sessionId: '', boundAt: null } as RegisteredSession)).toEqual(HELD)
+      expect(captureSized).toHaveBeenCalledWith('a2', expect.any(Number))
+    })
+
+    it('is not answered where the pane can\'t be read after that wait', async () => {
+      const terminal = { captureSized: async () => null, submitTerminal: async () => true, keyTerminal: async () => true }
+      await expect(beside(() => [command], { terminal }).answered()).rejects.toThrow()
+    })
+
+    it('is not answered where its pane has another width after that wait: how it is drawn was read before it', async () => {
+      const at = (cols: number) => {
+        const { asking } = setup({ terminal: { captureSized: async () => ({ text: pane, pane: { cols, rows: 24, alternate: false } }), submitTerminal: async () => true, keyTerminal: async () => true },
+          liveTurn: () => ({ engine: 'codex', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, commands: [command] }) }) })
+        return given(asking.questions).readQuestion(codex, pane, 90)
+      }
+      expect(await at(90)).toMatchObject({ command, whole: true })
+      await expect(at(80)).rejects.toThrow()
+    })
+
+    it('reads no record for any other question', async () => {
+      const question = { kind: 'question', question: 'Ship it?', rows: [] } as unknown as QuestionView
+      const { deps, asking } = setup({ readQuestion: async () => ({ question, dialog: null }) })
+      expect(await given(asking.questions).readQuestion(codex, pane)).toBe(question)
+      expect(deps.caughtUp).not.toHaveBeenCalled()
+    })
+  })
+
+  // Its call says whose the dialog is (#6172).
+  describe('an answer to a card told at another width than its pane has', () => {
+    const at = (cols: number, ...command: string[]) => stripAnsi(readFileSync(new URL(`../engines/claude/__fixtures__/permission-width-2.1.358-${cols}x40.txt`, import.meta.url), 'utf8'))
+      .replace('\n touch made.txt\n', () => `\n${command.map((row) => command.length > 1 ? ` \u2502 ${row}` : ` ${row}`).join('\n')}\n`)
+    const lead = { agentId: 'a2', sessionId: 's2', engine: 'claude', active: true, boundAt: 1 } as RegisteredSession
+    /** The first command's card told at 100 columns; [now], and the call the record names once it is read to its end. */
+    const told = async (now: { pane: string; cols: number }, call: string, caughtUp?: () => Promise<boolean>) => {
+      vi.useFakeTimers()
+      let open = 'c1', drawn = { pane: at(100, 'touch made.txt && echo done and dusted, all of it'), cols: 100 }
+      const apply = vi.fn(async () => { drawn = { ...drawn, pane: '\n\n' }; return true })
+      const caught = vi.fn(caughtUp ?? (async () => { open = call; return true }))
+      const { deps, asking } = setup({ resolve: () => lead, questionControlFor: (() => ({ apply })) as never,
+        terminal: { captureSized: async () => ({ text: drawn.pane, pane: { cols: drawn.cols, rows: 40, alternate: true, edge: true } }), submitTerminal: async () => true, keyTerminal: async () => true },
+        readQuestion: async (_session, pane, cols) => { const read = screenFor('claude').inspect(pane, cols); return { question: read.question, dialog: null } },
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '1|', call: open }) }), caughtUp: caught })
+      const frames = () => vi.mocked(deps.clients.sendCommander).mock.calls.map(([frame]) => frame as { type: string; payload: { requestId: string; questions: { q: string; options: string[] }[] } }).filter((frame) => frame.type === 'commander_question')
+      asking.questionWatcher.start('s2')
+      await vi.advanceTimersByTimeAsync(5000)
+      const card = frames()[0].payload
+      drawn = now
+      const answer = async (pick: string, reviewed = false) => { const said = asking.answer({ agentId: 'a2', requestId: card.requestId, answers: { [card.questions[0].q]: pick }, ...(reviewed ? { expectedQuestions: card.questions } : {}) } as never); await vi.advanceTimersByTimeAsync(20_000); return said }
+      return { answer, apply, caught }
+    }
+    const same = { pane: at(43, 'touch made.txt && echo done and dusted,', 'all of it'), cols: 43 }
+    afterEach(() => { vi.useRealTimers() })
+
+    it('is typed once the record, read to its end, names its call still', async () => {
+      const { answer, apply, caught } = await told(same, 'c1')
+      expect(await answer('Yes')).toEqual({ ok: true })
+      expect(apply).toHaveBeenCalledOnce()
+      expect(caught).toHaveBeenCalled()
+    })
+
+    it('is held to its own call', async () => {
+      const { answer, apply } = await told(same, 'c2')
+      expect(await answer('Yes')).toMatchObject({ ok: false })
+      expect(apply).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, () => Promise<boolean>]>([['not read to its end', async () => false], ['read too late', () => new Promise(() => {})]])('is the computer\'s where the record is %s, a no aside', async (_what, caughtUp) => {
+      const yes = await told(same, 'c1', caughtUp)
+      expect(await yes.answer('Yes')).toMatchObject({ ok: false })
+      expect(yes.apply).not.toHaveBeenCalled()
+      vi.useRealTimers()
+      const no = await told(same, 'c1', caughtUp)
+      expect(await no.answer('No')).toEqual({ ok: true })
+      vi.useRealTimers()
+      // As a phone answers: with the choices its card had.
+      const phone = await told(same, 'c1', caughtUp)
+      expect(await phone.answer('Yes', true)).toMatchObject({ ok: false })
+      expect(await phone.answer('No', true)).toEqual({ ok: true })
+    })
+
+    it('waits for no record at the width it was told at', async () => {
+      const { answer, caught } = await told({ pane: at(100, 'touch made.txt && echo done and dusted, all of it'), cols: 100 }, 'c1')
+      expect(await answer('Yes')).toEqual({ ok: true })
+      expect(caught).not.toHaveBeenCalled()
+    })
   })
 
   it('hands a dial or window that attaches no question of an agent that is gone, and forgets it', () => {

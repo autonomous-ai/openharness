@@ -405,7 +405,7 @@ function taskNotificationEvent(raw: Record<string, unknown>): Extract<LiveEvent,
 }
 
 /** True for the synthetic line an interrupt leaves behind. It ends a turn; it never starts one. */
-function isInterruptLine(msg: NormalizedMessage): boolean {
+export function isInterruptLine(msg: NormalizedMessage): boolean {
   const text = userTextRaw(msg)
   return text !== null && INTERRUPT_MARKER.test(text)
 }

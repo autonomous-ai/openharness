@@ -13,7 +13,7 @@ const request = { version: 1, token: 'a'.repeat(64), step, requestId: 'core-requ
 const asker = { owner: true, local: true }
 const denied = { version: 1, error: 'ANSWER_FAILED' }
 function setup(engine: 'claude' | 'codex' = 'claude') {
-  const control: EngineQuestionControl = { apply: vi.fn(async () => true) }
+  const control: EngineQuestionControl = { standing: vi.fn(async () => 'open' as const), apply: vi.fn(async () => true) }
   const deps = { load: vi.fn(async () => control), recycle: vi.fn(), query: vi.fn(async () => ({ version: 1, value: true, requestId: 'core-reply' } as Record<string, unknown>)) }
   const requests = engineQuestionControlRequests(engine, deps)
   return { requests, control, deps }
@@ -66,6 +66,18 @@ describe('private question-control worker', () => {
       expect(s.deps.query.mock.calls.map(call => (call as unknown as [string, { action: unknown }])[1].action)).toEqual([{ kind: 'key', key }])
       expect(wait.mock.calls).toEqual([[350]])
     }
+  })
+
+  it('asks whether the call stands before the step, and takes no other shape of the question', async () => {
+    const s = setup(), asked = { transcriptPath: '/record.jsonl', call: 'mine' }
+    expect(await s.requests[APPLY]({ ...request, asked }, asker)).toEqual({ version: 1, ok: true, standing: 'open' })
+    expect(s.control.standing).toHaveBeenCalledExactlyOnceWith(asked)
+    expect(s.control.apply).toHaveBeenCalledOnce()
+    for (const value of [null, 'mine', {}, { call: 'mine' }, { ...asked, call: '' }, { ...asked, call: 'x'.repeat(129) }, { ...asked, transcriptPath: 7 }, { ...asked, target: '%9' }])
+      expect(await s.requests[APPLY]({ ...request, asked: value }, asker)).toEqual(denied)
+    s.control.standing = vi.fn(async () => 'over' as const)
+    expect(await s.requests[APPLY]({ ...request, asked }, asker)).toEqual({ version: 1, ok: true, standing: 'over' })
+    expect(s.control.apply).toHaveBeenCalledOnce()
   })
 
   it('takes no other key as a press, and no shifted key but the two as an effect (#5520)', () => {

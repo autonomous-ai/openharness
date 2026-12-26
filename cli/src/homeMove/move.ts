@@ -167,7 +167,7 @@ function rollBack(journal: Journal, deps: MoveDeps): unknown {
     // An entry with two lines is put back by its last, and the first then finds nothing to do.
     if (done.did === 'stage') undo(() => unstageEntry(plan.entries.find((entry) => entry.name === done.entry)!, done.copied, io))
     else if (done.did === 'commit') undo(() => uncommitRoot(plan, done.root, io))
-    else if (done.did === 'pane') deps.tmux.tag([done.id], journal.oldTag)
+    else if (done.did === 'pane') undo(() => deps.tmux.tag([done.id], journal.newTag, journal.oldTag))
     else if (done.did === 'file') undo(() => restoreChanged(there(done.path, io) ? done : { ...done, path: back(done.path) }, io))
     else if (done.did === 'aside') undo(() => restoreAside(there(done.aside, io) ? done : { ...done, path: back(done.path), aside: back(done.aside) }))
     else undo(() => restoreOutside(done, deps.run))

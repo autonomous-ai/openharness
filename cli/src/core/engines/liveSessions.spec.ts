@@ -341,6 +341,36 @@ it('leaves newly followed worker bytes unread until interpretation recovery comm
 
 // Under harnessd's master, Claude Code and Codex are tailed here, in the engine worker's live tails: the restart follows the
 // rollout through an account's `sessions` link and the SessionStart hook names its real path (Codex 0.177.4, #6088).
+it('says whether a session\'s record is read to its end, which a hold, a lost worker or no tail leaves unknown (#6258)', async () => {
+  const t = await setup(), id = t.session.sessionId
+  expect(await t.live.pollSession(id)).toBe(false)
+  await t.attach()
+  await appendFile(t.file, prompt('go') + done)
+  expect(await t.live.pollSession(id)).toBe(true)
+  expect(t.events().map(event => event.type)).toContain('turn_ended')
+  // A line still being written is not read.
+  await appendFile(t.file, prompt('half').slice(0, 9))
+  expect(await t.live.pollSession(id)).toBe(false)
+  await appendFile(t.file, prompt('half').slice(9) + done)
+  expect(await t.live.pollSession(id)).toBe(true)
+  t.session.interpretationHold = 'replacement pending'
+  expect(await t.live.pollSession(id)).toBe(false)
+  delete t.session.interpretationHold
+  // A hold that comes as it reads stops it before the end, though it went again since.
+  await appendFile(t.file, prompt('more') + done)
+  t.intercept(async (_method, reply) => {
+    t.intercept(null)
+    void t.live.hold(id, t.file).then(hold => hold!.release())
+    return { ...reply, answer: { ...reply.answer as object, more: true } }
+  })
+  expect(await t.live.pollSession(id)).toBe(false)
+  t.intercept(async () => { throw new Error('ENGINE_UNAVAILABLE') })
+  await expect(t.live.pollSession(id)).rejects.toThrow('ENGINE_UNAVAILABLE')
+  t.intercept(null)
+  t.unbind()
+  expect(await t.live.pollSession(id)).toBe(false)
+})
+
 describe('a transcript named another way (#6088)', () => {
   /** The transcript through a link to its own folder. */
   const linked = async (file: string): Promise<string> => {

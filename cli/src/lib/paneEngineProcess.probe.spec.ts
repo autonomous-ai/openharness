@@ -5,7 +5,7 @@ vi.mock('./engineBin.js', async original => ({ ...await original<typeof import('
 // (#4985). It stands in with what that gave for a pid no process has: no image.
 vi.mock('./processTable.js', async original => ({ ...await original<typeof import('./processTable.js')>(), enrichProcessRows: vi.fn(async (rows: unknown) => rows) }))
 import { lookupPaneEngineProcess } from './paneEngineProcess.js'
-const lookupCodexPane = () => lookupPaneEngineProcess({ rootProcess: async () => 10 }, { backend: 'tmux', paneId: '%1' }, 'codex', async () => [
+const lookupCodexPane = () => lookupPaneEngineProcess({ rootProcess: async () => 10 }, { backend: 'tmux', paneId: '%1' }, 'codex', undefined, async () => [
  { pid: 10, parentPid: 1, executable: 'codex', args: 'codex', startMarker: 'w:1' },
 ])
 it('keeps a live pane unknown when executable discovery times out, and names the kind', async () => {

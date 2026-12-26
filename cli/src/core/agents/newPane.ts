@@ -19,6 +19,7 @@ import type { TerminalRuntimeRef } from '../../lib/terminalTypes.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { guardHold } from '../../lib/restoreAgents.js'
 import { holdsLaunch } from '../../lib/resumeStoppedAgent.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { sameProcessIdentity, terminalRouteKey, terminalRuntimeLabel } from '../../lib/terminalRuntime.js'
 
 export interface PaneWatcherDeps {
@@ -87,7 +88,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
       if (!backend) throw new Error(`no terminal backend for ${terminalRuntimeLabel(spawned.runtime)}`)
       while (Date.now() - startedAt < budgetMs) {
         if (!registry.byAgent(pending.agentId) || !current()) return
-        const processIdentity = await resolvePaneEngineProcess(backend, spawned.runtime, engine)
+        const processIdentity = await resolvePaneEngineProcess(backend, spawned.runtime, engine, paneServers.of(pending.agentId, spawned.runtime))
         if (!current()) return
         // A local OpenClaw takes its folder's lock before it draws anything, so its process alone does not say it
         // will stay: one that leaves on the lock must still be starting when it leaves, to be said below.
@@ -107,7 +108,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
               || (sameProcessIdentity(processIdentity, selected) && selected.executable === processIdentity.executable))
           }
           const refresh = async () => {
-            const observed = await resolvePaneEngineProcess(backend, spawned.runtime, engine)
+            const observed = await resolvePaneEngineProcess(backend, spawned.runtime, engine, paneServers.of(pending.agentId, spawned.runtime))
             if (!sameProcessIdentity(processIdentity, observed) || observed?.executable !== processIdentity.executable
               || (local && readOpenclawScreen(await captureTerminal(pending.agentId, 40) ?? '').footer === null)) {
               throw new PaneChanged('the new pane changed before readiness publication')
@@ -139,7 +140,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           const committed = () => lifecycle() && !!ready && terminals.backendFor(spawned.runtime) === backend
             && holdsLaunch(registry.byAgent(pending.agentId), ready)
           if (!committed()) return
-          await backend.releaseHold(spawned.runtime, committed)
+          await backend.releaseHold(spawned.runtime, committed, paneServers.of(pending.agentId, spawned.runtime))
           if (!committed() || !ready) return
           announceSession(structuredClone(registry.byAgent(pending.agentId)!))
           // Before the hint: the pass it asks for is the one that must see this pane again.
@@ -150,7 +151,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           console.log(`[agent] create ready · ${engine}${local ? ' · local' : ''} · agent ${pending.agentId} · ${Date.now() - startedAt}ms`)
           return
         }
-        const paneState = await backend.paneState(spawned.runtime)
+        const paneState = await backend.paneState(spawned.runtime, paneServers.of(pending.agentId, spawned.runtime))
         if (!current()) return
         if (paneState === 'gone') {
           registry.setTerminalAvailable(pending.agentId, false)
@@ -224,9 +225,9 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           // Archive the current row, not the pre-hook pending snapshot.
           const row = registry.byAgent(pending.agentId)
           const authority = { current, refresh: async () => {
-            const latest = await backend.paneState(spawned.runtime)
+            const latest = await backend.paneState(spawned.runtime, paneServers.of(pending.agentId, spawned.runtime))
             if (latest === 'gone' || latest === 'unknown' || latest.dead || latest.engineExit !== paneState.engineExit
-              || await resolvePaneEngineProcess(backend, spawned.runtime, engine)) {
+              || await resolvePaneEngineProcess(backend, spawned.runtime, engine, paneServers.of(pending.agentId, spawned.runtime))) {
               throw new IdentityReadUnavailable('the exited pane changed before shell publication')
             }
           } }
@@ -236,7 +237,7 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           const committed = () => lifecycle() && !!shell && terminals.backendFor(spawned.runtime) === backend
             && matchesLaunchReceipt(registry.byAgent(shell.agentId), shell)
           if (!committed()) return
-          await backend.releaseHold(spawned.runtime, committed)
+          await backend.releaseHold(spawned.runtime, committed, paneServers.of(pending.agentId, spawned.runtime))
           if (!committed()) return
           if (!row?.sessionId && shell) announceSession(shell)
           console.warn(`[agent] create · ${engine} exited (${paneState.engineExit}) before ready · agent ${pending.agentId} kept as a terminal`)

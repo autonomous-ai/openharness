@@ -19,6 +19,7 @@ import { DID_NOT_START } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
+import { paneServers, rowPaneServer } from '../../lib/paneServers.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { holdsLaunch } from '../../lib/resumeStoppedAgent.js'
 import type { HeldRestart } from './heldLaunches.js'
@@ -128,7 +129,7 @@ export async function commitRelaunchedEngine(
   const engine = selected.engine
   // `resolvePaneEngineProcess` answers null also when the probe could not answer: the refresh holds that as NO_ENGINE.
   const publishing = identity
-    ? publishEngine(identity, () => resolvePaneEngineProcess(place.backend, place.runtime, engine), { gone: NO_ENGINE, changed: ANOTHER_PROCESS },
+    ? publishEngine(identity, () => resolvePaneEngineProcess(place.backend, place.runtime, engine, paneServers.of(agentId, place.runtime)), { gone: NO_ENGINE, changed: ANOTHER_PROCESS },
       (process, refresh, expires) => {
         if (process !== identity) console.log(`[restart] publication · engine renamed · ${sid(agentId)}`)
         return deps.registry.confirmLaunch(agentId, { ...input, processIdentity: process, grid }, { current, refresh, expires })
@@ -136,7 +137,7 @@ export async function commitRelaunchedEngine(
     : deps.registry.confirmLaunch(agentId, { ...input, processIdentity: identity, grid }, {
       current,
       refresh: async () => {
-        const pane = await place.backend.paneState(place.runtime)
+        const pane = await place.backend.paneState(place.runtime, paneServers.of(agentId, place.runtime))
         if (pane === 'gone' || pane === 'unknown' || pane.dead) throw new IdentityReadUnavailable(NO_SHELL)
       },
     })
@@ -153,7 +154,7 @@ export async function commitRelaunchedEngine(
   // The relaunched engine's own hook may bind its new conversation before this is done: the launch is still this one (#5716).
   const owns = () => operationCurrent() && holdsLaunch(deps.registry.byAgent(agentId), published)
   if (!owns()) return 'changed after commit'
-  await place.backend.releaseHold(place.runtime, owns)
+  await place.backend.releaseHold(place.runtime, owns, paneServers.of(agentId, place.runtime))
   // The row has its new engine: cancelled from here on, the engine is still relaunched.
   if (!owns()) return 'changed after commit'
   const refreshed = structuredClone(deps.registry.byAgent(agentId)!)
@@ -173,7 +174,7 @@ export interface RestartDeps {
   /** Panes held for a multi-step answer (terminal control). */
   pinnedControls: Set<string>
   /** Each runtime's own backend: a row restarts on the one its pane is in (`restartTargetOf`). */
-  terminals: Pick<TerminalBackendCoordinator, 'backendFor'>
+  terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'serverOf'>
   sameRestartTarget: PaneSwap['sameRestartTarget']
   /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
   agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute' | 'releaseRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
@@ -270,7 +271,7 @@ export function createAgentRestarter({
     if (waits && (session.processIdentity || !session.awaitsEngine)) comingOver(session.agentId)
     else if (waits) {
       if (ask || (launchArgs !== undefined && JSON.stringify(launchArgs) !== JSON.stringify(session.launchArgs ?? []))) return STILL_STARTING
-      if (!engineEnded(await backend.paneState(runtime))) {
+      if (!engineEnded(await backend.paneState(runtime, rowPaneServer(session, runtime)))) {
         // Taken by discovery meanwhile, it is up: that row is the answer.
         const row = registry.byAgent(session.agentId)
         if (!row || (!row.processIdentity && !row.awaitsEngine)) return { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' }
@@ -309,7 +310,7 @@ export function createAgentRestarter({
           terminalHint: { machineName: terminalHintMachineName() },
         })
         // Windows: the shell starts in the folder itself, which the launch enters elsewhere (lib/windows/engineStart.ts).
-        const respawned = await backend.respawn(runtime, { command, cwd: accountHome(), ...windowsPaneLaunch(engine, { cwd: session.cwd }) })
+        const respawned = await backend.respawn(runtime, { command, server: await terminals.serverOf(session.agentId, runtime), cwd: accountHome(), ...windowsPaneLaunch(engine, { cwd: session.cwd }) })
         if (!current()) return changed
         if (respawned.state !== 'succeeded') return { ok: false, error: 'RESTART_FAILED', detail: respawned.reason }
         const refreshed = await commitRelaunchedEngine({ registry, announceSession, refreshGridAssignment },
@@ -402,7 +403,7 @@ export function createAgentRestarter({
       // every app shows as starting (#6186).
       const respawned = !outcome.ok && !outcome.held ? outcome.respawned : undefined
       if (respawned) {
-        const ended = engineEnded(await backend.paneState(runtime))
+        const ended = engineEnded(await backend.paneState(runtime, rowPaneServer(registry.byAgent(session.agentId)!, runtime)))
         if (!current()) return changed
         if (!ended) {
           stillComing(session.agentId, respawned.resumed)

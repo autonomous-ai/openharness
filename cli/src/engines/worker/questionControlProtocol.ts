@@ -1,4 +1,4 @@
-import type { QueuedKey, QuestionStep } from '../facets/questionControl.js'
+import type { AskedCall, AskedStanding, QueuedKey, QuestionStep } from '../facets/questionControl.js'
 import type { QuestionRow } from '../facets/screen.js'
 import { record } from './protocol.js'
 import { controlEnvelope, controlFields as fields, controlSize } from './controlWire.js'
@@ -36,6 +36,10 @@ export function questionControlStep(value: unknown): value is QuestionStep {
     || value.rows.length > 99 || !value.rows.every(row)) return false
   return value.freeText === undefined || (record(value.freeText) && fields(value.freeText, ['row', 'text']) && row(value.freeText.row) && text(value.freeText.text))
 }
+const named = (value: unknown, max: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= max
+export const askedCall = (value: unknown): value is AskedCall => record(value) && fields(value, ['transcriptPath', 'call'])
+  && named(value.transcriptPath, 4096) && named(value.call, 128)
+export const askedStands = (value: unknown): value is AskedStanding => value === 'open' || value === 'over' || value === 'unknown'
 export type QuestionControlAction = { kind: 'text'; text: string } | { kind: 'key'; key: string }
 export function questionControlAction(value: unknown): value is QuestionControlAction {
   if (!record(value)) return false

@@ -20,7 +20,7 @@ interface Tail {
    *  known with no look again. */
   named: string
   dirty: boolean
-  running: Promise<void> | null
+  running: Promise<boolean> | null
   /** A caller asked while a read ran: its records may postdate that read's page, so the read takes one more. */
   again: boolean
   timer: ReturnType<typeof setTimeout> | null
@@ -159,22 +159,23 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       void pollSession(id).catch(error => { report(id, error); schedule(id, 1_000) })
     }, delay)
   }
-  async function pollSession(id: string): Promise<void> {
+  /** Reads what is written of session [id]; whether its record was read to its end. */
+  async function pollSession(id: string): Promise<boolean> {
     const tail = tails.get(id)
-    if (!tail || stopped || deps.bySession(id)?.interpretationHold) return
+    if (!tail || stopped || deps.bySession(id)?.interpretationHold) return false
     if (tail.unheld) await tail.unheld
     // The read running may have taken its page before this caller's records were written: a Stop hook drains the turn it
     // just ended, and was answered from a page without its last records (attach.control.spec, Linux CI run 42932452673).
     // That read pulls once more before it ends, so every caller is answered by a page taken after it asked.
     if (tail.running) { tail.again = true; return tail.running }
-    if (tail.offset !== null || tails.get(id) !== tail) return
+    if (tail.offset !== null || tails.get(id) !== tail) return false
     tail.dirty = false
     tail.running = (async () => {
-      let more = true
+      let more = true, unread = true
       while ((more || tail.again) && !stopped && tails.get(id) === tail && !tail.holds.size && tail.offset === null) {
         tail.again = false
         const state = states.get(id)
-        if (!state || !valid(state)) return
+        if (!state || !valid(state)) return false
         const epoch = state.epoch
         let page: LivePage
         try { page = await pull({ ...state.ask }) }
@@ -196,11 +197,11 @@ export function createLiveSessions(deps: LiveSessionDeps) {
           }
           throw error
         }
-        if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return
+        if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return false
         const session = deps.bySession(id)!
         if (deps.prepareFrames) {
           const commit = await deps.prepareFrames(session, page.frames)
-          if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return
+          if (!valid(state) || states.get(id) !== state || state.epoch !== epoch) return false
           if (!commit()) throw new EngineLiveError('ENGINE_STALE_REPLY')
         }
         state.ask.cursor = page.cursor
@@ -210,10 +211,13 @@ export function createLiveSessions(deps: LiveSessionDeps) {
           try { deps.frame(session, frame) } catch (error) { report(id, error) }
         }
         more = page.more
+        // Past its last whole line: one still being written.
+        unread = page.end > page.cursor.offset
       }
+      return !more && !unread && !tail.again
     })()
     let failed = false
-    try { await tail.running } catch (error) { failed = true; tail.dirty = true; throw error } finally {
+    try { return await tail.running } catch (error) { failed = true; tail.dirty = true; throw error } finally {
       tail.running = null
       if (tail.dirty) schedule(id, failed ? 1_000 : 40)
     }

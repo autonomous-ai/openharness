@@ -1,4 +1,12 @@
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { live as codexLive } from '../../engines/codex/live.js'
+import { live as claudeLive } from '../../engines/claude/live.js'
+import { createQuestionControl as claudeControl } from '../../engines/claude/questionControl.js'
+import { screenFor } from '../../engines/screens.js'
+import { AskQuestionController, questionRequestId } from '../../lib/questionController.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { EngineQuestionControl, QuestionControlHost, QuestionStep } from '../../engines/facets/questionControl.js'
 import { engineQuestionControlRequests } from '../../engines/worker/questionControlRequests.js'
@@ -14,7 +22,7 @@ function setup(engine: 'claude' | 'codex' = 'claude', isolated = true, connected
   let session = { agentId: 'agent', sessionId: 'session', engine, active: true, boundAt: 1, tmuxPane: '%1' } as RegisteredSession
   const service = `engine-${engine}`
   let token = ''
-  const native: EngineQuestionControl = { apply: vi.fn(async () => true) }
+  const native: EngineQuestionControl = { standing: vi.fn(async () => 'open' as const), apply: vi.fn(async () => true) }
   const deps = {
     handles: () => isolated, resolve: () => session, inline: vi.fn(() => native as EngineQuestionControl | undefined),
     call: vi.fn(async (_service: string, method: string, payload: Record<string, unknown>, _ms: number): Promise<Record<string, unknown>> => {
@@ -117,6 +125,34 @@ describe('question-control authority', () => {
       expect(await port.apply(step)).toBe(false)
     }
     expect(await port.apply({ ...step, terminal: '%9' } as any)).toBe(false)
+  })
+
+  it('takes the word that a call is over only where it was asked and no key went in', async () => {
+    const s = setup()
+    s.replace({ ...s.session(), transcriptPath: '/record.jsonl' })
+    const port = s.port()
+    s.native.standing = vi.fn(async () => 'over' as const)
+    expect(await port.apply(step, 'mine')).toBe(false)
+    expect([port.failure!(), port.standing!()]).toEqual(['over', 'over'])
+    expect(s.native.apply).not.toHaveBeenCalled()
+    const said = (reply: Record<string, unknown>, keyed = false) => s.deps.call.mockImplementationOnce(async (_service, _method, payload) => {
+      if (keyed) await s.controls.answer(s.service, QUESTION_CONTROL_HOST, { version: 1, query: QUESTION_CONTROL_HOST, requestId: 'r', token: payload.token, action: { kind: 'key', key: '2' } })
+      return { version: 1, ok: true, ...reply }
+    })
+    said({ standing: 'over' }, true)
+    expect([await port.apply(step, 'mine'), port.failure!()]).toEqual([false, 'uncertain'])
+    said({ standing: 'over' })
+    expect([await port.apply(step), port.failure!()]).toEqual([false, 'refused'])
+    said({ standing: 'gone' })
+    expect([await port.apply(step, 'mine'), port.failure!()]).toEqual([false, 'refused'])
+  })
+
+  it("says a step's record didn't tell for the whole answer", async () => {
+    const s = setup()
+    s.replace({ ...s.session(), transcriptPath: '/record.jsonl' })
+    const port = s.port()
+    s.native.standing = vi.fn(async () => 'open' as const).mockResolvedValueOnce('unknown' as never)
+    expect([await port.apply(step, 'mine'), await port.apply(step, 'mine'), port.standing!()]).toEqual([true, true, 'unknown'])
   })
 
   it('binds before the first await and never resumes a pre-reconnect answer', async () => {
@@ -258,4 +294,69 @@ describe('question-control authority', () => {
     expect(await outcome).toBe(false)
     expect(effects).toEqual([])
   })
+})
+
+// Real panes, with the engine's recorded call advanced between capture and key.
+describe('an answer is checked once more just before it is typed', () => {
+  const at = '2026-12-24T01:00:00.000Z'
+  const codexRecord = (payload: object) => JSON.stringify({ timestamp: at, type: 'response_item', payload })
+  const claude = (role: string, content: unknown) => JSON.stringify({ timestamp: at, type: role, message: { role, content } })
+  const cases = [
+    {
+      engine: 'codex', file: 'approval-asked-twice-first-0.180.0-48x40', cols: 48,
+      start: JSON.stringify({ timestamp: at, type: 'event_msg', payload: { type: 'user_message', message: 'go' } }),
+      call: (id: string) => codexRecord({ type: 'function_call', name: 'exec_command', call_id: id, arguments: '{"cmd":"touch notes.txt"}' }),
+      end: codexRecord({ type: 'function_call_output', call_id: 'first', output: 'ok' }),
+      live: codexLive, control: codex,
+    },
+    {
+      engine: 'claude', file: 'permission-width-2.1.358-100x40', cols: 100,
+      start: claude('user', 'go'),
+      call: (id: string) => claude('assistant', [{ type: 'tool_use', id, name: 'Bash', input: { command: 'touch made.txt' } }]),
+      end: claude('user', [{ type: 'tool_result', tool_use_id: 'first', content: 'ok' }]),
+      live: claudeLive, control: claudeControl,
+    },
+  ] as const
+
+  for (const { engine, file, cols, start, call, end, live, control } of cases) {
+    for (const isolated of [false, true]) {
+      it.each([['over', ', its call over'], ['open', ''], ['missing', ', record unknown']])(`${engine}, ${isolated ? 'its worker' : 'in line'}: the call's record says %s`, async (record, counted) => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+        const dir = mkdtempSync(join(tmpdir(), 'question-'))
+        try {
+          const transcriptPath = join(dir, 'turn.jsonl')
+          const s = setup(engine, isolated)
+          const session = { ...s.session(), transcriptPath }
+          s.replace(session)
+          Object.assign(s.native, control(async () => {}))
+          const pane = readFileSync(new URL(`../../engines/${engine}/__fixtures__/${file}.txt`, import.meta.url), 'utf8')
+          const read = (text: string) => screenFor(engine).inspect(text, cols).question
+          const view = read(pane)
+          if (view?.kind !== 'question') throw new Error('no question in capture')
+          const parser = live.create(session)
+          const lines = [start, call('first')]
+          for (const line of lines) parser.ingest(line)
+          const turn = parser.snapshot()
+          expect(turn.call).toBe('first')
+          if (record !== 'missing') writeFileSync(transcriptPath, lines.join('\n') + '\n')
+          const controller = new AskQuestionController({
+            getSession: () => session, questionControlFor: s.controls.forSession,
+            capture: async () => s.deps.key.mock.calls.length ? '' : pane,
+            readQuestion: (_, text) => {
+              if (text && record === 'over') appendFileSync(transcriptPath, end + '\n' + call('second') + '\n')
+              return read(text)
+            },
+            asking: () => turn.asking, openCall: () => turn.call,
+            wait: async () => {}, sendKey: async () => false, sendText: async () => false,
+          })
+          const result = await controller.answer({ agentId: session.agentId,
+            requestId: questionRequestId(session.sessionId, view, turn.asking),
+            answers: { [view.question]: view.rows[0].label } })
+          expect(s.deps.key).toHaveBeenCalledTimes(record === 'over' ? 0 : 1)
+          expect(result).toMatchObject(record === 'over' ? { ok: false, error: 'STALE_QUESTION' } : { ok: true })
+          expect(log.mock.calls.flat().join('\n')).toContain(`${record === 'over' ? 'refused · STALE_QUESTION, nothing typed' : 'submitted'}${counted} (req=`)
+        } finally { log.mockRestore(); rmSync(dir, { recursive: true, force: true }) }
+      })
+    }
+  }
 })

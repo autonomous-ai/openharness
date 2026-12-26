@@ -306,7 +306,7 @@ describe('whose permission it is', () => {
         'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`),
       ...['in', 'ls'].map(name => `permission-long-folder-${name}-2.1.358-43x70`),
       ...['user', 'project', 'local', 'managed'].flatMap(name => ['43x30', '80x30', '120x30'].map(size => `permission-ask-rule-${name}-2.1.358-${size}`)),
-      'permission-ask-rule-user-light-2.1.358-80x30', 'permission-command-unshown-2.1.357-90x34'],
+      'permission-ask-rule-user-light-2.1.358-80x30', 'permission-command-unshown-2.1.357-90x34', 'permission-two-commands-2.1.358-42x39', 'permission-two-commands-2.1.358-80x40'],
     'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-ask-rule-edit-2.1.358-80x30', 'permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',

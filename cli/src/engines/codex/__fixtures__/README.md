@@ -383,3 +383,5 @@ so the row's end is off the pane. A command's name in the row over its title is 
 
 `approval-command-reason-wide-0.180.0-90x34.txt`: the same in a reason, whose rows run on over the command's. The talk above
 is left out, and some words are written over at the same length.
+
+`approval-command-record-0.180.0-90x24.txt`: a command of two rows, read beside the command in Codex's own record (#6258).

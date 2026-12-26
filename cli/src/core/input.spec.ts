@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
+import { paneServers } from '../lib/paneServers.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
@@ -1634,6 +1635,7 @@ describe('what became of a message, told to the app that sent it', () => {
 describe('a person\'s message to a plain Terminal', () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })

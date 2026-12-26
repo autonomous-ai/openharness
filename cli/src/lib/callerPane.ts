@@ -114,8 +114,9 @@ export async function inDaemonPane(daemon: { request: (type: string, payload?: R
   return typeof info.pid === 'number' && ancestors.includes(info.pid)
 }
 
+/** SIGKILL as in patientExec.ts: a tmux client still sending, from an agent's large environment, hears no SIGTERM. */
 const read = (command: string, args: string[], env: NodeJS.ProcessEnv): string | null => {
-  try { return execFileSync(command, args, { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'], env }) } catch { return null }
+  try { return execFileSync(command, args, { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'], env }) } catch { return null }
 }
 const firstOf = (paths: string[]): string | undefined => paths.find(path => existsSync(path))
 

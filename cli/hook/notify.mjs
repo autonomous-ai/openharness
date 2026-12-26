@@ -1325,7 +1325,10 @@ function execFileText(cmd, args, timeout, env, options = {}) {
     // step threw, and the offline registration it was part of was dropped.
     const budget = Math.floor(Math.min(stepLimit(timeout), remainingBudget()))
     if (budget < 50) { resolve(null); return }
-    execFile(cmd, args, { timeout: budget, ...(env && { env }), ...options }, (err, stdout) => {
+    // SIGKILL as in src/lib/patientExec.ts: a tmux client still sending, from an agent's large environment, hears no
+    // SIGTERM, and the engine waited for this hook.
+    const killSignal = cmd === 'tmux' ? 'SIGKILL' : 'SIGTERM'
+    execFile(cmd, args, { timeout: budget, killSignal, ...(env && { env }), ...options }, (err, stdout) => {
       resolve(err ? null : stdout)
     })
   })
