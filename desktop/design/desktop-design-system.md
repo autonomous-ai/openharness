@@ -1832,8 +1832,8 @@ API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-i
 also while its folder's disk doesn't answer. Where its computer says why, the line is
 the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
 waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
-0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset, from an hour on with its age
-in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
+0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset and keeps its reset however old,
+`61% used · resets in 3d 9h`, never its age; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour: never the 5-hour figure in its place. At any limit, the 5-hour one
 too, or its 5-hour window or week is spent, the line is `Limited · resets in 21m` in `usageCritical`, over the week's bar, until the later reset; then the week's line again. An account with
 no name, or an email for one, also says its number, `Account 3`. One that is
@@ -1979,8 +1979,8 @@ set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in 
 Each engine has its authentic provider icon and the percentage used of the week of the account in use on this
 computer, as its Account row says it. Until this computer has told its accounts, and where its Harness has none, each distinct
 account the computers report has one instead. The account's name, what is used and each window with its
-reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on each window's line says
-its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
+reset stay in the tooltip, with the reading's age from 2 minutes, `Read 2h ago`: the one place that says it. The
+bar's figure and each line keep their reset however old, `61%` and `Session — 61% used · resets in 1h 5m`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
 80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. An account at any limit, the
 5-hour one too, or its 5-hour window or week is spent, says `Limited` in place of its percent, in `usageCritical`, until the later reset; its tooltip is as

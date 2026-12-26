@@ -105,16 +105,8 @@ String figureUsed(UsageWindow window) => [
   '${percentUsed(window.usedPercent)} used',
 ].join(' ');
 
-/// How long a figure passes for a live one. An older one is shown with its [oldAge], or where nothing says when its
-/// window starts over, not at all.
+/// How long a figure that names no reset stands: after that its window may have started over.
 const kUsageMaxAge = Duration(hours: 1);
-
-/// The age of a figure of [at] that is no live one, `2h` or `3d`. Null for one that is.
-String? oldAge(DateTime at, DateTime now) {
-  final age = now.difference(at);
-  if (age < kUsageMaxAge) return null;
-  return age.inDays < 1 ? '${age.inHours}h' : '${age.inDays}d';
-}
 
 /// [line], with when it starts over while that is ahead.
 String withReset(String line, DateTime? resetsAt, DateTime now) {
