@@ -39,6 +39,7 @@ Future<void> showAgentAccounts(
         actions: [
           for (final account in line.accounts)
             PhoneSheetAction(
+              id: account.id,
               icon: LucideIcons.userRound300,
               label: accountTitle(account),
               value: line.isOn(account)

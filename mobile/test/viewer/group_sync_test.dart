@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:harness_mobile/e2ee/bytes.dart';
@@ -10,6 +8,7 @@ import 'package:harness_mobile/viewer/viewer_key_store.dart';
 import '../e2ee/machine_session.dart' as ms;
 import '../voice_fakes.dart' show MemoryKeyValueStore;
 import 'fake_relay_socket.dart';
+import 'roster_swap_socket.dart';
 
 final _b = 'b' * 32;
 final _c = 'c' * 32;
@@ -23,37 +22,6 @@ GroupMember _machine(String pub, String id, int at) => GroupMember(
   at: at,
   machineId: id,
 );
-
-/// A machine answering one roster swap: it acks the select, answers the hello with a real
-/// welcome, opens the sealed `group_sync` and replies with [reply] sealed back.
-FakeRelaySocket _machineSocket(
-  E2eeIdentity machine,
-  Map<String, Object?> Function(Map<String, dynamic> request) reply, {
-  void Function(Map<String, dynamic> request)? onRequest,
-}) {
-  late FakeRelaySocket socket;
-  ms.MachineSession? session;
-  socket = FakeRelaySocket(
-    onFrame: (frame) async {
-      switch (frame['type']) {
-        case 'machine_select':
-          socket.emit('connected', {'machineId': ms.machineId});
-        case 'e2e_hello':
-          session = await ms.MachineSession.answer(frame, identity: machine);
-          socket.emit('e2e_welcome', await session!.welcome());
-        case 'group_sync':
-          final request = session!.openDown(frame)!;
-          onRequest?.call(request);
-          final sealed = session!.target('group_sync_result', {
-            'requestId': request['requestId'],
-            ...reply(request),
-          });
-          socket.emitRaw(jsonEncode(sealed));
-      }
-    },
-  );
-  return socket;
-}
 
 void main() {
   group('mergeGroupRoster', () {
@@ -103,7 +71,6 @@ void main() {
         self,
       );
       expect(removed.roster.members, isEmpty);
-      expect(removed.dropped.single.pub, b.pub);
       final relinked = mergeGroupRoster(
         removed.roster,
         GroupRoster([_machine(b.pub, _b, 11)], const []),
@@ -140,7 +107,7 @@ void main() {
       await keys.pin(ms.machineId, machine.pub);
       await keys.pin(_b, b64d(bPub), label: 'b');
       Map<String, dynamic>? seen;
-      final socket = _machineSocket(
+      final socket = rosterSwapSocket(
         machine,
         (_) => {
           'members': [_machine(cPub, _c, 50).toJson()],
@@ -189,7 +156,7 @@ void main() {
           label: 'd',
         ); // a pin the roster does not name yet
         Map<String, dynamic>? seen;
-        final socket = _machineSocket(
+        final socket = rosterSwapSocket(
           machine,
           (_) => {
             'members': [_machine(cPub, _c, 50).toJson()],
@@ -220,7 +187,7 @@ void main() {
       final machine = await E2eeIdentity.generate();
       final cPub = await _pub();
       await keys.pin(ms.machineId, machine.pub);
-      final socket = _machineSocket(
+      final socket = rosterSwapSocket(
         machine,
         (_) => {
           'members': [_machine(cPub, _c, 50).toJson()],
@@ -256,7 +223,7 @@ void main() {
         await keys.pin(_b, b64d(bPub), label: 'b');
         final sent = <int>[];
         Future<void> swap() async {
-          final socket = _machineSocket(
+          final socket = rosterSwapSocket(
             machine,
             (_) => {'members': [], 'removed': []},
             onRequest: (r) => sent.add(
@@ -290,33 +257,39 @@ void main() {
       },
     );
 
-    test('a member the group removed is unpinned', () async {
-      final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
-      final machine = await E2eeIdentity.generate();
-      final cPub = await _pub();
-      await keys.pin(ms.machineId, machine.pub);
-      await keys.pin(_c, b64d(cPub));
-      final socket = _machineSocket(
-        machine,
-        (_) => {
-          'members': [],
-          'removed': [
-            {'pub': cPub, 'at': DateTime.now().millisecondsSinceEpoch},
-          ],
-        },
-      );
-      final outcome = await syncTrustGroup(
-        machineId: ms.machineId,
-        keys: keys,
-        accessToken: 't',
-        wsBaseUrl: 'wss://relay.test',
-        autonomousEnv: 'prod',
-        label: 'p',
-        socket: socket.factory,
-      );
-      expect(outcome.unpinned, [_c]);
-      expect(await keys.peer(_c), isNull);
-    });
+    test(
+      'a removal that is only told is not taken: the pin and the roster stay',
+      () async {
+        final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+        final machine = await E2eeIdentity.generate();
+        final cPub = await _pub();
+        await keys.pin(ms.machineId, machine.pub);
+        await keys.pin(_c, b64d(cPub));
+        final socket = rosterSwapSocket(
+          machine,
+          (_) => {
+            'members': [],
+            'removed': [
+              {'pub': cPub, 'at': DateTime.now().millisecondsSinceEpoch},
+            ],
+          },
+        );
+        final outcome = await syncTrustGroup(
+          machineId: ms.machineId,
+          keys: keys,
+          accessToken: 't',
+          wsBaseUrl: 'wss://relay.test',
+          autonomousEnv: 'prod',
+          label: 'p',
+          socket: socket.factory,
+        );
+        expect(outcome.pinned, isEmpty);
+        expect(b64e((await keys.peer(_c))!.pub), cPub);
+        final roster = GroupRoster.parse(await keys.groupRoster());
+        expect(roster.members.map((m) => m.pub), contains(cPub));
+        expect(roster.removed, isEmpty);
+      },
+    );
 
     test(
       'a machine that is not linked, refuses, or never answers changes nothing',
@@ -331,8 +304,8 @@ void main() {
             autonomousEnv: 'prod',
             label: 'p',
             socket: FakeRelaySocket().factory,
-          )).changed,
-          isFalse,
+          )).pinned,
+          isEmpty,
         );
 
         final machine = await E2eeIdentity.generate();
@@ -357,7 +330,7 @@ void main() {
           label: 'p',
           socket: denied.factory,
         );
-        expect(refused.changed, isFalse);
+        expect(refused.pinned, isEmpty);
 
         final silent = await syncTrustGroup(
           machineId: ms.machineId,
@@ -369,7 +342,7 @@ void main() {
           socket: FakeRelaySocket().factory,
           timeout: const Duration(milliseconds: 50),
         );
-        expect(silent.changed, isFalse);
+        expect(silent.pinned, isEmpty);
         expect(await keys.peer(ms.machineId), isNotNull);
       },
     );

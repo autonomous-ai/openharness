@@ -15,9 +15,11 @@ import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/accounts_page.dart';
 import 'package:harness_mobile/phone/agents_page.dart';
+import 'package:harness_mobile/phone/machine_actions.dart';
 import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
 import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_look.dart';
@@ -26,8 +28,9 @@ import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'account_fixture.dart';
 import 'accounts_list_fixture.dart' show accountJson, windowJson;
-import 'chat/chat_fixture.dart' show lookApp, lookStore, themeLight;
+import 'chat/chat_fixture.dart' show lookApp, lookStore, themeDark, themeLight;
 import 'phone_edge/edge_fixture.dart';
+import 'support/window_picture.dart';
 import 'voice_fakes.dart';
 
 const _card = ValueKey('account-choice');
@@ -126,6 +129,7 @@ class _Page {
           'account': {'id': 'added-${payload['creationId']}'},
         },
         'engine_sign_in' => const {'ok': true, 'state': 'starting'},
+        'os_device' => os,
         _ => null,
       },
     )..handshaken = true;
@@ -153,6 +157,9 @@ class _Page {
   /// What its computer answers in place of [on], a refusal too.
   Json? onAnswer;
 
+  /// What its computer says of its Harness OS.
+  Json? os;
+
   /// How many times it was asked which account the agent runs on.
   int get askedOn => [
     for (final each in conn.payloads['accounts_list'] ?? const <Json>[])
@@ -177,20 +184,23 @@ class _Page {
     Json? state, {
     Phone phone = largePhone,
     double scale = 1,
+    AppearancePrefs? look,
+    bool listed = true,
   }) async {
     setPhone(tester, phone);
     await liveTerminal(app, 'b');
     await app.accountFrame(state, engine: engine);
+    if (!listed) app.stateOf('m')!.agents = [];
+    final home = TerminalPage(
+      notifier: app,
+      machineId: 'm',
+      agentId: 'b',
+      voice: edgeVoice().voice,
+    );
     await tester.pumpWidget(
-      phoneApp(
-        TerminalPage(
-          notifier: app,
-          machineId: 'm',
-          agentId: 'b',
-          voice: edgeVoice().voice,
-        ),
-        textScale: scale,
-      ),
+      look == null
+          ? phoneApp(home, textScale: scale)
+          : lookApp(lookStore(look), TerminalLook(child: home)),
     );
     await frames(tester);
   }
@@ -822,6 +832,332 @@ void main() {
     },
   );
 
+  group("an agent's menu never moves its rows (#6277)", () {
+    final two = claudeAccounts([
+      ('id-from', 'Personal', 12),
+      ('id-to', 'Work', 37),
+    ]);
+
+    /// Every row's label with where it stands, top to bottom.
+    Map<String, double> rowsOf(WidgetTester tester) => {
+      for (final label in const [
+        'Show chat',
+        'Show terminal',
+        'Account',
+        'Paste from clipboard',
+        'Find in terminal',
+        'Branches and pull requests',
+        'Model',
+        'Rename',
+        'Restart',
+        'Settings',
+      ])
+        if (find.text(label).evaluate().isNotEmpty)
+          label: tester.getTopLeft(find.text(label)).dy,
+    };
+
+    for (final (name, look) in [('light', themeLight), ('dark', themeDark)]) {
+      testWidgets(
+        'its account known before: there from the start, under Show terminal, its value filled in later, $name',
+        (tester) async {
+          final page = _Page(tester)
+            ..accounts = two
+            ..on = 'id-to';
+          await chatViewStore.setShowsChat('m', 'b', true);
+          await loadPictureFonts(tester);
+          await page.open(null, look: look);
+
+          final gate = page.conn.gates['accounts_list'] = Completer();
+          await page.menu();
+          final before = rowsOf(tester);
+          expect(before.keys.take(2), ['Show terminal', 'Account']);
+          expect(find.textContaining('37% used'), findsNothing);
+          await takePicture(tester, 'menu-$name-held');
+          final place = tester.getCenter(find.text('Show terminal'));
+
+          page.conn.gates.remove('accounts_list');
+          gate.complete();
+          await frames(tester);
+          await frames(tester);
+          expect(find.text('Work · 37% used'), findsOneWidget);
+          expect(rowsOf(tester), before);
+          await takePicture(tester, 'menu-$name-answered');
+          await tester.tapAt(place);
+          await frames(tester);
+          await frames(tester);
+          await page.menu();
+          expect(find.text('Show chat'), findsOneWidget);
+          await page.close();
+        },
+      );
+    }
+
+    setUp(() => chatViewStore.setShowsChat('m', 'b', false));
+
+    testWidgets('not known yet: it opens without, stays so, and has it next', (
+      tester,
+    ) async {
+      final page = _Page(tester)
+        ..accounts = two
+        ..on = 'id-to';
+      final gate = page.conn.gates['accounts_list'] = Completer();
+      await page.open(null);
+      await page.menu();
+      final before = rowsOf(tester);
+      expect(before.keys.first, 'Show chat');
+      expect(before, isNot(contains('Account')));
+      final place = tester.getCenter(find.text('Show chat'));
+
+      page.conn.gates.remove('accounts_list');
+      gate.complete();
+      await frames(tester);
+      await frames(tester);
+      expect(rowsOf(tester), before);
+      await tester.tapAt(place);
+      await frames(tester);
+      await frames(tester);
+      await page.menu();
+      expect(rowsOf(tester).keys.take(2), ['Show terminal', 'Account']);
+      expect(find.text('Work · 37% used'), findsOneWidget);
+      await page.close();
+    });
+
+    testWidgets('one account: no row, known before or not', (tester) async {
+      final page = _Page(tester)
+        ..accounts = claudeAccounts([('id-to', 'Work', 37)])
+        ..on = 'id-to';
+      await page.open(null);
+      await page.menu();
+      await frames(tester);
+      expect(find.text('Show chat'), findsOneWidget);
+      expect(find.text('Account'), findsNothing);
+      await page.close();
+    });
+
+    testWidgets('a tap before its value is there opens the accounts', (
+      tester,
+    ) async {
+      final page = _Page(tester)
+        ..accounts = two
+        ..on = 'id-to';
+      await page.open(null);
+      final gate = page.conn.gates['accounts_list'] = Completer();
+      await page.menu();
+      await tester.tap(find.text('Account'));
+      await frames(tester);
+      await frames(tester);
+      expect(find.byType(AccountsPage), findsOneWidget);
+      gate.complete();
+      await page.close();
+    });
+
+    testWidgets(
+      'one account left by now: the row stays, opens the accounts, and is gone next',
+      (tester) async {
+        final page = _Page(tester)
+          ..accounts = two
+          ..on = 'id-to';
+        await page.open(null);
+        page.accounts = claudeAccounts([('id-to', 'Work', 37)]);
+        await page.menu();
+        await frames(tester);
+        final before = rowsOf(tester);
+        expect(before, contains('Account'));
+        await tester.tap(find.text('Account'));
+        await frames(tester);
+        await frames(tester);
+        expect(find.byType(AccountsPage), findsOneWidget);
+        Navigator.of(tester.element(find.byType(AccountsPage))).pop();
+        await frames(tester);
+        await frames(tester);
+        await page.menu();
+        expect(find.text('Account'), findsNothing);
+        await page.close();
+      },
+    );
+
+    testWidgets('a row whose action is gone by the tap says so', (
+      tester,
+    ) async {
+      final page = _Page(tester);
+      await page.open(null);
+      await page.menu();
+      final place = tester.getCenter(find.text('Show chat'));
+      await chatViewStore.setShowsChat('m', 'b', true);
+      await frames(tester);
+      await tester.tapAt(place);
+      await frames(tester);
+      await frames(tester);
+      expect(find.text("Show chat isn't available now."), findsOneWidget);
+      expect(chatViewStore.showsChat('m', 'b'), isTrue);
+      await page.close();
+    });
+
+    testWidgets("someone else's agent: no row, whatever is known here", (
+      tester,
+    ) async {
+      final page = _Page(tester)
+        ..accounts = two
+        ..on = 'id-to';
+      await page.open(null);
+      const shared = Machine(
+        machineId: 'm',
+        authMode: MachineAuthMode.remote,
+        name: 'studio',
+        shared: true,
+      );
+      page.app.machines = [shared];
+      page.app.stateOf('m')!.machine = shared;
+      await page.menu();
+      expect(find.text('Show chat'), findsOneWidget);
+      expect(find.text('Account'), findsNothing);
+      await page.close();
+    });
+
+    testWidgets('its accounts: one added stays out, one removed says so', (
+      tester,
+    ) async {
+      final page = _Page(tester)
+        ..accounts = claudeAccounts([
+          ('id-on', 'Personal', 12),
+          ('id-gone', 'Old', 5),
+          ('id-to', 'Work', 37),
+        ])
+        ..on = 'id-on';
+      await page.open(null);
+      await page.accountsOf();
+      final at = tester.getRect(find.text('Work'));
+      page.accounts = claudeAccounts([
+        ('id-on', 'Personal', 12),
+        ('id-new', 'New', 1),
+        ('id-to', 'Work', 40),
+      ]);
+      await page.app.accounts.refresh();
+      await frames(tester);
+      expect(find.text('New'), findsNothing);
+      expect(find.text('40% used'), findsOneWidget);
+      expect(tester.getRect(find.text('Work')).top, at.top);
+      await tester.tap(find.text('Old'));
+      await frames(tester);
+      await frames(tester);
+      expect(find.text("Old isn't available now."), findsOneWidget);
+      expect(page.conn.switches, isEmpty);
+      await page.close();
+    });
+
+    testWidgets("a computer's: what its Harness OS brings waits for the next", (
+      tester,
+    ) async {
+      final page = _Page(tester);
+      await page.open(null);
+      final gate = page.conn.gates['os_device'] = Completer();
+      openMachineActions(
+        tester.element(find.byType(TerminalPage)),
+        page.app,
+        'm',
+      );
+      await frames(tester);
+      await frames(tester);
+      double top(String label) => tester.getTopLeft(find.text(label)).dy;
+      final unlink = top('Unlink this phone'),
+          remove = top('Remove from account…');
+      page.os = {
+        'harnessOs': true,
+        'features': ['github', 'ssh', 'sign_out'],
+      };
+      page.conn.gates.remove('os_device');
+      gate.complete();
+      await frames(tester);
+      await frames(tester);
+      expect(page.app.runsHarnessOs('m'), isTrue);
+      expect(find.text('GitHub'), findsNothing);
+      expect(find.text('Sign out…'), findsNothing);
+      expect(
+        (top('Unlink this phone'), top('Remove from account…')),
+        (unlink, remove),
+      );
+      Navigator.of(tester.element(find.text('Remove from account…'))).pop();
+      await frames(tester);
+      await frames(tester);
+      openMachineActions(
+        tester.element(find.byType(TerminalPage)),
+        page.app,
+        'm',
+      );
+      await frames(tester);
+      await frames(tester);
+      expect(find.text('GitHub'), findsOneWidget);
+      await page.close();
+    });
+
+    testWidgets(
+      'its computer is asked once the agent is listed, again as it connects, and no more once the page is gone',
+      (tester) async {
+        final page = _Page(tester)
+          ..accounts = two
+          ..on = 'id-to';
+        int asked() => [
+          for (final (type, _) in page.conn.asked)
+            if (type == 'accounts_list') type,
+        ].length;
+        await page.open(null, listed: false);
+        expect(asked(), 0);
+        await page.frame(null);
+        expect(asked(), 1);
+        page.app.accounts.machineConnected('m');
+        await frames(tester);
+        expect(asked(), 2);
+        await tester.pumpWidget(const SizedBox());
+        page.app.accounts.machineConnected('m');
+        await frames(tester);
+        expect(asked(), 2);
+        await page.close();
+      },
+    );
+
+    testWidgets('signed out, nothing of the accounts is known', (tester) async {
+      final page = _Page(tester)
+        ..accounts = two
+        ..on = 'id-to';
+      await page.open(null);
+      page.app.accounts.reset();
+      final gate = page.conn.gates['accounts_list'] = Completer();
+      await page.menu();
+      expect(find.text('Account'), findsNothing);
+      gate.complete();
+      await page.close();
+    });
+
+    testWidgets('nor at the largest text, whatever its account is called', (
+      tester,
+    ) async {
+      const name = 'The research team’s shared account';
+      final page = _Page(tester)
+        ..accounts = claudeAccounts([
+          ('id-from', 'Personal', 12),
+          ('id-to', name, 37),
+        ])
+        ..on = 'id-to';
+      await page.open(
+        null,
+        phone: (size: const Size(320, 568), top: 20, bottom: 0, keyboard: 253),
+        scale: 3.2,
+      );
+      final gate = page.conn.gates['accounts_list'] = Completer();
+      await page.menu();
+      final before = rowsOf(tester);
+      expect(before, contains('Account'));
+      page.conn.gates.remove('accounts_list');
+      gate.complete();
+      await frames(tester);
+      await frames(tester);
+      expect(find.text('$name · 37% used'), findsOneWidget);
+      expect(rowsOf(tester), before);
+      expect(tester.takeException(), isNull);
+      await page.close();
+    });
+  });
+
   // A plan with no week says which window its figure is, as Accounts does (#6267).
   testWidgets("the agent's menu says Session for a plan with no week", (
     tester,
@@ -1231,7 +1567,7 @@ void main() {
   );
 
   testWidgets(
-    "the agent's menu has no account row where its computer doesn't say which",
+    "the agent's menu leaves its account empty where its computer doesn't say which, a door to them all (#6277)",
     (tester) async {
       for (final answer in const <Json>[
         {'error': 'NOT_KNOWN_YET'},
@@ -1248,8 +1584,11 @@ void main() {
         await page.open(null);
         await page.menu();
         expect(page.askedOn, 1, reason: '$answer');
-        expect(find.text('Account'), findsNothing, reason: '$answer');
         expect(find.textContaining('Work'), findsNothing, reason: '$answer');
+        await tester.tap(find.text('Account'));
+        await frames(tester);
+        await frames(tester);
+        expect(find.byType(AccountsPage), findsOneWidget, reason: '$answer');
         await page.close();
       }
     },

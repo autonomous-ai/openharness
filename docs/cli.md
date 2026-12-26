@@ -745,7 +745,7 @@ Phones & apps).
   where it was confirmed (`harness devices show`: `confirmed on <device>`). Each device checks that
   confirmation itself: it counts only when signed by a device that device already trusts — not one
   that is itself new, suspended or removed there — and it never lifts a suspension. Reviewing
-  (`harness devices dismiss` with no device, or opening Your devices in the apps) marks every one seen
+  (`harness devices dismiss` with no device, or opening Your devices on the Desktop) marks every one seen
   on that device only.
 - **Already on your account.** The first time a device reads the log it announces nothing; the apps
   show the devices that were already there once, until you press Got it.

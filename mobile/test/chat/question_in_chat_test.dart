@@ -319,6 +319,8 @@ void main() {
       await tester.pump();
       expect(phone.keys.toString(), '1');
       semantics.dispose();
+      // It never landed.
+      await tester.pump(const Duration(seconds: 2));
       await phone.speak('no', find.byType(VoiceMicCore));
       expect(phone.keys.toString(), '12');
       await phone.close();
