@@ -45,9 +45,9 @@ const ids = (style: string, day: string) => [0, 1, 2].map(n => `${style}-${day}-
 // Three receipts a report day. Old servers wrote day + 36 up to the release (30 October included), new ones day + 4.
 const OLD_DAYS = days('2026-09-28', '2026-10-30')
 const NEW_DAYS = days('2026-10-30', '2026-11-02')
-// The sweep removes the old receipts whose 4-day life is over (report days 3 to 29 October), apart from those Mongo's expiry
-// removes within 5 days anyway (day + 36 up to 7 November). The 30th's new life ends on 3 November, after this clock.
-const KEPT = [...days('2026-09-28', '2026-10-02'), '2026-10-30'].flatMap(day => ids('old', day))
+// The sweep removes the old receipts whose 4-day life is over (report days 4 to 29 October), apart from those Mongo's expiry
+// removes within 6 days anyway (day + 36 up to 8 November). The 30th's new life ends on 3 November, after this clock.
+const KEPT = [...days('2026-09-28', '2026-10-03'), '2026-10-30'].flatMap(day => ids('old', day))
   .concat(NEW_DAYS.flatMap(day => ids('new', day)), ['expired-old-2026-09-25'])
 const TOTALS = [{ dayUtc: new Date('2026-10-20'), metric: 'turns_started', value: 41 }, { dayUtc: new Date('2026-11-01'), metric: 'turns_started', value: 7 }]
 
@@ -89,8 +89,7 @@ it('removes only old receipts outside the new life, a few chunks a pass with a p
   const started = performance.now()
   expect(await pass()).toEqual({ removed: 40, done: false })
   expect(performance.now() - started).toBeGreaterThanOrEqual(3 * 30)
-  expect(await pass()).toEqual({ removed: 40, done: false })
-  expect(await pass()).toEqual({ removed: 1, done: false })
+  expect(await pass()).toEqual({ removed: 38, done: false })
   expect(await left()).toEqual(KEPT.sort())
   // The 30 October's old receipts are still inside their new life (to 3 November): kept, and the sweep goes on.
   expect(await pass()).toEqual({ removed: 0, done: false })
@@ -294,12 +293,36 @@ it('a refused sweep stops by itself once its old receipts have expired, and asks
   expect(tries.installs).toBe(1)
 })
 
+it('receipts of one report day expire spread over the day after their life, and a report sent again counts once', async () => {
+  const reports = Array.from({ length: 200 }, () => late('2026-11-01'))
+  for (const copies of [1, 2]) {
+    expect(await Promise.all(reports.map(report => signedIn(report))), `copy ${copies}`).toEqual(reports.map(() => ({ accepted: true })))
+  }
+  expect(await turnsEnded('2026-11-01')).toBe(400)
+  const stored = await db.productUsageReceipt.findMany({ where: { id: { in: reports.map(r => r.id) } } })
+  expect(stored).toHaveLength(200)
+  const from = Date.parse('2026-11-05T00:00:00Z')
+  const offsets = stored.map(r => r.expiresAt.getTime() - from)
+  expect(Math.min(...offsets)).toBeGreaterThanOrEqual(0)
+  expect(Math.max(...offsets)).toBeLessThan(DAY)
+  // 200 at random leave hardly an hour of the 24 empty; half of them is far below what chance gives.
+  expect(new Set(offsets.map(ms => Math.floor(ms / 3_600_000))).size).toBeGreaterThanOrEqual(12)
+})
+
+it('a pass begun just before midnight leaves the newest receipt, even one with the latest expiry', async () => {
+  // A report of 3 November, taken in that day's first moment: it can expire up to the last moment of the 7th.
+  const newest = { id: 'latest-2026-11-03', expiresAt: new Date(at('2026-11-03', 5).getTime() - 1), life: 4 }
+  await db.productUsageReceipt.create({ data: newest })
+  await drain(new Date('2026-11-02T23:59:59.999Z'))
+  expect(await db.productUsageReceipt.findUnique({ where: { id: newest.id } })).toEqual(newest)
+})
+
 it('counting stays exact: a report inside the window counts once across the sweep, an older one adds nothing', async () => {
   const context = { surface: 'cli', release: '0.4.92', platform: 'macos', channel: 'production' } as const
   const report = { schemaVersion: 1 as const, revision: 0, id: randomUUID(), day: '2026-11-01', context, counters: { turns_ended: 2 } }
   const turnsEnded = async () => (await db.productUsageTotal.findUnique({ where: { dayUtc_metric: { dayUtc: new Date('2026-11-01'), metric: 'turns_ended' } } }))?.value
   expect(await usage.ingestProductUsage('6a0000000000000000000c01', report, now)).toEqual({ accepted: true })
-  expect(await db.productUsageReceipt.findUnique({ where: { id: report.id } })).toEqual({ id: report.id, expiresAt: new Date('2026-11-05'), life: 4 })
+  expect(await db.productUsageReceipt.findUnique({ where: { id: report.id } })).toMatchObject({ id: report.id, life: 4 })
   while ((await pass()).removed) { /* every old receipt outside the new life */ }
   // The rule is up now: the flush writing the report's totals must carry its life too, or it would count nothing.
   await usage.flushRelayUsage()
