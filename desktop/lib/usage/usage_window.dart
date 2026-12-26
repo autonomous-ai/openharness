@@ -87,6 +87,13 @@ String percentUsed(double used) {
   return '${used > 99 && used < 100 ? 99 : used.clamp(0, 100).round()}%';
 }
 
+/// What is used of an account's one figure ([ProviderUsage.figure], [AccountUsage.shown]): `8% used` for its week; any
+/// other window says which it is, `Session 9% used`, so one reading reads the same on every screen (#6267).
+String figureUsed(UsageWindow window) => [
+  if (window.label != kWeeklyWindowLabel) window.label,
+  '${percentUsed(window.usedPercent)} used',
+].join(' ');
+
 /// [line], with when it starts over while that is ahead.
 String withReset(String line, DateTime? resetsAt, DateTime now) {
   final left = countdownLabel(resetsAt, now);

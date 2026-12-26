@@ -113,7 +113,7 @@ class ModelsMenuController extends ChangeNotifier {
     final details = <String>[];
     if (valid) {
       // The account's week, the one figure on every screen (#6267); each window has its own line.
-      status = reading.figure!.usedLabel;
+      status = figureUsed(reading.figure!);
       for (final window in windows) {
         details.add(
           withReset(

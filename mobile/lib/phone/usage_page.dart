@@ -682,5 +682,5 @@ String? usageSummaryLabel(List<UsageAccount> accounts) {
       worst = window;
     }
   }
-  return worst?.usedLabel;
+  return worst == null ? null : figureUsed(worst);
 }

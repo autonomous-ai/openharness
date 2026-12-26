@@ -359,7 +359,7 @@ class ModelsMenuController extends ChangeNotifier {
     if (valid) {
       // The account's week, the one figure on every screen (#6267); each window has its own line.
       final figure = reading.figure!;
-      status = '${percentUsed(figure.usedPercent)} used';
+      status = figureUsed(figure);
       usedPercent = figure.usedPercent.clamp(0, 100).toDouble();
       if (reading.fetchedAt case final at?) {
         details.addAll([?readAgeLine(at, now)]);

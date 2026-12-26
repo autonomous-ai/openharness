@@ -639,7 +639,8 @@ void main() {
     final box = controller(usage: menu);
     await load(box);
     expect(box.options.first.title, 'OpenAI');
-    expect(box.options.first.meta, '40% used');
+    // A plan with no week says which window its figure is (#6267).
+    expect(box.options.first.meta, 'Session 40% used');
     expect(box.options.first.detail, isNot(contains('used')));
     select(box, NewHarnessField.agent, 'claude');
     await load(box);

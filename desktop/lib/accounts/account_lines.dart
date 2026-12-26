@@ -146,11 +146,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
         ? kUsageUnavailable
         : null;
   }
-  // A plan with no week says which window its figure is.
-  final used = [
-    if (shown.limit != AccountLimit.weekly) 'Session',
-    '${percentUsed(shown.usedPercent)} used',
-  ].join(' ');
+  final used = figureUsed(shown);
   return switch (oldAge(shown.at, now)) {
     final age? => '$used · $age ago',
     null => withReset(used, shown.resetsAt, now),

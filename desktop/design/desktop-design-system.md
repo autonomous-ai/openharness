@@ -983,8 +983,8 @@ Settings ▸ Terminal.
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
-value the account's name and what is used of it (`Work · 37% used`), with a
-chevron. Only for the person's own Claude Code and Codex agents, on a computer
+value the account's name and what is used of its week (`Work · 37% used`; a
+plan with no week `Work · Session 9% used`), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
 with two or more accounts of that engine. It is asked once as the menu opens
 (`accounts_list {agentId}`), never on a timer; with no answer, or one that
 names no account, there is no row. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
@@ -2050,7 +2050,8 @@ on a row selects it, and Return does what its button says. Who opened the picker
 
 The list opens on the account in use. Where it was open before its computer had told its accounts, that one
 is selected as they come, and a press within a double click of it does nothing: it was for what was there
-before. Where the computer's Harness has no accounts, the subscriptions read as Models does, `12% used`.
+before. Where the computer's Harness has no accounts, the subscriptions read as Models does, `12% used`
+(`Session 9% used` for a plan with no week).
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

@@ -17,7 +17,7 @@ import '../models/local_model.dart';
 import '../models/model_search_catalog.dart';
 import '../usage/models_menu_controller.dart' show subscriptionSearchId;
 import '../usage/usage_account_key.dart';
-import '../usage/usage_window.dart' show percentUsed;
+import '../usage/usage_window.dart' show figureUsed;
 import '../core/dsh_catalog.dart';
 import '../store/experimental_harnesses.dart';
 import '../core/machine_resources.dart';
@@ -2200,12 +2200,10 @@ class SwarmSearchController extends ChangeNotifier {
               ? 'Not supported by this harness'
               : profile?.why != null
               ? profile!.why!
-              : profile != null &&
-                    (profile.paused || profile.usedPercent != null)
+              : profile != null && (profile.paused || profile.figure != null)
               ? [
                   if (profile.paused) kPaused,
-                  if (profile.usedPercent case final used?)
-                    '${percentUsed(used)} used',
+                  if (profile.figure case final figure?) figureUsed(figure),
                 ].join(' · ')
               : isCurrent
               ? 'Current agent'

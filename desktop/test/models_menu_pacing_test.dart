@@ -28,7 +28,7 @@ ProviderUsage _figure(String id, UsageProvider provider, double used) =>
       account: '$id-${provider.name}',
       email: '$id@example.com',
       fetchedAt: clock.now(),
-      windows: [UsageWindow(label: 'Session', usedPercent: used)],
+      windows: [UsageWindow(label: kWeeklyWindowLabel, usedPercent: used)],
     );
 
 MachineUsageRead _answered(String id) => MachineUsageRead(
