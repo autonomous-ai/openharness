@@ -507,6 +507,54 @@ void main() {
     await phone.close();
   });
 
+  testWidgets('told again with only its dialog changed, the card keeps what '
+      'the computer said, and the message box its words through both', (
+    tester,
+  ) async {
+    final phone = await open(
+      tester,
+      reply: (_) => throw WsRequestFailure(
+        responseType: 'question_response_result',
+        code: 'STALE_QUESTION',
+        detail: 'The question changed. Check the terminal.',
+      ),
+    );
+    final first = _permission('rm -rf build');
+    await phone.asks(first);
+    await tester.enterText(_field, 'half a message');
+    await frames(tester);
+    await tester.tap(_button('1. Yes'));
+    await frames(tester);
+
+    await phone.stands();
+    // Of its dialog alone: the kind of the computer's dialog, and an engine dialog's kind and line beside the question.
+    await phone.asks({
+      ...first,
+      'dialog': 'trust',
+      'line': 'Trust this folder',
+      'permission': {
+        ...first['permission'] as Map<String, dynamic>,
+        'dialog': 'bash_permission',
+      },
+    });
+    expect(
+      find.text('The question changed. Check the terminal.'),
+      findsOneWidget,
+    );
+    expect(find.text('half a message'), findsOneWidget);
+
+    // Its answers in other words: the card starts afresh, and the message box keeps its words.
+    await phone.stands();
+    await phone.asks(_secondSaid(first, _ownWords));
+    expect(_button('2. $_ownWords'), findsOneWidget);
+    expect(
+      find.text('The question changed. Check the terminal.'),
+      findsNothing,
+    );
+    expect(find.text('half a message'), findsOneWidget);
+    await phone.close();
+  });
+
   testWidgets('a new question is a card of its own, answered by its id', (
     tester,
   ) async {
