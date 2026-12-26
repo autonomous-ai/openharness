@@ -123,8 +123,8 @@ String? identityLine(EngineAccount account) {
   return said.isEmpty ? null : said;
 }
 
-/// What is used of [account], by [usage], with its reset, or with its age once it is an old figure; or why it isn't
-/// known. Null: nothing has read it yet, or a CLI too old to say that it did.
+/// What is used of [account]'s week, by [usage] ([AccountUsage.shown]), with its reset, or with its age once it is an old
+/// figure; or why it isn't known. Null: nothing has read it yet, or a CLI too old to say that it did.
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
@@ -146,7 +146,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
         ? kUsageUnavailable
         : null;
   }
-  final used = '${percentUsed(shown.usedPercent)} used';
+  final used = figureUsed(shown);
   return switch (oldAge(shown.at, now)) {
     final age? => '$used · $age ago',
     null => withReset(used, shown.resetsAt, now),

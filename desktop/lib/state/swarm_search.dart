@@ -17,7 +17,6 @@ import '../models/local_model.dart';
 import '../models/model_search_catalog.dart';
 import '../usage/models_menu_controller.dart' show subscriptionSearchId;
 import '../usage/usage_account_key.dart';
-import '../usage/usage_window.dart' show percentUsed;
 import '../core/dsh_catalog.dart';
 import '../store/experimental_harnesses.dart';
 import '../core/machine_resources.dart';
@@ -2186,6 +2185,8 @@ class SwarmSearchController extends ChangeNotifier {
             current?.engine == engine.id &&
             (profile == null || profile.id == currentId);
         final base = engine.id == 'claude' ? 'Claude Code' : engine.label;
+        // Its one figure, or Limited while a spent limit stops it, as Accounts says (#6267).
+        final used = profile?.usage?.figureLine(clock.now());
         return SwarmDestination(
           id: 'engine:${engine.id}${profile == null ? '' : ':${profile.key}'}',
           agentEngine: engine.id,
@@ -2200,13 +2201,8 @@ class SwarmSearchController extends ChangeNotifier {
               ? 'Not supported by this harness'
               : profile?.why != null
               ? profile!.why!
-              : profile != null &&
-                    (profile.paused || profile.usedPercent != null)
-              ? [
-                  if (profile.paused) kPaused,
-                  if (profile.usedPercent case final used?)
-                    '${percentUsed(used)} used',
-                ].join(' · ')
+              : profile != null && (profile.paused || used != null)
+              ? [if (profile.paused) kPaused, ?used].join(' · ')
               : isCurrent
               ? 'Current agent'
               : engine.id == 'opencode'

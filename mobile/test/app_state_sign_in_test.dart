@@ -234,17 +234,17 @@ void main() {
 
     test('the Settings row\'s usage figure goes with the account', () async {
       // Kept, the next account to sign in read this one's figure on its row.
-      addTearDown(() => lastUsageSummary.value = null);
+      addTearDown(() => lastUsageRead.value = null);
       final rig = viewerApp();
       addTearDown(rig.app.dispose);
       rig.api.onMachines = () async => [remoteMachine('m')];
       await rig.app.bootstrap();
       await settle();
-      lastUsageSummary.value = '85% used';
+      lastUsageRead.value = const [];
 
       await rig.app.logout();
 
-      expect(lastUsageSummary.value, isNull);
+      expect(lastUsageRead.value, isNull);
     });
 
     test('a machine list that lands after sign-out is thrown away', () async {
@@ -324,17 +324,17 @@ void main() {
     test(
       'a session revoked under a running app takes its usage figure',
       () async {
-        addTearDown(() => lastUsageSummary.value = null);
+        addTearDown(() => lastUsageRead.value = null);
         final rig = viewerApp();
         addTearDown(rig.app.dispose);
         rig.api.onMachines = () async => [remoteMachine('m')];
         await rig.app.bootstrap();
         await settle();
-        lastUsageSummary.value = '85% used';
+        lastUsageRead.value = const [];
 
         rig.app.authFailureForTest('Your sign-in expired. Sign in again.');
 
-        expect(lastUsageSummary.value, isNull);
+        expect(lastUsageRead.value, isNull);
       },
     );
   });

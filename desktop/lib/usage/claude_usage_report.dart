@@ -16,6 +16,7 @@ abstract final class _ClaudeUsageWindows {
         data['fable_weekly'] ??
             data['fable_seven_day'] ??
             data['seven_day_fable'],
+        oneModel: true,
       ),
     ];
     if (windows.isEmpty) {
@@ -35,7 +36,11 @@ abstract final class _ClaudeUsageWindows {
     );
   }
 
-  static UsageWindow? _window(String label, Object? raw) {
+  static UsageWindow? _window(
+    String label,
+    Object? raw, {
+    bool oneModel = false,
+  }) {
     if (raw is! Map) return null;
     final used = parseUsedPercent([raw['utilization'], raw['used_percentage']]);
     if (used == null) return null;
@@ -43,6 +48,7 @@ abstract final class _ClaudeUsageWindows {
       label: label,
       usedPercent: used,
       resetsAt: parseResetTimestamp(raw['resets_at']),
+      oneModel: oneModel,
     );
   }
 }

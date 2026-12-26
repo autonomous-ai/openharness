@@ -291,6 +291,9 @@ class AccountWindow extends UsageWindow {
   /// Whether it has started over since it was read, or, with no reset named, may have.
   bool isOver(DateTime now) => !now.isBefore(resetsAt ?? at.add(kUsageMaxAge));
 
+  /// The account's week; its other limit is the 5-hour one.
+  bool get isWeekly => window == 'seven_day';
+
   static AccountWindow? _from(Object? value, DateTime now) {
     if (value is! Map) return null;
     final used = value['usedPercent'], at = _time(value['at']);
@@ -335,14 +338,13 @@ class AccountUsage {
   /// Whether one of them has been read.
   bool get isOfAccount => _limits.isNotEmpty;
 
-  /// The fuller of them, which is the one that stops it first. Null where neither still says what is used [now].
+  /// The account's one figure (#6267): its week while that still says what is used [now]. With a week read that is
+  /// over, null: the 5-hour figure never stands in for it. Only a plan with no week at all shows its 5-hour window.
   AccountWindow? shown(DateTime now) {
-    AccountWindow? most;
-    for (final each in _limits) {
-      if (each.isOver(now)) continue;
-      if (most == null || each.usedPercent > most.usedPercent) most = each;
-    }
-    return most;
+    final window =
+        _limits.where((each) => each.isWeekly).firstOrNull ??
+        _limits.firstOrNull;
+    return window == null || window.isOver(now) ? null : window;
   }
 
   /// Of several computers' readings of one account, each window's newest, as the service has it (cli/src/accounts/rules.ts).

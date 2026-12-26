@@ -163,6 +163,7 @@ import 'workspace_status.dart' show workspaceTabNames;
 import '../shared/theme/appearance_prefs_store.dart';
 import '../usage/models_menu_controller.dart';
 import '../usage/remote_usage.dart';
+import '../usage/usage_window.dart';
 import '../orchestrator/orchestrator_controller.dart';
 import '../notify/agent_alerts.dart';
 import '../notify/alert_sounds.dart';
@@ -300,7 +301,7 @@ class AgentProfile {
     required this.key,
     required this.label,
     this.path,
-    this.usedPercent,
+    this.usage,
     this.why,
     this.paused = false,
   });
@@ -313,8 +314,9 @@ class AgentProfile {
   final String label;
   final String? path;
 
-  /// Null when the machine could not read this account's usage, or was not asked.
-  final double? usedPercent;
+  /// What the lab said of its usage, whose words are its one figure ([ProviderUsage.figureLine]). Null when the machine
+  /// could not read this account's usage, or was not asked.
+  final ProviderUsage? usage;
 
   /// Why nobody can pick it there ([unusableLine]): its row is greyed with it. Null: it can be.
   final String? why;
@@ -16062,7 +16064,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// What `usage_read` last said per account, kept so opening the picker again does not call the vendors again.
   final _usageCache =
-      <(String, String, String), ({DateTime at, double? used})>{};
+      <(String, String, String), ({DateTime at, ProviderUsage? usage})>{};
   static const _usageFresh = Duration(minutes: 5);
   static const _usageReadsPerEngine = 8;
 
@@ -16159,7 +16161,7 @@ class AppNotifier extends ChangeNotifier {
                   clock.now().difference(cached.at) >= _usageFresh) &&
               budget > 0) {
             budget--;
-            double? used;
+            ProviderUsage? usage;
             try {
               // An old CLI does not know profile reads: its plain read answers both
               // engines' default accounts, so take the one for this engine.
@@ -16174,23 +16176,18 @@ class AppNotifier extends ChangeNotifier {
                   timeout: const Duration(seconds: 10),
                 ),
               );
-              final tightest =
-                  (p.legacy
-                          ? read
-                                .where((u) => u.provider.name == engine)
-                                .firstOrNull
-                          : read.firstOrNull)
-                      ?.tightest;
-              used = tightest?.usedPercent;
+              usage = p.legacy
+                  ? read.where((u) => u.provider.name == engine).firstOrNull
+                  : read.firstOrNull;
             } catch (_) {}
-            cached = _usageCache[key] = (at: clock.now(), used: used);
+            cached = _usageCache[key] = (at: clock.now(), usage: usage);
           }
           return AgentProfile(
             id: p.id,
             key: p.isDefault ? 'default' : p.path,
             label: label,
             path: p.path,
-            usedPercent: cached?.used,
+            usage: cached?.usage,
             why: why,
             paused: paused,
           );

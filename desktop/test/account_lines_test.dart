@@ -9,6 +9,8 @@ import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/state/machine_reach.dart' show computerOfflineLine;
+import 'package:harness/usage/claude_usage_report.dart';
+import 'package:harness/usage/codex_usage_report.dart';
 import 'package:harness/usage/usage_account_key.dart';
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
@@ -45,8 +47,8 @@ AccountUsage _usage(
   Duration ago = Duration.zero,
 }) => AccountUsage([
   AccountWindow(
-    limit: AccountLimit.fiveHour,
-    label: 'Session',
+    limit: AccountLimit.weekly,
+    label: 'Weekly',
     usedPercent: used,
     at: _now.subtract(ago),
     resetsAt: resetsIn == null ? null : _now.add(resetsIn),
@@ -127,22 +129,33 @@ void main() {
     ]) {
       expect(usageLine(_account(), _usage(61, ago: ago), _now), said);
     }
-    // Each limit goes at its own reset, and the fuller of those left is shown with its own age.
-    AccountWindow week({required Duration resetsIn}) => AccountWindow(
-      limit: AccountLimit.weekly,
-      label: 'Weekly',
-      usedPercent: 90,
-      at: _now.subtract(const Duration(hours: 2)),
-      resetsAt: _now.add(resetsIn),
+    // The week is shown with its own age, and once it is over the 5-hour window never stands in for it (#6267).
+    final session = AccountWindow(
+      limit: AccountLimit.fiveHour,
+      label: 'Session',
+      usedPercent: 10,
+      at: _now,
+      resetsAt: _now.add(threeHours),
     );
-    final session = _usage(10, resetsIn: threeHours).windows;
     for (final (resetsIn, said) in const [
       (Duration(days: 2), '90% used · 2h ago'),
-      (Duration.zero, '10% used · resets in 3h 11m'),
+      (Duration.zero, 'Usage unavailable'),
     ]) {
-      final both = AccountUsage([...session, week(resetsIn: resetsIn)]);
+      final both = AccountUsage([
+        session,
+        ..._usage(
+          90,
+          resetsIn: resetsIn,
+          ago: const Duration(hours: 2),
+        ).windows,
+      ]);
       expect(usageLine(_account(), both, _now), said);
     }
+    // A plan with no week says which window its figure is.
+    expect(
+      usageLine(_account(), AccountUsage([session]), _now),
+      'Session 10% used · resets in 3h 11m',
+    );
   });
 
   test('its usage, or why it has none', () {
@@ -922,4 +935,66 @@ void main() {
       }
     },
   );
+
+  // An account's one figure is its week, on both apps (#6267): the phone's test reads these cases too.
+  test('the line and the bar of an account say its week', () {
+    final file = jsonDecode(
+      File('../cli/src/accounts/__fixtures__/lines.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final now = DateTime.fromMillisecondsSinceEpoch(file['now'] as int);
+    final cases = file['usage'] as List<dynamic>;
+    expect(cases, isNotEmpty);
+    for (final each in cases.cast<Map<String, dynamic>>()) {
+      final account = EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [
+              {
+                'id': 'default',
+                'state': 'in',
+                'limitedUntil': each['limitedUntil'],
+                'usage': each['windows'],
+              },
+            ],
+          },
+        ],
+      })!.single.accounts.single;
+      final name = each['name'] as String;
+      expect(
+        usageLine(account, account.usage, now),
+        each['line'],
+        reason: name,
+      );
+      expect(
+        account.usage?.shown(now)?.usedPercent,
+        (each['bar'] as num?)?.toDouble(),
+        reason: name,
+      );
+    }
+  });
+
+  // The lab's own answer says the same (#6267): a spent 5-hour window or week whose reset is ahead is "Limited", over the
+  // week's bar, wherever that answer is printed. The phone's test reads these cases too.
+  test("a lab's answer says Limited while a limit stops the account", () {
+    final file = jsonDecode(
+      File('../cli/src/accounts/__fixtures__/lines.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final now = DateTime.fromMillisecondsSinceEpoch(file['now'] as int);
+    final cases = file['answers'] as List<dynamic>;
+    expect(cases, isNotEmpty);
+    for (final each in cases.cast<Map<String, dynamic>>()) {
+      final reading = each['engine'] == 'codex'
+          ? codexUsageFromAnswer(statusCode: 200, body: each['answer'])
+          : claudeUsageFromAnswer(statusCode: 200, body: each['answer']);
+      final name = each['name'] as String;
+      expect(reading.figureLine(now), each['line'], reason: name);
+      expect(reading.limitedUntil(now) != null, each['limited'], reason: name);
+      expect(
+        reading.figure?.usedPercent,
+        (each['bar'] as num).toDouble(),
+        reason: name,
+      );
+    }
+  });
 }

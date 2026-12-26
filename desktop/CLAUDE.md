@@ -641,7 +641,10 @@ add a kind there, not at the call site.
 - **Agent-account usage is what the native Models menu reads** (`lib/usage/`,
   `usage/models_menu_controller.dart`, `SwarmSubscriptionView` in `SwarmTitlebar.swift`): what the
   Claude and Codex accounts on this machine — and on the remote machines that answer `usage_read` —
-  have spent. Each account shows its `tightest` window, the limit that stops the work first.
+  have spent. Each account's one figure is its week (`ProviderUsage.figure`, `AccountUsage.shown`), as used, on every
+  screen, and `Limited · resets in …` while its 5-hour window or week is spent and resets ahead
+  (`ProviderUsage.figureLine`; a model's own week, `UsageWindow.oneModel`, never counts); each window keeps its own line
+  in the details and tooltips.
   The shared controller reads each machine on its own: every machine at `start()` and on a
   45-minute net (`safetyNet`), a machine when its turn ends (`turn_ended`) and when it connects,
   and every machine when a usage view opens. A machine is asked at most once a minute
@@ -654,7 +657,7 @@ add a kind there, not at the call site.
   and freshness rules, displaying one provider icon and the percent used of the account in use here
   (`WorkspaceSubscriptionUsage.fromAccounts`); a click opens that engine's accounts.
   Values are neutral below 80%, muted amber at 80–94%, and red from 95%; tooltips identify
-  the account, machines, limiting window and resets. Models counts distinct installed local
+  the account, machines, each window and its reset. Models counts distinct installed local
   model variants across linked owned machines, sharing the picker's cached inventories.
   **Each machine's accounts arrive through `usage_read`** (`AppNotifier.readMachineUsage`, asked
   only of `AppNotifier.usageMachineIds`: connected, online, linked and the account's own;

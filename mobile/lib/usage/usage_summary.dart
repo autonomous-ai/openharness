@@ -1,7 +1,12 @@
 import 'package:flutter/foundation.dart';
 
-/// The last figure the Usage page resolved, so the Settings row that opens it
+import 'usage_accounts.dart';
+
+/// The accounts the Usage page last read, so the Settings row that opens it
 /// can print something rather than a dash every single time.
+///
+/// The accounts, not the words: the row words them as of the moment it is
+/// drawn, as "Limited · resets in 21m" is true only until that reset (#6267).
 ///
 /// ⚠️ **A cache, deliberately, and not a second reader.** That row is one line
 /// in a list; giving it a `UsageController` of its own would put a relay round
@@ -19,4 +24,5 @@ import 'package:flutter/foundation.dart';
 /// the next sign-in may be another account's, and its Settings row printed the
 /// last one's figure until Usage was opened again. Here rather than beside the
 /// page so the state can reach it without importing a screen.
-final ValueNotifier<String?> lastUsageSummary = ValueNotifier<String?>(null);
+final ValueNotifier<List<UsageAccount>?> lastUsageRead =
+    ValueNotifier<List<UsageAccount>?>(null);

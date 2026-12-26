@@ -57,7 +57,7 @@ class _FooterSubscriptions extends ModelsMenuController {
   }
 }
 
-/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it.
+/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it: what is used.
 Map<String, Object?> subscription(
   String engine,
   String account,
@@ -67,11 +67,9 @@ Map<String, Object?> subscription(
   'engine': engine,
   'title': engine == 'claude' ? 'Anthropic' : 'OpenAI',
   'account': account,
-  'remainingPercent': left,
   'usedPercent': left == null ? null : 100 - left,
-  'status': status ?? '$left% remaining',
-  'details': ['Weekly — $left% remaining'],
-  'usedDetails': ['Weekly limit'],
+  'status': status ?? '${100 - (left ?? 0)}% used',
+  'details': ['Weekly limit'],
 };
 
 class _PRConnection extends WsConn {
@@ -611,7 +609,7 @@ void main() {
     );
     final all = WorkspaceSubscriptionUsage.fromRows([
       subscription('claude', 'aaaaaa', 0),
-      subscription('claude', 'cccccc', .3, status: '<1% remaining'),
+      subscription('claude', 'cccccc', .3, status: '99% used'),
       subscription('codex', 'bbbbbb', null, status: 'Usage unavailable'),
       subscription('codex', 'dddddd', 99.6),
     ]);
@@ -990,6 +988,8 @@ void main() {
           native: native,
         );
         final limited = footer.stripInk;
+        // Said in place of the figure while it stands (#6267).
+        expect(footer.strip, 'Limited');
         expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
         expect(footer.strip, '61%');
         expect(footer.stripInk, isNot(limited));
@@ -1018,8 +1018,13 @@ void main() {
             ],
             native: native,
           );
-          expect(footer.pane, 'account ${count - 1} 61%');
+          // The focused pane's says Limited while it stands (#6267).
+          expect(
+            footer.pane,
+            'account ${count - 1} ${limited == count - 1 ? 'Limited' : '61%'}',
+          );
           expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+          expect(footer.pane, 'account ${count - 1} 61%');
           await footer.close();
         },
       );
