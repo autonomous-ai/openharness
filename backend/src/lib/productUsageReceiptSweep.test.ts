@@ -24,11 +24,11 @@ function receipts(left: number) {
 }
 
 describe('the receipt sweep\'s pass', () => {
-  it('removes 25 receipts every 20 s, and ends before the next pass is due', async () => {
+  it('removes 30 receipts every 20 s, and leaves a slow database a minute before the next pass is due', async () => {
     const { db, deletes } = receipts(100_000), started = clock.at
-    expect(await sweepMidnightReceipts(db, now)).toEqual({ removed: 375, done: false })
-    expect(deletes).toEqual(Array.from({ length: 15 }, (_, i) => ({ ids: 25, at: started + i * 20_000 })))
-    expect(clock.at - started).toBeLessThan(RECEIPT_SWEEP.everyMs)
+    expect(await sweepMidnightReceipts(db, now)).toEqual({ removed: 390, done: false })
+    expect(deletes).toEqual(Array.from({ length: 13 }, (_, i) => ({ ids: 30, at: started + i * 20_000 })))
+    expect(RECEIPT_SWEEP.everyMs - (clock.at - started)).toBeGreaterThanOrEqual(60_000)
   })
 
   it('can remove over 100,000 receipts in the 23 hours a day leaves it', () => {
@@ -49,14 +49,14 @@ describe('the receipt sweep\'s pass', () => {
     const { db, deletes } = receipts(100)
     clock.at = Date.parse('2026-12-28T23:59:30Z')
     // At :30 and :50; the third would be 10 s into the next day.
-    expect(await sweepMidnightReceipts(db, now)).toEqual({ removed: 50, done: false })
+    expect(await sweepMidnightReceipts(db, now)).toEqual({ removed: 60, done: false })
     expect(deletes.at(-1)!.at).toBe(Date.parse('2026-12-28T23:59:50Z'))
   })
 
   it('ends at a chunk that is not full: nothing more is waiting', async () => {
-    const { db, deletes } = receipts(30), started = clock.at
-    expect(await sweepMidnightReceipts(db, now)).toEqual({ removed: 30, done: true })
-    expect(deletes.map(d => d.ids)).toEqual([25, 5])
+    const { db, deletes } = receipts(35), started = clock.at
+    expect(await sweepMidnightReceipts(db, now)).toEqual({ removed: 35, done: true })
+    expect(deletes.map(d => d.ids)).toEqual([30, 5])
     expect(clock.at - started).toBe(20_000)
   })
 })

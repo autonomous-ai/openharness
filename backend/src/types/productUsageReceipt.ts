@@ -1,5 +1,4 @@
-/** Shared by the write path (lib/productUsage.ts) and the one-time receipt cleanup (scripts/product-usage/): no imports,
- * so the script loads without the server's environment. */
+/** Shared by the write path (lib/productUsage.ts) and the receipt sweep (lib/productUsageReceiptSweep.ts). */
 
 /** How many UTC days, today included, a signed-in report is accepted for. Its receipt, which only stops a retry counting
  * twice, is kept one day longer ([PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS]): a report accepted in the window's last moment

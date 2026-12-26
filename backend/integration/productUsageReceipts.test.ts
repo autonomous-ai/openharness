@@ -87,6 +87,11 @@ it('takes each day on its last day, and is done only once no midnight receipt is
   expect(await left()).toEqual(without(...DAYS.slice(1)))
 })
 
+it.each(DAYS.slice(1))('is not done while the receipts of %s are the only midnight ones left', async day => {
+  await db.productUsageReceipt.deleteMany({ where: { id: { startsWith: 'midnight-' }, NOT: { id: { startsWith: `midnight-${day}` } } } })
+  expect((await pass()).done).toBe(false)
+})
+
 it('two workers at once (a rolling deploy) remove each receipt once and nothing else', async () => {
   let removed = 0
   for (let round = 0; round < 3; round++) for (const p of await Promise.all([pass(), pass(), pass()])) removed += p.removed

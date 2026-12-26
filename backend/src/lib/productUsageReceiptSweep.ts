@@ -9,15 +9,15 @@ import { removeChunk, startChunkSweep } from './chunkSweep.js'
  * of one report day's expire at the same 00:00Z, and so many removals at one moment make the secondaries lag. The sweep
  * takes them during the day before that moment, when no report of theirs is accepted any more, and leaves the spread ones
  * to Mongo's expiry. It is taken out once it has logged that it is done
- * (docs/plans/2026-12-26-usage-receipts-expiry-design.md).
+ * (docs/plans/2026-12-26-usage-receipts-expiry-design.md, which names the one exception: feedback sent again).
  */
 const COLLECTION = 'product_usage_receipts'
 const DAY = 86_400_000
 /** A report accepted in its day's last moment commits a little later, and the servers' clocks differ a little. */
 const SETTLED_MS = 3_600_000
-/** 25 receipts every 20 s, 75 a minute: over 100,000 in the 23 hours a day leaves it. A pass lasts 280 s and ends before the
- *  next is due, so each logs one line. */
-export const RECEIPT_SWEEP = { chunk: 25, chunks: 15, pauseMs: 20_000, everyMs: 300_000 } as const
+/** 30 receipts every 20 s, 390 a pass: over 100,000 in the 23 hours a day leaves it. A pass waits 240 s of the 300 s until the
+ *  next is due: the other 60 are for a slow database, as a pass still running then costs the next one. */
+export const RECEIPT_SWEEP = { chunk: 30, chunks: 13, pauseMs: 20_000, everyMs: 300_000 } as const
 
 export interface SweepOptions { chunk: number; chunks: number; pauseMs: number }
 export interface SweepPass {
