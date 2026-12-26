@@ -92,9 +92,10 @@ String percentUsed(double used) {
 }
 
 /// What is used of an account's one figure ([ProviderUsage.figure], [AccountUsage.shown]): `8% used` for its week; any
-/// other window says which it is, `Session 9% used`, so one reading reads the same on every screen (#6267).
+/// other window is `Session 9% used`, whatever the lab calls it (Codex's is labelled from its length, `5h`), so one
+/// reading reads the same on every screen (#6267). The lists that name each window keep the lab's name.
 String figureUsed(UsageWindow window) => [
-  if (window.label != kWeeklyWindowLabel) window.label,
+  if (window.label != kWeeklyWindowLabel) 'Session',
   '${percentUsed(window.usedPercent)} used',
 ].join(' ');
 
