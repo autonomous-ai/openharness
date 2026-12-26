@@ -4,6 +4,7 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/app_shortcuts.dart' show ctrlWorkspacePrefix;
@@ -124,6 +125,8 @@ class _TerminalComposerState extends State<TerminalComposer> {
     final text = _controller.text;
     if (text.isEmpty) return;
     final TerminalComposer(:session, :onSubmitted) = widget;
+    // A paste into the pane is the session's to wait for.
+    if (NativeClipboard.reading && !session.readingPaste) return;
     if (session.sent?.justBack(session.machineId, session.agentId) ?? false) {
       return;
     }

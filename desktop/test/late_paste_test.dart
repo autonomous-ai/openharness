@@ -281,19 +281,21 @@ void main() {
   });
 
   pane('the terminal answers a program while a paste is read', (tester) async {
+    TerminalBinaryFrame frame(TerminalBinaryKind kind, int seq, String text) =>
+        TerminalBinaryFrame(
+          kind: kind,
+          streamId: 'stream-a0',
+          seq: seq,
+          bytes: utf8.encode(text),
+          compressed: false,
+          cols: 80,
+          rows: 24,
+        );
+    await session.handleBinary(frame(TerminalBinaryKind.keyframe, 0, r'$ '));
     await paste(tester);
     await enter(tester);
-    await session.handleBinary(
-      TerminalBinaryFrame(
-        kind: TerminalBinaryKind.keyframe,
-        streamId: 'stream-a0',
-        seq: 0,
-        bytes: utf8.encode('\x1b[c'),
-        compressed: false,
-        cols: 80,
-        rows: 24,
-      ),
-    );
+    // Asks what terminal this is, as programs do when they start.
+    await session.handleBinary(frame(TerminalBinaryKind.output, 1, '\x1b[c'));
     await wait(tester);
     expect(sent.single, startsWith('keys \x1b['));
     expect(sent.single, isNot(contains('\r')));

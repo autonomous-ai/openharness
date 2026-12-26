@@ -10,6 +10,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:xterm/xterm.dart' show TerminalTheme;
 
 import '../accounts/account_lines.dart';
+import '../clipboard/native_clipboard.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../core/dsh_catalog.dart';
@@ -892,7 +893,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
   /// starts in the folder the typed project name found
   /// ([NewHarnessController.useExistingFolder]).
   Future<void> _start({bool existingFolder = false}) async {
-    if (box.busy) return;
+    if (box.busy || NativeClipboard.reading) return;
     _restoreChoiceFocus = false;
     if (box.requiredChoice case final choice?) {
       box.focusField(choice.field);

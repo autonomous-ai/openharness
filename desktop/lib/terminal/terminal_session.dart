@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:archive/archive.dart' show ZLibDecoder;
 import 'package:path/path.dart' as p;
 import 'package:xterm/xterm.dart';
@@ -91,6 +92,15 @@ class TerminalClientDescriptor {
     final fleet = id == null ? null : resolveMachine(id)?.trim();
     return fleet == null || fleet.isEmpty ? name : fleet;
   }
+}
+
+/// A paste whose clipboard is still being read, and what came after it, in its order ([TerminalSession.readPaste]).
+class _ReadingPaste {
+  /// [ends]: it sends or ends a line. [again]: it is one more paste. [go] is told whether it goes or is dropped.
+  final waiting = <({bool ends, bool again, void Function(bool goes) go})>[];
+
+  /// Its answer comes too late: a key dropped it, or the stream it was for ended.
+  bool dropped = false;
 }
 
 /// Transient progress for an in-flight [TerminalSession.pasteImage]/[TerminalSession.pasteFile]
@@ -458,6 +468,10 @@ class TerminalSession extends ChangeNotifier {
   final Completer<({int cols, int rows})> _viewportSize = Completer();
   Future<void> _renderTail = Future<void>.value();
   Future<void> _inputSendTail = Future<void>.value();
+  _ReadingPaste? _readingPaste;
+
+  /// Whether input waits behind a paste that is being read.
+  bool get readingPaste => _readingPaste != null;
 
   bool get acceptsInput =>
       !readOnly &&
@@ -1316,8 +1330,26 @@ class TerminalSession extends ChangeNotifier {
       attached: attached,
     );
     var left = false;
+    Completer<void>? gone;
     try {
-      left = await send('message', {
+      if (_readingPaste != null) {
+        final generation = _generation;
+        for (var reading = _readingPaste; reading != null;) {
+          // Sync: what waited behind it goes behind it.
+          final turn = Completer<bool>.sync();
+          reading.waiting.add((ends: true, again: false, go: turn.complete));
+          if (!await turn.future) return false;
+          reading = _readingPaste;
+        }
+        // The keys around it go out one after another: it takes its place among them.
+        unawaited(_flushInput());
+        final ahead = _inputSendTail;
+        gone = Completer();
+        _inputSendTail = gone.future;
+        await ahead;
+        if (!_isCurrent(generation) || !acceptsInput) return false;
+      }
+      final leaving = send('message', {
         'content': content,
         'agentId': agentId,
         if (named != null && named.isNotEmpty) 'engine': named,
@@ -1325,7 +1357,10 @@ class TerminalSession extends ChangeNotifier {
         if (sent?.answers(machineId) ?? false) 'messageId': messageId,
         if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
       });
+      gone?.complete();
+      left = await leaving;
     } finally {
+      if (gone case final gone? when !gone.isCompleted) gone.complete();
       if (!left) {
         _attached |= attached;
         if (messageId != null) sent?.notSent(messageId);
@@ -1333,6 +1368,77 @@ class TerminalSession extends ChangeNotifier {
     }
     return left;
   }
+
+  /// Reads a paste and hands it to [deliver], which answers whether this pane still took it.
+  ///
+  /// A Mac reads it off the main thread, for up to 2 s when the app that owns the clipboard is late (#6256), and takes
+  /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why), what was typed goes up to
+  /// the first key that ends a line: an agent would get half a prompt, a shell would run half a command. Other systems
+  /// have no such limit on the read, so nothing waits for it there.
+  Future<void> readPaste({
+    required Future<String?> Function() read,
+    required bool Function(String? text) deliver,
+    required void Function(PlatformException error) unread,
+  }) async {
+    if (!acceptsInput) return;
+    if (_readingPaste?.waiting case final waiting?) {
+      // A held ⌘V is one paste; one after something else is its own.
+      if (waiting.isNotEmpty && !waiting.last.again) {
+        waiting.add((
+          ends: false,
+          again: true,
+          go: (goes) {
+            if (!goes) return;
+            unawaited(readPaste(read: read, deliver: deliver, unread: unread));
+          },
+        ));
+      }
+      return;
+    }
+    final reading = _ReadingPaste();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      _readingPaste = reading;
+    }
+    var pasted = false;
+    try {
+      final text = await read();
+      if (reading.dropped) return;
+      _readingPaste = null;
+      pasted = deliver(text);
+    } on PlatformException catch (error) {
+      if (!reading.dropped) unread(error);
+    } finally {
+      if (!reading.dropped) _letGo(reading, pasted: pasted);
+    }
+  }
+
+  /// Lets go what waited for [reading], in its order.
+  void _letGo(_ReadingPaste reading, {required bool pasted}) {
+    _readingPaste = null;
+    var goes = true;
+    for (final waited in reading.waiting) {
+      goes = goes && (pasted || !waited.ends);
+      waited.go(goes && (pasted || !waited.again));
+    }
+  }
+
+  /// The stream a paste was read for is gone, and what waited goes nowhere.
+  void _dropReadingPaste() {
+    final reading = _readingPaste;
+    if (reading == null) return;
+    _readingPaste = null;
+    reading.dropped = true;
+    for (final waited in reading.waiting) {
+      waited.go(false);
+    }
+  }
+
+  /// Enter, and the control keys that send or end a line as it does: Ctrl-J, Ctrl-D, readline's Ctrl-O, and Tab, which
+  /// sends a message in Codex.
+  static final _endsLine = RegExp('[\r\n\t\x04\x0f]');
+
+  /// Ctrl-C and Esc, which never wait.
+  static const _interrupts = {'\x03', '\x1b'};
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going
   /// through the same chunked pipeline as ordinary typing ([_onTerminalOutput]/[_flushInput]).
@@ -1641,6 +1747,22 @@ class TerminalSession extends ChangeNotifier {
 
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
+    final reading = _readingPaste;
+    // What the terminal itself answers a program while it draws is no key.
+    if (reading != null && !_drawing) {
+      if (!_interrupts.contains(data)) {
+        reading.waiting.add((
+          ends: _endsLine.hasMatch(data),
+          again: false,
+          go: (goes) {
+            if (goes) _onTerminalOutput(data);
+          },
+        ));
+        return;
+      }
+      reading.dropped = true;
+      _letGo(reading, pasted: false);
+    }
     _onThisConnection();
     // A press, a release and a key are never dropped and never overtaken: the
     // motion that waited goes first.
@@ -2207,6 +2329,7 @@ class TerminalSession extends ChangeNotifier {
   /// guest: a pick, a click in another pane or a tab switched to took the
   /// terminal from her (#5348). Only the next open can say who holds it now.
   void _endStream() {
+    _dropReadingPaste();
     streamId = null;
     linkMode = null;
     watching = false;
@@ -2255,6 +2378,7 @@ class TerminalSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    _dropReadingPaste();
     _cancelTimers();
     _typing.reset();
     _remoteCursorVisible.dispose();

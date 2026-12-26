@@ -2327,23 +2327,33 @@ class _TerminalPanelState extends State<TerminalPanel>
         target.streamId == streamId;
     if (!stillOwnsPaste()) return;
 
-    ClipboardData? data;
-    try {
-      data = await Clipboard.getData(Clipboard.kTextPlain);
-    } on PlatformException catch (error) {
-      if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('Could not read the clipboard. Try Paste again.'),
-          ),
-        );
-      }
-      return;
-    }
-    // Reading the clipboard crosses a platform boundary. The pane may have
-    // changed agents, become read only, closed, or reconnected in that time.
-    if (!stillOwnsPaste()) return;
-    final text = data?.text;
+    await target.readPaste(
+      read: () async => (await Clipboard.getData(Clipboard.kTextPlain))?.text,
+      deliver: (text) {
+        // Reading the clipboard crosses a platform boundary. The pane may have
+        // changed agents, become read only, closed, or reconnected in that time.
+        if (!stillOwnsPaste()) return false;
+        unawaited(_pasteRead(target, text, stillOwnsPaste));
+        return true;
+      },
+      unread: (error) {
+        if (mounted && stillOwnsPaste() && !sayIfClipboardUnread(error)) {
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            const SnackBar(
+              content: Text('Could not read the clipboard. Try Paste again.'),
+            ),
+          );
+        }
+      },
+    );
+  }
+
+  /// Pastes [text], or the picture on a clipboard that holds none.
+  Future<void> _pasteRead(
+    TerminalSession target,
+    String? text,
+    bool Function() stillOwnsPaste,
+  ) async {
     final machine = widget.notifier.stateOf(target.machineId);
     // A guest's shared machine is never dialled, so its state holds none of
     // the paste features; the guest's daemon took this pane as write, and
