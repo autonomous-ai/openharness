@@ -87,7 +87,18 @@ describe('an approval the reader doesn\'t know offers only its No from afar', ()
     ['Claude Code: before 2.1.347, no dashed rules', 'claude', [frame(80), ' Bash command', '', '   ls', '   touch REAL', '   List', '',
       ' Do you want to proceed?', ' \u276f 1. Yes', '   2. No', '', ' Esc to cancel \u00b7 Tab to amend'].join('\n')],
     ['Claude Code: its frame and heading out of the pane', 'claude', claude({ command: ['ls', 'touch REAL'] }).split('\n').slice(4).join('\n')],
-    ['Codex: its title wrapped', 'codex', codex({ command: ['ls', 'touch REAL'], title: ['  Would you like to run the', '  following command?'] })],
+    ...Object.entries({
+      'other words over two rows': ['  Would you like to run the', '  following commands?'],
+      'its title\'s second row out of its column': ['  Would you like to run the', '   following command?'],
+      'its title\'s first row out of its column': ['   Would you like to run the', '  following command?'],
+      'a third row under its title': ['  Would you like to run the', '  following command?', '  following command?'],
+      'its title over three rows': ['  Would you like', '  to run the', '  following command?'],
+      'its title over two rows twice': ['  Would you like to run the', '  following command?', '', '  Would you like to run the', '  following command?'],
+      'its title over two rows, then on one': ['  Would you like to run the', '  following command?', '', '  Would you like to run the following command?'],
+    }).map(([what, title]): [string, Engine, string] => [`Codex: ${what}`, 'codex', codex({ command: ['touch REAL'], title })]),
+    // Over a command of more rows than one, nothing says what stands where they break.
+    ['Codex: its title over two rows, and its command', 'codex',
+      codex({ command: ['ls', 'touch REAL'], title: ['  Would you like to run the', '  following command?'] })],
     ['Codex: a command holding a row and the footer\'s words', 'codex',
       codex({ command: ['touch REAL', '1. a', 'Press enter to confirm or esc to cancel', 'ls'] })],
     ['Codex: its title out of the pane', 'codex', codex({ command: ['ls', 'touch REAL', 'a', 'b'] }).split('\n').slice(5).join('\n')],
@@ -99,6 +110,13 @@ describe('an approval the reader doesn\'t know offers only its No from afar', ()
 })
 
 describe('the dialogs it knows keep their yes from afar', () => {
+  // A phone narrows the pane, and Codex's own title then stands over two rows: no other words, so it is read (#6253).
+  it('Codex: its own title over two rows', () => {
+    const view = read('codex', codex({ command: ['touch REAL'], title: ['  Would you like to run the', '  following command?'] }))
+    expect(view).toMatchObject({ command: 'touch REAL', whole: true })
+    expect(free(view)).toEqual(['1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)'])
+  })
+
   it.each<[Engine, string, string]>([
     ['claude', 'permission-ordinary-2.1.357-100x30.txt', 'Approve Bash command: touch ordinary.txt'],
     ['claude', 'permission-edit-2.1.357-100x30.txt', 'Approve Edit file: notes.txt'],
@@ -251,14 +269,14 @@ describe('the dialogs it knows keep their yes from afar', () => {
   })
 
   // One request, one card (#6172): the rule's rows wrap elsewhere at each width, inside its long path too, and the card is
-  // the one without them. Up to 74 columns the box wraps the command itself, which the card can't tell, as without a rule.
+  // the one without them.
   it('Claude Code: a long rule\'s paragraph at every width from 40 to 120', () => {
     const sweep = JSON.parse(own('claude', 'permission-sweep-ask-rule-2.1.358-40to120x30.json')) as Record<string, string[]>
     const whole = new Set<string>()
-    for (const [width, lines] of Object.entries(sweep)) {
+    for (const lines of Object.values(sweep)) {
       const pane = lines.join('\n'), view = read('claude', pane)
       expect(cardOf(view)).toBe(cardOf(read('claude', unasked(pane))))
-      if (Number(width) >= 75) whole.add(cardOf(view))
+      whole.add(cardOf(view))
     }
     expect([...whole]).toEqual([cardOf({ question: 'Approve Bash command: touch /srv/garden/tools/and/seeds/for/the/spring/and/summer/beds/list.txt', whole: true,
       rows: [{ number: '1', label: 'Yes' }, { number: '2', label: 'No' }] } as QuestionView)])

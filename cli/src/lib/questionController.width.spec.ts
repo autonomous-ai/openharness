@@ -1,10 +1,14 @@
 import { readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { QuestionView } from '../engines/facets/screen.js'
 import { screenFor } from '../engines/screens.js'
 import { narrowed } from '../testing/paneShapes.js'
 import { AskQuestionController, QuestionWatcher } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
+
+// Codex's command over two rows is read for the person's shell (engines/kit/questionPane.ts `blanksAlike`).
+vi.mock('node:os', async (original) => { const os = await original<typeof import('node:os')>(); return { ...os, userInfo: () => ({ ...os.userInfo(), shell: '/bin/zsh' }) } })
 
 // #6247: a permission's card waits until its pane is drawn anew: mostly some milliseconds, up to 260 ms after two changes of
 // size in a row, longer where the engine is slow. After a change a permission is told whole only as the open card with every
@@ -19,6 +23,7 @@ const boxed = (cols: 100 | 60 | 43, ...rows: string[]) => {
   expect(read(pane)).toMatchObject({ command: rows.join('\n'), whole: true })
   return pane
 }
+const WIDTHS = { wide: screen('claude', 'permission-width-2.1.358-100x40'), narrow: screen('claude', 'permission-width-2.1.358-43x40') }
 const WIDE = boxed(100, 'touch made.txt && echo done and dusted, all of it'), NARROW = boxed(43, 'touch made.txt && echo done and dusted,', 'all of it')
 const OLD = narrowed(WIDE, 43)
 const EDIT = { wide: screen('claude', 'permission-width-edit-2.1.358-100x40'), old: screen('claude', 'permission-redraw-edit-2.1.358-100to43x40'), narrow: screen('claude', 'permission-width-edit-2.1.358-43x40') }
@@ -34,6 +39,14 @@ const LONG = {
     .replace(/[─╌]{43}/g, (rule) => rule.slice(0, 35)),
 }
 const LONG_OLD = narrowed(LONG.wide, 35)
+/** A command of 42 cells: two rows at 43 columns, though its one row is all there before it is drawn anew. */
+const ONE_LONG = (() => {
+  const command = 'touch made.txt && echo done and dusted now'
+  const short = (pane: string) => choices(pane, '   2. Yes, and switch to auto mode').replace(' 4. No', ' 3. No')
+  const wide = short(boxed(100, command)), old = narrowed(wide, 43)
+  const narrow = short(boxed(43, 'touch made.txt')).replace('\n touch made.txt\n', '\n touch made.txt && echo done and dusted\n  now\n')
+  return { command, wide, old, narrow }
+})()
 
 type Engine = 'claude' | 'codex'
 /** [cols] undefined: a terminal that can't say how its pane is drawn. [dot]: a running dot, drawn otherwise at each read. [unread]:
@@ -52,15 +65,18 @@ const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
   const reads = vi.fn(async (_target: string, _lines?: number) => ({ text: state.dot ? `● ${++dots}\n${state.pane}` : state.pane, ...(state.cols === undefined ? {}
     : { pane: { cols: state.cols, rows: state.rows ?? 40, alternate: state.alternate ?? true } }) }))
   const records = { asking: () => state.asking === undefined ? '1766538000000|toolu_1' : state.asking, openCall: () => state.call === undefined ? 'toolu_2' : state.call ?? undefined }
-  const readPane = async (_session: RegisteredSession, pane: string) => screenFor(state.engine ?? 'claude').inspect(pane)
+  /** The columns each reading was given with its pane's text. */
+  const given: Array<number | undefined> = []
+  const readPane = async (_session: RegisteredSession, pane: string, cols?: number) => { given.push(cols); return screenFor(state.engine ?? 'claude').inspect(pane, cols) }
   const watcher = new QuestionWatcher({ getSession: row, capture: reads, hasDevice: () => state.device !== false, isDriving: () => state.driving === true, ...records,
     readPane, onQuestion, onQuestionGone })
   let waits = 0
   const controller = new AskQuestionController({ getSession: row, capture: reads, acquireControl: () => () => {}, ...records,
-    wait: async (ms) => { await vi.advanceTimersByTimeAsync(ms); onWait(++waits) }, readQuestion: async (session, pane) => (await readPane(session, pane)).question,
+    wait: async (ms) => { await vi.advanceTimersByTimeAsync(ms); onWait(++waits) }, readQuestion: async (session, pane, cols) => (await readPane(session, pane, cols)).question,
+    readPane, queuedQuestion: (_id, requestId) => requestId === 'qu_1' ? { requestId, callId: 'c1', index: 0, question: 'Which bed?', options: ['One'] } : undefined,
     sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }),
     heldRequestId: (id, view) => watcher.heldRequestId(id, view), wasLetGo: (id, view) => watcher.wasLetGo(id, view),
-    heldQuestion: (id, requestId, view) => watcher.heldQuestion(id, requestId, view), isDrawn: (id, pane, view) => watcher.isDrawn(id, pane, view),
+    heldQuestion: (id, requestId, view) => watcher.heldQuestion(id, requestId, view), toldChoices: (id, requestId, options) => watcher.toldChoices(id, requestId, options), isDrawn: (id, pane, view) => watcher.isDrawn(id, pane, view),
     onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
   watcher.start('session')
   // Read once already, with nothing on it.
@@ -70,7 +86,12 @@ const daemon = (state: State, onWait: (nth: number) => void = () => {}) => {
     const [, requestId, asked] = onQuestion.mock.lastCall!
     return controller.answer({ sessionId: 'session', ...(named ? { requestId } : {}), answers: { [asked[0].key]: choice } })
   }
-  return { watcher, controller, onQuestion, onQuestionGone, apply, reads, answer, after: (ms: number) => vi.advanceTimersByTimeAsync(ms),
+  /** A phone's answer to the [nth] card told, which it names by all it was told with; [options]: other choices than it had. */
+  const tapped = (nth: number, choice: string, options?: string[]) => {
+    const [, requestId, [card]] = onQuestion.mock.calls[nth]
+    return controller.answer({ agentId: 'agent', requestId, answers: { [card.key]: choice }, expectedQuestions: [{ ...card, options: options ?? card.options }], selectedLabels: { [card.key]: [choice] } })
+  }
+  return { watcher, controller, onQuestion, onQuestionGone, apply, reads, given, answer, tapped, after: (ms: number) => vi.advanceTimersByTimeAsync(ms),
     cards: () => onQuestion.mock.calls.map(([, , asked, detail]) => ({ question: asked[0].q as string, options: asked[0].options as string[], whole: detail.whole as boolean | undefined })) }
 }
 type Daemon = ReturnType<typeof daemon>
@@ -116,6 +137,406 @@ describe('a card waits until the pane is drawn anew', () => {
     expect(t.onQuestion).toHaveBeenCalledOnce()
     whole(t)
     expect(await t.answer('Yes')).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
+
+  // A person opens the chat on the phone while it waits: a folder's name parts there as the pane breaks it, so its choice
+  // is the computer's at that width alone. Its rows say the same letters all the while.
+  describe('a choice whose folder the narrow pane breaks inside its name', () => {
+    const FOLDER = '/tmp/made-up-garden/projects/old/shed'
+    const at = {
+      100: stripVTControlCharacters(WIDTHS.wide).replace(/(access to )\S+/, `$1${FOLDER}`),
+      43: stripVTControlCharacters(WIDTHS.narrow).replace(/ {6}\/tmp\/rec\/rz-main\/project from this\n {6}project\n/, `      ${FOLDER.slice(0, 36)}\n      ${FOLDER.slice(36)} from this project\n`),
+    }
+    const ALWAYS = `Yes, and always allow access to ${FOLDER} from this project`, CUT = 'Yes, and always allow access to\u2026 from this project (answer on the computer)'
+    const opened = async (between?: string) => {
+      const state: State = { pane: at[100], cols: 100, rows: 40 }, t = daemon(state)
+      await t.after(POLL_MS)
+      expect(t.cards().at(-1)!.options).toContain(ALWAYS)
+      Object.assign(state, { pane: between ?? at[43], cols: 43, rows: 39 })
+      await t.after(POLL_MS)
+      state.pane = at[43]
+      await t.after(LOOK_MS)
+      return { state, t }
+    }
+    const one = (t: Daemon) => {
+      expect(new Set(t.onQuestion.mock.calls.map((call) => call[1])).size).toBe(1)
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+      expect(t.cards().map((card) => card.whole)).not.toContain(false)
+    }
+
+    it.each([['drawn anew at that read', undefined], ['at the look alone', narrowed(at[100], 43)]])('one card all the while, whole, changed in its place; %s', async (_when, between) => {
+      const { state, t } = await opened(between)
+      one(t)
+      expect(t.cards()).toHaveLength(2)
+      expect(t.cards()[1].options).toEqual(['Yes', CUT, expect.stringMatching(/^Yes, and switch to auto mode/), 'No'])
+      await t.after(POLL_MS * 4)
+      expect(t.cards()).toHaveLength(2)
+      Object.assign(state, { pane: at[100], cols: 100, rows: 40 })
+      await t.after(POLL_MS * 4)
+      one(t)
+      expect(t.cards()).toHaveLength(3)
+      expect(t.cards()[2].options).toContain(ALWAYS)
+      expect(await t.answer(ALWAYS)).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    it('answered there: its Yes goes in, the folder\'s choice does not, by its new words or by those told before', async () => {
+      const { t } = await opened()
+      for (const label of [ALWAYS, CUT]) expect(await t.answer(label), label).toMatchObject({ ok: false })
+      expect(t.apply).not.toHaveBeenCalled()
+      expect(await t.answer('Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    // Phones draw a card anew by its id alone, so the one a person taps may be the one told first.
+    it.each(['Yes', 'No'])('answered by the card told first, its other choice changed since: %s goes in', async (choice) => {
+      const { t } = await opened()
+      expect(await t.tapped(0, choice)).toEqual({ ok: true })
+      expect(t.apply).toHaveBeenCalledOnce()
+      t.watcher.stopAll()
+    })
+
+    it('answered by the card told first, before the one at the new width is told', async () => {
+      const state: State = { pane: at[100], cols: 100, rows: 40 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: at[43], cols: 43, rows: 39 })
+      expect(await t.tapped(0, 'Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    it('answered by a card told since, the pane back as it was', async () => {
+      const { state, t } = await opened()
+      Object.assign(state, { pane: at[100], cols: 100, rows: 40 })
+      await t.after(POLL_MS * 4)
+      expect(await t.tapped(1, CUT)).toEqual(ON_COMPUTER)
+      expect(await t.tapped(1, 'Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    it('answered by the card told first: not the choice that changed, nor by choices never told', async () => {
+      const { t } = await opened(), [first, now] = t.cards()
+      expect(await t.tapped(0, ALWAYS)).toEqual(ON_COMPUTER)
+      for (const options of [first.options.slice(0, -1), [...first.options].reverse(), first.options.with(1, now.options[2]), ['Yes', 'No']]) {
+        expect(await t.tapped(0, 'Yes', options), options.join('|')).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+      }
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it.each([
+      ['another command', { pane: at[43].replace('\n touch made.txt\n', '\n touch more.txt\n') }],
+      ['another folder', { pane: at[43].replace('garden', 'meadow') }],
+      ['the same words, another call', { call: 'toolu_9', asking: '1766538000000|toolu_2' }],
+      ['the same words asked again as the pane was', { pane: at[100], cols: 100, rows: 40, call: 'toolu_9', asking: '1766538000000|toolu_2' }],
+    ])('answered by the card told first, another request under the pane: %s', async (_what, other) => {
+      const { state, t } = await opened()
+      Object.assign(state, other)
+      expect(await t.tapped(0, 'Yes')).toMatchObject({ ok: false })
+      await t.after(POLL_MS * 4)
+      expect(await t.tapped(0, 'Yes')).toMatchObject({ ok: false })
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it('answered by the narrow card: not a choice it left to the computer, though the pane has it again', async () => {
+      const { state, t } = await opened()
+      Object.assign(state, { pane: at[100], cols: 100, rows: 40 })
+      await t.after(POLL_MS * 4)
+      expect(await t.tapped(1, ALWAYS)).toEqual(ON_COMPUTER)
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    // Two of the same words at once, the first still running: the records name its call yet.
+    it('answered by the card told first, once a key went in: refused, the same words drawn again', async () => {
+      const { state, t } = await opened()
+      expect(await t.tapped(1, 'Yes')).toEqual({ ok: true })
+      state.pane = at[43]
+      expect(await t.tapped(0, 'Yes')).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+      await t.after(POLL_MS * 4)
+      expect(await t.tapped(0, 'Yes')).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+      expect(t.apply).toHaveBeenCalledOnce()
+      t.watcher.stopAll()
+    })
+
+    it('what a card was told with goes with it', async () => {
+      const { state, t } = await opened(), id = t.onQuestion.mock.calls[0][1] as string, [first] = t.cards()
+      expect(t.watcher.toldChoices('session', id, first.options)).toBe(true)
+      expect(t.watcher.toldChoices('session', 'q_other', first.options)).toBe(false)
+      for (let turn = 0; turn < 12; turn++) {
+        const wide = turn % 2 === 0
+        Object.assign(state, { pane: (wide ? at[100] : at[43]), cols: wide ? 100 : 43, rows: wide ? 40 : 39 })
+        await t.after(POLL_MS * 3)
+      }
+      expect(t.watcher.toldChoices('session', id, first.options)).toBe(true)
+      state.pane = EMPTY
+      await t.after(POLL_MS * 4)
+      expect(t.onQuestionGone).toHaveBeenCalled()
+      expect(t.watcher.toldChoices('session', id, first.options)).toBe(false)
+      t.watcher.stopAll()
+    })
+
+    it.each([CUT, CUT.replace(' (answer on the computer)', '')])('the narrow card\'s cut choice is not typed once the pane is wide: %s', async (label) => {
+      const { state, t } = await opened()
+      Object.assign(state, { pane: at[100], cols: 100, rows: 40 })
+      expect(await t.answer(label)).toEqual(ON_COMPUTER)
+      await t.after(POLL_MS * 3)
+      expect(await t.answer(label)).toEqual(ON_COMPUTER)
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it.each([
+      ['another folder', { pane: at[43].replace('garden', 'meadow') }],
+      ['another command', { pane: at[43].replace('\n touch made.txt\n', '\n touch more.txt\n') }],
+      ['another call', { call: 'toolu_9' }],
+      ['another choice', { pane: at[43].replace('switch to auto mode', 'switch to plan mode') }],
+      ['a choice of another kind', { pane: at[43].replace('always allow access to', 'allow access to') }],
+    ])('%s at that width is another request', async (_what, other) => {
+      const state: State = { pane: at[100], cols: 100, rows: 40 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: at[43], cols: 43, rows: 39 }, other)
+      await t.after(POLL_MS * 4)
+      const ids = t.onQuestion.mock.calls.map((call) => call[1])
+      expect(ids.at(-1)).not.toBe(ids[0])
+      t.watcher.stopAll()
+    })
+  })
+
+  it('the choices kept are the last eight a card was told with', () => {
+    const told: string[] = [], state: State = { pane: EMPTY, cols: 100 }, t = daemon(state)
+    const list = (n: number) => [`Yes ${n}`, 'No']
+    const card = (n: number) => ({ kind: 'question', question: 'Run it?', multi: false, permission: true, typeRow: null, rows: list(n).map((label, i) => ({ number: `${i + 1}`, label, checked: false })) }) as unknown as QuestionView
+    const announce = (id: string, n: number) => (t.watcher as unknown as { announce(...of: unknown[]): void }).announce('session', id, card(n), { asking: 'a' })
+    for (let n = 1; n <= 10; n++) { announce('q_1', n); told.push(JSON.stringify(list(n))) }
+    expect(told.map((options) => t.watcher.toldChoices('session', 'q_1', JSON.parse(options)))).toEqual([false, false, ...Array(8).fill(true)])
+    announce('q_2', 1)
+    expect(t.watcher.toldChoices('session', 'q_2', list(1))).toBe(true)
+    expect(t.watcher.toldChoices('session', 'q_2', list(10))).toBe(false)
+    t.watcher.stopAll()
+  })
+
+  it.each<[string, Partial<QuestionView>, string[], boolean]>([
+    ['a permission', { permission: true }, ['Yes', 'Yes, always', 'No'], true],
+    ['a question of the agent\'s own', {}, ['Yes', 'Yes, always', 'No'], false],
+    ['a question with boxes to tick', { permission: true, multi: true }, ['Yes', 'Yes, always', 'No'], false],
+    ['a choice left to the computer now', { permission: true, rows: [{ number: '1', label: 'Yes', checked: false, onComputer: true }, { number: '2', label: 'No', checked: false }] }, ['Yes', 'No'], false],
+    ['a choice that stands twice', { permission: true, rows: ['Yes', 'Yes', 'No'].map((label, i) => ({ number: `${i + 1}`, label, checked: false })) }, ['Yes', 'No'], false],
+  ])('choices told before are taken for a permission\'s own standing choice alone: %s', async (_what, over, options, taken) => {
+    const view = { kind: 'question', question: 'Run it?', multi: false, typeRow: null, rows: [{ number: '1', label: 'Yes', checked: false }, { number: '2', label: 'No', checked: false }], ...over } as unknown as QuestionView
+    let now: QuestionView | null = view
+    const apply = vi.fn(async () => { now = null; return true })
+    const controller = new AskQuestionController({ getSession: () => ({ agentId: 'agent', sessionId: 'session', engine: 'claude', active: true }) as RegisteredSession, capture: async () => 'pane', wait: async () => {},
+      readQuestion: async () => now, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => () => {}, questionControlFor: () => ({ apply }), heldRequestId: () => 'q_1', toldChoices: () => true })
+    const said = await controller.answer({ agentId: 'agent', requestId: 'q_1', answers: { 'Run it?': 'Yes' }, expectedQuestions: [{ key: 'Run it?', q: 'Run it?', options, multi: view.multi }], selectedLabels: { 'Run it?': ['Yes'] } })
+    expect(said.ok).toBe(taken)
+    expect(apply).toHaveBeenCalledTimes(taken ? 1 : 0)
+  })
+
+  // #6258, real screens: the pane's own size told with each read.
+  describe('one permission as its pane grows and shrinks', () => {
+    const LOW = { pane: screen('claude', 'low-permission-2.1.358-80x10'), rows: 10 }, TALL = { pane: screen('claude', 'low-permission-2.1.358-80x14'), rows: 14 }
+    const one = (t: Daemon) => {
+      expect(new Set(t.onQuestion.mock.calls.map((call) => call[1])).size).toBe(1)
+      expect(t.onQuestionGone).not.toHaveBeenCalled()
+    }
+    it('told whole first: its Yes goes while the pane is low, and is back with its answers', async () => {
+      const state: State = { ...TALL, cols: 80 }, t = daemon(state)
+      for (const [size, yes] of [[TALL, true], [LOW, false], [TALL, true], [LOW, false], [TALL, true]] as const) {
+        Object.assign(state, size)
+        await t.after(POLL_MS * 4)
+        expect(free(t).includes('Yes'), `${size.rows}`).toBe(yes)
+      }
+      one(t)
+      expect(await t.answer('Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    // A real run: the taller pane was drawn at once, and nothing on it moved after.
+    it('told low first: its Yes is there once the pane is tall enough, though nothing more is drawn', async () => {
+      const state: State = { ...LOW, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      Object.assign(state, TALL, { rows: 40 })
+      await t.after(POLL_MS * 2)
+      whole(t)
+      one(t)
+      expect(t.cards()).toHaveLength(2)
+      expect(await t.answer('Yes')).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    // Drawn wide and cut as the pane went back, between two reads: a taller pane proves its own card alone drawn.
+    it.each([['nothing on it', EMPTY], ['another card told', LONG.narrow]])('a pane made taller, %s before: what is drawn there waits as after any change', async (_what, before) => {
+      const state: State = { pane: before, cols: 35, rows: 20 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: LONG_OLD, rows: 40 })
+      await t.after(POLL_MS * 4)
+      expect(t.cards().at(-1)).toMatchObject({ whole: false })
+      state.dot = true
+      await t.after(POLL_MS)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    it('a pane made taller that still says more lines are over it is not drawn anew', async () => {
+      const state: State = { ...LOW, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      Object.assign(state, { pane: TALL.pane.split('\n').map((row, i, all) => / 4\. /.test(stripVTControlCharacters(all[i - 1] ?? '')) ? ' \u2191 3 more lines ' : row).join('\n'), rows: 14 })
+      expect(state.pane).toContain('3 more lines')
+      await t.after(POLL_MS * 4)
+      expect(free(t)).not.toContain('Yes')
+      Object.assign(state, { pane: TALL.pane, dot: true })
+      await t.after(POLL_MS)
+      whole(t)
+      t.watcher.stopAll()
+    })
+
+    // The call let go on stays open while it runs, and a subagent's cut dialog names no one.
+    it.each([
+      ['an empty pane at the read and its look', async (state: State, t: Daemon, then: Partial<State>) => { Object.assign(state, then, { pane: EMPTY }); await t.after(POLL_MS + LOOK_MS) }],
+      ['no client for a while', async (state: State, t: Daemon) => { state.device = false; await t.after(POLL_MS * 3); state.device = undefined }],
+      ['a pane that could not be read', async (_state: State, t: Daemon) => { t.reads.mockRejectedValueOnce(new Error('gone')); await t.after(POLL_MS) }],
+    ])('past %s, what is drawn at another height is another request', async (_what, gap) => {
+      for (const [from, to] of [[TALL, LOW], [LOW, TALL]]) {
+        const state: State = { ...from, cols: 80 }, t = daemon(state)
+        await t.after(POLL_MS * 2)
+        const [, id] = t.onQuestion.mock.lastCall!, no = t.cards().at(-1)!.options.at(-1)!, first = t.onQuestion.mock.lastCall![2][0].key
+        await gap(state, t, { rows: to.rows })
+        Object.assign(state, to)
+        await t.after(POLL_MS * 3)
+        expect(t.onQuestion.mock.lastCall![1]).not.toBe(id)
+        expect(await t.controller.answer({ sessionId: 'session', requestId: id, answers: { [first]: no } })).toMatchObject({ ok: false })
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      }
+    })
+
+    it('past a slow read\'s wait, what is drawn at another height is another request', async () => {
+      const state: State = { ...TALL, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      t.watcher.linger('session', 'turn')
+      // Its quick window over: polls that read nothing, then a slow read of it.
+      const poll = async () => { const reads = t.reads.mock.calls.length; await t.after(POLL_MS); return t.reads.mock.calls.length > reads }
+      while (await poll());
+      while (!await poll());
+      const [, id] = t.onQuestion.mock.lastCall!
+      Object.assign(state, LOW)
+      await t.after(POLL_MS * 60)
+      expect(t.onQuestion.mock.lastCall![1]).not.toBe(id)
+      t.watcher.stopAll()
+    })
+
+    it('told low, then whole with others waiting beside it: another request', async () => {
+      const state: State = { ...LOW, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      const [, id] = t.onQuestion.mock.lastCall!
+      Object.assign(state, TALL, { pane: TALL.pane.replace('Bash command', `${'Bash command'.padEnd(72)}1 of 2`) })
+      await t.after(POLL_MS * 3)
+      expect(t.onQuestion.mock.lastCall![1]).not.toBe(id)
+      t.watcher.stopAll()
+    })
+
+    it('back whole past a pane that could not be read: as any other\'s', async () => {
+      const state: State = { ...TALL, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      Object.assign(state, LOW)
+      await t.after(POLL_MS * 2)
+      t.reads.mockRejectedValueOnce(new Error('gone'))
+      await t.after(POLL_MS)
+      Object.assign(state, TALL)
+      await t.after(POLL_MS * 2)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      t.watcher.stopAll()
+    })
+
+    it('told low, then tall: what the low card left to the computer is not typed', async () => {
+      const state: State = { ...LOW, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      const [, requestId, asked] = t.onQuestion.mock.lastCall!
+      Object.assign(state, TALL)
+      await t.after(POLL_MS * 2)
+      whole(t)
+      for (const label of asked[0].options.filter((one: string) => one.endsWith('(answer on the computer)'))) {
+        expect(await t.controller.answer({ sessionId: 'session', requestId, answers: { [t.onQuestion.mock.lastCall![2][0].key]: label } }), label).toEqual(ON_COMPUTER)
+      }
+      // The same in other letters, or cut short: no choice of this dialog.
+      for (const words of ['Yes (Answer on the computer)', 'Yes\u00a0(answer on the computer)', 'Yes (answer on the computer).', 'Yes (answer on the\u2026', 'Yes (', 'Yes (answer on the computer), No']) {
+        expect(await t.controller.answer({ sessionId: 'session', requestId, answers: { [t.onQuestion.mock.lastCall![2][0].key]: words } }), words).toMatchObject({ ok: false })
+      }
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it('made taller while a change of its width has had no look: its No alone is free, as before', async () => {
+      const state: State = { pane: EMPTY, cols: 100, rows: 20 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: TALL.pane, cols: 80 })
+      await t.after(POLL_MS)
+      state.rows = 40
+      await t.after(POLL_MS * 4)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      t.watcher.stopAll()
+    })
+
+    it('back whole past a read that missed it, it waits as any other\'s', async () => {
+      const state: State = { ...TALL, cols: 80 }, t = daemon(state)
+      await t.after(POLL_MS * 2)
+      Object.assign(state, LOW)
+      await t.after(POLL_MS * 2)
+      state.pane = EMPTY
+      await t.after(POLL_MS)
+      Object.assign(state, TALL)
+      await t.after(POLL_MS * 2)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      t.watcher.stopAll()
+    })
+
+    it.each([['narrower', 60, 40], ['wider', 100, 40], ['lower', 80, 14]])('first drawn in a pane made %s, and still: its No alone is free, as before', async (_how, cols, rows) => {
+      const state: State = { pane: EMPTY, cols: 80, rows: 24 }, t = daemon(state)
+      await t.after(POLL_MS)
+      Object.assign(state, { pane: TALL.pane.replace(/[─╌]{80}/g, (rule) => rule[0].repeat(cols)), cols, rows })
+      await t.after(POLL_MS * 4)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      t.watcher.stopAll()
+    })
+  })
+
+  // #6244: a command over two rows with no gutter.
+  it('the open card of a command one cell too long for one row stays with its Yes, read once in between', async () => {
+    const { command, wide, old, narrow } = ONE_LONG
+    expect(read(old)).toMatchObject({ command, whole: true, undrawn: true })
+    expect(read(narrow)).toMatchObject({ command, whole: true })
+    const state: State = { pane: wide, cols: 100 }, t = daemon(state)
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: old, cols: 43 })
+    await t.after(POLL_MS)
+    state.pane = narrow   // before its look
+    await t.after(POLL_MS * 3)
+    expect(t.onQuestion).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    whole(t)
+    expect(await t.answer('Yes')).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
+
+  // Its rows are cut at a blank, as that dialog drawn at 53 columns stands on tmux 3.8 at 48.
+  it('a command over two rows with no gutter, first drawn before the change: whole once drawn', async () => {
+    const box = (cols: number, one: string, two: string) => narrowed(choices(boxed(60, 'touch made.txt'), '   2. Yes, and switch to auto mode').replace(' 4. No', ' 3. No')
+      .replace('\n touch made.txt\n', () => `\n ${one}\n ${two}\n`), cols)
+    const wide = box(53, 'cp abcde abcdefghijklmno abcdef abcdefghijklmn abcd', ' abcdefgh abcdefg'), old = narrowed(wide, 48)
+    const narrow = box(48, 'cp abcde abcdefghijklmno abcdef abcdefghijklmn', ' abcd abcdefgh abcdefg')
+    const command = 'cp abcde abcdefghijklmno abcdef abcdefghijklmn abcd abcdefgh abcdefg'
+    for (const pane of [wide, narrow]) expect(read(pane)).toMatchObject({ command, whole: true })
+    const state: State = { pane: EMPTY, cols: 53 }, t = daemon(state)
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: old, cols: 48 })
+    await t.after(POLL_MS + LOOK_MS)
+    notWhole(t)
+    state.pane = narrow
+    await t.after(POLL_MS)
+    whole(t)
+    expect(t.cards().at(-1)!.question).toContain(command)
     t.watcher.stopAll()
   })
 
@@ -788,12 +1209,25 @@ describe('a card waits until the pane is drawn anew', () => {
     it('its open card keeps its Yes at the new width', async () => {
       const state: State = { pane: CODEX.wide, cols: 100, engine: 'codex' }, t = daemon(state)
       await t.after(POLL_MS)
-      // The person's own cursor moved meanwhile.
-      const moved = narrowed(CODEX.narrow, 80).replace('› 1.', '  1.').replace('  2. Yes', '› 2. Yes')
+      Object.assign(state, { pane: narrowed(CODEX.narrow, 80), cols: 80 })
+      await t.after(POLL_MS * 4)
+      expect(t.cards().every((card) => card.whole)).toBe(true)
+      whole(t)
+      expect(await t.answer(free(t)[0])).toEqual({ ok: true })
+      t.watcher.stopAll()
+    })
+
+    // Off row 1 its Yes is the computer's (#6258), and its card has it again once the cursor is back.
+    it('the person\'s own cursor moved meanwhile: its No alone is free till the cursor is back', async () => {
+      const state: State = { pane: CODEX.wide, cols: 100, engine: 'codex' }, t = daemon(state)
+      await t.after(POLL_MS)
+      const pane = narrowed(CODEX.narrow, 80), moved = pane.replace('› 1.', '  1.').replace('  2. Yes', '› 2. Yes')
       expect(read(moved, 'codex').dialog).toContain('› 2. Yes')
       Object.assign(state, { pane: moved, cols: 80 })
       await t.after(POLL_MS * 4)
-      expect(t.cards().every((card) => card.whole)).toBe(true)
+      expect(free(t)).toEqual([expect.stringMatching(/^No\b/)])
+      state.pane = pane
+      await t.after(POLL_MS * 4)
       whole(t)
       expect(await t.answer(free(t)[0])).toEqual({ ok: true })
       t.watcher.stopAll()
@@ -999,6 +1433,20 @@ describe('a card waits until the pane is drawn anew', () => {
     expect(t.onQuestionGone).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
+
+  it('its turn ends before it is drawn anew, its command one cell too long for one row: the card stays with its Yes', async () => {
+    const state: State = { pane: ONE_LONG.wide, cols: 100 }, t = daemon(state)
+    await t.after(POLL_MS)
+    Object.assign(state, { pane: ONE_LONG.old, cols: 43 })
+    t.watcher.linger('session', 'turn')
+    await t.after(0)
+    state.pane = ONE_LONG.narrow
+    await t.after(POLL_MS * 3)
+    expect(t.onQuestion).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(await t.answer('Yes')).toEqual({ ok: true })
+    t.watcher.stopAll()
+  })
 })
 
 describe('an answer waits until the pane is drawn anew', () => {
@@ -1143,5 +1591,84 @@ describe('an answer waits until the pane is drawn anew', () => {
     Object.assign(state, { pane: EMPTY, cols: 43 })
     expect(await t.answer('Yes')).toEqual({ ok: true })
     t.watcher.stopAll()
+  })
+})
+
+// #6253 with #6247: a line its terminal wrapped is one, wider than the pane, so its reader is told the pane's columns.
+describe('a pane\'s columns go to its reader with its text', () => {
+  const RUN = Array.from({ length: 7 }, (_, i) => `MadeUpValue${i}`).join(''), ROWS = [`curl https://me:${RUN.slice(0, 23)}`, RUN.slice(23, 62), `${RUN.slice(62)}@a.invalid/b`]
+  const under = (pane: string) => `${'made up words '.repeat(9)}\n${pane}`
+
+  it('at a turn\'s start, at a poll, at an answer and at a turn\'s end', async () => {
+    for (const cols of [43, undefined]) {
+      const state: State = { pane: under(EMPTY), cols }, t = daemon(state)
+      const all = () => expect(t.given).toEqual(t.reads.mock.calls.map(() => cols))
+      t.watcher.noteTurnStart('session')
+      await t.after(1)
+      expect(t.given).toHaveLength(1)
+      all()
+      state.pane = under(NARROW)
+      await t.after(POLL_MS)
+      expect(t.onQuestion).toHaveBeenCalledOnce()
+      all()
+      t.watcher.linger('session', 'turn')
+      await t.after(1)
+      expect(t.given).toHaveLength(3)
+      all()
+      expect(await t.controller.answer({ sessionId: 'session', requestId: 'qu_1', answers: { 'Which bed?': 'One' } })).toEqual(ON_COMPUTER)
+      expect(t.given).toHaveLength(4)
+      expect(await t.answer('Yes')).toEqual({ ok: true })
+      expect(t.given.length).toBeGreaterThan(4)
+      all()
+      t.watcher.stopAll()
+    }
+  })
+
+  it('a long run over rows under such a line: nothing of it on the card, whose Yes is the computer\'s', async () => {
+    const t = daemon({ pane: under(boxed(43, 'touch made.txt', 'more', 'words').replace(' │ touch made.txt\n │ more\n │ words', () => ROWS.map((row) => ` │ ${row}`).join('\n'))), cols: 43 })
+    await t.after(POLL_MS)
+    notWhole(t)
+    expect(t.cards()[0].question).not.toMatch(/MadeUp|Value/)
+    expect((await t.answer('Yes', false)).ok).toBe(false)
+    expect(t.apply).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+})
+
+// #6253 with #6247: Codex's own words and its command over two rows at the phone's width, on its real screens.
+describe('Codex\'s permission of a command, its pane narrowed from 100 columns to a phone\'s', () => {
+  const sweep = (name: string) => JSON.parse(readFileSync(new URL(`../engines/codex/__fixtures__/approval-sweep-${name}-0.180.0-36to200x40.json`, import.meta.url), 'utf8')) as Record<string, string>
+  /** Told whole at 100 columns, then its pane made [cols] wide and not drawn anew: no card since has a Yes. */
+  const changed = async (panes: Record<string, string>, cols: number) => {
+    const state: State = { engine: 'codex', pane: panes[100], cols: 100 }, t = daemon(state)
+    await t.after(POLL_MS)
+    whole(t)
+    const told = t.cards().length
+    Object.assign(state, { cols, pane: narrowed(panes[100], cols) })
+    await t.after(POLL_MS + LOOK_MS)
+    expect(t.cards().slice(told).flatMap(({ options }) => options).filter((label) => /^Yes/.test(label) && !label.endsWith('(answer on the computer)'))).toEqual([])
+    return { ...t, state }
+  }
+
+  it.each([['cp', 42], ['cp', 46], ['python', 42], ['python', 48], ['touch', 36], ['touch', 48]] as const)('%s, to %i: no Yes from the change until it is drawn anew, then the same command whole, its Yes free', async (name, cols) => {
+    const panes = sweep(name), t = await changed(panes, cols), told = t.cards().length
+    expect((await t.answer('Yes, proceed (y)', false)).ok).toBe(false)
+    expect(t.apply).not.toHaveBeenCalled()
+    t.state.pane = panes[cols]
+    await t.after(POLL_MS * 2 + LOOK_MS)
+    expect(t.cards().length).toBeGreaterThan(told)
+    whole(t)
+    expect(read(panes[cols], 'codex').command).toBe(read(panes[100], 'codex').command)
+    expect(t.cards().at(-1)!.question).toBe(t.cards()[0].question)
+    expect(await t.answer('Yes, proceed (y)')).toEqual({ ok: true })
+    expect(t.apply).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([48, 50, 58])('cp, to %i: no card of what the change left on the pane', async (cols) => {
+    const t = await changed(sweep('cp'), cols)
+    expect(read(t.state.pane, 'codex')).toMatchObject({ whole: true })
+    expect(read(t.state.pane, 'codex').command).not.toBe(read(sweep('cp')[100], 'codex').command)
+    expect((await t.answer('Yes, proceed (y)', false)).ok).toBe(false)
+    expect(t.apply).not.toHaveBeenCalled()
   })
 })

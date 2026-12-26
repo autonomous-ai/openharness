@@ -1,8 +1,9 @@
+import { userInfo } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
-import { ruled } from './pane.js'
+import { ruled, stripAnsi, stripColours } from './pane.js'
 import { requestMark } from './requestMark.js'
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
@@ -18,10 +19,6 @@ export const CHAT_ROW = /^chat about (this|these)$/i
 export const TYPE_ROW = /^(type something( else)?\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$/i
 // A multi-select row's checkbox, `[ ]` or `[✔]`, after the row's number.
 const BOX_ROW = /^\s*[❯›>↑↓]?\s*\d+\.\s+\[/
-
-export function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
-}
 
 function norm(value: string): string {
   return value.toLowerCase().replace(/\s+/g, ' ').replace(/[.…]+$/, '').trim()
@@ -332,7 +329,7 @@ const APPROVE_RE = /^(yes|allow|approve|accept|proceed|run|continue)\b/i
 // Claude's plan review does not use a negative verb at all: its only refusal
 // row is "Tell Claude what to change". Keep `tell ... what to change` narrow so
 // an ordinary numbered list beginning with "Tell" cannot become an approval.
-export const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
+const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
 
 /** Whether [label] is a row's that declines. */
 export const declines = (label: string): boolean => REJECT_RE.test(label)
@@ -378,16 +375,30 @@ export interface PermissionCardInput {
 // reads as another command than the one that runs.
 const UNSEEN = /(?!\n)[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2800]/u
 const UNSEEN_ALL = new RegExp(UNSEEN.source, 'gu')
+// Letters tmux draws wider than the engine counts them: a row of them runs on past the pane's edge, and the row under it is
+// drawn over its end. Those where a cursor in tmux 3.3a, 3.4 or 3.7c moves further than unicode-width 0.2.1, Codex
+// 0.180.0's, says: some hands and people, flags' letters, skin tones, circled numbers on black, marks a script writes after a
+// letter, and letters of UNSEEN that take a cell, an emoji's mark (U+FE0F) but on its own emoji among them. A check mark, an
+// arrow and most emoji are counted alike.
+const RUNS_ON = /[\u261d\u26f9\u270c\u270d\u3248-\u324f\u{1f1e6}-\u{1f1ff}\u{1f3cb}\u{1f3cc}\u{1f3fb}-\u{1f3ff}\u{1f574}\u{1f575}\u{1f590}]|(?=\p{Grapheme_Extend})[\p{Mc}\p{Lm}]|[\u0d4e\ua8fa\u{111c2}\u{111c3}\u{1193f}\u{11941}\u{11a3a}\u{11a84}-\u{11a89}\u{11d46}\u{11f02}]|[\u00ad\u0605\u070f\u0890\u0891\u08e2\u3164\ufeff\uffa0]|(?<!(?![\u{1f6d8}\u{1fa70}-\u{1faff}])\p{Extended_Pictographic}|[\d#*](?=\ufe0f\u20e3))\ufe0f/u
+// And those tmux draws narrower, or with no cell of their own: the engine leaves old letters of the screen standing in what
+// it takes for the row it drew.
+const FALLS_SHORT = /[\p{Mc}\u17a4\u17d8\u2630-\u2637\u268a-\u268f\u2d7f\u4dc0-\u4dff\u{110bd}\u{110cd}\u{1171e}\u{1d300}-\u{1d356}\u{1d360}-\u{1d376}\u{1fa89}\u{1fa8f}\u{1fabe}\u{1fac6}\u{1fadc}\u{1fadf}\u{1fae9}]/u
+/** Whether [text] holds a letter whose cells can't be told: the pane counts it otherwise than its engine or, where its
+ *  cells are counted [here], it may (from U+2600 on, one cell by `cellAdvance` may be two on the pane, a newer emoji's). */
+const miscounted = (text: string, here = false): boolean => RUNS_ON.test(text) || FALLS_SHORT.test(text)
+  || (here && [...text].some((letter) => letter >= '\u2600' && cells(letter) === 1))
 /** Room that pushes the rest of a command out of sight on a small card: a run of spaces, an indent too, or empty rows. */
 const SPACES_RUN = / {24}|\n(?: *\n){3}/
 /** [text] with each letter a card can't show as itself written as its code, `<U+202E>`. */
-const shownLetters = (text: string): string =>
+export const shownLetters = (text: string): string =>
   text.replace(UNSEEN_ALL, (letter) => `<U+${letter.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
 
 /**
  * A command's permission card: `Approve <heading>: <command>`, the command itself whole, with no cut, and the command as
  * the card shows it, which every client shows alone (the dial). When the reader is not sure it has the whole command, or
- * it holds a letter the card shows as its code (Builder09's review: such a command can read as another), it says so
+ * it holds a letter the card shows as its code (Builder09's review: such a command can read as another) or one whose width
+ * the pane may count otherwise, it says so
  * first, and every row that approves (an "always allow" too) is answered on the computer, where the person sees what
  * runs; the declining row stays free.
  */
@@ -396,7 +407,7 @@ export function permissionCard({ header, command, whole, rows, declineRow }: Per
   const shown = shownLetters(command)
   // `Approve <heading>: <subject>`, as every engine's approval reads on a card (permissionTitle, amp's and Devin's).
   const line = `Approve ${shownLetters(header)}: ${shown}`
-  if (whole && !UNSEEN.test(command) && !SPACES_RUN.test(command)) return { question: line, rows, command: shown, whole: true }
+  if (whole && !UNSEEN.test(command) && !miscounted(command) && !SPACES_RUN.test(command)) return { question: line, rows, command: shown, whole: true }
   return {
     question: `Not the whole command: ${line}`,
     rows: rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }),
@@ -414,45 +425,68 @@ export function recardCommand(view: QuestionView & { command: string }, command:
   const line = view.question.replace(/^Not the whole command: /, '')
   const header = line.slice('Approve '.length, line.length - ': '.length - shownLetters(view.command).length)
   const rows = view.rows
-  return { ...view, ...permissionCard({ header, command, whole, rows,
-    declineRow: rows.find((row) => DECLINE_RE.test(row.label))?.number ?? null }) }
+  // A held card (ReadCommand.held) keeps its words, and its yes the computer's.
+  const held = view.whole === false && line === view.question
+  const card = permissionCard({ header, command, whole: whole && (held || view.whole === true), rows, declineRow: declining(rows)?.number ?? null })
+  return { ...view, ...card, whole: card.whole && !held }
 }
 
-/** [view]'s card while its pane is not drawn anew: not whole, each row but one that declines answered on the computer, and a
- *  mark of its own, so the same dialog drawn is told anew; itself where that takes nothing from it (#6247). */
-export function undrawnCard(view: QuestionView): QuestionView {
+/** [view]'s card while its pane is not drawn anew (#6247), or with a link among its rows (`linksOf`, [why]): not whole, each
+ *  row but one that declines answered on the computer, and a mark of its own, so the same dialog drawn is told anew; itself
+ *  where that takes nothing from it. */
+export function heldCard(view: QuestionView, why = 'undrawn'): QuestionView {
   const card = view.command === undefined ? view : recardCommand({ ...view, command: view.command }, view.command, false)
   const rows = card.rows.map((row) => declines(row.label) ? row : { ...row, onComputer: true as const })
   return JSON.stringify([card.question, rows]) === JSON.stringify([view.question, view.rows]) ? view
-    : { ...card, rows, mark: requestMark(JSON.stringify([view.mark, 'undrawn'])) }
+    : { ...card, rows, mark: requestMark(JSON.stringify([view.mark, why])) }
 }
 
-interface ReadCommand { header: string; command: string; whole: boolean }
+/** Whether [view]'s command was read whole, its yes the computer's or not: a held card (ReadCommand.held) keeps its words. */
+export const readWhole = (view: QuestionView): boolean =>
+  view.whole === true || (view.whole === false && !view.question.startsWith('Not the whole command: '))
+
+/** [held]: read whole, but for whether its first rows are its own (CODEX_MARK_RE).
+ *  [once]: Codex's, over rows it settles every break of: the command on one row, and the number of the row it says it in
+ *  (codexOnce); no such number for one read with its breaks, as it was drawn (codexAsDrawn). */
+interface ReadCommand { header: string; command: string; whole: boolean; held?: boolean; once?: { command: string; row?: string } | null }
 
 // The row that declines an approval: Codex's MCP tool says Cancel.
 const DECLINE_RE = /^(?:No|Cancel)\b/
+/** The row of an approval of Claude Code's or Codex's that declines it: its last, as both draw it, or none. A numbered line
+ *  over its rows, a reason's or the talk's, reads as a row where its own first ones are off the pane, never as the last. */
+const declining = (rows: readonly QuestionRow[]): QuestionRow | undefined => rows.slice(-1).find((row) => DECLINE_RE.test(row.label))
 
 /** A command dialog's card, its question and rows from `permissionCard`; any other dialog keeps `question` and its rows. */
 function commandCard(read: ReadCommand | null, rows: QuestionRow[], question: string): Pick<QuestionView, 'question' | 'rows' | 'command' | 'whole'> {
   if (!read) return { question, rows }
-  const declineRow = rows.find((row) => DECLINE_RE.test(row.label))?.number ?? null
-  return permissionCard({ ...read, rows, declineRow })
+  const declineRow = declining(rows)?.number ?? null
+  const card = permissionCard({ ...read, rows, declineRow })
+  // The same words as with its mark on row 1, so an arrow key doesn't make it another request.
+  return !card.whole || !read.held ? card
+    : { ...card, whole: false, rows: rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }) }
 }
 
 // Claude Code draws a command's dialog as its frame, its heading on the next row, the model's words, a dashed rule, the
-// command, a dashed rule, its notes and `Do you want to proceed?`: the command a row behind one space, or every row of it
-// behind a `\u2502 ` gutter when it has more than one, or is over 80 cells (2.1.358, engines/claude/__fixtures__/permission-*):
-// the same mark on one shorter row is the command's own. A command card is
-// whole only where each of those rows is in its place: what can't be told row by row isn't (#6063).
+// command, a dashed rule, its notes and `Do you want to proceed?`: the command behind one space, or every row of it behind
+// a `\u2502 ` gutter (`oneLine` says when; engines/claude/__fixtures__/permission-*). A command card is whole only where each
+// of those rows is in its place: what can't be told row by row isn't (#6063).
 const DASHED_RULE_RE = /^\s*\u254c{6,}\s*$/
 const COMMAND_HEADER_RE = /^\S+ command\b/
 const PROCEED_RE = /^\s*Do you want to proceed\?\s*$/
 const GUTTER_RE = /^ \u2502(?: |$)/
 
+/** [row] without the plain spaces a pane fills it with: any other blank at its end is the command's own, a word of it to a
+ *  shell, and its card shows it by its code (UNSEEN). */
+function unfilled(row: string): string {
+  let end = row.length
+  while (end > 0 && row[end - 1] === ' ') end--
+  return row.slice(0, end)
+}
+
 const trimmedRows = (rows: string[]): string[] => {
   let a = 0, b = rows.length
-  while (a < b && !rows[a].trim()) a++
-  while (b > a && !rows[b - 1].trim()) b--
+  while (a < b && !unfilled(rows[a])) a++
+  while (b > a && !unfilled(rows[b - 1])) b--
   return rows.slice(a, b)
 }
 
@@ -461,9 +495,28 @@ const longRow = (row: string): boolean => GUTTER_RE.test(row) && leastCells(row.
 
 /** The command in a box's rows as Claude Code draws them, or null where a row isn't. */
 function claudeBox(rows: string[]): string | null {
-  if (rows.length === 1 && !longRow(rows[0])) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
+  if (rows.length === 1 && !longRow(rows[0])) return rows[0].startsWith(' ') ? unfilled(rows[0].slice(1)) : null
   if (rows.length === 0 || !rows.every((row) => GUTTER_RE.test(row))) return null
-  return rows.map((row) => row.replace(GUTTER_RE, '').trimEnd()).join('\n')
+  return rows.map((row) => unfilled(row.replace(GUTTER_RE, ''))).join('\n')
+}
+
+/**
+ * The command of one line in [rows] with no gutter, or null where it can't be told. Claude Code draws a gutter once a
+ * command holds a line break or is over 80 cells (2.1.348 to 2.1.358; __fixtures__/permission-boxes-*), and wraps the rest at
+ * [most] cells: a blank it wraps at leads the next row, a word no row holds is cut. Only rows it would draw so again go together.
+ */
+function oneLine(rows: string[], most: number): string | null {
+  const own = rows.map((row) => row.slice(1).replace(/(?<! ) +$/, '')), line = own.join('')
+  if (!line || cells(line) > 80 || !rows.every((row) => /^ (?!\u2502)/.test(row))) return null
+  if (miscounted(line, true)) return null
+  const drawn = ['']
+  const add = (text: string) => { if (cells(drawn.at(-1)! + text) > most) drawn.push(''); drawn[drawn.length - 1] += text }
+  for (const word of line.match(/ ?[^ ]+| /g)!) {
+    if (cells(word) <= most) { add(word); continue }
+    if (word[0] === ' ' && cells(drawn.at(-1)!) >= most - 1) drawn.push('')
+    for (const letter of word) add(letter)
+  }
+  return drawn.join('\n') === own.join('\n') ? line : null
 }
 
 // Claude Code draws its own rows, the frame and the dashed rules, from the pane's first column, and every row of the
@@ -482,7 +535,7 @@ const FILE_ASKS_RE = /^ Do you want to (?:make this edit to|create|overwrite) (.
 const CLAUDE_SCOPE_START_RE = /^Yes, (?:allow reading from|and (?:always )?allow access to)(?: |$)/
 const CLAUDE_SCOPE_RE = /^Yes, (?:allow reading from|and (?:always )?allow access to) \S.* (?:during this session|from this project)$/
 // Claude Code's own warnings that a change isn't shown whole (2.1.357's binary): a dialog with one is the computer's.
-const CLAUDE_UNSHOWN_RE = /cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|approving will write/
+const CLAUDE_UNSHOWN_RE = /cannot be (?:reviewed|shown in full)|too (?:large|much) to (?:preview|show)|too deeply nested to render|could not be parsed for preview|was not previewed|approving will write/
 const TOOL_SUBJECT_RE = /^ \S.* \u2014 .+ \(MCP\)$/
 // A web search names its words over the box, behind a gutter, wrapped onto a second row where they don't fit (2.1.358 at
 // 43 columns; past two rows it cuts them with `\u2026`), and its call in the box (`Web Search("<words>")`). In a pane up to 96
@@ -509,12 +562,12 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   const head = twoRules ? range(top + 2, rules[0]).filter((i) => lines[i].trim()) : []
   const box = twoRules ? range(rules[0] + 1, rules[1]).filter((i) => lines[i].trim()) : []
   const row = (i: number) => lines[i].trimEnd()
-  const shown = (i: number) => raw[i].trimEnd().replace(/^ /, '')
+  const shown = (i: number) => unfilled(raw[i]).replace(/^ /, '')
   // Claude Code wraps its text a cell short of its frame, which spans the pane. The frame's row is only `─`
   // (CLAUDE_FRAME_RE), so its width is the frame's.
   const wrap = cells(lines[top].trimEnd()) - 1
   const drawn = (at: number[], indent: RegExp) => at.every((i) => indent.test(raw[i]))
-    ? wrappedPath(at.map((i) => ({ line: lines[i], text: raw[i].trimEnd().replace(indent, '') })), wrap) : null
+    ? wrappedPath(at.map((i) => ({ line: lines[i], text: unfilled(raw[i]).replace(indent, '') })), wrap) : null
   // Its question, last under its box, over the rows its pane broke it on (2.1.358 at 43 cells, before an Edit's file): each
   // short of the wrap, so broken at a space. A row full to it may have broken inside a name too, and isn't joined (#6172).
   const under = twoRules ? range(rules[1] + 1, start).filter((i) => lines[i].trim()) : []
@@ -567,21 +620,15 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
         && (!notebook || (head.length > 1 && /^ (?!\/)\S.*\bcell\b/.test(row(head[head.length - 1])))))
     }
     case 'Read file': {
-      // Its call alone in the box, over as many rows as its path wraps onto, the links on its path dropped (fileLinks).
-      const bare = box.map((i) => fileLinks(lines[i])), shownBare = box.map((i) => fileLinks(raw[i]))
-      const rows = bare.map((at, k) => ({ line: at.row, text: shownBare[k].row.trimEnd().replace(/^ /, '') }))
-      const call = rows.length > 0 && rows.every((at) => /^ \S/.test(at.line)) && /^ Read\(/.test(rows[0].line) ? wrappedPath(rows, wrap) : null
-      const path = call === null ? null : /^Read\((.+)\)$/.exec(call)?.[1] ?? null
-      // Its address is the path as drawn or, asked only where it isn't, the path's own file address (`%20` for a space,
-      // #6177's captures).
-      const targets = [...bare, ...shownBare].flatMap((at) => at.targets).filter((target) => target !== `file://${path}`)
-      const linked = targets.length === 0 || (path !== null && targets.every((target) => target === fileAddress(path)))
-      return card(path !== null && linked ? call : null, head.length === 0 && PROCEED_RE.test(asked))
+      // Its call alone in the box, over as many rows as its path wraps onto; where the links on it lead, `linksOf` asks.
+      const call = box.length > 0 && box.every((i) => /^ \S/.test(lines[i])) && /^ Read\(/.test(lines[box[0]])
+        ? wrappedPath(box.map((i) => ({ line: lines[i], text: shown(i) })), wrap) : null
+      return card(call !== null && /^Read\((.+)\)$/.test(call) ? call : null, head.length === 0 && PROCEED_RE.test(asked))
     }
     case 'Tool use': {
       // Its search, carded by its words (`Approve web search: <words>`), or its tool with its server, alone over the box. A
       // tool's title is its server's to word: a row naming more than one server and tool reads either way.
-      const words = searchWords(head.map((i) => raw[i].trimEnd()), box.map((i) => raw[i].trimEnd()))
+      const words = searchWords(head.map((i) => unfilled(raw[i])), box.map((i) => unfilled(raw[i])))
       if (words !== null) return card(words, PROCEED_RE.test(asked), heading.replace(/^Tool use/, 'web search'))
       const subject = head.length === 1 ? TOOL_SUBJECT_RE.exec(row(head[0])) : null
       const one = subject !== null && row(head[0]).split(' \u2014 ').length === 2 && row(head[0]).split('(MCP)').length === 2
@@ -598,7 +645,7 @@ const FILE_LINK_RE = /\u001b\]8;[^;\u001b\u0007]*;([^\u001b\u0007]*)\u001b\\([^\
 
 /** [row] with each well-formed link in it dropped, its drawn text kept, and the targets of those links. Any other escape
  *  stays in the row, a letter no card shows. */
-export function fileLinks(row: string): { row: string, targets: string[] } {
+function fileLinks(row: string): { row: string, targets: string[] } {
   const targets: string[] = []
   return { row: row.replace(FILE_LINK_RE, (_, target: string, text: string) => { targets.push(target); return text }), targets }
 }
@@ -606,6 +653,35 @@ export function fileLinks(row: string): { row: string, targets: string[] } {
 /** [path]'s own file address, or null for a path that has none: on Windows asking throws for one (`\\srv`). */
 function fileAddress(path: string): string | null {
   try { return pathToFileURL(path).href } catch { return null }
+}
+
+/**
+ * The rows of an approval's own that hold a link's code, or null for none: a link leads to a place no card names, so its
+ * yes is given on the computer (`heldCard`). Its own are its title or heading down to its last choice. Not the words of
+ * Codex's reason, over what it asks for, which are the model's and on no card, nor the call of Claude Code's read card
+ * whose links all lead to the path it names: the path as drawn or its own file address (`%20` for a space, #6177's captures).
+ */
+function linksOf(view: QuestionView, lines: string[], raw: string[], capture: string, start: number, engine: PlacedEngine | undefined): string | null {
+  const framed = engine === 'codex' ? -1 : claudeTop(lines, start)
+  const top = framed >= 0 ? framed : range(0, start).findLast((i) => codexTitle(lines, i)) ?? start
+  const last = view.rows.at(-1)?.number
+  let end = range(start, lines.length).find((i) => parseRow(lines[i])?.number === last) ?? start
+  while (end < lines.length && lines[end].trim()) end++
+  const path = engine === 'claude' && /^Approve Read file\b/.test(view.question) ? /^Read\((.+)\)$/.exec(view.command ?? '')?.[1] : undefined
+  const drawn = stripColours(capture).split('\n')
+  const asked = framed >= 0 ? top : range(top, start).find((i) => /^ {2}(?:\$|Destination:)/.test(lines[i])) ?? top
+  // The first row left out and the row after the last: of the reason, or of the read's call.
+  const from = range(top, start).find((i) => framed < 0 ? i < asked && /^ {2}Reason: /.test(drawn[i]) : path !== undefined && /^ Read\(/.test(lines[i])) ?? start
+  let to = from
+  while (to < (framed < 0 ? asked : start) && lines[to].trim() && !DASHED_RULE_RE.test(lines[to])) to++
+  const led = range(top, end).filter((i) => {
+    if (drawn[i] === raw[i]) return false
+    if (i < from || i >= to) return true
+    if (framed < 0) return false
+    const { row, targets } = fileLinks(drawn[i])
+    return row !== raw[i] || targets.some((target) => target !== `file://${path}` && target !== fileAddress(path!))
+  })
+  return led.length === 0 ? null : JSON.stringify(led.map((i) => drawn[i]))
 }
 
 /** The numbers from [from] up to, not with, [to]. */
@@ -700,17 +776,18 @@ function claudeCommand(lines: string[], start: number, raw: string[], engine?: P
   if (top < 0) {
     // The heading is out of the pane, and with it the command's start: what shows is its tail, never the command.
     const closing = rules.at(-1)!, opening = rules.length > 1 ? rules.at(-2)! + 1 : floor + 1
-    const tail = trimmedRows(raw.slice(opening, closing)).map((row) => (GUTTER_RE.test(row) ? row.replace(GUTTER_RE, '') : row.replace(/^ /, '')).trimEnd())
+    const tail = trimmedRows(raw.slice(opening, closing)).map((row) => unfilled(GUTTER_RE.test(row) ? row.replace(GUTTER_RE, '') : row.replace(/^ /, '')))
     return { header: 'Bash command', command: tail.join('\n'), whole: false }
   }
   const header = heading || 'Bash command'
-  const command = rules.length === 2 ? claudeBox(raw.slice(rules[0] + 1, rules[1])) : null
+  const box = rules.length === 2 ? raw.slice(rules[0] + 1, rules[1]) : []
+  const command = claudeBox(box) ?? (engine === 'claude' ? oneLine(box, cells(lines[rules[0]].trimEnd()) - 2) : null)
   if (command === null || !isCommand || !asks) return { header, command: command ?? '\u2026', whole: false }
   // Under its box Claude Code speaks, never the model: its ordinary rows, wrapped as they may be, behind its gutter or
   // not, keep the yes; a warning (`Dangerous rm operation …`) or a row the reader doesn't know gives it on the computer.
   const said = engine === 'claude' ? range(rules[1] + 1, start).filter((i) => lines[i].trim()).slice(0, -1) : []
   const plain = said.map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' ').replace(CLAUDE_ORDINARY_RE, '').trim() === ''
-  return { header, command, whole: !command.endsWith('\u2026') && (plain || askRule(lines, said)) }
+  return { header, command, whole: !command.endsWith('\u2026') && !CLAUDE_UNSHOWN_RE.test(command.replace(/\s+/g, ' ')) && (plain || askRule(lines, said)) }
 }
 
 // Why Claude Code asks when a rule of the person's settings says to (2.1.358, engines/claude/__fixtures__/permission-ask-rule-*):
@@ -795,13 +872,32 @@ const CLAUDE_ORDINARY_RE = new RegExp([...CLAUDE_REASONS.map((reason) => reason.
 // Codex asks `Would you like to run the following command?`, then its environment and the reason (the reason's own rows
 // following it), each after a blank row, then `$ <command>` to its rows, indented two; a command taller than the pane is
 // drawn `[\u2026 12 lines] ^a view all` (0.180.0). Whole only with one title in the pane, one `$ `, and nothing else above it.
-const CODEX_RUN_RE = /^\s*Would you like to run the following command\?\s*$/
+const CODEX_RUN = 'Would you like to run the following command?'
+const CODEX_NO = 'No, and tell Codex what to do differently (esc)'
+/** Row `i`, over a dialog's first, and the one under it as one: a narrow pane draws Codex's own rows over two lines (#6253). */
+const twoRows = (lines: string[], i: number): string => `${lines[i].trimEnd()} ${lines[i + 1].trimStart()}`
+/** How many rows Codex's own [words] take from row `i`, a title after two blanks or a choice after its number: one, or two
+ *  in the one column, their words to the letter. 0 for any other. */
+function ownRows(lines: string[], i: number, words: string): number {
+  const [, lead, first] = /^([\u203a ] \d\. | {2})(.*)$/.exec(lines[i].trimEnd()) ?? ['', '', '']
+  if (first === words) return 1
+  return words.startsWith(`${first} `) && lines[i + 1]?.trimEnd() === `${' '.repeat(lead.length)}${words.slice(first.length + 1)}` ? 2 : 0
+}
 const CODEX_HIDDEN_RE = /^\s*\[\u2026 \d+ lines?\]/
 const CODEX_DOLLAR_RE = /^\s*\$(?: |$)/
 const CODEX_APPROVAL_ROW_RE = /^\s*(?:\u203a\s*)?\d+\. No, and tell Codex what to do differently\b/
-const CODEX_NAMED_RE = /don't ask again for commands that start with `([^`]*)`/
+const CODEX_NAMED_RE = /don't\s+ask\s+again\s+for\s+commands\s+that\s+start\s+with\s+`([^`]*)`/
 // Codex names no heading for a command.
 const CODEX_HEADER = 'Shell command'
+
+// Codex's mark on row 1, in the pane's first column, where no row of its command stands: the rows from it down are Codex's.
+// With the mark further down, a low pane may have row 1 out of sight, and rows of the command, blank ones too, in its
+// place (low-command-rows-touch-*): a command's or edits' yes is the computer's then.
+const CODEX_MARK_RE = /^\u203a 1\. /
+
+/** Whether a row over a Codex dialog's answers may run on over the rows under it, its command's among them (RUNS_ON): a
+ *  reason, a description or a reply. */
+const runsOver = (lines: string[], start: number): boolean => lines.slice(0, start).some((line) => RUNS_ON.test(line))
 
 /** Whether the rows between a Codex title and its `$ ` are only those Codex draws there. */
 function codexAbove(rows: string[]): boolean {
@@ -816,15 +912,16 @@ function codexAbove(rows: string[]): boolean {
   return true
 }
 
-/** The command of a Codex command approval whose first row is at `start`, or null for any other dialog. */
-function codexCommand(lines: string[], start: number, raw: string[]): ReadCommand | null {
+/** The command of a Codex command approval whose first row is at `start`, or null for any other dialog. Its `once` is for
+ *  Codex's own screen alone. */
+function codexCommand(lines: string[], start: number, raw: string[], engine?: PlacedEngine): ReadCommand | null {
   const floor = earlierDialogEnd(lines, start, 25)
   // Its title and its approval rows are its marks. Under its own rows the title is found past an earlier dialog's end too,
   // which may be a row of the command (then it isn't whole); with its title out of the pane, its command can't be read.
-  const own = lines.slice(start, start + 8).some((line) => CODEX_APPROVAL_ROW_RE.test(line))
+  const own = lines.slice(start, start + 8).some((line, i) => CODEX_APPROVAL_ROW_RE.test(line) || ownRows(lines, start + i, CODEX_NO) > 0)
   let title = -1, asks = false
   for (let i = start - 1; i > (own ? -1 : floor) && start - i <= 25; i--) {
-    if (CODEX_RUN_RE.test(lines[i])) { title = i; break }
+    if ([lines[i], twoRows(lines, i)].some((row) => row.trim() === CODEX_RUN)) { title = i; break }
     asks ||= codexTitle(lines, i)
   }
   if (title < 0 && own) { const edits = codexEdits(lines, start, raw); if (edits) return edits }
@@ -833,56 +930,129 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   // Its title in its own column, its own rows under it, and no other title in the pane: a command's rows or the
   // conversation may draw one, a column in or not, over any of Codex's dialogs; Codex keeps its own on screen as it cuts
   // a command short.
-  const sure = title > floor && /^ {2}\S/.test(lines[title]) && own && codexTitles(lines, start).length === 1
+  const titled = ownRows(lines, title, CODEX_RUN)
+  const sure = title > floor && titled > 0 && own && codexTitles(lines, start).length === 1
     && dollars.length === 1
-    && codexAbove(lines.slice(title + 1, dollars[0]))
+    && codexAbove(lines.slice(title + titled, dollars[0]))
   if (dollars.length === 0) return { header: CODEX_HEADER, command: '\u2026', whole: false }
   let whole = sure
   const rows = trimmedRows(raw.slice(dollars[0], start).map((line, i) => {
     if (CODEX_HIDDEN_RE.test(line)) { whole = false; return '\u2026' }
-    return (i === 0 ? line.replace(CODEX_DOLLAR_RE, '') : line.replace(/^ {2}/, '')).trimEnd()
+    return unfilled(i === 0 ? line.replace(CODEX_DOLLAR_RE, '') : line.replace(/^ {2}/, ''))
   }))
   // Its `don't ask again` row names the command's start, its words quoted as Codex quotes them (`'…'` for `"…"`): one
-  // whose words the command doesn't begin with is another's.
-  // The row wraps at a space, which its wrap's indent stands for.
-  const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1].replace(/\n\s*/g, ' ')
-  const command = rows.join('\n')
-  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && (named === undefined || startsWithWords(command, named)) }
+  // whose words the command doesn't begin with is another's. The row wraps at a space, which its wrap's indent stands for;
+  // broken after a `/` or a `-`, it is read only as `codexNamed` joins it, since its label would show a blank there (#6253).
+  // Over a command of more rows than one, whose choice keeps its label as it was read, nothing joins it so, and Codex's own
+  // words count on one row alone: nothing there says what stands at its breaks.
+  const command = rows.join('\n'), many = rows.length > 1
+  const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1]
+  // One with a quote in its `"…"` is read by `codexNamed` and `codexOnce` alone, to the letter.
+  const exact = /(?<!\\)(?:\\\\)*"(?:[^"\\]|\\[^"])*\\"/.test(command)
+  const begins = named === undefined
+    || startsWithWords(command, (many ? undefined : codexNamed(lines, start, command)?.start) ?? (exact ? '' : named.replace(/\n\s*/g, ' ')))
+  const plain = !many || (titled === 1 && lines.slice(start, start + 8).some((line) => CODEX_APPROVAL_ROW_RE.test(line)))
+  // No row of it is sure to be its own where one over it may run on over it.
+  const alone = !runsOver(lines, start)
+  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && begins && plain && alone, held: !CODEX_MARK_RE.test(lines[start]),
+    once: engine === 'codex' && whole && alone && many ? codexOnce(raw, start, command) ?? (plain && codexAsDrawn(raw, start, command) ? { command } : null) : null }
 }
 
-// Codex's edits: its title alone in the pane, in its own column, and its three rows to the letter, one a line; the card
-// names its `Destination:`, on its row or the rows under it (approval-patch-0.178.0-*).
-const CODEX_EDITS_RE = /^ {2}Would you like to make the following edits\?$/
-const CODEX_EDITS_HEADER = 'edits'
-const CODEX_EDITS_ROWS = ['Yes, proceed (y)', "Yes, and don't ask again for these files (a)", 'No, and tell Codex what to do differently (esc)']
+export const CODEX_ALWAYS = "Yes, and don't ask again for commands that start with"
+const CODEX_ALWAYS_RE = new RegExp(`^[\u203a ] (\\d)\\. ${CODEX_ALWAYS} \`([^\`]*)\` \\(p\\)$`.replace(/ (?=[a-z\`\\])/g, '(?: |\\n {5})'), 'm')
 
-/** The card of Codex's edits whose first row is at `start`, or null for any other dialog. A destination over many rows is
- *  joined, and not whole: the pane breaks a long name in a word or at a space, which it doesn't draw, and the two read
- *  alike. */
+const codexAlways = (lines: string[], start: number) => CODEX_ALWAYS_RE.exec(lines.slice(start).map((line) => line.trimEnd()).join('\n'))
+
+// What says that a blank may be a word's own or that its quotes can't be told: a backslash, `$`, a backtick, `(`, `[`, a
+// comment, a here-document, a quote left open. Codex too names such a command as it was written.
+const BLANK_UNSURE_RE = /[\\$`([#'"]|<</
+/** [text] with each `'…'` and `"…"` taken out but what a shell reads in a `"…"`: a `$`, a backtick, a lone backslash. */
+const outsideQuotes = (text: string) => text.replace(/'[^']*'|"((?:[^"\\]|\\[\s\S])*)"/g,
+  (_quoted, words = '') => words.replace(/\\["\\$`]/g, '').replace(/[^\\$`]/g, ''))
+
+/** Whether the shell Codex runs a command in, the person's, reads one blank between two words as it reads more. */
+function blanksAlike(): boolean {
+  try { return /(?:^|\/)(?:ba|z)?sh$/.test(userInfo().shell ?? '') } catch { return false }
+}
+
+/** [command] on one row, where Codex's `don't ask again` row says it too and the two settle every break: letter by letter
+ *  with the blanks before each, where one breaks the other says what stands there. Null where both break at one place, or
+ *  they differ but in the quotes Codex puts there, `'…'` for `"…"`. Codex says one blank between two words for any
+ *  number: null too where that isn't the same command to its shell for sure. [row]: that row's number (#6253). */
+function codexOnce(lines: string[], start: number, command: string): { command: string; row: string } | null {
+  const [one, other] = [command, codexAlways(lines, start)?.[2] ?? ''].map((text) => [...text.matchAll(/(\s*)(\S)/gu)])
+  if (one.length !== other.length) return null
+  let text = '', said = '', joined = false, between = false
+  for (const [i, [, gap, letter]] of one.entries()) {
+    const [, beside, same] = other[i], blanks = gap.includes('\n') ? beside : gap
+    if ((letter !== same && !(letter === '"' && same === "'")) || blanks.includes('\n') || (beside !== blanks && !beside.includes('\n'))) return null
+    if (gap.includes('\n') && blanks !== '') { joined = true; between ||= shellWords(said) !== null }
+    text += blanks + letter
+    said += blanks + same
+  }
+  if ((joined && BLANK_UNSURE_RE.test(outsideQuotes(text))) || (between && !blanksAlike())) return null
+  // The two are the same words read as a shell reads them, as on one row.
+  const row = startsWithWords(text, said) ? codexNamed(lines, start, text) : null
+  return row && { command: text, row: row.number }
+}
+
+/** Whether the `don't ask again` row has its own words over two rows and names the start of [command], its pane's breaks in
+ *  it, but for blanks and quotes: such a card is whole as it always was, where the mask cuts nothing of it. Nothing says
+ *  that row's words for sure, so it is then the computer's (engines/codex/screen.ts). */
+function codexAsDrawn(lines: string[], start: number, command: string): boolean {
+  const row = codexAlways(lines, start), bare = (text: string) => text.replace(/[\s'"\\]/g, '')
+  return row !== null && !row[0].includes(`${CODEX_ALWAYS} `) && shellWords(row[2]) !== null && bare(command).startsWith(bare(row[2]))
+}
+
+/** Codex's `don't ask again` row under line `start`, its number and the start of [command] it names, letter for letter but
+ *  for its `'…'` where the command has `"…"`, where [command] shows that start on one row; null for any other. A pane
+ *  breaks the row at a blank, dropped there, or after a `/` or a `-`: [command] says which (#6253). */
+function codexNamed(lines: string[], start: number, command: string): { number: string; start: string } | null {
+  const row = codexAlways(lines, start)
+  if (!row) return null
+  const said = row[2].split(/\n {5}/).reduce((text, part) => `${text}${command[text.length] === ' ' ? ' ' : ''}${part}`)
+  const same = [...said].every((letter, i) => letter === command[i] || (letter === "'" && command[i] === '"'))
+  return same && /^(?:\s|$)/.test(command.slice(said.length)) ? { number: row[1], start: said } : null
+}
+
+// Codex's edits: its title alone in the pane, in its own column, and its three rows to the letter; the card
+// names its `Destination:`, on its row or the rows under it (approval-patch-0.178.0-*).
+const CODEX_EDITS = 'Would you like to make the following edits?'
+const CODEX_EDITS_HEADER = 'edits'
+const CODEX_EDITS_SAID = 'Description: Apply proposed file edits'
+const CODEX_EDITS_ROWS = ['Yes, proceed (y)', "Yes, and don't ask again for these files (a)", CODEX_NO]
+
+/** The card of Codex's edits whose first row is at `start`, or null for any other dialog. A destination over more rows than
+ *  one is joined as `wrappedPath` reads them, and whole where it can and each of Codex's own rows stands on one; where one
+ *  takes two, on a narrow pane, only a destination on one row is whole (#6253). */
 function codexEdits(lines: string[], start: number, raw: string[]): ReadCommand | null {
   const titles = codexTitles(lines, start)
-  if (titles.length !== 1 || !CODEX_EDITS_RE.test(lines[titles[0]].trimEnd())) return null
-  const title = titles[0]
-  const rows = lines.slice(start, start + 4).map((line) => line.trimEnd().replace(/^ *(?:\u203a *)?\d\. /, ''))
-  const between = lines.slice(title + 1, start)
-  const at = between.flatMap((line, i) => /^ {2}Destination:/.test(line) ? [title + 1 + i] : [])
+  const titled = titles.length === 1 ? ownRows(lines, titles[0], CODEX_EDITS) : 0
+  if (titled === 0) return null
+  const under = titles[0] + titled
+  // Where its three rows end, or -1: one of them isn't there.
+  const ended = CODEX_EDITS_ROWS.reduce((i, words) => { const rows = i < 0 ? 0 : ownRows(lines, i, words); return rows ? i + rows : -1 }, start)
+  const between = lines.slice(under, start)
+  const at = between.flatMap((line, i) => /^ {2}Destination:/.test(line) ? [under + i] : [])
   // Its rows: a description, then its destination; a row of any other kind is not its.
-  const described = between.slice(0, at[0] === undefined ? 0 : at[0] - title - 1).filter((line) => line.trim())
-  const layout = rows.slice(0, 3).join('\n') === CODEX_EDITS_ROWS.join('\n') && !rows[3]?.trim()
-    && described.length <= 1 && described.every((line) => /^ {2}Description: \S/.test(line)) && !lines[title + 1].trim() && at.length === 1 && !between.some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
+  const described = between.slice(0, at[0] === undefined ? 0 : at[0] - under).filter((line) => line.trim())
+  const layout = ended > 0 && !lines[ended]?.trim()
+    && (described.length <= 1 ? described.every((line) => /^ {2}Description: \S/.test(line)) : described.length === ownRows(described, 0, CODEX_EDITS_SAID))
+    && !lines[under].trim() && at.length === 1 && !between.some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
   if (at.length !== 1) return { header: CODEX_EDITS_HEADER, command: '\u2026', whole: false }
   let end = at[0] + 1
   while (end < start && lines[end].trim()) end++
   // Its path on the Destination row or under it, over as many rows as it wraps onto: Codex wraps two cells short of the
   // pane, as wide as its capture's rows (it keeps their trailing spaces).
-  const first = raw[at[0]].trimEnd().replace(/^ {2}Destination:\s*/, '')
+  const first = unfilled(raw[at[0]]).replace(/^ {2}Destination:\s*/, '')
   const parts = [...(first ? [{ line: lines[at[0]], text: first }] : []),
-    ...range(at[0] + 1, end).map((i) => ({ line: lines[i], text: raw[i].trimEnd().replace(/^ {2}(?=\S)/, '') }))]
+    ...range(at[0] + 1, end).map((i) => ({ line: lines[i], text: unfilled(raw[i]).replace(/^ {2}(?=\S)/, '') }))]
   const indented = range(at[0] + 1, end).every((i) => /^ {2}\S/.test(raw[i]))
   const path = indented ? wrappedPath(parts, Math.max(...lines.map(cells)) - 2) : null
   const after = lines.slice(end, start).every((line) => !line.trim())
+  const plain = titled === 1 && described.length <= 1 && ended - start === CODEX_EDITS_ROWS.length
   return { header: CODEX_EDITS_HEADER, command: path ?? (parts.map((part) => part.text.trim()).join('') || '\u2026'),
-    whole: layout && after && path !== null && path !== '' && !path.endsWith('\u2026') }
+    whole: layout && after && !runsOver(lines, start) && (plain || parts.length === 1) && path !== null && path !== '' && !path.endsWith('\u2026'), held: !CODEX_MARK_RE.test(lines[start]) }
 }
 
 /** A shell text's words, its quotes taken off as a shell takes them; null where a quote is left open. */
@@ -895,8 +1065,9 @@ function shellWords(text: string): string[] | null {
     word ??= ''
     if (c === '\\') { if (++i < text.length) word += text[i]; continue }
     if (c === "'" || c === '"') {
-      const end = text.indexOf(c, i + 1)
-      if (end < 0) return null
+      let end = i + 1
+      while (end < text.length && text[end] !== c) end += c === '"' && text[end] === '\\' ? 2 : 1
+      if (end >= text.length) return null
       word += c === '"' ? text.slice(i + 1, end).replace(/\\([\\"$`])/g, '$1') : text.slice(i + 1, end)
       i = end
       continue
@@ -954,9 +1125,9 @@ const CODEX_KNOWN: { title: RegExp; rows: RegExp; under?: RegExp }[] = [
 function codexTitles(lines: string[], start: number): number[] {
   return range(0, start).filter((i) => codexTitle(lines, i))
 }
-/** Whether line `i` starts a title of Codex's, one it wraps too: an MCP tool's long name wraps before `MCP server to`. */
+/** Whether line `i` starts a title of Codex's, one over two rows too, in any column (#6253). */
 function codexTitle(lines: string[], i: number): boolean {
-  return CODEX_TITLE_RE.test(lines[i]) || (/^\s*Allow the \S/.test(lines[i]) && /^\s*MCP server to /.test(lines[i + 1] ?? ''))
+  return /\S/.test(lines[i]) && CODEX_TITLE_RE.test(`${twoRows(lines, i)} `)
 }
 // Every title Codex asks an approval under, by its own first words (0.178.0 and 0.180.0 captures, and its source): a pane
 // with two is not read as either, whoever drew the other. A model's own `Do you want to …?` is none.
@@ -969,7 +1140,7 @@ function codexKnown(lines: string[], start: number, rows: QuestionRow[]): string
   if (titles.length !== 1) return null
   const known = CODEX_KNOWN.find((dialog) => dialog.title.test(lines[titles[0]]))
   // Its title is its card: one with a letter drawn as nothing names another server or tool than it reads.
-  if (known === undefined || UNSEEN.test(lines[titles[0]]) || !known.rows.test(rows.map((row) => row.label).join('\n'))
+  if (known === undefined || UNSEEN.test(lines[titles[0]]) || miscounted(lines[titles[0]]) || runsOver(lines, start) || !known.rows.test(rows.map((row) => row.label).join('\n'))
     || lines.slice(titles[0] + 1, start).some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))) return null
   // Its `Field n/m` row is the one above its rows, its title right under it: a title of its own that wraps isn't read as
   // one, and the conversation's can't stand in.
@@ -985,14 +1156,17 @@ function codexKnown(lines: string[], start: number, rows: QuestionRow[]): string
  */
 function placeApproval(found: FoundDialog, lines: string[], engine: PlacedEngine): FoundDialog {
   const { view, at, start } = found
-  if (view.kind !== 'question' || view.command !== undefined || !approves(view)) return { view, at }
+  if (view.kind !== 'question' || view.command !== undefined) return { view, at }
+  // Under a title of Codex's it approves, whatever its rows say: they may be a tool's values, touching its own.
+  const titled = engine === 'codex' && start !== undefined && !view.enterSubmits && codexTitles(lines, start).some((i) => i > earlierDialogEnd(lines, start, 25))
+  if (!titled && !approves(view)) return { view, at }
   // The model's own question, with the row to type an answer in (Claude Code) or its Enter to submit (Codex): a row of it
   // answers the model and runs nothing.
   if (view.typeRow || view.enterSubmits) return { view, at }
   if (start !== undefined && engine === 'claude' && claudeKnown(lines, start)) return { view, at }
   const question = start !== undefined && engine === 'codex' ? codexKnown(lines, start, view.rows) : null
   if (question !== null) return { view: { ...view, question }, at }
-  return { view: approvalOnComputer(view, view.rows.find((row) => DECLINE_RE.test(row.label))?.number), at }
+  return { view: approvalOnComputer(view, declining(view.rows)?.number), at }
 }
 
 /** An approval whose reader can't place it, as every engine's card gives it (placeApproval, lib/questionPane.ts): each
@@ -1004,7 +1178,7 @@ export function approvalOnComputer(view: QuestionView, declineRow: string | unde
 // A row that says yes to something, wherever it sits: Codex's hooks review offers `Trust all and continue` second.
 const SAYS_YES_RE = /^(?:yes|allow|approve|trust|always)\b/i
 
-/** Whether [view] is an approval to Claude Code's or Codex's reader: one that says it is, or with a row that says yes. */
+/** Whether [view] is an approval: one that says it is, or with a row that says yes. */
 export function approves(view: QuestionView): boolean {
   return isApprovalDialog(view) || offersApproval(view.rows) || view.rows.some((row) => SAYS_YES_RE.test(row.label))
 }
@@ -1097,13 +1271,17 @@ export function parsePermissionPane(lines: string[], raw: string[] = lines, engi
     if (row.number === '1') { start = i; break }
   }
   // Rows run 1, 2, 3: any other run is not a dialog's own rows, and its digits press others.
-  if (start < 0 || at.length < 2 || at.some((line, k) => parseRow(lines[line])!.number !== String(k + 1))) return null
+  if (start < 0 || at.length < 2 || at.some((line, k) => parseRow(lines[line])!.number !== String(k + 1))) {
+    return engine === 'claude' ? lowPermission(lines, raw, at) : null
+  }
   // Each label with its wrap. Claude Code wraps a row a cell short of its own frame, so a row's next line had no room
   // there one cell sooner than at the pane's edge: at 60 columns `…auto mode handles` | `these prompts for you` (#6166).
   const frame = engine === 'claude' ? range(0, start).findLast((i) => CLAUDE_FRAME_RE.test(lines[i])) : undefined
   const width = frame === undefined ? widthOf(lines) : () => cells(lines[frame].trimEnd()) - 1
   const rows = at.map((i) => readRow(lines, i, width)!)
-  if (!offersApproval(rows)) return null
+  if (!offersApproval(rows)) return engine === 'claude' && !rows.some((row) => REJECT_RE.test(row.label)) ? lowPermission(lines, raw, at) : null
+  // Its last row at the pane's edge: more are under it, whatever the ones in sight say.
+  if (engine === 'claude' && EDGE_ROW_RE.test(lines[at.at(-1)!])) return lowPermission(lines, raw, at)
 
   let hinted = false
   // Key hints from the row they start on, with the rows a narrow pane wraps them onto.
@@ -1151,14 +1329,25 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const raw = stripAnsi(capture).split('\n')
   const lines = raw.map((line) => line.replace(/\u00a0/g, ' '))
   const found = findDialog(lines, raw, engine, capture)
-  if (!found || !engine) return found && { view: found.view, at: found.at }
+  if (!found) return null
+  if (found.view.kind === 'question' && hidesAnswers(found.view)) {
+    // Named by its words alone, not by the answers in sight.
+    const { permission, question, multi } = found.view
+    return permission ? found : { ...found, view: { ...found.view, mark: requestMark(JSON.stringify([question, null, multi])), place: null } }
+  }
+  const asks = found.view.kind === 'question' && found.start !== undefined && !found.view.typeRow && !found.view.enterSubmits
+    && (found.view.command !== undefined || (engine && approves(found.view)))
+  const linked = asks ? linksOf(found.view as QuestionView, lines, raw, capture, found.start!, engine) : null
+  if (!engine) return { view: linked === null ? found.view : heldCard(found.view as QuestionView, linked), at: found.at }
   const { view, at, spaced } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
-  const kept = spaced === undefined ? {} : { spaced }
+  const kept = { ...(spaced && { spaced }), ...(linked !== null && { linked }) }
   const own = ownQuestion(found, lines, engine)
   const exact = exactRows(found, lines, raw, engine), words = exact?.words ?? own
   if (words === null || view.kind !== 'question') return { view, at, start: found.start, ...kept }
+  const mark = requestMark(words), once = found.once && looseRows(found.once, lines, found.start, engine)
   // Which of its call's questions it is, the engine's own reader reads (`place`).
-  return { view: { ...view, mark: requestMark(words), ...(own === null ? {} : { place: null }) }, at, start: found.start, ...kept, drawn: exact?.drawn }
+  return { view: { ...view, mark, ...(own === null ? {} : { place: null }) }, at, start: found.start, ...kept, drawn: exact?.drawn,
+    ...(once && { once: { ...once, view: { ...once.view as QuestionView, mark } } }) }
 }
 
 
@@ -1177,10 +1366,18 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // A folder's row that reads two ways (#6166): its every join, and its label cut where it may part.
   const doubt = new Map<string, { joins: string[], label: string }>()
   let row: QuestionRow | undefined, column = 0, twoColumns = false, text = '', said = ''
+  // Codex's own choice, over two rows too, and the one that names the start of the command its whole card shows (#6253).
+  const always = engine === 'codex' && view.command !== undefined && readWhole(view) ? codexNamed(lines, start, view.command) : null
   // Claude Code's row naming a folder: whole only with its folder, one wrapped joined as a path (`wrappedPath`), and in
   // its own words around it. A wrap that reads as a row is the folder's.
   const scope = (i: number, first: string): void => {
-    if (engine !== 'claude' || !row || !CLAUDE_SCOPE_START_RE.test(first)) return
+    if (engine === 'codex' && row) {
+      if (view.command?.includes('\n')) return
+      const label = always?.number === row.number ? `${CODEX_ALWAYS} \`${always.start}\` (p)` : CODEX_EDITS_ROWS.find((words) => ownRows(lines, i, words) > 0)
+      if (label !== undefined) { scoped.set(row.number, label); text = label }
+      return
+    }
+    if (!row || !CLAUDE_SCOPE_START_RE.test(first)) return
     let end = i + 1
     while (end < lines.length && lines[end].trim() && (!parseRow(lines[end]) || wrapsAbove(lines, end))
       && cells(/^\s*/.exec(lines[end])![0]) === column) end++
@@ -1226,7 +1423,7 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // A letter drawn as nothing in a row (a folder read as another) cuts it, as it does a command.
   for (const r of view.rows) {
     const read = doubt.get(r.number)?.joins ?? [scoped.get(r.number) ?? r.label]
-    if (read.some((label) => UNSEEN.test(label)) && !DECLINE_RE.test(r.label)) loose.add(r.number)
+    if (read.some((label) => UNSEEN.test(label) || miscounted(label)) && !DECLINE_RE.test(r.label)) loose.add(r.number)
   }
   // A row that reads two ways is the computer's alone: Yes once and No say nothing of its folder.
   const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! }
@@ -1305,6 +1502,93 @@ export function claudeTop(lines: string[], start: number): number {
   return plan < 0 ? top : plan
 }
 
+/** The one row of a card whose dialog hides some of its answers (#6258), as a screen whose rows aren't known has one
+ *  (claude/screen.ts SHOWN_CHOICES): it is chosen on the computer. No few answers read as all there are. Row 0 has a
+ *  walk, or the reader's protocol refuses the whole screen (worker/screenProtocol.ts). */
+const HIDDEN_ROW: QuestionRow = { number: '0', label: 'Choose', checked: false, walk: 'down', onComputer: true }
+const hidesAnswers = (view: QuestionView): boolean => view.rows[0]?.label === HIDDEN_ROW.label && view.rows[0].number === HIDDEN_ROW.number
+
+// Claude Code 2.1.358 under the answers it has room for: `  +2 more options`, ` ↑ 1 more line · +4 more options`, in its own
+// column, where no answer's words stand (claude/__fixtures__/low-*). Read by its first mark, so one the pane cuts or wraps
+// is it too; `↑ 2 more lines` alone hides no answer, and `↑/↓` starts the footer.
+const MORE_ANSWERS_RE = /^ {0,2}(?:\+|[↑↓] )/
+/** A row at the edge of the answers drawn: more of them are past it. */
+const EDGE_ROW_RE = /^\s*[↑↓]\s*\d+\.\s/
+// Codex's place in its question's answers, under them, with how many there are: drawn too when all are in sight (0.180.0).
+const CODEX_ANSWERS_RE = /^ {2}option \d+\/(\d+)\b/
+const CODEX_ASK_TOP_RE = /^ {2}(?:Question \d+\/\d+|page \d+\/\d+ · Q\d+\/\d+)/
+
+/** Whether the numbered rows on the lines [at], over the footer at [footer], are not all the answers their dialog has. */
+function someHidden(lines: string[], at: number[], footer: number, engine: PlacedEngine): boolean {
+  const numbers = at.map((i) => parseRow(lines[i])!.number)
+  if (numbers.some((number, k) => number !== String(k + 1))) return true
+  if (engine === 'codex') {
+    const total = lines.slice(at.at(-1)! + 1, footer + 1).flatMap((line) => CODEX_ANSWERS_RE.exec(line)?.[1] ?? []).at(-1)
+    return total !== undefined && Number(total) !== at.length
+  }
+  return at.some((i) => EDGE_ROW_RE.test(lines[i]))
+    || lines.slice(at.at(-1)! + 1, footer).some((line) => MORE_ANSWERS_RE.test(line) && !SCROLLED_RE.test(line))
+}
+
+/** The rows of a card that hides some of [rows]' dialog's: an approval keeps the one that declines, where it is drawn. */
+function hiddenRows(rows: QuestionRow[], approval: boolean): QuestionRow[] {
+  const declines = approval ? declining(rows) : undefined
+  return [HIDDEN_ROW, ...(declines ? [declines] : [])]
+}
+
+const codexAsks = (lines: string[], start: number): number[] =>
+  range(0, start).filter((i) => /^ {2}(?:Would you like to|Do you want to|Allow the) /.test(lines[i]))
+
+/** What Codex asks an approval under, over the rows its pane wraps it onto: only in the words it asks a command, an edit or
+ *  more access in, which name nothing. A reason or the talk may start a row as a title does, so any other, or two, is told
+ *  by none of its words. */
+function codexAsked(lines: string[], start: number): string {
+  const titles = codexAsks(lines, start)
+  const rows = lines.slice(titles[0] ?? start, start)
+  const end = rows.findIndex((line) => !line.trim())
+  const title = rows.slice(0, end < 0 ? rows.length : end).map((line) => line.trim()).join(' ')
+  return titles.length === 1 && /^Would you like to (?:run the following command|make the following edits|grant these permissions)\?$/.test(title)
+    ? title : 'Approval required'
+}
+
+/** What Claude Code asks right over an approval's rows. */
+const CLAUDE_ASKS_RE = /^ (?:Do you want to|Would you like to) /
+/** A row of that approval, in its own column: a hidden row's folder may end over the first one drawn, and read as a No. */
+const CLAUDE_CHOICE_RE = /^ [ ❯›>↑↓] \d+\. /
+
+/**
+ * Claude Code's approval in a pane too low for its rows, the ones on the lines [at] being those it draws, or null for any
+ * other. It never says how many it hides: at 80x10 its No is gone, at 80x8 every row but the first (2.1.358). Read as no
+ * prompt, a permission that waited was told closed to every client. Told by its place: its question over its rows, and
+ * its key hints the last text on the pane.
+ */
+function lowPermission(lines: string[], raw: string[], at: number[]): { view: QuestionView; index: number } | null {
+  const start = at[0]
+  if (start === undefined || !at.every((i) => CLAUDE_CHOICE_RE.test(lines[i]))) return null
+  let top = start - 1
+  while (top > 0 && start - top < 6 && lines[top].trim() && !CLAUDE_ASKS_RE.test(lines[top])) top--
+  const under = lines.slice(at.at(-1)! + 1)
+  const hints = under.findIndex((line) => /^ {0,2}\S/.test(line) && HINT_START_RE.test(line))
+  // Over its hints, only its last row's wrap and the mark of what it hides: rows over its question are the command's.
+  if (!CLAUDE_ASKS_RE.test(lines[top] ?? '') || hints < 0 || under.slice(0, hints).some((line) => /^ {0,2}\S/.test(line) && !SCROLLED_RE.test(line))
+    || under.some((line, i) => i > hints && /^ {3}/.test(line) && line.trim())
+    || !PERMISSION_FOOTER_RE.test(under.slice(hints).map((line) => line.trim()).join(' '))) return null
+  const rows = at.map((i) => parseRow(lines[i])!)
+  if (!rows.some((row) => SAYS_YES_RE.test(row.label) || DECLINE_RE.test(row.label))) return null
+  // With its frame off the pane, its question is all there is to name it by, over the rows it wraps onto.
+  const title = frameTop(lines, start, earlierDialogEnd(lines, start, 25)) < 0
+    ? clipTitle(lines.slice(top, start).map((line) => line.trim()).join(' ')) : permissionTitle(lines, start)
+  // `dialog` without its rows: which are drawn moves with an arrow key, and the permission is the same.
+  return { view: { kind: 'question', permission: true, ...commandCard(claudeCommand(lines, start, raw, 'claude'), hiddenRows(rows, true), title),
+    multi: false, typeRow: null, dialog: permissionDialog(lines, start, start - 1) }, index: start }
+}
+
+/** The column an approval's words start at, at the least, its wrap with them: no row's number is there. Codex's rows stand
+ *  at 2, a server's tool's at 4; Claude Code's at 3, its plan mode's at 5. */
+const wrapColumn = (engine: PlacedEngine): number => (engine === 'codex' ? 5 : 6)
+/** At most this many lines over its keys: Codex's `don't ask again` row repeats a long command's words. */
+const BLOCK_LINES = 200
+
 /** The live dialog, with the line of its first row where it has one. */
 function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undefined, capture: string): FoundDialog | null {
   // Each CLI words its own footer, and OpenCode rewords it PER SCREEN — `enter submit` on a single
@@ -1359,18 +1643,39 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   const rows: QuestionRow[] = []
   let checkbox = false   // `[ ]` / `[✔]` on a row ⇒ this question is multi-select
   let start = -1
-  const floor = earlierDialogEnd(lines, footer, 40)
+  const enterSubmits = /enter to submit (?:answer|all)\b/i.test(lines[footer])
+  // The top of the model's own question, over which no row is its: a reply may number its lines. One answered before this
+  // dialog may still be drawn over it.
+  const asked = engine === 'claude' ? askBarEnd(lines, footer)
+    : engine === 'codex' && enterSubmits ? lines.slice(0, footer).findLastIndex((line) => CODEX_ASK_TOP_RE.test(line)) : -1
+  const floor = Math.max(earlierDialogEnd(lines, footer, 40), asked)
+  // The model's own question, told by its keys. Any other dialog's rows are one block right over its keys, each in the
+  // engine's own column with its wrap under its words: numbered lines over that block are a command's or the talk's (#6258).
+  const own = asked >= 0 || enterSubmits || (engine === 'claude' && /enter to select|space to toggle/i.test(lines[footer]))
+  const block = engine !== undefined && !own ? wrapColumn(engine) : undefined
+  let within = false
+  const at: number[] = []
   const width = widthOf(lines)
-  for (let i = footer - 1; i > floor && footer - i <= 40; i--) {
+  for (let i = footer - 1; i > floor && footer - i <= (block === undefined ? 40 : BLOCK_LINES); i--) {
+    if (block !== undefined) {
+      const wrap = lines[i].trim() !== '' && cells(/^\s*/.exec(lines[i])![0]) >= block
+      const placed = !wrap && parseRow(lines[i]) !== null && numberColumn(lines[i]) < block
+      if (within && !wrap && !placed) break
+      within ||= wrap || placed
+      if (!placed) continue
+    }
     const row = readRow(lines, i, width)
     if (!row || wrapsAbove(lines, i)) continue
     rows.unshift(row)
+    at.unshift(i)
     if (BOX_ROW.test(lines[i])) checkbox = true
     if (row.number === '1') { start = i; break }
   }
-  const enterSubmits = /enter to submit answer/i.test(lines[footer])
+  // Codex's form takes one choice a question: a label that opens with a bracket is no box (#6262).
+  if (enterSubmits) checkbox = false
   const answerable = rows.filter((r) => !CHAT_ROW.test(r.label) && !TYPE_ROW.test(r.label))
-  const typeRow = rows.find((r) => TYPE_ROW.test(r.label)) ?? null
+  // Codex's approvals have no row to type in: one that reads so is a command's.
+  const typeRow = engine === 'codex' && !own ? null : rows.find((r) => TYPE_ROW.test(r.label)) ?? null
   // Row 1 out of the pane: the dialog is open, but its question is gone. Codex's request_user_input keeps its footer while a
   // short pane cuts its top; Claude Code's fullscreen renderer keeps no history, so a dialog taller than its pane loses its
   // question and row 1 (2.1.327-2.1.337, #4872), and 2.1.339 may show none of its rows at all, only an option's
@@ -1378,14 +1683,24 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // Its footer counts only at the pane's bottom, Codex's too: an answered dialog whose top left the history stays in the
   // scrollback over the prompt box that came back, and read as open it held that pane, and rang as a cut question
   // (#6154). Under Codex's live one is only its `esc to interrupt`.
-  if (start < 0 && (rows.length || scrolledAbove(lines, footer)) && footerAtBottom(lines, footer)) {
-    return { view: { kind: 'question', partial: true, ...(enterSubmits ? { enterSubmits } : {}), question: '', rows: answerable, multi: checkbox, typeRow }, at: footer }
-  }
+  const cut = (): FoundDialog => ({ view: { kind: 'question', partial: true, ...(enterSubmits ? { enterSubmits } : {}), question: '', rows: answerable, multi: checkbox, typeRow }, at: footer })
+  // Its question in sight, some of its answers not: a card of its words, answered on the computer (#6258). An approval
+  // has a row that declines it, so one without has more; the model's own question needs none.
+  const noDecline = engine !== undefined && !own && /^(?:Yes|Allow)\b/.test(rows[0]?.label ?? '') && !rows.some((row) => REJECT_RE.test(row.label))
+  // Claude Code asks for a fetch under a question's footer, in an approval's shape.
+  const low = engine === 'claude' && !own && (start < 0 || noDecline) ? lowPermission(lines, raw, at) : null
+  if (low) return { view: low.view, at: footer, start: low.index }
+  // Codex's, with rows over the ones drawn out of sight.
+  const lastRows = engine === 'codex' && !own && rows.some((row) => SAYS_YES_RE.test(row.label) || DECLINE_RE.test(row.label)) && codexAsks(lines, at[0]).length > 0
+  const hides = engine !== undefined && rows.length > 0 && footerAtBottom(lines, footer) && (asked >= 0 || start >= 0 || lastRows)
+    && (noDecline || someHidden(lines, at, footer, engine))
+  if (hides && start < 0) start = at[0]
+  if (start < 0 && (rows.length || scrolledAbove(lines, footer)) && footerAtBottom(lines, footer)) return cut()
   if (start < 0 || rows.length === 0) return null
   // A live dialog's rows are the lowest on its pane: numbered rows under this footer are another dialog's, and the footer
   // the words of one (a command's row), whose digits press that dialog's rows. And they run 1, 2, 3: any other run holds
   // a label's words that read as a row.
-  if (engine && (lines.slice(footer + 1).some((line) => parseRow(line)) || rows.some((row, k) => row.number !== String(k + 1)))) return null
+  if (engine && (lines.slice(footer + 1).some((line) => parseRow(line)) || (!(hides && (asked >= 0 || lastRows)) && rows.some((row, k) => row.number !== String(k + 1))))) return null
 
   // Claude Code's Submit tab since 2.1.339, which has a footer and no "Ready to submit your answers" (#6158). By its open tab
   // and its row together: a model may name an option, or a header, either way.
@@ -1410,19 +1725,32 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
     question = line.replace(/^▸\s*/, '')
     break
   }
+  if (hides && question) {
+    // One of several rows whose frame is off the pane: which are its first can't be told, so its words aren't. Nor is the
+    // end of a hidden answer, in an answer's column, its question.
+    if ((engine === 'claude' && question.startsWith('│')) || (own && /^ {3}/.test(lines.slice(0, start).findLast((line) => line.trim()) ?? ''))) return cut()
+    const approval = lastRows || (!own && approves({ kind: 'question', question, rows, multi: false, typeRow }))
+    return { view: { kind: 'question', ...(approval ? { permission: true } : {}), ...(enterSubmits ? { enterSubmits } : {}),
+      question: (noDecline && engine === 'codex') || lastRows ? codexAsked(lines, start) : question, rows: hiddenRows(rows, approval), multi: false, typeRow: null,
+      dialog: dialogAbove(lines, start, start, top) }, at: footer, start }
+  }
 
-  return {
+  const command = engine === 'claude' ? claudeCommand(lines, start, raw, engine) : codexCommand(lines, start, raw, engine)
+  const found = (read: ReadCommand | null, rows: QuestionRow[]): FoundDialog => ({
     view: {
       kind: 'question',
       ...(enterSubmits ? { enterSubmits } : {}),
-      ...commandCard(engine === 'claude' ? claudeCommand(lines, start, raw, engine) : codexCommand(lines, start, raw), answerable, question),
+      ...commandCard(read, rows, question),
       multi: checkbox,
       typeRow,
       dialog: dialogAbove(lines, start, footer, top),
     },
     at: footer,
     start,
-  }
+  })
+  const once = command?.once
+  return { ...found(command, answerable), ...(once && { once: found({ ...command, command: once.command, whole: true },
+    answerable.map((row) => row.number === once.row ? { ...row, onComputer: true } : row)) }) }
 }
 
 /** A row of Claude Code's question behind its gutter. */

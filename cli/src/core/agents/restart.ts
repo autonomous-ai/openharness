@@ -179,6 +179,8 @@ export interface RestartDeps {
   agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute' | 'releaseRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   terminalHintMachineName: () => string
   announceSession: (session: RegisteredSession) => void
+  /** A look at the relaunched agent, as a create's: what its new engine draws is read as a launch's (#6250). */
+  attach: (session: RegisteredSession) => void
   refreshGridAssignment: (session: RegisteredSession) => void
   relaunchOverrides: LaunchHelpers['relaunchOverrides']
   downgradedPermission: LaunchHelpers['downgradedPermission']
@@ -198,7 +200,7 @@ export interface RestartDeps {
 export function createAgentRestarter({
   native: inspectNative,
   restartJobs, registry, purgeBusy, stopJobs, pinnedControls, terminals, sameRestartTarget, agentReconciler,
-  terminalHintMachineName, announceSession, refreshGridAssignment, relaunchOverrides, downgradedPermission,
+  terminalHintMachineName, announceSession, attach, refreshGridAssignment, relaunchOverrides, downgradedPermission,
   liveBypassPermission, paneSwapDeps, restartHeld, moveHeld, startAgain, homeRestart,
 }: RestartDeps) {
   /**
@@ -429,6 +431,7 @@ export function createAgentRestarter({
           // And the row learns the home it came back in.
           ...(source !== session ? { home: { home: source.claudeHome!, transcriptPath: source.transcriptPath!, resumeOnly: session.resumeOnly === true } } : {}) }, operation)
       if (typeof refreshed === 'string') return changed
+      attach(refreshed)
       // A grid's name is one the person can choose, short enough to be guessed from a hash: the log says only that it is one.
       console.log(`[restart] ${sid(session.agentId)} ${engine} · ${outcome.resumed ? 'resumed' : 'fresh session'}`
         + (session.gridLaunch ? ' · on a grid' : ''))

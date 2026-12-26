@@ -10,7 +10,6 @@ import { join } from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
-  codexRowKeys,
   isApprovalDialog,
   matchRow,
   parseEngineQuestionPane,
@@ -64,6 +63,9 @@ const AMP = `
 `
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+
+/** Codex's capture draws two of its question's four answers (#6258): here those two are all. */
+const CODEX = fixture('codex').replace('option 1/4', 'option 1/2')
 
 describe('shapeQuestions — the edges', () => {
   it('prefers prompt over question, and falls back to header, then to the position', () => {
@@ -122,7 +124,7 @@ describe('parseEngineQuestionPane — every engine\'s route', () => {
   })
 
   it('codex: the label before the description column, Enter submits; nothing on screen is nothing', () => {
-    const view = asQuestion(parseEngineQuestionPane('codex', fixture('codex')))
+    const view = asQuestion(parseEngineQuestionPane('codex', CODEX))
     expect(view.rows.map((r) => r.label)).toEqual(['Red', 'Green'])
     expect(view.enterSubmits).toBe(true)
     expect(parseEngineQuestionPane('codex', CLOSED)).toBeNull()
@@ -318,11 +320,6 @@ describe('a stale `Approve …` header (regression: a header from an earlier dia
 
 describe('keys and matching', () => {
   const row = { number: '2', label: 'Green', checked: false }
-
-  it('codex: a digit then Enter only where Enter submits', () => {
-    expect(codexRowKeys(row, { kind: 'question', question: 'q', rows: [row], multi: false, typeRow: null, enterSubmits: true })).toEqual(['2', 'Enter'])
-    expect(codexRowKeys(row)).toEqual(['2'])
-  })
 
   it('matchRow: nothing for an empty answer; a longer answer matches a label of 3+ characters it starts with', () => {
     const rows = [{ number: '1', label: 'No', checked: false }, { number: '2', label: 'Tea', checked: false }]
@@ -577,16 +574,26 @@ describe('AskQuestionController — engines whose rows are walked, not numbered'
 
   it('kilo: Right to the row, then Enter', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([fixture('kilo'), CLOSED], { engine: 'kilo' })
-    expect(await r.controller.answer({ requestId: idOf(fixture('kilo'), 'kilo'), sessionId: 's1', answers: { 'Access external directory /private/etc': 'Reject' } })).toEqual({ ok: true })
+    const pane = readFileSync(join(__dirname, '__fixtures__', 'kilo-7.11.3-120x40.txt'), 'utf8')
+    const r = rig([pane, CLOSED], { engine: 'kilo' })
+    const question = asQuestion(parseEngineQuestionPane('kilo', pane)).question
+    expect(await r.controller.answer({ requestId: idOf(pane, 'kilo'), sessionId: 's1', answers: { [question]: 'Reject' } })).toEqual({ ok: true })
     expect(r.keys).toEqual(['Right', 'Right', 'Enter'])
   })
 
-  it('codex request_user_input: the digit, then Enter', async () => {
+  // Captured without its colours, the highlight is not seen: no row is pressed from afar (#6251).
+  it('kilo: a row of a list whose highlight is not seen is answered on the computer', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([fixture('codex'), CLOSED], { engine: 'codex' })
-    expect(await r.controller.answer({ requestId: idOf(fixture('codex'), 'codex'), sessionId: 's1', answers: { 'Which colour should the demo use?': 'Green' } })).toEqual({ ok: true })
-    expect(r.keys).toEqual(['2', 'Enter'])
+    const r = rig([fixture('kilo'), CLOSED], { engine: 'kilo' })
+    expect(await r.controller.answer({ requestId: idOf(fixture('kilo'), 'kilo'), sessionId: 's1', answers: { 'Access external directory /private/etc': 'Reject' } })).toMatchObject({ ok: false, detail: 'Answer it on the computer.' })
+    expect(r.keys).toEqual([])
+  })
+
+  it('codex request_user_input: the digit alone (#6262)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([CODEX, CLOSED], { engine: 'codex' })
+    expect(await r.controller.answer({ requestId: idOf(CODEX, 'codex'), sessionId: 's1', answers: { 'Which colour should the demo use?': 'Green' } })).toEqual({ ok: true })
+    expect(r.keys).toEqual(['2'])
   })
 })
 
@@ -604,12 +611,12 @@ describe('AskQuestionController — a dialog that will not settle', () => {
   it('after keying, waits out a scrolled dialog once — then calls it stuck, or done when it closes', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const answer = { requestId: idOf(fixture('codex'), 'codex'), sessionId: 's1', answers: { 'Which colour should the demo use?': 'Red' } }
-    const settles = rig([fixture('codex'), PARTIAL, CLOSED], { engine: 'codex' })
+    const answer = { requestId: idOf(CODEX, 'codex'), sessionId: 's1', answers: { 'Which colour should the demo use?': 'Red' } }
+    const settles = rig([CODEX, PARTIAL, CLOSED], { engine: 'codex' })
     expect(await settles.controller.answer(answer)).toEqual({ ok: true })
-    const stuck = rig([fixture('codex'), PARTIAL, PARTIAL], { engine: 'codex' })
+    const stuck = rig([CODEX, PARTIAL, PARTIAL], { engine: 'codex' })
     expect(await stuck.controller.answer(answer)).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question did not take the answer.' })
-    expect(stuck.keys).toEqual(['1', 'Enter'])
+    expect(stuck.keys).toEqual(['1'])
   })
 
   it('an answered dialog whose question stays blank is taken as submitted', async () => {
@@ -757,7 +764,7 @@ describe('QuestionWatcher — polling', () => {
 
   it('keeps a question open while it is scrolled (partial), and a miss after it starts the count again', async () => {
     const PARTIAL = ['  3. Blue    Creates a calm accent.', '  4. None of the above', '  enter to submit answer | esc to interrupt'].join('\n')
-    const captures = [fixture('codex'), '', PARTIAL, '', '']
+    const captures = [CODEX, '', PARTIAL, '', '']
     let i = 0
     const gone: string[] = []
     const w = new QuestionWatcher({

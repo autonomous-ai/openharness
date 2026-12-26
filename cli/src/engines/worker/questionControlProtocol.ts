@@ -28,8 +28,7 @@ const row = (value: unknown): value is QuestionRow => record(value) && fields(va
   && (value.walk === undefined || value.walk === 'right' || value.walk === 'down')
 export function questionControlStep(value: unknown): value is QuestionStep {
   if (!record(value) || !controlSize(value)) return false
-  if (value.kind === 'select') return fields(value, ['kind', 'row', 'enterSubmits']) && row(value.row)
-    && (value.enterSubmits === undefined || typeof value.enterSubmits === 'boolean')
+  if (value.kind === 'select') return fields(value, ['kind', 'row']) && row(value.row)
   if (value.kind === 'text') return fields(value, ['kind', 'row', 'text']) && row(value.row) && text(value.text)
   if (value.kind === 'review') return fields(value, ['kind', 'key']) && (digit(value.key) || value.key === 'Enter')
   if (value.kind === 'press') return fields(value, ['kind', 'key']) && queuedKey(value.key)

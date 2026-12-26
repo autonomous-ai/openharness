@@ -40,6 +40,11 @@ export function screenCapture(value: unknown): value is string {
   return text(value) && Buffer.byteLength(value) <= SCREEN_CAPTURE_BYTES
 }
 
+/** How wide a pane is, where its terminal said it: no wider than the longest line a capture can hold. */
+export function screenCols(value: unknown): value is number | undefined {
+  return value === undefined || (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= SCREEN_CAPTURE_BYTES)
+}
+
 // A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
 // (2.1.351, #5640): row 0 only with a walk. A row answered on the computer is marked `onComputer: true` alone (#5640).
 function questionRow(value: unknown): value is QuestionRow {

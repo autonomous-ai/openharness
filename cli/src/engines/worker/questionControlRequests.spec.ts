@@ -8,7 +8,7 @@ import { questionControlStep, questionControlAction, QUESTION_CONTROL_APPLY as A
   QUESTION_CONTROL_IN_FLIGHT, QUESTION_CONTROL_QUERY_MS, QUESTION_CONTROL_WAIT_MS } from './questionControlProtocol.js'
 
 const row = { number: '2', label: 'Coffee', checked: false }
-const step: QuestionStep = { kind: 'select', row, enterSubmits: true }
+const step: QuestionStep = { kind: 'select', row }
 const request = { version: 1, token: 'a'.repeat(64), step, requestId: 'core-request' }
 const asker = { owner: true, local: true }
 const denied = { version: 1, error: 'ANSWER_FAILED' }
@@ -54,7 +54,7 @@ describe('private question-control worker', () => {
       expect(query).toBe('engine.questionControl'); expect(payload.token).toBe(request.token)
       keys.push(payload.action.key ?? `text:${payload.action.text}`)
     }
-    expect(keys).toEqual([...(engine === 'codex' ? ['2', 'Enter'] : ['2']), '2', '2', 'text:My answer', 'Enter', '2', 'Tab', '2', 'text:Custom choice', 'Enter', 'Tab', 'Enter'])
+    expect(keys).toEqual(['2', '2', '2', 'text:My answer', 'Enter', '2', 'Tab', '2', 'text:Custom choice', 'Enter', 'Tab', 'Enter'])
   })
 
   it('presses Shift+Left or Shift+Right as a step of its own: one key, then the repaint wait (#5520)', async () => {
@@ -92,7 +92,7 @@ describe('private question-control worker', () => {
   })
 
   it('bounds the step and effect vocabulary, including total payload bytes', () => {
-    for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: 1 }, { ...step, row: { ...row, number: 'C-c' } },
+    for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: true }, { ...step, row: { ...row, number: 'C-c' } },
       { ...step, row: { ...row, walk: 'up' } }, { kind: 'text', row, text: 'a\u0000b' }, { kind: 'text', row, text: 'x'.repeat(32769) },
       { kind: 'review', key: 'C-c' }, { kind: 'multiple', rows: Array(100).fill(row) }, { kind: 'multiple', rows: [], freeText: { row, text: 2 } },
       { kind: 'multiple', rows: Array(5).fill({ ...row, label: 'x'.repeat(262144) }) }]) expect(questionControlStep(value)).toBe(false)

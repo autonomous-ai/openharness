@@ -16,7 +16,7 @@ const TAIL_MASKED = /\[secret\][.,;:!?()[\]{}"'`]*$/
 const HEAD_MASKED = /^[.,;:!?()[\]{}"'`]*\[secret\]/
 // A private key's END line, as secretMask.ts's shape ends it. A head cut that fell inside the key leaves its body before
 // this line with no BEGIN, which no shape matches.
-const PRIVATE_KEY_END = /-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----\s*/
+const PRIVATE_KEY_END = /-----END[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----\s*/
 // One code unit of JS `\s`, the tail cut's regex's own set. No `g` or `y`: a `lastIndex` kept between tests would skip
 // characters.
 const WHITE_SPACE = /\s/

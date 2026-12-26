@@ -26,6 +26,7 @@ export const TOAST_LINES = {
   sent: 'Sent to {name}.',
   stayed_busy: 'Not sent: {name} stayed busy.',
   no_answer: 'Not sent: {name} did not answer.',
+  not_stopped: "{name} didn't stop.",
   refused: 'Not sent: {app} refused it.',
   // A pane's app with a setting only the person can change (#5345): its host names the kind (PaneLineKind).
   rex_remote_control: 'Rex: turn on Remote Control',

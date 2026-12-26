@@ -795,7 +795,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const screens = createScreens({ handles: isolatedScreen, transport: screenTransport, resolve: id => registry.resolve(id),
-    inline: (engine, capture, waiting) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture, waiting),
+    inline: (engine, capture, waiting, cols) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture, cols) : inProcessScreen(engine, capture, waiting, cols),
     waiting: async (session) => {
       const runtime = primaryRuntime(session)
       return otherStreams.waiting(session.sessionId, (await terminals.backendFor(runtime)?.paneInfo(runtime))?.rows ?? null)
@@ -1127,8 +1127,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   for (const service of frameParts.services) serviceHost.onOff(service, () => frameParts.disabled(service))
   // Models (services/models.ts), started below: what an agent's frame says of its grid, from memory.
   gridAnnotationRef = (grid) => (ports.models ?? MODELS_OFF).annotation(grid)
-  // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a resume, a
-  // start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
+  // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a restart, a
+  // resume, a start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
   const agentHere = (s: RegisteredSession): void => { agentLife.running(s); questionWatcher.readLaunch(s) }
   // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit. Its
   // launch read's record goes with it (#5650).
@@ -1310,7 +1310,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
       if (typed) personTyped?.(agentId)
-      const grid = registry.resolve(agentId)?.grid
+      // An answer by hand, maybe, to the question its terminal stands at (#6250).
+      const row = registry.resolve(agentId)
+      if (typed && row) questionWatcher.typed(row)
+      const grid = row?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
       if (typed) ports.agentCleanup?.typed(agentId)
@@ -3191,6 +3194,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     terminalHintMachineName,
     refreshGridAssignment: gridAssignments.refresh,
     announceSession,
+    attach: agentHere,
     relaunchOverrides,
     downgradedPermission,
     liveBypassPermission,

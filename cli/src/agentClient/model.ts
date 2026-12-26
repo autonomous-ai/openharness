@@ -27,6 +27,9 @@ export interface Frame {
   /** The commands it still runs with its turn over, from the background service. Another computer may have sent it, so
    *  `backgroundOf` reads it. */
   background?: unknown
+  /** `failed` when its last turn ended in an error, until its next (lib/agentFrame.ts). Another computer may have sent
+   *  it, so `lastTurnIn` reads it. */
+  lastTurn?: unknown
   /** The daemon's sentence for a state it names (lib/agentFrame.ts): a hold, or a reader rebuilding. */
   namedState?: string
   /** Its launch; `failed`, live or stopped, is one that started nothing, with its code and words. */
@@ -82,6 +85,8 @@ export interface Row extends AgentAccount {
   state: State
   /** The commands it still runs, only with its turn over (`backgroundIn`): beside `working` too, that is what it means. */
   background?: Background
+  /** Its last turn failed and nothing it does since says more (`lastTurnIn`): the state shown is failed. */
+  lastTurn?: 'failed'
   folder: string | null
   branch: string | null
   /** 'person', 'you' (the caller), or the name of the harness that started it. */
@@ -154,15 +159,24 @@ export function backgroundOf(frame: Pick<Frame, 'background'>): Background | nul
   return Number.isInteger(count) && (count as number) > 0 ? { count: count as number, ...(waits === true ? { waits } : {}) } : null
 }
 
-/** The one place that says the word: idle with a count, or working with one that `waits`. A turn's start and the count's
- *  end cross on their way here, so `working` with a bare count is an agent at work. */
-export function stateShown(state: State, background: Background | null | undefined): State | 'background' {
-  return background && (state === 'idle' || (state === 'working' && background.waits)) ? 'background' : state
+/** Its turn is over: idle, or working with a count that `waits`. A turn's start and the count's end cross on their way
+ *  here, so `working` with a bare count is an agent at work. */
+const turnOver = (state: State, background: Background | null | undefined): boolean =>
+  state === 'idle' || (state === 'working' && !!background?.waits)
+
+/** The one place that says the word: with its turn over, failed when that turn ended in an error, else background while
+ *  commands it started still run. */
+export function stateShown(state: State, background: Background | null | undefined, lastTurn?: 'failed'): State | 'background' {
+  return !turnOver(state, background) ? state : lastTurn ?? (background ? 'background' : state)
 }
 
-/** What a JSON answer says beside [state]: the count, only where the state shown is background. */
+/** What a JSON answer says beside [state]: the count, only with the turn over. */
 export const backgroundIn = (state: State, background: Background | null): { background?: Background } =>
-  background && stateShown(state, background) === 'background' ? { background } : {}
+  background && turnOver(state, background) ? { background } : {}
+
+/** And that the turn failed, only where the state shown is failed for it. */
+export const lastTurnIn = (state: State, background: Background | null, { lastTurn }: Pick<Frame, 'lastTurn'>): { lastTurn?: 'failed' } =>
+  lastTurn === 'failed' && turnOver(state, background) ? { lastTurn } : {}
 
 /** The sentences only the person can clear. Any other is a state Harness recovers from by itself: a sentence from a
  *  newer daemon is one too, so a client never tells the person to fix what it does not know. */
@@ -270,6 +284,7 @@ export function rowsOf(frames: Frame[], ctx: RowContext): Row[] {
       machine: ctx.machine,
       state,
       ...backgroundIn(state, backgroundOf(frame)),
+      ...lastTurnIn(state, backgroundOf(frame), frame),
       folder: frame.project?.worktree && frame.project.root ? frame.project.root : frame.project?.cwd ?? null,
       branch: frame.project?.branch ?? null,
       startedBy: yours ? 'you' : parent ? parent.by.name || parent.by.agentId.slice(0, 8) : 'person',

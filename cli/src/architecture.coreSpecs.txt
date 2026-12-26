@@ -20,6 +20,7 @@ accounts/setup.spec.ts
 accounts/store.spec.ts
 accounts/switcher.spec.ts
 accounts/watch.spec.ts
+agentClient/backgroundShown.spec.ts
 agentClient/commands.spec.ts
 agentClient/computerUse.spec.ts
 agentClient/daemon.spec.ts
@@ -306,9 +307,12 @@ engines/approvalRules.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
+engines/claude/firstRunTheme358.spec.ts
+engines/claude/hiddenAnswers.spec.ts
 engines/claude/lists.spec.ts
 engines/claude/live.spec.ts
 engines/claude/restartProfile.spec.ts
+engines/claude/resumeQuestion358.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
 engines/claude/startDialogs358.spec.ts
@@ -316,13 +320,17 @@ engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
 engines/claude/wrappedQuestion.spec.ts
 engines/codex/asyncQuestions.spec.ts
+engines/codex/hiddenAnswers.spec.ts
 engines/codex/lastTurn.spec.ts
 engines/codex/live.spec.ts
+engines/codex/narrowApproval.spec.ts
 engines/codex/providerMove.spec.ts
+engines/codex/questionForm.spec.ts
 engines/codex/restartProfile.spec.ts
 engines/codex/screenHolds.spec.ts
 engines/codex/subagent.spec.ts
 engines/codex/waitingQuestions.spec.ts
+engines/commandWidth.spec.ts
 engines/cursor/home.spec.ts
 engines/cursor/localE2e.spec.ts
 engines/cursor/pendingTasks.spec.ts
@@ -385,6 +393,7 @@ engines/kit/nativePaths.windows.spec.ts
 engines/kit/nativeVersion.spec.ts
 engines/kit/notifyHooks.spec.ts
 engines/kit/pane.spec.ts
+engines/kit/pane.stripAnsi.spec.ts
 engines/kit/processFacts.spec.ts
 engines/kit/projectFolder.spec.ts
 engines/kit/questionPane.spec.ts
@@ -413,6 +422,7 @@ engines/launchPrep.golden.spec.ts
 engines/launchPrep.spec.ts
 engines/launchShapes.golden.spec.ts
 engines/launches.spec.ts
+engines/linkedCard.spec.ts
 engines/nativeDescriptors.golden.spec.ts
 engines/nativeHookPreparation.spec.ts
 engines/nativeHooks.eager.spec.ts
@@ -744,6 +754,7 @@ lib/openInBrowser.spec.ts
 lib/openTabProtection.spec.ts
 lib/openclawStore.spec.ts
 lib/osClipboard.spec.ts
+lib/ownQuestion.spec.ts
 lib/ownerCommands.spec.ts
 lib/paneEngineProcess.probe.spec.ts
 lib/paneEngineProcess.spec.ts
@@ -909,6 +920,7 @@ lib/stoppedAgents.spec.ts
 lib/subscriptionModel.spec.ts
 lib/tabKeyWire.spec.ts
 lib/tabRelayWire.spec.ts
+lib/teamWriteHold.spec.ts
 lib/terminalActivity.spec.ts
 lib/terminalAgentDiscovery.codexHome.spec.ts
 lib/terminalAgentDiscovery.cycle.spec.ts

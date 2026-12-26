@@ -19,8 +19,8 @@ It passes one approved `QuestionStep` to a control port bound before that first 
   name; no other shifted key is a step.
 
 The native facets own key selection, text entry and repaint timing. The worker receives neither
-the pending answer map nor a terminal locator. Codex's digit-then-Enter question behavior and
-digit-only approval behavior remain distinct, as recorded in the existing fixtures. Other engines
+the pending answer map nor a terminal locator. In Codex a digit answers, alone, in a
+question and in an approval (#6262). Other engines
 keep their legacy navigation until their own migration batches.
 
 ## Revocable effects
@@ -61,8 +61,8 @@ transport without changing its contract.
 
 `cli/e2e/engineQuestionControl.e2e.ts` runs the routed path on a real private daemon. The fake engine
 signals the worker the moment a chosen keystroke of one step reaches it, so each stop lands inside the
-step: Claude Code's worker killed or frozen between two toggles of a multi-select, and Codex's between
-the digit and its Enter. The answer fails as ANSWER_FAILED, as does one sent while no worker runs
+step: Claude Code's worker killed or frozen between two toggles of a multi-select (Codex's steps are one
+key). The answer fails as ANSWER_FAILED, as does one sent while no worker runs
 (nothing is typed inline instead), no later key of the step reaches the pane after the worker is gone
 or replaced, the other engine's agent finishes a turn and core answers requests during the outage, core
 never restarts, and a different new answer then succeeds. A worker frozen past the step's deadline is

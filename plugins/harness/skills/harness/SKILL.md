@@ -1,6 +1,6 @@
 ---
 name: harness
-description: Harness runs coding agents (Claude Code, Codex and others) as harnesses, sessions the person can watch and join in the Harness app, on this computer or their other machines. Use it to start another agent on work that can run beside yours, needs another agent's view (a review, a second opinion from Codex), takes long, or belongs in its own folder; then wait for it, read its answer and close it. Do small, quick work yourself, and quick fan-out inside one task with your own sub-agents.
+description: Harness runs coding agents (Claude Code, Codex and others) as harnesses, sessions the person can watch and join in Tim, the Harness app, on this computer or their other machines. Use it to start another agent on work that can run beside yours, needs another agent's view (a review, a second opinion from Codex), takes long, or belongs in its own folder; then wait for it, read its answer and close it. Do small, quick work yourself, and quick fan-out inside one task with your own sub-agents.
 ---
 
 # Harness
@@ -49,7 +49,7 @@ Every harness you start spends the person's tokens. Start one only for work that
 4. **belongs in its own folder**, or on another of the person's machines (`harness machines` lists them).
 
 Do quick work yourself, and a quick parallel search or edit inside your own task with your own sub-agents:
-cheaper and faster. Close each harness once you have its answer. Everything you start appears in Harness, where
+cheaper and faster. Close each harness once you have its answer. Everything you start appears in Tim, where
 the person can watch and step in.
 
 ## New harness or an existing one

@@ -5,7 +5,8 @@ import { checkFolder, checkFolderAgain, type FolderAnswer } from '../../lib/fold
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
 import { CLAUDE_EFFORTS } from './launch.js'
 import { listClaudeModels, type ClaudeListedModel } from './lists.js'
-import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVersion, readJson, record, showEffort, stripAnsi, text, versionAtLeast } from '../kit/runtime.js'
+import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVersion, readJson, record, showEffort, text, versionAtLeast } from '../kit/runtime.js'
+import { stripAnsi } from '../kit/pane.js'
 
 const BASIC_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const CLAUDE_ALIASES = ['default', 'opus', 'fable', 'sonnet', 'haiku'] as const

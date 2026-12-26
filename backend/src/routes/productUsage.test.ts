@@ -43,6 +43,34 @@ it('keeps a report with a name this backend does not know yet, without that name
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { turns_started: 2, health_cli_report_unknown_metric: 1 } })
 })
+it('accepts exactly the 25 Desktop stall names', async () => {
+  const places = ['clipboard', 'process_start', 'file_io', 'file_sync', 'socket_wait', 'webview',
+    'text_layout', 'raster_wait', 'swift_handler', 'dart', 'other']
+  const names = [...places.flatMap(place => [
+    `health_desktop_stall_${place}_1s_to_5s`, `health_desktop_stall_${place}_over_5s`,
+  ]), 'health_desktop_stall_watched', 'health_desktop_stall_day_over_1s', 'health_desktop_stall_day_over_5s']
+  expect(PRODUCT_USAGE_METRICS.filter(name => /^health_\w+_stall_/.test(name)).sort()).toEqual([...names].sort())
+
+  const context = { surface: 'desktop', release: '1.2.73', platform: 'macos', channel: 'production' }
+  const counters = Object.fromEntries(names.map(name => [name, 1]))
+  const payload = { ...good, context, counters }
+  expect((await submit(payload)).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', payload)
+
+  const unknown = { health_desktop_stall_PRIVATE_CANARY_over_5s: 1, health_cli_stall_watched: 1 }
+  const mixed = await submit({ ...payload, counters: { ...counters, ...unknown } })
+  expect(mixed.statusCode).toBe(200)
+  expect(mixed.body).not.toContain('PRIVATE_CANARY')
+  expect(methods.ingestProductUsage).toHaveBeenLastCalledWith('account',
+    { ...payload, counters: { ...counters, health_desktop_report_unknown_metric: 1 } })
+
+  const rejected = await submit({ ...payload, counters: unknown })
+  expect(rejected.statusCode).toBe(400)
+  expect(rejected.body).not.toContain('PRIVATE_CANARY')
+  expect((await app.inject({ method: 'POST', url: '/api/product-usage/report', payload })).statusCode).toBe(401)
+  expect((await submit({ ...payload, counters: { health_desktop_stall_watched: -1 } })).statusCode).toBe(400)
+  expect(methods.ingestProductUsage).toHaveBeenCalledTimes(2)
+})
 it('an older CLI\'s report naming not_leader or leads_tab keeps its known counters and is marked', async () => {
   // Gone with the tab leader (#5165): a CLI from before still counts them, and its report is not refused for it.
   const context = { surface: 'cli', release: '0.7.38', platform: 'macos', channel: 'production' }

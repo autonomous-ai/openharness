@@ -99,9 +99,7 @@ void main() {
     // Split in two, the way the CLI says it, so it reads and types in halves.
     expect(find.text('1234 5678'), findsOneWidget);
     expect(
-      find.text(
-        'Harness ▸ Settings ▸ Sign in a computer ▸ Type a code instead',
-      ),
+      find.text('Tim ▸ Settings ▸ Sign in a computer ▸ Type a code instead'),
       findsOneWidget,
     );
     expect(find.text('Machines ▸ Approve a device'), findsOneWidget);
@@ -157,7 +155,7 @@ void main() {
     );
     expect(find.byKey(const Key('login-phone-qr')), findsOneWidget);
     expect(
-      find.text('On your phone: Harness ▸ Settings ▸ Sign in a computer'),
+      find.text('On your phone: Tim ▸ Settings ▸ Sign in a computer'),
       findsOneWidget,
     );
     expect(find.text('New code in 0:45'), findsOneWidget);

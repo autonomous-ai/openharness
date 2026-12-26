@@ -298,7 +298,7 @@ final RegExp _codexReason = RegExp(r'^Reason: ');
 
 /// What an engine draws for the rows it left out: of a command, of a dialog longer than the pane, of its answers.
 final RegExp _leftOut = RegExp(
-  r'^\s*(?:\[… \d+ lines?\]|[↑↓] \d+ more\b|option \d+/\d+\b)',
+  r'^\s*(?:\[… \d+ lines?\]|[↑↓] \d+ more\b|[↑↓] \d+\. |\+\d+ more\b|option \d+/\d+\b)',
 );
 
 /// The start of the commands an answer would let run unasked.
@@ -320,7 +320,7 @@ final RegExp _claudeCommand = RegExp(r'^\S+ command\b');
 
 /// What Claude Code says of an approval it doesn't show in full, and where it cuts a long name.
 final RegExp _claudeHidden = RegExp(
-  r'cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|…',
+  r'cannot be (?:reviewed|shown in full)|too (?:large|much) to (?:preview|show)|too deeply nested to render|could not be parsed for preview|was not previewed|…',
 );
 
 /// What it asks of a page, the last rows of a fetch's box.
@@ -339,6 +339,21 @@ final RegExp _claudeSaid = RegExp(r'^[⏺●❯✻]|^\s*⎿');
 /// read as others only by those that turn letters around, [_turned].
 final RegExp _unseen = RegExp(
   r'[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2800]',
+  unicode: true,
+);
+
+/// Letters a terminal draws wider than the engine counts them, so the end of
+/// their row is out of sight. The computer's reader has the same, and how they
+/// were measured (`RUNS_ON`, cli/src/engines/kit/questionPane.ts).
+final RegExp _drawnWider = RegExp(
+  r'[\u261d\u26f9\u270c\u270d\u3248-\u324f\u{1f1e6}-\u{1f1ff}\u{1f3cb}\u{1f3cc}\u{1f3fb}-\u{1f3ff}\u{1f574}\u{1f575}\u{1f590}]|(?=\p{Grapheme_Extend})[\p{Mc}\p{Lm}]|[\u0d4e\ua8fa\u{111c2}\u{111c3}\u{1193f}\u{11941}\u{11a3a}\u{11a84}-\u{11a89}\u{11d46}\u{11f02}]|[\u00ad\u0605\u070f\u0890\u0891\u08e2\u3164\ufeff\uffa0]|(?<!(?![\u{1f6d8}\u{1fa70}-\u{1faff}])\p{Extended_Pictographic}|[\d#*](?=\ufe0f\u20e3))\ufe0f',
+  unicode: true,
+);
+
+/// And those it draws narrower: old letters of the screen stay in the row
+/// (`FALLS_SHORT` there).
+final RegExp _fallsShort = RegExp(
+  r'[\p{Mc}\u17a4\u17d8\u2630-\u2637\u268a-\u268f\u2d7f\u4dc0-\u4dff\u{110bd}\u{110cd}\u{1171e}\u{1d300}-\u{1d356}\u{1d360}-\u{1d376}\u{1fa89}\u{1fa8f}\u{1fabe}\u{1fac6}\u{1fadc}\u{1fadf}\u{1fae9}]',
   unicode: true,
 );
 
@@ -618,12 +633,29 @@ QuestionPaneView? parseQuestionLines(
         inOrder &&
         _areAnswers(lines, rowsAt) &&
         !dialog.any(_leftOut.hasMatch) &&
+        (!approval ||
+            engine != QuestionEngine.codex ||
+            _codexMark.hasMatch(lines[start])) &&
+        // An approval's mark on a later row: a low pane may have rows of its command in the place of those over it. Its
+        // other dialogs of a yes have another footer.
+        (engine != QuestionEngine.codex ||
+            enterSubmits ||
+            asyncQuestion ||
+            !lines[footer].contains('to confirm') ||
+            !rows.any((row) => _yes.hasMatch(row.label)) ||
+            !rowsAt.any((at) => at > start && lines[at].startsWith('›'))) &&
         !dialog.any(_turned.hasMatch) &&
         !((approval || asked.command) &&
-            _letsDo(
-              drawn.sublist(asked.from, start),
-              engine,
-            ).any(_unseen.hasMatch)),
+            _letsDo(drawn.sublist(asked.from, start), engine).any(
+              (line) =>
+                  _unseen.hasMatch(line) ||
+                  _drawnWider.hasMatch(line) ||
+                  _fallsShort.hasMatch(line),
+            )) &&
+        // A row that runs on over the command's may be a reason's or a reply's.
+        !(approval &&
+            engine == QuestionEngine.codex &&
+            lines.take(start).any(_drawnWider.hasMatch)),
     command: asked.command,
     tabbed: asked.tabbed,
     // A narrow pane breaks the footer at a `|`.
@@ -707,6 +739,12 @@ _Asked _codexAsked(
       .take(start)
       .toList()
       .lastIndexWhere((line) => line.isNotEmpty && !line.startsWith(' '));
+  // One of its own approvals in a low pane, whatever reads as its title here: each has a No.
+  final hidesNo =
+      !async &&
+      !form &&
+      rows.any((row) => _yes.hasMatch(row.label)) &&
+      !rows.any((row) => _no.hasMatch(row.label));
   final titles = [
     for (var i = said + 1; i < start; i++)
       if (_codexTitle.hasMatch(_paragraphAt(lines, i)) ||
@@ -723,6 +761,7 @@ _Asked _codexAsked(
       whole:
           !approval &&
           !form &&
+          !hidesNo &&
           said >= math.max(top, ended) &&
           !_row.hasMatch(lines[said]) &&
           (!async || _codexQueue.hasMatch(lines[said])),
@@ -752,7 +791,7 @@ _Asked _codexAsked(
                   : asked,
             ),
       from: titles.first,
-      whole: whole,
+      whole: whole && !hidesNo && !_codexAllows.hasMatch(title),
       command: false,
       tabbed: false,
     );
@@ -773,6 +812,7 @@ _Asked _codexAsked(
     from: titles.first,
     whole:
         whole &&
+        approval &&
         lines.skip(start).any((line) => line.startsWith('›')) &&
         // One `$ ` starts a command, under Codex's own rows alone; no other approval has one.
         asked.where(_codexDollar.hasMatch).length == (run ? 1 : 0) &&
@@ -1057,6 +1097,18 @@ final RegExp _elicitationFooter = RegExp(
   r'\bto (cancel|navigate)\b',
   caseSensitive: false,
 );
+
+final RegExp _yes = RegExp(r'^Yes\b'), _no = RegExp(r'^No\b');
+
+/// The titles of Codex's own approvals, which all draw a No: with none in sight, a low pane hides some of the answers.
+final RegExp _codexAllows = RegExp(
+  r'^(?:Would you like to |Do you want to approve network access to )',
+);
+
+/// Codex's mark on an approval's row 1, in the pane's first column, where no row
+/// of its command stands: the rows from it down are Codex's. With the mark
+/// further down, a low pane may have rows of the command in their place.
+final RegExp _codexMark = RegExp(r'^› 1\. ');
 
 /// The elicitation's title — `MCP server “claude.ai Supabase” requests your
 /// input` — which a narrow pane wraps after `requests`.

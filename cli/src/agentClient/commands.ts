@@ -44,7 +44,7 @@ import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
 import { helpAsked } from '../lib/helpAsked.js'
 import { PROGRAM_TOKEN_FLAG, ProgramRecords, programMay, readProgramToken, sameHash, type ProgramHarness, type ProgramInput } from './program.js'
-import { asSaid, backgroundIn, backgroundOf, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, shownName, stateShown, type Background, type Row, type State } from './model.js'
+import { asSaid, backgroundIn, backgroundOf, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, lastTurnIn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, shownName, stateShown, type Background, type Row, type State } from './model.js'
 
 export { PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 
@@ -889,7 +889,7 @@ export function formatRows(rows: Row[], now: number, on = 'this machine'): strin
   const account = (value: string): string => accounts ? `${clip(value, accounts).padEnd(accounts)}  ` : ''
   const head = `${'NAME'.padEnd(width)}  ${'AGENT'.padEnd(11)}  ${'STATE'.padEnd(11)}  ${'STARTED BY'.padEnd(12)}  ${'ACTIVE'.padEnd(6)}  ${account('ACCOUNT')}FOLDER`
   const lines = shown.map((r) => {
-    const line = `${clip(r.name, width).padEnd(width)}  ${clip(r.agent, 11).padEnd(11)}  ${stateShown(r.state, r.background).padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account || '-')}${folderSaid(r.folder, r.branch)}`
+    const line = `${clip(r.name, width).padEnd(width)}  ${clip(r.agent, 11).padEnd(11)}  ${stateShown(r.state, r.background, r.lastTurn).padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account || '-')}${folderSaid(r.folder, r.branch)}`
     // Why it started nothing comes first: what it was about never ran. Then the dialog it waits on, the one thing to do.
     const about = r.failure ? failedLine(r.failure) : r.needsYou ? needsYouSaid(r.needsYou) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
     return about ? `${line}\n${' '.repeat(2)}${clip(shownOneLine(about), 200)}` : line
@@ -921,7 +921,8 @@ async function inspectRows(daemon: Daemon, rows: Row[], frames: readonly Frame[]
     if (screen) {
       row.state = screen === 'draft' ? 'idle' : screen
       delete row.background
-      Object.assign(row, backgroundIn(row.state, runs))
+      delete row.lastTurn
+      Object.assign(row, backgroundIn(row.state, runs), lastTurnIn(row.state, runs, frame))
     }
     if (dialog) row.needsYou = dialogLine(dialog)
   }))
@@ -1203,14 +1204,15 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       // its screen shows.
       const { screen, background, runs, dialog } = screenRead(t.frame) ? await inspect(t) : { screen: null, background: null, runs: null, dialog: null }
       const state: State = screen === 'draft' ? 'idle' : screen ?? listed
-      const inBackground = backgroundIn(state, screen ? runs : backgroundOf(t.frame))
-      const shown = stateSaid(stateShown(state, inBackground.background))
+      const running = screen ? runs : backgroundOf(t.frame)
+      const over = { ...backgroundIn(state, running), ...lastTurnIn(state, running, t.frame) }
+      const shown = stateSaid(stateShown(state, over.background, over.lastTurn))
       const needsYou = dialog ? dialogLine(dialog) : null
       const parent = o.ledger.parentOf({ machineId: t.machineId, agentId: t.frame.id })
       const startedBy = p ? 'program' : t.yours ? 'you' : parent ? parent.by.name : 'person'
       if (flags.has('--work')) {
         const work = await workOf(t)
-        const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, ...inBackground, startedBy }
+        const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, ...over, startedBy }
         if (flags.has('--json')) s.out(JSON.stringify({ ...head, work }, null, 1))
         else for (const line of [shownOneLine(`${shownName(head.name, head.id)} on ${head.machine}: ${shown} · ${head.agent} · started by ${startedBy}`), ...workLines(work)]) s.out(line)
         return EXIT.ok
@@ -1227,12 +1229,12 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         : pendingTell && state !== 'needs-input' && state !== 'held' && state !== 'stopped' ? [{ run: step(s.env, 'wait', at), when: 'until it has taken the work you told it' }]
         // `close` and `tell` take no cloud harness.
         : showNext(s.env, state, t.yours && t.frame.location !== 'cloud', at, tellsHere(o, s.pane),
-          { background, runs: inBackground.background, sentence: named?.sentence })
+          { background, runs: over.background, sentence: named?.sentence })
       const cloud = cloudMeta(t.frame)
       const failure = failureOf(t.frame)
       const known = await accounts
       const result = {
-        name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, ...inBackground, startedBy,
+        name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, ...over, startedBy,
         folder: t.frame.project?.cwd ?? null, branch: t.frame.project?.branch ?? null,
         ask: turn?.ask ?? null, answer: clip(answer, chars), truncated: answer.length > chars, tools: turn?.tools ?? 0, next,
         ...(state === 'idle' ? { backgroundCommands: background } : {}),
@@ -1261,8 +1263,8 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         }
         for (const link of result.links ?? []) s.out(shownOneLine(`${link.label}: ${link.url}`))
         if (pendingTell) s.out(`It has not taken the work you told it ${ago(new Date(pendingTell.at).toISOString(), s.now())} ago yet: this answer is to the work before.`)
-        const running = inBackground.background?.count ?? background
-        if (running) s.out(backgroundSaid(running))
+        const count = over.background?.count ?? background
+        if (count) s.out(backgroundSaid(count))
         const said = formatNext(next)
         if (said) s.out(said)
       }
@@ -1521,7 +1523,7 @@ export function resumeCommand(argv: readonly string[], deps: ClientDeps = {}): P
 }
 
 /** Said when the person has not allowed it: `reply`'s switch, as resuming is only ever to give a closed harness more work. */
-export const RESUME_OFF_TEXT = `Programs may not open your closed harnesses again yet. ${askThePersonFirst('programs-reply', 'tell them which harness to resume, and they open it in Harness.')}`
+export const RESUME_OFF_TEXT = `Programs may not open your closed harnesses again yet. ${askThePersonFirst('programs-reply', 'tell them which harness to resume, and they open it in Tim.')}`
 
 /** The harness a resume's receipt says is open again, or why it is not, said for a program rather than the app. */
 export function resumedAgent(s: Setup, name: string, at: string, agentId: string, reply: Record<string, unknown>): Frame {
@@ -1562,7 +1564,7 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const caller = o.caller
       // The machine names the starter by its pane: an agent outside Harness, or the person, has none to tell from.
       if (!caller || caller.outside || !s.pane) {
-        throw new AgentClientError('NOT_YOURS', 'harness tell runs in the pane of the harness that started the one it tells. To talk to a harness yourself, open it in Harness.')
+        throw new AgentClientError('NOT_YOURS', 'harness tell runs in the pane of the harness that started the one it tells. To talk to a harness yourself, open it in Tim.')
       }
       if (!tellsOn(o.where.dataDir)) throw new AgentClientError('TELL_OFF', TELL_OFF_TEXT)
       t = await target(s, o, names[0], away)
@@ -2314,7 +2316,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       }
       const name = t.frame.name ?? t.frame.id.slice(0, 8)
       // `agent_close` has no cloud harness to close (lib/closeAgentService.ts): it answered "changed, try again" for good.
-      if (t.frame.location === 'cloud') throw new UsageError(`${name} runs in its maker's cloud: stop it in Harness. Its conversation is kept either way.`)
+      if (t.frame.location === 'cloud') throw new UsageError(`${name} runs in its maker's cloud: stop it in Tim. Its conversation is kept either way.`)
       if (o.orphan) throw new AgentClientError('NOT_YOURS', ORPHAN, 'ORPHAN')
       if (o.caller && o.caller.agentId === t.frame.id && t.machineId === o.where.machineId) {
         throw new AgentClientError('NOT_YOURS', 'That is your own harness. The person closes it.')
@@ -2732,7 +2734,7 @@ export async function agentOrigin(deps: ClientDeps = {}, record: Rpc = messagesR
       const target = at.local || at.machine === null || s.env[VIA_MCP_ENV] === '1' ? name : `${machineOption(at.machine)} ${name}`
       return {
         // The windows open it beside the caller's pane only for a harness in a pane on this computer.
-        effect: caller.outside || !at.local ? 'The person sees it in Harness.' : 'The person sees it in Harness, beside you.',
+        effect: caller.outside || !at.local ? 'The person sees it in Tim.' : 'The person sees it in Tim, beside you.',
         next: [{ run: step(s.env, 'wait', target), when: `until it has answered; then read it: ${step(s.env, 'show', target)}` }],
       }
     },

@@ -90,6 +90,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
     agentReconciler: { holdRoute: vi.fn((key: string) => () => deps.agentReconciler.releaseRoute(key)), releaseRoute: vi.fn() },
     terminalHintMachineName: () => 'studio',
     announceSession: vi.fn(),
+    attach: vi.fn(),
     refreshGridAssignment: vi.fn(),
     relaunchOverrides: vi.fn(async () => ({ ok: true, overrides: { env: { GRID_KEY: 'k' } } })) as never,
     downgradedPermission: vi.fn(async (_s, bypass: boolean) => ({ bypassPermission: bypass, permissionMode: 'auto' })) as never,
@@ -839,6 +840,17 @@ describe('restarting an agent', () => {
       const run = setup()
       expect(await run.restart('a1')).toEqual({ ok: true, session: expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: newProcess }), resumed: true })
       expect(restartAgent).toHaveBeenCalled()
+    })
+
+    // A question the old engine stood at is read as a launch's (#6250), not on the slow reads it was left to.
+    it('looks at the relaunched agent as a create looks at its own, and at none that did not come back', async () => {
+      const run = setup()
+      await run.restart('a1')
+      expect(run.deps.attach).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: 'a1', processIdentity: newProcess }))
+      const refused = setup()
+      vi.mocked(restartAgent).mockResolvedValueOnce({ ok: false, error: 'RESTART_FAILED', detail: 'gone' } as never)
+      expect(await refused.restart('a1')).toMatchObject({ ok: false })
+      expect(refused.deps.attach).not.toHaveBeenCalled()
     })
 
     it('and stops, touching nothing, when the operation is overtaken while the engine is looked for', async () => {

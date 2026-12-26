@@ -317,6 +317,29 @@ concentrated against `collector_days`. These four are counted only while the lat
 from the local CLI named counter vocabulary 2 or later (`x-harness-usage-vocabulary`), because an
 older proxy refused a whole report for one name it did not know; samples before a run's first answer
 count only their duration. Error hooks pass only framework/async categories.
+
+The backend accepts 25 `health_desktop_stall_` names first. Recording requires the later Desktop
+watcher and local CLI vocabulary 12. The watcher covers visible Desktop on the local Mac.
+In `usage:daily`, `health.daily[].desktopStalls` shows each UTC day's counts.
+
+- `watchedCollectorDays` (`health_desktop_stall_watched`) counts each collector once per watched day
+  in memory. Restarting Desktop, changing accounts or resetting the sharing choice can count the
+  same computer again that day.
+- `byPlace` counts each stall once. For each of `clipboard`, `process_start`, `file_io`, `file_sync`,
+  `socket_wait`, `webview`, `text_layout`, `raster_wait`, `swift_handler`, `dart` and `other`,
+  `from1sTo5s` (`health_desktop_stall_<place>_1s_to_5s`) counts stalls lasting at least one second
+  and under five. `over5s` (`health_desktop_stall_<place>_over_5s`) counts stalls lasting at least
+  five seconds. `events` sums all 22 buckets when the watched count is positive.
+- `daysOver1s` (`health_desktop_stall_day_over_1s`) and `daysOver5s` (`health_desktop_stall_day_over_5s`)
+  count watched collector-days with at least one stall reaching the respective threshold. Every
+  five-second day also counts for one second. Read the two counts separately.
+
+A positive watched count makes missing buckets and day counts zero. Without it, the report keeps
+observed counts and shows `null` for missing counts and `events`. Forced quits, early startup,
+hidden stalls, a missing proxy answer, sharing off and missed delivery can leave gaps. Each release
+or platform margin requires at least 20 `health_desktop_collector_days` for that day, regardless
+of the watched count.
+
 Desktop RSS samples once per minute and gateway RSS/CPU once per report tick (45 to 75 seconds, a
 minute on average); they describe those processes, not the whole machine or agents. Sampling adds
 no core timer, process enumeration, or subprocess.

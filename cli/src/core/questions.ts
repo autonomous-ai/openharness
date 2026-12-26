@@ -74,8 +74,8 @@ export function createQuestions({
     questionControlFor,
     getSession: (id) => resolve(id),
     capture: captureSized,
-    readQuestion: async (session, capture) => {
-      const read = await readQuestion(session, capture)
+    readQuestion: async (session, capture, cols) => {
+      const read = await readQuestion(session, capture, cols)
       return read.dialog === 'scrolled' || read.dialog === 'draft' ? read.dialog : read.question
     },
     sendText: submitTerminal,
@@ -90,6 +90,7 @@ export function createQuestions({
     wasLetGo: (sessionId, view): boolean => questionWatcher.wasLetGo(sessionId, view),
     // A permission drawn at another width since is answered by the words its card has. Read as heldRequestId is.
     heldQuestion: (sessionId, requestId, view): string | undefined => questionWatcher.heldQuestion(sessionId, requestId, view),
+    toldChoices: (sessionId, requestId, options): boolean => questionWatcher.toldChoices(sessionId, requestId, options),
     // The watcher's own rule for a pane not drawn anew yet, read as heldRequestId is.
     isDrawn: (sessionId, read, view): boolean => questionWatcher.isDrawn(sessionId, read, view),
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as

@@ -1,0 +1,24 @@
+[38;5;153m────────────────────────────
+[39m [1m[38;5;153mBash command[0m[39m[49m         
+ [38;5;248mMake a file[39m       
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m touch asked.txt            
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to proceed?
+   [38;5;248m1. Yes
+[39m   [38;5;248m2. Yes, and always allow[39m 
+      [38;5;248maccess to 
+[39m      [1m[38;5;248m/tmp/h/work[0m[38;5;248m[49m from this
+[39m      [38;5;248mproject[39m         
+   [38;5;248m3. Yes, and switch to 
+[39m      [38;5;248mauto mode · auto mode
+[39m      [38;5;248mhandles these 
+[39m      [38;5;248mprompts for you
+[39m   [38;5;248m4. No[39m    
+
+  [38;5;248mSend or clear your messag…
+[39m        [38;5;248m◐ medium · /effort
+[38;5;244m────────────────────────────
+[38;5;248m❯ [39mhalf a made-up sentence[7m 
+[0m[38;5;244m[49m────────────────────────────
+[39m  [38;5;248m⏸ manual mode on[39m        

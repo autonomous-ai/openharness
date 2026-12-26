@@ -19,6 +19,11 @@ const desktopMetrics = new Set<string>([
   ...HEALTH_MEASURES.map(measure => `health_desktop_${measure}`),
   ...CLI_REPORT_FAILURES.map(reason => `health_desktop_report_failure_${reason}`),
 ])
+// Only the macOS Desktop watches its window for stalls.
+const macosDesktopMetrics = new Set<string>([
+  ...desktopMetrics,
+  ...PRODUCT_USAGE_METRICS.filter(metric => metric.startsWith('health_desktop_stall_')),
+])
 const knownMetrics = new Set<string>(PRODUCT_USAGE_METRICS)
 const fields = new Set(['schemaVersion', 'revision', 'id', 'day', 'counters', 'context'])
 const contextFields = new Set(['surface', 'release', 'platform', 'channel'])
@@ -50,7 +55,7 @@ export function appProductUsageReport(value: unknown): ProductUsageReport | unde
         || Object.keys(context).some(key => !contextFields.has(key)) || context.surface !== 'desktop') return
     const clean = cleanUsageContext(context)
     if (!clean || clean.release !== context.release) return
-    allowed = desktopMetrics
+    allowed = clean.platform === 'macos' ? macosDesktopMetrics : desktopMetrics
   }
   const all = Object.entries(value.counters)
   const known = all.filter(([key]) => knownMetrics.has(key))
@@ -61,7 +66,7 @@ export function appProductUsageReport(value: unknown): ProductUsageReport | unde
   if (known.length === all.length) return value as unknown as ProductUsageReport
   const counters = Object.fromEntries(known) as Record<string, number>
   // Only a Desktop report has a surface to count it under, as at the backend.
-  if (allowed === desktopMetrics) counters.health_desktop_report_unknown_metric = 1
+  if (allowed !== uiMetrics) counters.health_desktop_report_unknown_metric = 1
   return { ...value, counters } as unknown as ProductUsageReport
 }
 

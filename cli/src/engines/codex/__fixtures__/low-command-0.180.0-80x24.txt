@@ -1,0 +1,50 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+[0m 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [1m[38;5;255m?[0m[38;5;247m for shortcuts
+[39m 
+  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+[0m 
+[38;5;255m[48;5;236m                                                                                
+[1m›[0m[38;5;255m[48;5;236m [2mAsk Codex to do anything[0m[38;5;255m[48;5;236m                                                      
+                                                                                
+[39m[49m  [38;5;223mstub-model default[38;5;247m · [38;5;151m/tmp/garden
+[39m  [1m[38;5;255m←[0m[38;5;247m for agents · [1m[38;5;255m?[0m[38;5;247m for shortcuts[39m                       [38;5;247m⚠ [38;5;179m1 warning[38;5;247m · [1m[38;5;255mf2[0m[38;5;247m to view
+
+
+[39m  [38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+
+[1;2m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237mDO:exec_command {"cmd":"touch notes.txt && cp notes.txt garden-notes-for-the-
+  spring-and-the-
+  summer.txt","yield_time_ms":1000,"sandbox_permissions":"require_escalated","j
+  ustification":"Make two made-up notes files?"}
+
+[39m[49m 
+[2m◦[0m [1mRunning[0m [38;2;137;180;250mtouch[38;2;205;214;244m notes.txt [38;2;148;226;213m&&[38;2;205;214;244m [38;2;137;180;250mcp[38;2;205;214;244m notes.txt
+[2m[39m  │ [0m[38;2;205;214;244mgarden-notes-for-the-spring-and-the-summer.txt
+[39m 
+[48;5;236m                                                                                
+  [1mWould you like to run the following command?[0m[48;5;236m                                  
+                                                                                
+  Environment: [1mlocal[0m[48;5;236m                                                            
+                                                                                
+  Reason: [3mMake two made-up notes files?[0m[48;5;236m                                         
+                                                                                
+  $ [38;2;137;180;250mtouch[38;2;205;214;244m notes.txt [38;2;148;226;213m&&[38;2;205;214;244m [38;2;137;180;250mcp[38;2;205;214;244m notes.txt[39m                                             
+  [38;2;205;214;244mgarden-notes-for-the-spring-and-the-summer.txt[39m                                
+                                                                                
+                                                                                
+[1m[38;5;232m[48;5;75m› 1. Yes, proceed ([38;5;237my[38;5;232m)                                                           
+[0m[48;5;236m  2. Yes, and don't ask again for commands that start with `touch notes.txt` ([1m[38;5;255mp[0m[48;5;236m)
+  3. No, and tell Codex what to do differently ([1m[38;5;255mesc[0m[48;5;236m)                            
+                                                                                
+[49m  [2mPress [0;1m[38;5;255menter[0;2m to confirm or [0;1m[38;5;255mesc[0;2m to cancel

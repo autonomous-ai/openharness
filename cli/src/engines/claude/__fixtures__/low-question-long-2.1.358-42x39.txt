@@ -1,0 +1,40 @@
+42x39
+
+
+──────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mPond
+
+  How deep should the garden pond be?
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mUp to the knee
+[39m       [38;5;248mUp to the knee, and this line 
+[39m       [38;5;248msays a good deal more about it: 
+[39m       [38;5;248mwhat it costs, how long it takes,
+[39m       [38;5;248mwho looks after it in the 
+[39m       [38;5;248msummer, and what is left to do 
+[39m       [38;5;248mwhen the first frost comes. The 
+[39m       [38;5;248mfrogs like it, and this line says
+[39m       [38;5;248ma good deal more about it: what 
+[39m       [38;5;248mit costs, how long it takes, who 
+[39m       [38;5;248mlooks after it in the summer, and
+[39m       [38;5;248mwhat is left to do when the 
+[39m       [38;5;248mfirst frost comes. The fish need 
+[39m       [38;5;248mit, and this line says a good 
+[39m       [38;5;248mdeal more about it: what it 
+[39m       [38;5;248mcosts, how long it takes, who 
+[39m       [38;5;248mlooks after it in the summer, and
+[39m       [38;5;248mwhat is left to do when the 
+[39m       [38;5;248mfirst frost comes. The children 
+[39m       [38;5;248mplay by it, and this line says a 
+[39m       [38;5;248mgood deal more about it: what it 
+[39m       [38;5;248mcosts, how long it takes, who 
+[39m       [38;5;248mlooks after it in the summer, and
+[39m       [38;5;248mwhat is left to do when the 
+[39m       [38;5;248mfirst frost comes. The pump must 
+[39m       [38;5;248mreach it, and this line says a 
+[39m       [38;5;248mgood deal more about it: what it 
+[39m       [38;5;248mcosts, how long it takes, who 
+[39m       [38;5;248mlooks after it in the summer, and
+[39m       [38;5;248mwhat is left to do when the 
+[39m       [38;5;248mfirst frost comes
+[39m  [38;5;248m+4 more options
+[39m  [38;5;248menter to select · esc to cancel

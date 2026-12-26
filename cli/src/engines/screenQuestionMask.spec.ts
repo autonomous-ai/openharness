@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from './screens.js'
-import { stripAnsi } from './kit/questionPane.js'
+import { stripAnsi } from './kit/pane.js'
 import type { QuestionView, ShapedQuestion } from './facets/screen.js'
 import { AskQuestionController, QuestionWatcher } from '../lib/questionController.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -25,6 +25,8 @@ function edit(capture: string, edits: Array<[string, string]>): string {
     return text.replace(from, to)
   }, capture)
 }
+/** Codex's capture draws two of its question's four answers (#6258): here those two are all. */
+const CODEX = edit(fixture('question-codex'), [['option 1/4', 'option 1/2']])
 type Engine = 'claude' | 'codex'
 const read = (engine: Engine, capture: string): QuestionView => {
   const view = screenFor(engine).inspect(capture).question
@@ -45,7 +47,7 @@ const asked: Record<string, { engine: Engine; capture: string; question: string;
   },
   Codex: {
     engine: 'codex',
-    capture: edit(fixture('question-codex'), [
+    capture: edit(CODEX, [
       ['Which colour should the demo use?', `Which colour goes with ${KEY}?`],
       ['1. Red ', `1. Red ${KEY} `],
     ]),
@@ -64,7 +66,7 @@ const alike: Record<string, { engine: Engine; capture: string; options: string[]
   },
   Codex: {
     engine: 'codex',
-    capture: edit(fixture('question-codex'), [['1. Red ', `1. Red ${KEY} `], ['2. Green ', `2. Red ${OTHER_KEY} `]]),
+    capture: edit(CODEX, [['1. Red ', `1. Red ${KEY} `], ['2. Green ', `2. Red ${OTHER_KEY} `]]),
     options: ['(1) Red [secret]', '(2) Red [secret]'],
   },
 }
@@ -306,7 +308,7 @@ describe('two tabbed questions that mask to the same words', () => {
  * in its own.
  */
 describe('two Codex questions that mask to the same words', () => {
-  const asking = (place: 1 | 2, key: string) => edit(fixture('question-codex'), [
+  const asking = (place: 1 | 2, key: string) => edit(CODEX, [
     ['Question 1/1 (1 unanswered)', `Question ${place}/2 (${3 - place} unanswered)`],
     ['Which colour should the demo use?', `Which colour goes with ${key}?`],
   ])

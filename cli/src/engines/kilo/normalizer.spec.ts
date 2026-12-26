@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
+import { runInNewContext } from 'node:vm'
 import {
+  extractTaskResult,
   isPermissionRejection,
   kiloMessagesToEvents,
   kiloToolName,
@@ -138,6 +140,21 @@ describe('kilo history window', () => {
     const w = windowKiloMessages(session(), { limit: 2 })
     expect(w.window[0].role).toBe('user')
   })
+})
+
+describe('the result of a kilo task', () => {
+  it.each([
+    ['the body', '<task id="a">\n<task_result>\n42\n</task_result>\n</task>', '42'],
+    ['an empty body', '<task_result> \n </task_result>', ''],
+    ['no closing tag: the raw text', ' <task_result> 1 ', '<task_result> 1'],
+    ['no tag: the raw text', ' plain output ', 'plain output'],
+  ])('is %s', (_name, output, result) => { expect(extractTaskResult(output)).toBe(result) })
+
+  it('answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const output = `<task_result>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => extractTaskResult(output) }, { timeout: 5_000 }) === output).toBe(true)
+  }, 30_000)
 })
 
 describe('kilo tool names', () => {

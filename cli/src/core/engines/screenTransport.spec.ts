@@ -33,6 +33,23 @@ describe('screen transport', () => {
     await expect(transport.read('other', capture)).rejects.toThrow('ENGINE_INVALID_REQUEST')
     await expect(transport.read('claude', 'x'.repeat(300_000))).rejects.toThrow('ENGINE_INVALID_REQUEST')
   })
+  // A line its terminal wrapped is one, wider than the pane: the pane's columns say where its rows end (#6253).
+  it('sends the pane\'s columns where they are known, and refuses what is none', async () => {
+    const t = setup()
+    await t.transport.read('claude', capture, 43); await t.read()
+    expect(t.call.mock.calls.map(([, , payload]) => payload)).toEqual([{ version: 1 }, { version: 1, capture, cols: 43 }, { version: 1, capture }])
+    await expect(t.transport.read('claude', capture, 0)).rejects.toThrow('ENGINE_INVALID_REQUEST')
+    expect(t.call).toHaveBeenCalledTimes(3)
+  })
+  // A master that did not start its services anew after an update runs a worker from before the field.
+  it('reads without the columns where a worker knows no such field, and only there', async () => {
+    const t = setup()
+    t.call.mockImplementation(async (_s, method, payload) => method === SCREEN_CAPABILITIES ? capability : 'cols' in payload ? { version: 1, error: 'ENGINE_INVALID_REQUEST' } : answer)
+    expect(await t.transport.read('claude', capture, 43)).toEqual(answer.answer)
+    t.call.mockClear().mockResolvedValue({ version: 1, error: 'ENGINE_BUSY' })
+    await expect(t.transport.read('claude', capture, 43)).rejects.toThrow('ENGINE_BUSY')
+    expect(t.call).toHaveBeenCalledOnce()
+  })
   it('bounds requests, fences replaced connections, and releases slots', async () => {
     const t = setup(); await t.read()
     let finish!: (value: typeof answer) => void

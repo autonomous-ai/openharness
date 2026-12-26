@@ -147,10 +147,55 @@ it('forwards an older Desktop\'s report without its Hachi names, and says so onc
 })
 
 it('forwards the Layout palette\'s choice from a Desktop in vocabulary 11, and never from an older report', () => {
-  expect(APP_USAGE_VOCABULARY).toBe(11)
+  expect(APP_USAGE_VOCABULARY).toBeGreaterThanOrEqual(11)
   const report = { ...native, counters: { ui_desktop_layout_chosen_list: 1, ui_desktop_layout_chosen_grid: 1 } }
   expect(appProductUsageReport(report)).toBe(report)
   expect(appProductUsageReport({ ...old, counters: { ui_desktop_layout_chosen_list: 1 } })).toBeUndefined()
+})
+
+const stallPlaces = ['clipboard', 'process_start', 'file_io', 'file_sync', 'socket_wait', 'webview',
+  'text_layout', 'raster_wait', 'swift_handler', 'dart', 'other']
+const stallCounters = {
+  ...Object.fromEntries(stallPlaces.flatMap(place => [
+    [`health_desktop_stall_${place}_1s_to_5s`, 1000],
+    [`health_desktop_stall_${place}_over_5s`, 1],
+  ])),
+  health_desktop_stall_watched: 1,
+  health_desktop_stall_day_over_1s: 1,
+  health_desktop_stall_day_over_5s: 1,
+}
+
+it('announces vocabulary 12 for Desktop stalls', () => {
+  expect(APP_USAGE_VOCABULARY).toBe(12)
+})
+
+it('forwards all 25 stall counters together from a macOS Desktop within the report limits', () => {
+  expect(Object.keys(stallCounters)).toHaveLength(25)
+  const report = { ...native, counters: stallCounters }
+  expect(appProductUsageReport(report)).toBe(report)
+  const full = { ...native, counters: { ...stallCounters, ...Object.fromEntries(Object.entries(native.counters).slice(0, 7)) } }
+  expect(appProductUsageReport(full)).toBe(full)
+  expect(appProductUsageReport({ ...full, counters: { ...full.counters, unknown: 1 } })).toBeUndefined()
+  for (const count of [0, -1, 1.5, 1001, '1']) {
+    expect(appProductUsageReport({ ...native, counters: { health_desktop_stall_clipboard_over_5s: count } })).toBeUndefined()
+  }
+})
+
+it('drops an unknown stall place only when a known counter remains', () => {
+  const unknown = { health_desktop_stall_future_place_over_5s: 1 }
+  const known = { health_desktop_stall_watched: 1 }
+  expect(appProductUsageReport({ ...native, counters: unknown })).toBeUndefined()
+  expect(appProductUsageReport({ ...native, counters: { ...known, ...unknown } }))
+    .toEqual({ ...native, counters: { ...known, health_desktop_report_unknown_metric: 1 } })
+})
+
+it('refuses known stalls outside a macOS Desktop even alongside a valid UI counter', () => {
+  const counters = { ...old.counters, ...stallCounters }
+  expect(appProductUsageReport({ ...legacy, counters })).toBeUndefined()
+  for (const platform of ['windows', 'linux', 'ios', 'android', 'other']) {
+    expect(appProductUsageReport({ ...native, context: { ...native.context, platform }, counters })).toBeUndefined()
+  }
+  expect(appProductUsageReport({ ...native, context: { ...native.context, surface: 'phone' }, counters })).toBeUndefined()
 })
 
 it('forwards Team account removal outcomes in vocabulary 8 (2026-11-10)', () => {

@@ -31,9 +31,8 @@ const QUESTIONS = {
     second: ['Basil', 'Peppers'], freshKeys: ['3', '6', 'Tab', '1'],
     // The approved set is exact: the two rows the interrupted step left checked are unchecked again.
     secondKeys: ['1', '2', '3', '6', 'Tab', '1'], chose: 'you chose Basil, Peppers' },
-  // The digit and its Enter in one step: stopped after the digit.
-  codex: { prompt: '!ask', first: ['Coffee'], stopAfter: 1, typed: ['2'],
-    second: ['Tea'], freshKeys: ['1', 'Enter'], secondKeys: ['1', 'Enter'], chose: 'you chose Tea' },
+  // One key a step (#6262), so there is no inside of it to be stopped in.
+  codex: { prompt: '!ask', second: ['Tea'], freshKeys: ['1'], chose: 'you chose Tea' },
 } as const
 
 describe('engine question-control workers', () => {
@@ -96,11 +95,8 @@ describe('engine question-control workers', () => {
   }, 30_000, 100)
   const panePid = async (d: IsolatedDaemon, agent: Agent) => (await d.tmux.run('display-message', '-p', '-t', agent.tmuxPane, '#{pane_pid}')).trim()
 
-  it.each([
-    ['claude', 'SIGKILL'], ['claude', 'SIGSTOP'], ['codex', 'SIGKILL'], ['codex', 'SIGSTOP'],
-  ] as const)('%s: a worker stopped by %s inside one answer\'s step fails that answer, types nothing more, and a new answer succeeds once it is back', async (engine, signal) => {
-    const spec = QUESTIONS[engine]
-    const other: Engine = engine === 'claude' ? 'codex' : 'claude'
+  it.each(['SIGKILL', 'SIGSTOP'] as const)('claude: a worker stopped by %s inside one answer\'s step fails that answer, types nothing more, and a new answer succeeds once it is back', async (signal) => {
+    const engine = 'claude', other = 'codex', spec = QUESTIONS[engine]
     // A frozen worker is declared hung after 4 s (and a third more grace) and killed; a replacement waits
     // 8 s more, so the other engine's turn below runs while this engine's worker is dead or frozen.
     const { d, c } = await fresh({ HARNESSD_SERVICE_HEARTBEAT_TIMEOUT_MS: '4000', HARNESSD_SERVICE_STOP_GRACE_MS: '100',
@@ -109,7 +105,7 @@ describe('engine question-control workers', () => {
     const bystander = await create(d, c, other, `q-${other}`)
     await turn(c, bystander, `${other} before the question`)
     const { requestId, shaped } = await ask(c, agent, spec.prompt)
-    expect(shaped.multi).toBe(engine === 'claude')
+    expect(shaped.multi).toBe(true)
     const core = d.corePid(), worker = workerPid(d, engine)!, otherWorker = workerPid(d, other)!
     expect(worker && otherWorker).toBeTruthy()
     const pane = await panePid(d, agent)
@@ -147,7 +143,7 @@ describe('engine question-control workers', () => {
     expect(screen).toContain(shaped.q)
     expect(screen).not.toContain('Review your answers')
     expect(screen).not.toContain('you chose')
-    if (engine === 'claude') expect(screen).toMatch(/\[✔\] Cheese[\s\S]*\[✔\] Ham[\s\S]*\[ \] Basil/)
+    expect(screen).toMatch(/\[✔\] Cheese[\s\S]*\[✔\] Ham[\s\S]*\[ \] Basil/)
 
     // A new answer is a new intent, and a different one: it succeeds, and nothing of the old one follows it.
     const ended = c.next(isTurn('turn_ended', agent.id), 45_000, 'the answered turn')

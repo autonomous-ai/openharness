@@ -126,7 +126,7 @@ function isLocalOnlyCommandLine(text: string): boolean {
  * had no user message to lead with.
  */
 function commandPromptText(text: string): string | null {
-  const name = text.match(/<command-name>\s*([^<]*?)\s*<\/command-name>/)?.[1]
+  const name = text.match(/<command-name>([^<]*)<\/command-name>/)?.[1].trim()
   if (!name) return null
   const bare = name.replace(/^\//, '').trim()
   if (!bare || LOCAL_ONLY_COMMANDS.has(bare.toLowerCase())) return null

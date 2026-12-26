@@ -196,7 +196,7 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       paneSwapDeps: () => { const { server: on, respawnRefusal } = coreSwap(asked => reconciler.serverOf(asked)); return { ...at.paneSwapDeps(), server: on, respawnRefusal } },
       relaunchOverrides: async () => ({ ok: true, overrides: { native, env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), liveBypassPermission: async () => false,
-      announceSession: vi.fn(), refreshGridAssignment: vi.fn() }
+      announceSession: vi.fn(), attach: vi.fn(), refreshGridAssignment: vi.fn() }
     if (kind === 'restart') {
       const run = createAgentRestarter({ ...shared, native: async () => ({ ok: true, launch: native }), stopJobs: new Map(), pinnedControls: new Set(),
         terminals: { backendFor: () => backend }, terminalHintMachineName: () => 'studio', restartHeld: () => null,
@@ -499,7 +499,9 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
 
   it.each(['silent', 'standing'] as const)('says once a wait that it waits, its pane %s, with one read in two passes', async how => {
     const reconciler = await discovery(engine)
+    // Discovery's own lines: a busy computer's other parts log theirs in between.
     const said = () => vi.mocked(console.log).mock.calls.concat(vi.mocked(console.warn).mock.calls).flat()
+      .filter((text) => String(text).startsWith('[discovery] '))
     const line = `[discovery] ${row.agentId.slice(0, 8)} waits for its engine · ${engine}`
     for (let wait = 1; wait <= 2; wait++) {
       await operation('restart', reconciler, swap(() => {}, async () => null), () => true)

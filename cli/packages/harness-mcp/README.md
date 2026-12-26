@@ -3,7 +3,7 @@
 [Harness](https://harness.autonomous.ai/agents) as an MCP server, for clients that install servers from npm.
 
 Harness runs coding agents (Claude Code, Codex, and other engines) in sessions of their own, on this computer or the person's other
-machines, and the person can watch and join every one in the Harness app. With this server an agent can start
+machines, and the person can watch and join every one in Tim, the Harness app. With this server an agent can start
 harnesses, wait for them, read their answers and close them:
 
 | Tool | What it does |

@@ -5,7 +5,7 @@ export type QueuedKey = 'S-Left' | 'S-Right'
 
 /** One step already matched to the user's answer by core. No pending answers or terminal identity. */
 export type QuestionStep =
-  | { kind: 'select'; row: QuestionRow; enterSubmits?: boolean }
+  | { kind: 'select'; row: QuestionRow }
   | { kind: 'multiple'; rows: QuestionRow[]; freeText?: { row: QuestionRow; text: string } }
   | { kind: 'text'; row: QuestionRow; text: string }
   | { kind: 'review'; key: string }
