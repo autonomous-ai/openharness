@@ -660,6 +660,7 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final actions = _actions(context, engine, account);
+    final details = _details(account);
     final detail = [
       if (account.paused) kPaused,
       ?usageLine(account, accounts.usageOf(account), DateTime.now()),
@@ -682,13 +683,23 @@ class _ComputerAccounts extends StatelessWidget {
               child: const Text(kSignIn),
             )
           : null,
-      onTap: actions.isEmpty || !idle
+      onTap: actions.isEmpty && details.isEmpty || !idle
           ? null
           : () => unawaited(
               showPhoneSheet(
                 context,
                 title: accountName(account),
                 place: '${account.engine.label} · $_name',
+                // What a later read says fills the lines it opened with.
+                rebuildOn: accounts,
+                details: () => _details(
+                  accounts
+                          .of(_id)
+                          .expand((each) => each.accounts)
+                          .where((each) => each.id == account.id)
+                          .firstOrNull ??
+                      account,
+                ),
                 actions: actions,
                 sections: [
                   // A card of its own, apart from what can be undone.
@@ -709,6 +720,42 @@ class _ComputerAccounts extends StatelessWidget {
     );
     // Heard as one, also where nothing can be done with it; but merged, a tap on Sign in would be the row's.
     return signsIn ? row : MergeSemantics(child: row);
+  }
+
+  /// What is used of [account]'s limits, for the lines over its sheet's actions (#6278): its 5-hour limit and its week,
+  /// and each model's own week. None for an account nobody is signed in to. The 5-hour line is left out only where a
+  /// reading says the account has no such limit; before any reading it stands, empty.
+  List<PhoneSheetDetail> _details(EngineAccount account) {
+    if (account.state != AccountState.signedIn) return const [];
+    final now = DateTime.now();
+    final usage = accounts.usageOf(account);
+    final windows = usage?.windows ?? const <AccountWindow>[];
+    AccountWindow? of(String window) =>
+        windows.where((each) => each.window == window).firstOrNull;
+    final fiveHour = of('five_hour');
+    return [
+      if (fiveHour != null || !(usage?.isOfAccount ?? false))
+        PhoneSheetDetail(
+          id: 'five_hour',
+          label: k5HourLimit,
+          value: fiveHour == null ? null : windowLine(fiveHour, now),
+        ),
+      PhoneSheetDetail(
+        id: 'seven_day',
+        label: kWeek,
+        value: switch (of('seven_day')) {
+          final week? => windowLine(week, now),
+          null => null,
+        },
+      ),
+      for (final window in windows)
+        if (window.model case final model?)
+          PhoneSheetDetail(
+            id: 'model:$model',
+            label: modelWeekLabel(model),
+            value: windowLine(window, now),
+          ),
+    ];
   }
 
   /// An account signed in on another computer only: what to do for it to be here too. Titled as a row of the phone

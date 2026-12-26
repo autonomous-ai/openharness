@@ -927,7 +927,12 @@ void main() {
     /// What stands at the end of [label]'s line, or null for nothing.
     String? valueOf(WidgetTester tester, String label) {
       final line = tester.getRect(find.text(label));
-      for (final text in tester.widgetList<Text>(find.byType(Text))) {
+      for (final text in tester.widgetList<Text>(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byType(Text),
+        ),
+      )) {
         final at = tester.getRect(find.byWidget(text));
         if (text.data != label &&
             (at.center.dy - line.center.dy).abs() < 2 &&
@@ -938,10 +943,10 @@ void main() {
       return null;
     }
 
-    Future<void> closeSheet(WidgetTester tester) async {
-      await tester.tapAt(const Offset(20, 80));
-      await frames(tester);
-    }
+    /// A Laptop that has no account of Mac Studio's: its readings stay out of theirs.
+    FakeAccounts apart() => FakeAccounts({
+      'claude': [accountJson('l-system', key: 'key-other', state: 'out')],
+    });
 
     testWidgets('its 5-hour limit, its week and each model’s week, over what '
         'can be done', (tester) async {
@@ -994,7 +999,7 @@ void main() {
       tester,
     ) async {
       final service = studioWith(const []);
-      final rig = await phone(tester, first: service);
+      final rig = await phone(tester, first: service, second: apart());
       await openAccounts(tester, rig.app);
       await tapAndWait(tester, row('m', 'Work'));
       expect(sheet(tester).take(2), ['5-hour limit', 'Week']);
@@ -1036,34 +1041,35 @@ void main() {
       await close(tester, rig);
     });
 
-    testWidgets('with no 5-hour limit: no line when that is known as it opens, '
-        'else an empty one', (tester) async {
+    testWidgets('with no 5-hour limit known as it opens, no line for one', (
+      tester,
+    ) async {
       final service = studioWith([
         windowJson(26, at: justNow, resetsAt: inTwoDays),
       ]);
-      final rig = await phone(tester, first: service);
+      final rig = await phone(tester, first: service, second: apart());
       await openAccounts(tester, rig.app);
       await tapAndWait(tester, row('m', 'Work'));
       expect(sheet(tester).take(2), ['Week', 'Use on Mac Studio']);
       expect(find.text('5-hour limit'), findsNothing);
-      await closeSheet(tester);
+      await close(tester, rig);
+    });
 
-      // Read as it opened with nothing; then a reading with no 5-hour window.
+    testWidgets('read with nothing as it opened, then with no 5-hour window: '
+        'its line stands, empty', (tester) async {
       final later = studioWith(const []);
-      final second = await phone(tester, first: later);
-      await openAccounts(tester, second.app);
+      final rig = await phone(tester, first: later, second: apart());
+      await openAccounts(tester, rig.app);
       await tapAndWait(tester, row('m', 'Work'));
       later.engines['claude']![1]['usage'] = [
         windowJson(26, at: now, resetsAt: inTwoDays),
       ];
-      await tester.runAsync(() => second.app.accounts.refresh());
+      await tester.runAsync(() => rig.app.accounts.refresh());
       await frames(tester);
       expect(find.text('5-hour limit'), findsOneWidget);
       expect(valueOf(tester, '5-hour limit'), isNull);
       expect(find.textContaining('0% used'), findsNothing);
       expect(valueOf(tester, 'Week'), '26% used · resets in 2d 4h');
-      await tester.pumpWidget(const SizedBox());
-      second.app.dispose();
       await close(tester, rig);
     });
 
@@ -1086,7 +1092,8 @@ void main() {
       );
       await openAccounts(tester, rig.app);
       await tapAndWait(tester, row('m', 'System default'));
-      expect(sheet(tester), ['5-hour limit', 'Week']);
+      // Its reading has no 5-hour window: no line for one.
+      expect(sheet(tester), ['Week']);
       expect(valueOf(tester, 'Week'), '26% used · resets in 2d 4h');
       await close(tester, rig);
     });

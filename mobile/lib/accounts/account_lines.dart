@@ -611,6 +611,20 @@ String _inUse(String name, int count) => switch (count) {
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 
+/// An account sheet's lines over its actions (#6278): its 5-hour limit, its week, and a model's own week.
+const k5HourLimit = '5-hour limit', kWeek = 'Week';
+String modelWeekLabel(String model) => '$model week';
+
+/// What is used of [window] as of [now], with its reset: `Limited` once it is spent. Null once it has started over, or may
+/// have, since it was read: its figure is from before (#6267).
+String? windowLine(AccountWindow window, DateTime now) => window.isOver(now)
+    ? null
+    : withReset(
+        window.usedPercent >= 100 ? 'Limited' : window.usedLabel,
+        window.resetsAt,
+        now,
+      );
+
 /// The accounts' page of a person with no computer of their own yet.
 const kLinkComputer = 'Link a computer to see its accounts.';
 
