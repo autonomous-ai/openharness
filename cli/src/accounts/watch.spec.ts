@@ -541,7 +541,7 @@ describe('a look that is asked for', () => {
     const env = async () => ({}), log = (): void => {}, of = row({ claudeHome: null, transcriptPath: file })
     const events = createEvents({
       store: createAccountStore(data, { now: Date.now, home, env }), home, env, now: Date.now, log, identity: () => ({ state: 'unknown' }), candidates: async () => [],
-      switcher: { state: () => null, by: () => null, waits: () => null }, lookNow: (agentIds) => both.lookNow(agentIds),
+      switcher: { state: () => null, by: () => null, waits: () => null }, heardNow: async () => true, lookNow: (agentIds) => both.lookNow(agentIds),
     })
     const both = createStopWatch({ onRead: events.read, onStop: (found, its) => events.stopped(found, its, async () => {}), onAsked: () => {}, log })
     try {
