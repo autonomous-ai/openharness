@@ -131,6 +131,7 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
     usageFresh: async ({ agentId }) => ({ usage: await core.usageFresh?.(text(agentId)) ?? null }),
     recent: async ({ agentId, n }) => ({ turns: await core.turns.recent(text(agentId), typeof n === 'number' ? n : 3) }),
     asks: async ({ agentId }) => ({ asks: await core.turns.asks(text(agentId)) }),
+    stop: async ({ agentId }) => ({ ok: await core.turns.stop(text(agentId)) }),
     answerReviewed: async ({ answer }) => ({ ok: await core.questions.answerReviewed(answer as ReviewedAnswer) }),
     openQuestion: async ({ agentId }) => ({ open: await core.questions.open(text(agentId)) }),
     models: async ({ agentId }) => ({ models: await core.agents.runtimeModels(text(agentId)) }),
@@ -149,7 +150,6 @@ export function createDevicesLink(deps: DevicesLinkDeps) {
   /** What the devices tell the core without asking (`service_notice`), by kind. */
   const notices: Record<string, (payload: Record<string, unknown>) => void> = {
     turn: ({ agentId, text: said }) => core.turns.send(text(agentId), text(said)),
-    stop: ({ agentId }) => core.turns.stop(text(agentId)),
     answer: ({ agentId, requestId, answers }) => core.questions.answer(text(agentId), text(requestId), (answers && typeof answers === 'object' ? answers : {}) as Record<string, string>),
     setRuntime: ({ agentId, model, effort }) => core.agents.setRuntime(text(agentId), typeof model === 'string' ? model : undefined, typeof effort === 'string' ? effort : undefined),
     sendLocal: ({ frame }) => {

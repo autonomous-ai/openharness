@@ -679,10 +679,11 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     const captured = await captureTmuxPane(runtime.paneId, options.historyLines, {
       visible: options.mode === 'visible',
       ansi: options.ansi,
+      sized: options.sized,
     })
     return captured === null
       ? { state: 'failed', reason: 'tmux capture failed' }
-      : { state: 'succeeded', value: captured }
+      : { state: 'succeeded', value: captured.text, pane: captured.pane }
   }
 
   async typeLiteral(runtime: TmuxRuntimeRef, text: string, allowed?: () => boolean): Promise<TerminalActionResult> {
@@ -696,9 +697,9 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     return terminalEnterWithheld(sent.withheld)
   }
 
-  async sendKey(runtime: TmuxRuntimeRef, key: TerminalLogicalKey, allowed?: () => boolean): Promise<TerminalActionResult> {
+  async sendKey(runtime: TmuxRuntimeRef, key: TerminalLogicalKey, allowed?: () => boolean, leaveScroll?: true): Promise<TerminalActionResult> {
     if (allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
-    return legacyActionResult(await sendKeyToTmux(runtime.paneId, TMUX_KEYS[key], allowed), 'tmux key input')
+    return legacyActionResult(await sendKeyToTmux(runtime.paneId, TMUX_KEYS[key], allowed, leaveScroll), 'tmux key input')
   }
 
   async setTitle(runtime: TmuxRuntimeRef, title: string): Promise<TerminalActionResult> {

@@ -47,7 +47,7 @@ function wiring(over: Partial<CableHostWiring> = {}): CableHostWiring {
     machineId: () => 'mine',
     computerId: () => 'abc-123',
     sendTurn: vi.fn(),
-    stopTurn: vi.fn(),
+    stopTurn: vi.fn(async () => true),
     answer: vi.fn(),
     recent: () => [],
     recentAsks: () => [],
@@ -4206,7 +4206,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(w.stopTurn).not.toHaveBeenCalled()
     expect(w.answer).not.toHaveBeenCalled()
     // This computer's own agent still goes to its door, and says so.
-    expect(host.stopTurn('local-1')).toBe(true)
+    expect(await host.stopTurn('local-1')).toBe(true)
     expect(host.answer('local-1', 'q', { k: 'v' })).toBe(true)
     expect(w.stopTurn).toHaveBeenCalledWith('local-1')
     expect(w.answer).toHaveBeenCalledWith('local-1', 'q', { k: 'v' })

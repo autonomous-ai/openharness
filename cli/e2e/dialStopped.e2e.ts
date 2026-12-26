@@ -341,13 +341,11 @@ describe('a turn whose engine died with no end', () => {
     await ctrlCTwice(d, twice.pid, async () => { await d.tmux.run('send-keys', '-t', twice.tmuxPane, 'C-c') })
     expect(await twiceLeft, 'the pane keeps its shell').toBeTruthy()
 
-    // The person stopped the turn: Claude Code's closes as the cancel comes; Codex's once its screen shows the turn over,
-    // or once Codex ends after the key, before its screen could say so (#6135). Either way the engine's death once it took
-    // the key is no stop.
+    // The person stopped the turn: it closes once the screen shows it over, or once the engine ends after the key, before its
+    // screen could say so (#6135). Either way the engine's death once it took the key is no stop.
     await holding(cancelled)
     window.send('cancel', { agentId: cancelled.agentId })
-    // Codex's Stop is Esc, read from its screen (#6069); Claude Code's is Ctrl-C.
-    await until('the cancel\'s key taken', () => interrupts(d, engine === 'codex' ? 'Escape' : 'C-c', cancelled.pid) > 0 || null, 10_000, 20)
+    await until('the cancel\'s key taken', () => interrupts(d, 'Escape', cancelled.pid) > 0 || null, 10_000, 20)
     const cancelledLeft = deleted(cancelled.agentId)
     process.kill(cancelled.pid, 'SIGKILL')
     expect(await cancelledLeft, 'the pane keeps its shell').toBeTruthy()

@@ -179,7 +179,14 @@ async function readLegacyMessages(dbPath: string, sessionId: string, after: Curs
       msg.parts.push({ id: pid, type: str(pdata.type), data: pdata })
     }
   }
-  return order.map((id) => byId.get(id)!)
+  return order.map((id) => {
+    const msg = byId.get(id)!
+    // A turn the person ended has no `step-finish` of its own: only this error says so (1.19.6).
+    if (str(object(msg.data.error)?.name) === 'MessageAbortedError') {
+      msg.parts.push({ id: `${id}:stop`, type: 'step-finish', data: { type: 'step-finish', reason: 'stop', aborted: true } })
+    }
+    return msg
+  })
 }
 
 export class OpencodeSqliteMissing extends Error {
@@ -429,7 +436,7 @@ export class OpencodeReader {
     if (part.type === 'step-finish' && str(part.data.reason) === 'stop') {
       if (!this.open) return []
       this.open = false
-      return [{ type: 'turn_ended', payload: {} }]
+      return [{ type: 'turn_ended', payload: part.data.aborted ? { aborted: true } : {} }]
     }
     return []
   }

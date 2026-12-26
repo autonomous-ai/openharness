@@ -1,6 +1,6 @@
 import type { AgentEngine } from '../engines/types.js'
 import type { FoundDialog, PaneView, QuestionView } from '../engines/facets/screen.js'
-import { locateQuestionPane, parseQuestionPane, parseRow, stripAnsi } from '../engines/kit/questionPane.js'
+import { approvalOnComputer, isApprovalDialog, offersApproval, recardCommand, REJECT_RE, locateQuestionPane, parseQuestionPane, parseRow, stripAnsi } from '../engines/kit/questionPane.js'
 import { earlierDialogEnd } from './dialogEnd.js'
 import { locateMuseQuestion } from '../engines/muse/askQuestion.js'
 import { parseAmpQuestionPane } from '../engines/amp/askQuestion.js'
@@ -32,6 +32,27 @@ function lowest(...found: Array<FoundDialog | null>): PaneView {
 }
 
 /**
+ * The dialog on screen, as `engineDialog` reads it, with the one rule Claude Code's, Codex's and agy's permission cards
+ * keep (#6251), at the one place every engine read here goes through, so that an engine added later has it too. An
+ * approval, by its words (`isApprovalDialog`) or by its rows (the first approving, another declining), is told as a
+ * permission; a card whose reader does not know its command whole answers its approving rows on the computer. agy's
+ * reader makes its own card by the same rule (`permissionCard`). The row that declines stays free where it is the one
+ * row that does; else no row is pressed from afar.
+ */
+export function parseEngineQuestionPane(engine: AgentEngine, capture: string, waiting?: readonly string[] | null): PaneView {
+  const view = engineDialog(engine, capture, waiting)
+  if (engine === 'agy' || view?.kind !== 'question' || !(offersApproval(view.rows) || isApprovalDialog(view))) return view
+  // The rows as read, with no mark of where they are answered: the rule marks each.
+  const rows = view.rows.map(({ onComputer: _, ...row }) => row)
+  const card = view.command === undefined ? { ...view, rows } : { ...recardCommand({ ...view, command: view.command }, view.command, false), rows }
+  const numbers = new Set(view.rows.map((row) => row.number))
+  const declines = view.rows.filter((row) => REJECT_RE.test(row.label))
+  // One row that declines, each number once, and no row to type in, which an approval has none of.
+  const sure = !view.typeRow && numbers.size === view.rows.length && declines.length === 1
+  return approvalOnComputer({ ...card, permission: true, typeRow: null }, sure ? declines[0].number : undefined)
+}
+
+/**
  * The dialog on screen, read the way `engine` paints it: the LAST one on the pane, and nothing of it from
  * above an earlier dialog's end (`dialogEnd.ts`).
  *
@@ -40,7 +61,7 @@ function lowest(...found: Array<FoundDialog | null>): PaneView {
  *
  * [waiting]: the commands the engine's own record says wait for the person, once it was asked.
  */
-export function parseEngineQuestionPane(engine: AgentEngine, capture: string, waiting?: readonly string[] | null): PaneView {
+function engineDialog(engine: AgentEngine, capture: string, waiting?: readonly string[] | null): PaneView {
   if (engine === 'claude' || engine === 'codex') throw new Error('Native screen reader must be injected')
   // Devin's two dialogs are told apart by one word in the footer (`↵ select` vs `↵ confirm`), so they can
   // never both match the same dialog; but an answered one of either kind can sit above the live one.

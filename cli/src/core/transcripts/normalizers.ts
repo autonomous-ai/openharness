@@ -31,8 +31,8 @@ export function createSessionNormalizers(others: Pick<OtherStreams, 'get' | 'has
     turns.forget(sessionId)
   }
 
-  /** Mark the session's turn closed in whichever engine holds it (a cancel). Nothing it closes is emitted: a cancel
-   *  sends no turn end, and an end held for its Stop is dropped. */
+  /** Mark the session's turn closed in whichever engine holds it (a cancel). Nothing is emitted here: the
+   *  Stop tells the end where the engine told none (core/turns/cancel.ts), and an end held for its Stop hook is dropped. */
   const closeTurns = (sessionId: string): void => {
     liveParsers.get(sessionId)?.closeTurn('cancel')
     others.get(sessionId)?.closeTurn('cancel')

@@ -24,6 +24,7 @@ const STOPPED = 'Not sent: you pressed Stop while it waited.'
 const withheld = terminalEnterWithheld('screen_unreadable')
 const never = <T>() => new Promise<T>(() => {})
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const rule = '─'.repeat(40)
 
 /** A pane that takes what is typed, each engine's agents by id: `a1`, `a2` and so on. */
 function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
@@ -51,6 +52,8 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
   const controller = new SessionInputController({
     readScreen: readInlineScreen, submission: inlineSubmission, moveGate: gate,
     getSession: (id) => ({ agentId: id, sessionId: id, engine, runtimes: [] }) as unknown as RegisteredSession,
+    // Claude Code's Stop reads its turn off the screen (#6216), at work until a key is in.
+    ...(engine === 'claude' && { capture: async () => `${t.keys.length ? '● Done.\n\n' : '✻ Working… (3s)\n\n'}${rule}\n❯\n${rule}\n  ? for shortcuts` }),
     validateRuntime: async () => true, beforeTeamWrite: async () => null, inject,
     sendKey: async (id, key, allowed) => { if (allowed?.() === false) return false; t.keys.push(key); return t.sendKey(id, key) },
     onError: (_id, words) => { t.errors.push(words) },

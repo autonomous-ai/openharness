@@ -311,6 +311,7 @@ engines/claude/live.spec.ts
 engines/claude/restartProfile.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
+engines/claude/startDialogs358.spec.ts
 engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
 engines/claude/wrappedQuestion.spec.ts
@@ -447,6 +448,7 @@ engines/otherTranscripts.golden.spec.ts
 engines/others/readerRequests.spec.ts
 engines/others/streams.spec.ts
 engines/others/transcripts.spec.ts
+engines/permissionCommand.spec.ts
 engines/pluginPaneHints.spec.ts
 engines/pluginPosts.spec.ts
 engines/prepareNativeLaunch.spec.ts
@@ -797,6 +799,7 @@ lib/purgeAtFolderTrust.spec.ts
 lib/questionController.launch.spec.ts
 lib/questionController.queued.spec.ts
 lib/questionController.spec.ts
+lib/questionController.width.spec.ts
 lib/recapReads.spec.ts
 lib/registry.admission.spec.ts
 lib/registry.binding.spec.ts

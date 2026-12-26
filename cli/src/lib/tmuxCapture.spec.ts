@@ -35,12 +35,30 @@ function server(panes: Record<string, string>) {
 describe('fresh tmux capture batching', () => {
   it('the public capture helper uses the default tmux process executor', async () => {
     childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, 'default screen\n'))
-    expect(await captureTmuxPane('%7', 40, { ansi: false })).toBe('default screen\n')
+    expect(await captureTmuxPane('%7', 40, { ansi: false })).toEqual({ text: 'default screen\n' })
     expect(childProcess.execFile).toHaveBeenCalledOnce()
     // Its 2 s deadline is patientExec's own, which a held event loop cannot fool, not Node's `timeout`.
     expect(childProcess.execFile.mock.calls[0].slice(0, 3)).toEqual([
       'tmux', tmuxCaptureArgs('%7', 40, { ansi: false }), { maxBuffer: 1024 * 1024, encoding: 'utf8' },
     ])
+  })
+
+  it('a sized capture asks how the pane is drawn in the same call, and gives the text without it', async () => {
+    childProcess.execFile.mockClear()
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, 'a row\n\n43 40 1\n'))
+    expect(await captureTmuxPane('%7', 40, { ansi: false, sized: true })).toEqual({ text: 'a row\n\n', pane: { cols: 43, rows: 40, alternate: true } })
+    expect(childProcess.execFile).toHaveBeenCalledOnce()
+    expect(childProcess.execFile.mock.calls[0][1]).toEqual([...tmuxCaptureArgs('%7', 40, { ansi: false }),
+      ';', 'display-message', '-p', '-t', '%7', '#{pane_width} #{pane_height} #{alternate_on}'])
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, '80 24 0\n'))
+    expect(await captureTmuxPane('%7', 40, { sized: true })).toEqual({ text: '', pane: { cols: 80, rows: 24, alternate: false } })
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(new Error('missing pane'), ''))
+    expect(await captureTmuxPane('%7', 40, { sized: true })).toBeNull()
+  })
+
+  it.each(['80 24 \n', '80  1\n', 'wide 24 1\n', '80 24 2\n', '\n'])('a line that doesn\'t say how the pane is drawn (%j) is left out of the text, and says nothing', async (line) => {
+    childProcess.execFile.mockImplementation((_file, _args, _options, done) => done(null, `a row\n${line}`))
+    expect(await captureTmuxPane('%7', 40, { sized: true })).toEqual({ text: 'a row\n' })
   })
 
   it('reads concurrent panes in one process without mixing ANSI, empty, or multiline captures', async () => {

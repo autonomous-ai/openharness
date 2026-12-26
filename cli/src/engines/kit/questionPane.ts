@@ -50,6 +50,10 @@ export function cells(text: string): number {
   return width
 }
 
+/** The columns `text` takes at least: a letter's marks, a joined emoji's parts and a skin's tone take none (tmux 3.8). */
+export const leastCells = (text: string): number =>
+  cells(text.replace(/\u200d.|(?!\ufe0f)[\p{M}\p{Cf}\p{Emoji_Modifier}\u1160-\u11ff]/gu, ''))
+
 /** How wide the pane is, as far as its capture shows: its widest line, with no trailing spaces. An engine that keeps a
  *  margin on its right on every line (Claude Code 2.1.339's fullscreen dialog stops 2 short of a 60-column pane) has its
  *  edge there. */
@@ -328,7 +332,10 @@ const APPROVE_RE = /^(yes|allow|approve|accept|proceed|run|continue)\b/i
 // Claude's plan review does not use a negative verb at all: its only refusal
 // row is "Tell Claude what to change". Keep `tell ... what to change` narrow so
 // an ordinary numbered list beginning with "Tell" cannot become an approval.
-const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
+export const REJECT_RE = /^(no|reject|deny|decline|cancel|skip|don'?t|stop)\b|^tell\b.*\bwhat to change\b/i
+
+/** Whether [label] is a row's that declines. */
+export const declines = (label: string): boolean => REJECT_RE.test(label)
 
 /** Rows shaped as an approval's: the first approves, another declines. */
 export function offersApproval(rows: readonly QuestionRow[]): boolean {
@@ -411,6 +418,15 @@ export function recardCommand(view: QuestionView & { command: string }, command:
     declineRow: rows.find((row) => DECLINE_RE.test(row.label))?.number ?? null }) }
 }
 
+/** [view]'s card while its pane is not drawn anew: not whole, each row but one that declines answered on the computer, and a
+ *  mark of its own, so the same dialog drawn is told anew; itself where that takes nothing from it (#6247). */
+export function undrawnCard(view: QuestionView): QuestionView {
+  const card = view.command === undefined ? view : recardCommand({ ...view, command: view.command }, view.command, false)
+  const rows = card.rows.map((row) => declines(row.label) ? row : { ...row, onComputer: true as const })
+  return JSON.stringify([card.question, rows]) === JSON.stringify([view.question, view.rows]) ? view
+    : { ...card, rows, mark: requestMark(JSON.stringify([view.mark, 'undrawn'])) }
+}
+
 interface ReadCommand { header: string; command: string; whole: boolean }
 
 // The row that declines an approval: Codex's MCP tool says Cancel.
@@ -425,7 +441,8 @@ function commandCard(read: ReadCommand | null, rows: QuestionRow[], question: st
 
 // Claude Code draws a command's dialog as its frame, its heading on the next row, the model's words, a dashed rule, the
 // command, a dashed rule, its notes and `Do you want to proceed?`: the command a row behind one space, or every row of it
-// behind a `\u2502 ` gutter when it has more than one (2.1.357, engines/claude/__fixtures__/permission-*). A command card is
+// behind a `\u2502 ` gutter when it has more than one, or is over 80 cells (2.1.358, engines/claude/__fixtures__/permission-*):
+// the same mark on one shorter row is the command's own. A command card is
 // whole only where each of those rows is in its place: what can't be told row by row isn't (#6063).
 const DASHED_RULE_RE = /^\s*\u254c{6,}\s*$/
 const COMMAND_HEADER_RE = /^\S+ command\b/
@@ -439,9 +456,12 @@ const trimmedRows = (rows: string[]): string[] => {
   return rows.slice(a, b)
 }
 
+/** Whether [row] alone in its box stands behind a gutter for its length: over 80 cells, the gutter's three aside. */
+const longRow = (row: string): boolean => GUTTER_RE.test(row) && leastCells(row.trimEnd()) > 83
+
 /** The command in a box's rows as Claude Code draws them, or null where a row isn't. */
 function claudeBox(rows: string[]): string | null {
-  if (rows.length === 1) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
+  if (rows.length === 1 && !longRow(rows[0])) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
   if (rows.length === 0 || !rows.every((row) => GUTTER_RE.test(row))) return null
   return rows.map((row) => row.replace(GUTTER_RE, '').trimEnd()).join('\n')
 }
@@ -578,7 +598,7 @@ const FILE_LINK_RE = /\u001b\]8;[^;\u001b\u0007]*;([^\u001b\u0007]*)\u001b\\([^\
 
 /** [row] with each well-formed link in it dropped, its drawn text kept, and the targets of those links. Any other escape
  *  stays in the row, a letter no card shows. */
-function fileLinks(row: string): { row: string, targets: string[] } {
+export function fileLinks(row: string): { row: string, targets: string[] } {
   const targets: string[] = []
   return { row: row.replace(FILE_LINK_RE, (_, target: string, text: string) => { targets.push(target); return text }), targets }
 }
@@ -972,15 +992,20 @@ function placeApproval(found: FoundDialog, lines: string[], engine: PlacedEngine
   if (start !== undefined && engine === 'claude' && claudeKnown(lines, start)) return { view, at }
   const question = start !== undefined && engine === 'codex' ? codexKnown(lines, start, view.rows) : null
   if (question !== null) return { view: { ...view, question }, at }
-  const declineRow = view.rows.find((row) => DECLINE_RE.test(row.label))?.number
-  return { view: { ...view, unplaced: true, rows: view.rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }) }, at }
+  return { view: approvalOnComputer(view, view.rows.find((row) => DECLINE_RE.test(row.label))?.number), at }
+}
+
+/** An approval whose reader can't place it, as every engine's card gives it (placeApproval, lib/questionPane.ts): each
+ *  row is answered on the computer but [declineRow], the one that declines, which stays free. */
+export function approvalOnComputer(view: QuestionView, declineRow: string | undefined): QuestionView {
+  return { ...view, unplaced: true, rows: view.rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }) }
 }
 
 // A row that says yes to something, wherever it sits: Codex's hooks review offers `Trust all and continue` second.
 const SAYS_YES_RE = /^(?:yes|allow|approve|trust|always)\b/i
 
 /** Whether [view] is an approval to Claude Code's or Codex's reader: one that says it is, or with a row that says yes. */
-function approves(view: QuestionView): boolean {
+export function approves(view: QuestionView): boolean {
   return isApprovalDialog(view) || offersApproval(view.rows) || view.rows.some((row) => SAYS_YES_RE.test(row.label))
 }
 
@@ -1261,11 +1286,11 @@ function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: strin
   // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
   const words = [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'),
     noted.join(' ').replace(/\s+/g, ' ').trim().replace(CLOCK_RE, '$1'), choices.join(' ')].join('\n')
-  // A rule of its own reaches the frame's end, a plan's two cells short of it; its gutter stands before two rows or more.
+  // A rule of its own reaches the frame's end, a plan's two cells short of it; its gutter stands before two rows or more, or one over 80 cells.
   const edge = cells(lines[top].trimEnd()) - 2
   const barred = (row = '') => GUTTER_RE.test(row)
   const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...choices].join('\n').split('\n')
-    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) ? row.replace(GUTTER_RE, '')
+    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) || longRow(row) ? row.replace(GUTTER_RE, '')
       : cells(row) >= edge ? row.replace(DRAWN_RULE_RE, '$1') : row).join('\n')
   return { words, drawn }
 }

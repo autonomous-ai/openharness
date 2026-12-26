@@ -25,7 +25,7 @@ function localOf(over: Partial<FleetLocal> = {}, sessions: RegisteredSession[] =
     displayName: (s) => `name-${s.agentId}`,
     desk: () => [],
     sendTurn: vi.fn(),
-    stopTurn: vi.fn(),
+    stopTurn: vi.fn(async () => true),
     answer: vi.fn(),
     recent: vi.fn(() => []),
     recentAsks: vi.fn(() => []),
@@ -551,7 +551,7 @@ describe('a turn, delivered and said so', () => {
     const local = localOf({ updateAgent }, [session('a1', 1, 'claude')])
     const router = new FleetRouter(local, fleet)
     await settled(router)
-    expect(router.stopTurn('r1')).toBe(true); expect(router.stopTurn('a1')).toBe(true)
+    expect(router.stopTurn('r1')).toBe(true); expect(await router.stopTurn('a1')).toBe(true)
     expect(fleet.stopTurn).toHaveBeenCalledWith('other', 'r1')
     expect(local.stopTurn).toHaveBeenCalledWith('a1')
     expect(router.answer('r1', 'q', { k: 'v' })).toBe(true); expect(router.answer('a1', 'q', { k: 'v' })).toBe(true)
@@ -562,6 +562,19 @@ describe('a turn, delivered and said so', () => {
     expect(updateAgent).toHaveBeenCalledWith('a1', 'sonnet', undefined)
     // A daemon with no model switch: nothing happens.
     new FleetRouter(localOf()).updateAgent('a1', 'opus')
+  })
+
+  // #6216: the core knew that its Stop failed, and the router said it went.
+  it('answers a Stop on this computer as its core does, one it asked the core again to place too', async () => {
+    const stopTurn = vi.fn(async () => false), sessions = [session('a1', 1, 'claude')]
+    const local = localOf({ stopTurn, refresh: async () => { sessions.push(session('fresh', 2, 'claude')) } })
+    local.sessions = () => [...sessions]
+    const router = new FleetRouter(local)
+    expect(await router.stopTurn('a1')).toBe(false)
+    expect(await router.stopTurn('fresh')).toBe(false)
+    stopTurn.mockResolvedValue(true)
+    expect(await router.stopTurn('a1')).toBe(true)
+    expect(stopTurn.mock.calls).toEqual([['a1'], ['fresh'], ['a1']])
   })
 
   // #5598: the dial's host routed by a router with no lane when the fleet failed, and an agent of B's read as this
@@ -599,7 +612,7 @@ describe('a turn, delivered and said so', () => {
     // This computer's own agent, before any list has named it, still goes to its door.
     expect(router.isLocalAgent('a1')).toBe(true)
     expect(router.sendTurn('a1', 'hello')).toEqual({ ok: true })
-    expect(router.stopTurn('a1')).toBe(true)
+    expect(await router.stopTurn('a1')).toBe(true)
     expect(local.sendTurn).toHaveBeenCalledWith('a1', 'hello')
     expect(local.stopTurn).toHaveBeenCalledWith('a1')
   })

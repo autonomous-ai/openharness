@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { patientExec } from './patientExec.js'
+import type { SizedCapture } from './terminalTypes.js'
 
-type CaptureOptions = { visible?: boolean; ansi?: boolean }
+type CaptureOptions = { visible?: boolean; ansi?: boolean; sized?: boolean }
 type CaptureExecutor = (args: string[], options: { timeout: number; maxBuffer: number },
   done: (error: Error | null, stdout: string) => void) => void
 type PendingCapture = { args: string[]; resolve: (value: string | null) => void }
@@ -17,6 +18,8 @@ export function tmuxCaptureArgs(pane: string, historyLines = 100, options: Captu
   if (options.ansi !== false) args.push('-e')
   args.push('-J', '-t', pane)
   if (!options.visible) args.push('-S', `-${bounded}`)
+  // In the same command list, so it is of the text's own moment.
+  if (options.sized) args.push(';', 'display-message', '-p', '-t', pane, '#{pane_width} #{pane_height} #{alternate_on}')
   return args
 }
 
@@ -97,6 +100,10 @@ export class TmuxCaptureBatcher {
 const captures = new TmuxCaptureBatcher()
 
 /** Capture fresh terminal text with independently selectable ANSI and history. */
-export function captureTmuxPane(pane: string, historyLines = 100, options: CaptureOptions = {}): Promise<string | null> {
-  return captures.capture(pane, historyLines, options)
+export async function captureTmuxPane(pane: string, historyLines = 100, options: CaptureOptions = {}): Promise<SizedCapture | null> {
+  const printed = await captures.capture(pane, historyLines, options)
+  if (printed === null || !options.sized) return printed === null ? null : { text: printed }
+  // How it was drawn is the last line tmux prints; not known where that line says something else.
+  const last = printed.lastIndexOf('\n', printed.length - 2) + 1, drawn = /^(\d+) (\d+) ([01])$/m.exec(printed.slice(last))
+  return { text: printed.slice(0, last), ...(drawn && { pane: { cols: +drawn[1], rows: +drawn[2], alternate: drawn[3] === '1' } }) }
 }

@@ -249,7 +249,9 @@ try {
           historyVisible ||= screen.includes(marker)
           writeFileSync(join(root, `${engine}-screen.txt`), screen)
           if (/Hooks need review/.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Down', 'Enter')
-          if (/trust this folder|trust the files|Yes, I trust|confirm.*API key/i.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Enter')
+          // Claude Code marks `No, exit` first (#6250).
+          if (/No, exit\s+Yes, I trust/.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Down', 'Enter')
+          else if (/trust this folder|trust the files|confirm.*API key/i.test(screen)) await tmux('send-keys', '-t', row.tmuxPane, 'Enter')
           // Codex 0.154 defers SessionStart until the next submitted turn. First prove
           // that opening alone restored visible history, then simulate user input so
           // the real hook can confirm the receipt. Production never submits a prompt.

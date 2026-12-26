@@ -13,11 +13,13 @@ import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { basename, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { CLAUDE_SCREENS } from '../src/engines/waitingScreens/claude.js'
 import { claudeSources } from '../src/engines/waitingScreens/claudeSources.js'
 import { claudeBinarySources } from '../src/engines/waitingScreens/claudeWaitLines.js'
 import { codexSources } from '../src/engines/waitingScreens/codexSources.js'
 import type { Engine, Source } from '../src/engines/waitingScreens/ledger.js'
 import { snapshotFile, snapshotOf, snapshotText } from '../src/engines/waitingScreens/snapshot.js'
+import { rewordedScreens } from '../src/engines/waitingScreens/verify.js'
 
 const USAGE = 'usage: npx tsx scripts/list-waiting-screens.ts <claude|codex> <version>'
 const VERSION = /^\d+\.\d+\.\d+$/
@@ -118,9 +120,12 @@ function listSources(engine: Engine, version: string, dir: string, run: Run): { 
   if (engine === 'claude') {
     const changelog = claudeSources(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'), version)
     const binary = fetchClaudeBinary(version, dir, run)
+    const bytes = readFileSync(binary.file)
+    const reworded = rewordedScreens(CLAUDE_SCREENS, bytes)
+    if (reworded.length > 0) throw new Error(`drawn in other words now, to capture and read again: ${reworded.join(', ')}`)
     return {
       vendorRef: `${vendorRef} + ${binary.ref}`,
-      sources: [...changelog, ...claudeBinarySources(readFileSync(binary.file), version)],
+      sources: [...changelog, ...claudeBinarySources(bytes, version)],
     }
   }
   const root = join(repo, 'codex-rs', 'tui', 'src')

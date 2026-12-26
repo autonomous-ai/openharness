@@ -203,14 +203,14 @@ describe('isApprovalDialog', () => {
     expect(isApprovalDialog(view({ dialog: 'Do you want to allow this?' }))).toBe(false)
   })
 
-  it('is not Hermes\'s approval whose boxed command pushes its title out of the dialog: read as a question, as today', () => {
+  it('is Hermes\'s approval with its title out of the dialog: a permission by its rows (#6251)', () => {
     // The dialog reaches 12 lines above the rows (dialogAbove); a longer command leaves `Dangerous Command` above it.
     const lines = permission('hermes').split('\n')
     const at = lines.findIndex((line) => line.includes('curl -s    '))
     lines.splice(at + 1, 0, ...Array<string>(12).fill(lines[at].replace('curl -s', '  -v   ')))
     const long = asQuestion(parseEngineQuestionPane('hermes', lines.join('\n')))
     expect(long.dialog).not.toContain('Dangerous Command')
-    expect(isApprovalDialog(long)).toBe(false)
+    expect([isApprovalDialog(long), long.permission]).toEqual([true, true])
   })
 })
 
