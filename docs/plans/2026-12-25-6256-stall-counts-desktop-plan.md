@@ -184,7 +184,7 @@
 - [ ] Add `See what’s shared discloses long stalls` using `show` with enabled revision 0. Exercise the actual disclosure.
 
   ```dart
-  final stalls = find.textContaining('long stalls of the app, by a fixed list of places');
+  final stalls = find.textContaining('The Mac app also shares counts of long stalls, by a fixed list of places');
   expect(stalls, findsNothing);
   await tester.tap(find.text('See what’s shared'));
   await tester.pumpAndSettle();
@@ -195,7 +195,7 @@
   ```
 
 - [ ] Run `flutter test --no-pub --concurrency=2 --timeout=60s test/privacy_section_test.dart`. Expect the new phrase missing after the tap. Commit `test: check stall disclosure in sharing details`.
-- [ ] Add “long stalls of the app, by a fixed list of places” to the existing Desktop and CLI paragraph in the expanded SelectableText. Keep the existing controls and styling.
+- [ ] Add “The Mac app also shares counts of long stalls, by a fixed list of places.” to the existing Desktop and CLI paragraph in the expanded SelectableText. Keep the existing controls and styling.
 - [ ] Repeat the test command. Expect all tests passed. Commit `feat: disclose long app stalls in sharing details`.
 
 ## Verification

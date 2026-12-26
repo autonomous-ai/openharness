@@ -215,7 +215,7 @@ class _ProductUsagePreferenceState extends State<ProductUsagePreference> {
                   'Desktop and CLI also share separate release and operating-system totals; '
                   'fixed startup, viewer-load, update-apply, reconnect and resume-to-work outcomes; '
                   'coarse memory, CPU and frame-time buckets; and counts of errors and interrupted app runs. '
-                  'On macOS, Desktop also shares counts of long stalls of the app, by a fixed list of places. '
+                  'The Mac app also shares counts of long stalls, by a fixed list of places. '
                   'No error text, stack trace, device specification or browsing address is sent. '
                   'Local day flags measure explicit composer work and weekly use; they are never uploaded. '
                   'The last app run keeps only local restart/update control flags, removed when sharing is off. '

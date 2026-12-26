@@ -148,7 +148,7 @@ void main() {
       ({bool? enabled}) async => {'enabled': true, 'revision': 0},
     );
     final stalls = find.textContaining(
-      'long stalls of the app, by a fixed list of places',
+      'The Mac app also shares counts of long stalls, by a fixed list of places',
     );
     expect(stalls, findsNothing);
     await tester.tap(find.text('See what’s shared'));
