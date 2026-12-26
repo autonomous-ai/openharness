@@ -20,8 +20,9 @@ lost, counts again if the same card is still open and pressed again from 01:00Z 
 it holds for four to five days.
 
 **The end.** The sweep logs `done` and stops once no receipt expires at a 00:00Z from the next one to today + 4 days, about
-three days after the last server that writes such receipts is gone. A worker restart checks once more. Take the sweep out
-once it has logged done.
+three days after the last server that writes such receipts is gone. A worker restart checks once more. Released on
+2026-12-28, the last receipts it takes are of that day and go on 2026-12-31. After that it has no work and is taken out with
+the first backend change of January 2027 (#6269).
 
 ## Design
 
@@ -44,11 +45,13 @@ once it has logged done.
 5. **Compatibility.** No client sees a receipt. During a rolling deploy, servers of the release before write receipts that
    expire at 00:00Z for some minutes. The sweep takes those too, on their day. Counting reads a receipt by id only, so
    either server knows the other's.
-6. **Migration and rollback.** No migration, no new field or index. After a rollback, the release before counts correctly:
-   it reads receipts by id and Mongo's expiry removes both kinds. Its new receipts expire at 00:00Z again. Its own sweep
-   takes only receipts that expire after today + 5 days, by its worker's clock, and stops once it finds none. A spread one does
-   only while that clock is still on the day before the report's: a worker of that release started within about a minute of 00:00Z
-   beside a server of this one could take a receipt just written, and that report, sent again, would count twice.
+6. **Migration and rollback.** No migration, no new field or index. The way back is backend 1.5.38. Its server counts correctly:
+   it reads receipts by id, and Mongo's expiry removes both kinds. Its new receipts expire at 00:00Z again. Its own sweep takes
+   what expires past today + 5 days by its worker's clock, and stops once it finds none. A new receipt expires before its
+   report day + 5, so on the same day the sweep takes none.
+   The edge is a report of a day the worker's clock has not reached: a 1.5.38 worker that starts within about a minute before
+   00:00Z, beside a server of this release that already writes the next day's reports. It takes those receipts, and such a report
+   sent again counts twice. A way back that does not run across 00:00Z has no such case.
 7. **Audience.** A receipt holds a random report id, an expiry and a life. The random part says nothing about when a report
    arrived. No route reads receipts.
 8. **Identity.** The worker's own database user, with the find and delete rights it has today. No person's login.

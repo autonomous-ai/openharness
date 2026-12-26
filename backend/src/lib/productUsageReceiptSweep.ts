@@ -8,8 +8,8 @@ import { removeChunk, startChunkSweep } from './chunkSweep.js'
  * Removes, a few at a time, the usage receipts written before their expiry was spread over a day (lib/productUsage.ts). All
  * of one report day's expire at the same 00:00Z, and so many removals at one moment make the secondaries lag. The sweep
  * takes them during the day before that moment, when no report of theirs is accepted any more, and leaves the spread ones
- * to Mongo's expiry. It is taken out once it has logged that it is done
- * (docs/plans/2026-12-26-usage-receipts-expiry-design.md, which names the one exception: feedback sent again).
+ * to Mongo's expiry. Released on 2026-12-28 it has no work left after 2026-12-31, and goes with the first backend change of
+ * January 2027 (#6269; docs/plans/2026-12-26-usage-receipts-expiry-design.md, which names the one exception: feedback sent again).
  */
 const COLLECTION = 'product_usage_receipts'
 const DAY = 86_400_000
