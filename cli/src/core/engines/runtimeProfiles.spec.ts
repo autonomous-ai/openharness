@@ -18,7 +18,7 @@ function setup(isolated = true) {
   const local = new RuntimeProfileManager()
   const read = vi.fn(async (_engine: string, context: RuntimeContext, operation: RuntimeOperation): Promise<RuntimeAnswer> => {
     const state = { ...context.state, model: target.model, effort: target.effort }
-    return { state, cliVersion: session.cliVersion, selectedModel: id, control: context.control ?? null,
+    return { state, cliVersion: session.cliVersion, selectedModel: id, modelId: target.model, control: context.control ?? null,
       supportsControl: true, ...(operation.kind === 'models' ? { models: [{ id, displayName: 'Worker choice' }] } : {}),
       ...(operation.kind === 'catalog' ? { catalog: [{ slug: target.model, displayName: 'Worker choice', listed: true, defaultEffort: 'high', efforts: ['high'] }] } : {}),
       ...(operation.kind === 'effort' ? { effortAllowed: operation.effort === 'high' } : {}) }
@@ -55,6 +55,13 @@ describe('runtime profile routing', () => {
     t.read.mockRejectedValueOnce(new Error('ENGINE_UNAVAILABLE'))
     await expect(p.ingestConfig(s)).rejects.toThrow('ENGINE_UNAVAILABLE')
     expect(p.selectedModel(s)).toBe(t.target.id)
+  })
+
+  it.each([true, false])('names the model beside its profile only where a worker reads it (worker: %s)', async isolated => {
+    const t = setup(isolated)
+    expect(t.profiles.modelNames(t.session)).toEqual({})
+    if (isolated) await t.profiles.ingestPane(t.session, 'vendor UI')
+    expect(t.profiles.modelNames(t.session)).toEqual(isolated ? { modelId: t.target.model } : {})
   })
 
   it('keeps gateway sessions display-only without asking the worker for picker permissions', async () => {
