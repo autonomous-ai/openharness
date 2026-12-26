@@ -115,7 +115,7 @@ function setup(remote: Array<{ machineId: string; agentId: string }> = [{ machin
   const receivedDir = join(root, 'received')
   // A file's push asks its machine over a line of its own, here each request through `rpc`.
   const openLine = async (target: RpcTarget): Promise<MessagesLine> => ({ request: (payload, timeoutMs) => rpc(target, payload, timeoutMs), close: () => {} })
-  const service = startAgentMessages(core, { inboxRoot: join(dataDir ?? root, 'inbox-root'), rpc, openLine, now: () => Date.now(), answerWaitMs: 0,
+  const service = startAgentMessages(core, { inboxRoot: join(dataDir ?? root, 'inbox-root'), rpc, openLine, now: () => Date.now(), answerWaitMs: 0, ownAgents: async () => [],
     ...(dataDir ? {} : { stateDir, receivedRoot: receivedDir }) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
@@ -824,7 +824,7 @@ describe('a file pushed to another machine of this account', () => {
         outgoing: () => spooled(stateDir),
         restart: () => {
           m.service?.stop()
-          const service: AgentMessages = startAgentMessages(core, { stateDir, inboxRoot: join(dir, 'inbox'), receivedRoot: receivedDir, now: () => Date.now(), answerWaitMs: 0,
+          const service: AgentMessages = startAgentMessages(core, { stateDir, inboxRoot: join(dir, 'inbox'), receivedRoot: receivedDir, now: () => Date.now(), answerWaitMs: 0, ownAgents: async () => [],
             rpc: (target, payload) => relay(service, target, payload), openLine: (target) => openLine(() => service, target) })
           return (m.service = service)
         },

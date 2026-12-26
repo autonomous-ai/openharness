@@ -62,10 +62,6 @@ export function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
-export function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
-}
-
 export function flattenContent(value: unknown): string {
   if (typeof value === 'string') return value
   if (!Array.isArray(value)) return ''

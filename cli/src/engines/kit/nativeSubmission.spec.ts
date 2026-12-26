@@ -51,6 +51,61 @@ describe.each(['claude', 'codex'] as const)('%s: the box against the words typed
   })
 })
 
+// Nobody typed it, and it changes as they open or select something else (real screens: lib/__fixtures__/claude-ide-chip-*).
+describe('what a connected IDE has open, drawn first in Claude Code\'s box', () => {
+  const idle = readFileSync(new URL('../../lib/__fixtures__/claude-ide-chip-idle.txt', import.meta.url), 'utf8')
+  const beside = (text: string, prompt = text) => holding(claude.read(idle.replace('[⧉ In .env]', `[⧉ In .env] ${text}`), prompt))
+  const own = { draft: true, nativeDraft: 'pending', box: 'own' }
+
+  it('is no part of the words typed behind it', () => {
+    expect(beside('fix the login bug')).toEqual(own)
+    expect(holding(claude.read(claudeBox('[⧉ In .env] [⧉ 3 lines selected] fix the', 'login bug'), 'fix the login bug'))).toEqual(own)
+    expect(beside('[Pasted text #1 +4 lines]', 'one\ntwo\nthree\nfour\nfive').box).toBe('maybe')
+    expect(beside('', 'fix the login bug')).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+    expect(holding(claude.read(claudeBox('[⧉ In a-long-', 'name.md]'), 'fix the login bug'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  it('leaves the person\'s own words theirs', () => {
+    expect(beside('something else', 'fix the login bug')).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    expect(beside('fix the login bug please', 'fix the login bug').box).toBe('other')
+  })
+
+  // As real screens draw it: a long name cut in its middle, over two rows, or the words all on the row under it.
+  const LABELLED = ['long-80x24', 'long-40x24', 'long-28x24', 'brackets-80x24', 'brackets-28x24', 'space-80x24', 'space-28x24']
+  const drawn = (name: string, what: string) => fixture('claude', `ide-${name.replace(/-(\d+x\d+)$/, `-${what}-2.1.358-$1`)}.txt`)
+  it.each(LABELLED)('is no part of the words, nor of an empty box: %s', (name) => {
+    const words = (prompt: string) => holding(claude.read(drawn(name, 'words'), prompt))
+    expect(words('fix the login bug')).toEqual(own)
+    expect(words('fix the login')).toMatchObject({ box: 'other' })
+    expect(holding(claude.read(drawn(name, 'box-empty'), 'fix the login bug'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'empty' })
+  })
+
+  it('is no part of words over which a permission is drawn, wrapped by a narrow pane or not', () => {
+    for (const size of ['80x24', '40x24']) {
+      const read = (prompt: string) => holding(claude.read(fixture('claude', `ide-permission-draft-2.1.358-${size}.txt`), prompt))
+      expect(read('half a made-up sentence')).toEqual(own)
+      expect(read('half a made-up').box).toBe('other')
+    }
+  })
+
+  // A box too full for its first row shows the label's second one alone: whose the words are can't be told.
+  it('is not taken for the person\'s words where a full box shows its end alone', () => {
+    const full = (...rows: string[]) => ['● Done.', '', '─── ↑ 1 more ───────────────', ...rows.map((row) => `  ${row}`), '─'.repeat(28), '  ? for shortcuts'].join('\n')
+    expect(claude.read(full('d-name.md] fix the login', 'bug'), 'fix the login bug').box).toBe('maybe')
+    expect(claude.read(full('d-name.md] fix the login', 'bug please'), 'fix the login bug').box).toBe('other')
+    expect(claude.read(claudeBox('d-name.md] fix the login', 'bug'), 'fix the login bug').box).toBe('other')
+    // A label takes two rows at most, so its end is on the first in sight, words behind it: these are the person's own.
+    expect(claude.read(full('198,', '199,', ']'), 'fix the login bug').box).toBe('other')
+    expect(claude.read(full('199]').replace('● Done.', '❯ an earlier ask'), 'fix the login bug').box).toBe('other')
+    expect(claude.read(full('my own words here', 'more of them] fix the login', 'bug'), 'fix the login bug').box).toBe('other')
+  })
+
+  // Copied from a screen, say.
+  it('is a part of a message that begins so itself', () => {
+    expect(holding(claude.read(claudeBox('[⧉ In .env] fix the login bug'), '[⧉ In .env] fix the login bug'))).toEqual(own)
+  })
+})
+
 describe('a folded message', () => {
   const lines = ['one', 'two', 'three', 'four', 'five'].join('\n')
 

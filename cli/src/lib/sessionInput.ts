@@ -1853,6 +1853,9 @@ export class SessionInputController {
     }, CANCEL_HOLD_MS)
     try {
       if (!await this.deps.validateRuntime(session)) {
+        // A terminal that doesn't answer may have its engine at work: nothing is told as over.
+        const { terminalGone } = this.deps
+        if (terminalGone && !await this.by(this.now() + STOP_HOLD_SPARE_MS, terminalGone(session))) throw new StopUnsure()
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
         await over?.({ read: false })
         return
@@ -2574,7 +2577,7 @@ export class SessionInputController {
       const held = heldBack(delivery)
       if (held) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · ${held}`)
-        refuse('held', messageHoldText(session.engine, held), held === 'permission_open' || held === 'question_open' || undefined)
+        refuse('held', messageHoldText(session.engine, held), held === 'permission_open' || held === 'question_open' || held === 'resume_open' || undefined)
         return
       }
       if (leftUnreadable(delivery)) {

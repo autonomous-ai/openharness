@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { patientDeadline } from './patientExec.js'
+import { END_WAIT_MS, endChild, patientDeadline, patientExec } from './patientExec.js'
 import { SgrCarry } from './sgrCarry.js'
 import { REWRAP_MIN_WIDTH, rewrapTmuxHistory } from './historyRewrap.js'
 import { TMUX_SERVER_FORMAT, tmuxServerIn } from './paneServers.js'
@@ -34,7 +34,7 @@ const CONTROL_COMMAND_TIMEOUT_MS = 3_000
  *  tmux before 3.7 (tmuxControlGate.ts), and an open waits for it: tmux answers an attach in milliseconds, and
  *  the stream of one that has not in this long is closed. */
 const ATTACH_HOLD_MAX_MS = CONTROL_COMMAND_TIMEOUT_MS
-/** How long a going control client gets to exit, after `detach-client` and again after SIGTERM. */
+/** How long a going control client gets to exit after `detach-client`, and after a SIGKILL (END_WAIT_MS lies between). */
 const CLOSE_EXIT_WAIT_MS = 500
 /** The most output a snapshot holds back behind its gate: past it the stream is closed. */
 export const SNAPSHOT_BUFFER_MAX_BYTES = 2 * 1024 * 1024
@@ -152,21 +152,19 @@ export function boundedSize(size: TerminalStreamSize, min = { cols: MIN_COLS, ro
   }
 }
 
-/** Spawns a one-shot tmux client. Only the pre-open probe below may use it: once the control
+const run = patientExec(execFile)
+
+/** What a one-shot tmux client printed. Only the pre-open probe below may use it: once the control
  *  client is attached, every command goes down its stdin instead (see `ControlCommandQueue`). */
-function execTmux(args: string[], timeout = 2_000): Promise<{ ok: boolean; stdout: Buffer }> {
-  return new Promise((resolve) => {
-    execFile('tmux', args, { timeout, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-      resolve({ ok: !error, stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? '') })
-    })
-  })
+function execTmux(args: string[]): Promise<string> {
+  return new Promise((resolve) => run('tmux', args, { timeout: 2_000 }, (_error, stdout) => resolve(stdout)))
 }
 
 /** [paneId]'s metadata, null when tmux has no such pane, and the server that answered. */
 async function paneMeta(paneId: string): Promise<{ meta: PaneMeta | null; server?: string }> {
-  const { stdout } = await execTmux(['display-message', '-p', '-t', paneId, `${PANE_META_FORMAT}|${TMUX_SERVER_FORMAT}`])
+  const stdout = await execTmux(['display-message', '-p', '-t', paneId, `${PANE_META_FORMAT}|${TMUX_SERVER_FORMAT}`])
   const cut = stdout.lastIndexOf('|')
-  return { meta: parsePaneMeta(stdout.subarray(0, Math.max(cut, 0))), server: tmuxServerIn(stdout.subarray(cut + 1).toString()) }
+  return { meta: parsePaneMeta(Buffer.from(stdout.slice(0, Math.max(cut, 0)))), server: tmuxServerIn(stdout.slice(cut + 1)) }
 }
 
 function parsePaneMeta(bytes: Uint8Array): PaneMeta | null {
@@ -721,7 +719,9 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
     // On a tmux before 3.7, nothing tmux tells every control client may happen while this one attaches:
     // it crashed the server, and every agent with it (tmuxControlGate.ts).
     const leave = await enterTmuxRoom('attach', features)
-    const child = spawn('tmux', ['-C', 'attach-session', ...flags, '-t', paneId], {
+    // An attach starts a server where tmux says that none runs, which it says of one that lives too (tmux.ts `tmuxCall`).
+    // Before 3.2 it cannot be told not to: the server answered the read above.
+    const child = spawn('tmux', ['-C', ...(features.neverStart ? ['-N'] : []), 'attach-session', ...flags, '-t', paneId], {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const spawned = await new Promise<boolean>((resolve) => {
@@ -1162,9 +1162,10 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
       if (this.child.stdin.writable) {
         try { this.child.stdin.write('detach-client\n') } catch { /* ignore */ }
       }
-      if (!(await this.exited())) {
-        this.child.kill('SIGTERM')
-        await this.exited()
+      if (!(await this.ended('close', CLOSE_EXIT_WAIT_MS))) {
+        endChild(this.child, 'SIGTERM')
+        // Its output can stay open after it, held by a tmux that has yet to read of it.
+        await this.ended('exit', END_WAIT_MS + CLOSE_EXIT_WAIT_MS)
       }
       // tmux tells the others when it reads this client's socket close, which comes after the client
       // has exited. A command another client sends after that is answered only once tmux has read it,
@@ -1173,11 +1174,11 @@ export class TmuxControlStream implements TerminalStreamHandle<TmuxRuntimeRef> {
     }, this.features)
   }
 
-  private exited(): Promise<boolean> {
+  private ended(event: 'close' | 'exit', ms: number): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       if (this.child.exitCode != null || this.child.signalCode != null) { resolve(true); return }
-      const timer = setTimeout(() => resolve(false), CLOSE_EXIT_WAIT_MS)
-      this.child.once('close', () => { clearTimeout(timer); resolve(true) })
+      const timer = setTimeout(() => resolve(false), ms)
+      this.child.once(event, () => { clearTimeout(timer); resolve(true) })
     })
   }
 }

@@ -7,16 +7,22 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 6: docs/design/2026-10-03-harnessd.md).
  * The socket's two handlers stay bound there: `answer` (question_response) and `monitorActivity`.
  */
-import { AskQuestionController, QuestionWatcher, type HookQuestion, type QuestionAnswerPayload, type QuestionAnswerResult, type QueuedQuestion } from '../lib/questionController.js'
+import { AskQuestionController, CAPTURE_LINES, QuestionWatcher, type HookQuestion, type QuestionAnswerPayload, type QuestionAnswerResult, type QueuedQuestion } from '../lib/questionController.js'
 import type { AutonomousDeviceInput } from './deviceInput.js'
 import { sid } from '../lib/log.js'
 import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { LiveState } from '../engines/facets/live.js'
+import type { QuestionView } from '../engines/facets/screen.js'
+import { besideRecord } from '../engines/kit/questionPane.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import type { TerminalControl } from './terminals/control.js'
 
 type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Record<string, unknown> }
+
+/** At most this long an answer, or a card not told yet, waits for its engine's record to be read to its end: its yes is the
+ *  computer's after. */
+const RECORD_MS = 1000
 
 export interface QuestionDeps {
   questionControlFor: import('../lib/questionControl.js').QuestionControlFor
@@ -33,6 +39,8 @@ export interface QuestionDeps {
   sessionTurnOpen: (sessionId: string) => boolean
   /** The live reader of a session's transcript, once it is attached (core/transcripts/normalizers.ts). */
   liveTurn: (sessionId: string) => Pick<LiveState, 'engine' | 'snapshot'> | undefined
+  /** Reads a session's record, and says whether that is to its end (Watcher.caughtUp). */
+  caughtUp: (sessionId: string) => Promise<boolean>
   /** Whether anyone could answer right now: a device watching, a window on this computer, or an app away. */
   someoneCanAnswer: () => boolean
   /** Whether an agent's `harness wait` or `watch` follows [agentId] by what is pushed it (core/toolWatches.ts). */
@@ -44,7 +52,7 @@ export interface QuestionDeps {
 }
 
 export function createQuestions({
-  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, someoneCanAnswer, followedByTool, deviceInput,
+  questionControlFor, readQuestion, resolve, terminal, acquireTerminalControl, clients, agentIdFor, sessionTurnOpen, liveTurn, caughtUp, someoneCanAnswer, followedByTool, deviceInput,
   waitOver,
 }: QuestionDeps) {
   const { captureSized, submitTerminal, keyTerminal } = terminal
@@ -68,14 +76,46 @@ export function createQuestions({
   const openCallOf = (id: string): string | undefined => askingTurn(id)?.call
   // Whether that call is a question of the model's own: with none open, a question of Claude Code's on the pane is a fork's.
   const questionOpenOf = (id: string): boolean => askingTurn(id)?.question === true
+  const openCommandsOf = (session: RegisteredSession): readonly string[] | null | undefined => {
+    const live = session.boundAt === null ? undefined : liveTurn(session.sessionId)
+    const turn = live?.engine === session.engine ? live.snapshot() : undefined
+    return turn?.turnOpen ? turn.commands : null
+  }
+  // A pane's question beside its engine's record, as far as that is read: the watcher looks again, and tells it once it is.
+  const readPane: QuestionDeps['readQuestion'] = async (session, capture, cols) => {
+    const read = await readQuestion(session, capture, cols)
+    const question = besideRecord(session.engine, read.question, openCommandsOf(session))
+    return question === read.question || question?.kind !== 'question' ? read : { ...read, question: { ...question, unrecorded: true } }
+  }
+  /** Reads a session's record to its end, within RECORD_MS, and says whether it is. */
+  const readRecord = async (sessionId: string): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(resolve, RECORD_MS, false) })
+    return Promise.race([caughtUp(sessionId).catch(() => false), late]).finally(() => clearTimeout(timer))
+  }
+  // An answer's, by the record read to its end. The pane is read again after that wait: the key goes to the dialog that
+  // stands then.
+  const readToAnswer: QuestionDeps['readQuestion'] = async (session, capture, cols) => {
+    const read = await readQuestion(session, capture, cols)
+    // At another width than its card was told at, a request is known by its call, so by the record too.
+    const moved = questionWatcher.toldWiderOrNarrower(session.sessionId, read.question)
+    if (!moved && besideRecord(session.engine, read.question, null) === read.question) return read
+    const current = await readRecord(session.sessionId)
+    const after = await captureSized(session.agentId, CAPTURE_LINES)
+    // Unread is not an empty pane, which would say that the dialog went. One of another width is told by its own read.
+    if (after === null || after.pane?.cols !== cols) throw new Error('PANE_UNREAD')
+    const now = await readQuestion(session, after.text, cols)
+    const question = besideRecord(session.engine, now.question, current ? openCommandsOf(session) : null)
+    return { ...now, question: moved && !current && question?.kind === 'question' ? { ...question, unrecorded: true } : question }
+  }
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
   const questions = new AskQuestionController({
     questionControlFor,
     getSession: (id) => resolve(id),
     capture: captureSized,
-    readQuestion: async (session, capture) => {
-      const read = await readQuestion(session, capture)
+    readQuestion: async (session, capture, cols) => {
+      const read = await readToAnswer(session, capture, cols)
       return read.dialog === 'scrolled' || read.dialog === 'draft' ? read.dialog : read.question
     },
     sendText: submitTerminal,
@@ -89,7 +129,8 @@ export function createQuestions({
     heldRequestId: (sessionId, view): string | undefined => questionWatcher.heldRequestId(sessionId, view),
     wasLetGo: (sessionId, view): boolean => questionWatcher.wasLetGo(sessionId, view),
     // A permission drawn at another width since is answered by the words its card has. Read as heldRequestId is.
-    heldQuestion: (sessionId, requestId, view): string | undefined => questionWatcher.heldQuestion(sessionId, requestId, view),
+    heldQuestion: (sessionId, requestId, view): QuestionView | undefined => questionWatcher.heldQuestion(sessionId, requestId, view),
+    toldChoices: (sessionId, requestId, options): boolean => questionWatcher.toldChoices(sessionId, requestId, options),
     // The watcher's own rule for a pane not drawn anew yet, read as heldRequestId is.
     isDrawn: (sessionId, read, view): boolean => questionWatcher.isDrawn(sessionId, read, view),
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
@@ -150,7 +191,8 @@ export function createQuestions({
   const questionWatcher = new QuestionWatcher({
     getSession: (id) => resolve(id),
     capture: captureSized,
-    readPane: readQuestion,
+    readPane,
+    readRecord,
     // A tool cannot answer, but the agent waiting on this harness tells the person: with no window, dial or app here
     // the question was never looked for, and `harness wait` read the screen itself every 3 s to find it.
     hasDevice: (sessionId) => someoneCanAnswer() || followedByTool(agentIdFor(sessionId)),

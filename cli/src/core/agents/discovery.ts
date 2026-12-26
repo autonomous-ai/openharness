@@ -28,6 +28,7 @@ import { comingNow, comingOver, engineEnded } from '../../lib/restartAgent.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
 import { OPENCLAW_STARTING_MS } from '../../lib/agentFrame.js'
+import { paneServers, rowPaneServer } from '../../lib/paneServers.js'
 import { startMarkerMs } from '../../lib/processProof.js'
 import type { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
@@ -151,7 +152,7 @@ export function createDiscoveryHandlers({
    */
   const showsOpenclaw = async (observed: DiscoveredTerminalAgent): Promise<boolean> => {
     const runtime = observed.runtimes.find((candidate) => terminalRouteKey(candidate) === observed.primaryRuntimeKey) ?? observed.runtimes[0]
-    const read = runtime ? await terminals.backendFor(runtime)?.capture(runtime).catch(() => null) : null
+    const read = runtime ? await terminals.backendFor(runtime)?.capture(runtime, undefined, observed.server).catch(() => null) : null
     return read?.state === 'succeeded' && readOpenclawScreen(read.value).footer !== null
   }
   /** What a pass that saw an `openclaw` with no TUI answers: soon within its process's starting minute, in which a TUI
@@ -247,7 +248,7 @@ export function createDiscoveryHandlers({
     if (resumeWaits(current)) return
     if (current.awaitsEngine) {
       // The one it waited for, unless that has ended: this one is then the person's, in the shell that is left (#6146).
-      const state = await terminals.backendFor(primaryRuntime(current))?.paneState(primaryRuntime(current)) ?? 'unknown'
+      const state = await terminals.backendFor(primaryRuntime(current))?.paneState(primaryRuntime(current), rowPaneServer(current, primaryRuntime(current))) ?? 'unknown'
       if (state === 'unknown') return 'soon'
       if (engineEnded(state)) { await onDormant(current, 'awaited engine ended'); return 'soon' }
     }
@@ -420,7 +421,7 @@ export function createDiscoveryHandlers({
     const current = () => operationCurrent?.(selected.agentId) !== false
       && terminals.backendFor(runtime) === backend && matchesLaunchReceipt(registry.byAgent(selected.agentId), selected)
     // Until the pane says its engine exited (#6146). A person's Restart or Stop ends the wait for one that never comes.
-    const awaited = async () => !!agent.awaitsEngine && !!backend && !engineEnded(await backend.paneState(runtime))
+    const awaited = async () => !!agent.awaitsEngine && !!backend && !engineEnded(await backend.paneState(runtime, rowPaneServer(agent, runtime)))
     if (await awaited()) {
       for (const id of waiting) if (!registry.byAgent(id)) waiting.delete(id)
       if (!waiting.has(agent.agentId)) console.log(`[discovery] ${sid(agent.agentId)} waits for its engine · ${agent.engine}`)
@@ -437,7 +438,7 @@ export function createDiscoveryHandlers({
     // An OpenClaw TUI whose config has no Gateway token prints so and exits, before it binds a session. Its launch
     // failed, saying what to run, and the agent stays for show to find instead of becoming a terminal.
     if (agent.engine === 'openclaw' && !agent.sessionId) {
-      const read = await backend?.capture(runtime)
+      const read = await backend?.capture(runtime, undefined, paneServers.of(agent.agentId, runtime))
       if (read?.state === 'succeeded' && readOpenclawScreen(read.value).state === 'no-token') {
         if (!current()) return
         const failed = registry.setLaunch(agent.agentId, { state: 'failed', error: 'OPENCLAW_NO_TOKEN', detail: OPENCLAW_STATES.noToken })
@@ -449,8 +450,9 @@ export function createDiscoveryHandlers({
     // Preserve the conversation's public identity and give the surviving shell its own row.
     // A starting install is not an exited engine; strict uncertain starts keep their reservation.
     if (agent.resumeOnly && agent.launch?.state === 'failed') {
-      // No backend to ask is a pane nobody could read: it stays, like one tmux could not answer for.
-      const pane = await backend?.paneState(runtime) ?? 'unknown'
+      // No backend to ask, or no server on record, is a pane nobody could read: it stays, like one tmux could not answer for.
+      const server = paneServers.of(agent.agentId, runtime)
+      const pane = runtime.backend === 'tmux' && !server ? 'unknown' : await backend?.paneState(runtime, server) ?? 'unknown'
       // An unconfirmed install/startup can still be about to launch the engine. Do not
       // turn its live shell into permission to start another one. A pane that is gone is the
       // reconciler's to remove, and one tmux could not read says nothing: both stay as they are.
@@ -458,7 +460,7 @@ export function createDiscoveryHandlers({
     }
     if (agent.launch?.state !== 'starting') {
       const retained = await retainExitedSession(selected, true, { current, refresh: async () => {
-        if (!backend || !current() || (agent.awaitsEngine ? await awaited() : await resolvePaneEngineProcess(backend, runtime, selected.engine))) {
+        if (!backend || !current() || (agent.awaitsEngine ? await awaited() : await resolvePaneEngineProcess(backend, runtime, selected.engine, paneServers.of(agent.agentId, runtime)))) {
           throw new IdentityReadUnavailable('the observed engine exit changed before publication')
         }
       } }, { dormant: true })

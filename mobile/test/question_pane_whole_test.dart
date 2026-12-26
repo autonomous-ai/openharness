@@ -42,9 +42,13 @@ final _cut = {
   'question-multi-2.1.339-60x26',
   'approval-command-rows-cut-0.180.0-100x12',
   'approval-command-rows-cut-0.180.0-80x10',
+  // Its row runs on past the pane's edge.
+  'approval-command-wide-0.180.0-90x24',
+  'approval-command-reason-wide-0.180.0-90x34',
   // Two answers of its four.
   'question-codex',
-  // A field under its last row.
+  // A field under its last row; a form still to fill, at a Stop.
+  'stop-form-2.1.358-80x24',
   'mcp-elicitation-form-2.1.351-60x20',
   // Claude Code's Submit tab with a question not answered (#6161): answered in the terminal.
   'gap-at-submit-2.1.339-80x24',
@@ -54,7 +58,11 @@ final _cut = {
   'mcp-elicitation-form-text-2.1.358-40x24',
   'mcp-elicitation-form-text-2.1.358-80x24',
   'mcp-elicitation-form-text-required-2.1.358-80x24',
-  'stop-form-2.1.358-80x24',
+  'draft-form-cleared-2.1.358-80x24',
+  // The question on resuming a long idle conversation, a row or its title scrolled away.
+  'idle-resume-2.1.358-40x13',
+  'idle-resume-2.1.358-80x5',
+  'idle-resume-2.1.358-80x9',
 };
 
 /// Those cut above their question: nothing to show, today as before.
@@ -129,6 +137,8 @@ void main() {
       for (final file in Directory(folder).listSync()) {
         final capture = file.uri.pathSegments.last;
         if (!RegExp('^$name.*\\.txt\$').hasMatch(capture)) continue;
+        // Those in a pane too low for their answers have a test of their own.
+        if (capture.startsWith('low-')) continue;
         final view = parseQuestionLines(_capture('$folder/$capture'), engine);
         if (view == null) continue;
         final called = capture.replaceFirst('.txt', '');
@@ -147,13 +157,200 @@ void main() {
     // #6144's two of Claude Code's question back at the bottom after a scroll, whole, #6158's 36 of Claude Code's tab
     // bar, its Submit tab and a question's own Submit row, eleven of 2.1.358's MCP forms, #6173's question over a
     // cleared draft, #6176's Codex approval over a message put back, #6177's four of a fetch an ask rule raised,
-    // #6216's form of an MCP server that a Stop closes, #6254's twelve of boxes to tick over `space to toggle` and its
-    // five at the phones' widths, and #6262's fifteen of Codex's forms of questions.
-    expect(read, hasLength(215));
+    // #6216's form of an MCP server that a Stop closes, #6222's such form over a cleared draft, #6253's three of
+    // Codex's approval at 48 columns, #6254's twelve of boxes to tick over `space to toggle` and its five at the
+    // phones' widths, #6262's fifteen of Codex's forms of questions, #6257's seven of the question on resuming a long
+    // idle conversation, and #6258's two of wide marks.
+    expect(read, hasLength(228));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.
     expect(typed, isEmpty);
+  });
+
+  test('a command\'s width is counted as the pane draws it', () {
+    final pane = _capture(
+      '$_codexCaptures/approval-command-wide-0.180.0-90x24.txt',
+    );
+    expect(_codex(pane).whole, isFalse);
+    expect(
+      _codex([for (final line in pane) line.replaceAll('\u270c', 'v')]).whole,
+      isTrue,
+    );
+  });
+
+  test('a reason\'s letters no pane counts alike, over a command', () {
+    final pane = [
+      for (final line in _capture(
+        '$_codexCaptures/approval-command-wide-0.180.0-90x24.txt',
+      ))
+        line.replaceAll('\u270c', 'v'),
+    ];
+    bool whole(String said) =>
+        _codex([for (final line in pane) line.replaceAll('Print it?', said)])
+            .whole;
+    for (final letter in [
+      '\u0605',
+      '\ufeff',
+      'x\ufe0f',
+      '\u26a0\ufe0f\ufe0f',
+    ]) {
+      expect(whole('Print $letter it?'), isFalse, reason: letter);
+    }
+    expect(
+      whole('\u26a0\ufe0f Print \u2764\ufe0f\u200d\u{1f525} 1\ufe0f\u20e3?'),
+      isTrue,
+    );
+  });
+
+  test('a command\'s own numbered rows are none of its answers', () {
+    final pane = _capture(
+      '$_codexCaptures/low-command-rows-touch-0.180.0-80x15.txt',
+    );
+    final first = pane.indexWhere((line) => line.startsWith('  1. No'));
+    for (final over in ['', '↑']) {
+      final rows = [
+        ...pane.take(first),
+        '',
+        '  1. Yes, only show it; ls',
+        '  2. Yes, and more of it',
+        if (over.isNotEmpty) over,
+        ...pane.skip(first + 2),
+      ];
+      expect(_codex(rows).whole, isFalse, reason: over);
+    }
+  });
+
+  // Its cursor on row 2 in a low pane, or its last row cut: which rows are Codex's own can't be told.
+  test('an approval of Codex with no No drawn is not whole', () {
+    for (final name in [
+      'low-command-0.180.0-80x24',
+      'approval-patch-0.180.0-80x24',
+    ]) {
+      final pane = _capture('$_codexCaptures/$name.txt');
+      final yes = pane.indexWhere((line) => line.startsWith('› 1. Yes'));
+      final second = pane.indexWhere((line) => line.startsWith('  2. Yes'));
+      final no = pane.indexWhere((line) => line.startsWith('  3. No'));
+      final footer = pane.indexWhere((line) => line.contains('to confirm'));
+      expect([yes, second, no].every((at) => at > 0), isTrue, reason: name);
+      expect(_codex(pane).whole, isTrue, reason: name);
+      final cut = [...pane.take(no), '', ...pane.skip(footer)];
+      expect(_codex(cut).whole, isFalse, reason: name);
+      cut
+        ..[yes] = pane[yes].replaceFirst('›', ' ')
+        ..[second] = pane[second].replaceFirst(' ', '›');
+      expect(_codex(cut).whole, isFalse, reason: '$name, its mark on row 2');
+    }
+  });
+
+  // A row that a terminal draws on into the first column ends the dialog there, its title out of what is read.
+  test('a yes of Codex under no title of its own is not whole', () {
+    final pane = _capture('$_codexCaptures/low-command-0.180.0-80x24.txt');
+    final reason = pane.indexWhere((line) => line.startsWith('  Reason: '));
+    final no = pane.indexWhere((line) => line.startsWith('  3. No'));
+    final footer = pane.indexWhere((line) => line.contains('to confirm'));
+    expect([reason, no, footer].every((at) => at > 0), isTrue);
+    final cut = [
+      ...pane.take(reason + 1),
+      'and on',
+      ...pane.sublist(reason + 1, no),
+      '',
+      ...pane.skip(footer),
+    ];
+    expect(_codex(cut).whole, isFalse);
+  });
+
+  // Codex draws its `›` on the row it scrolls to: on any but the first, rows over it may be the command's.
+  for (final words in ['', 'Implement this plan?']) {
+    test('a No over the mark of Codex is not its own under: $words', () {
+      final pane = _capture('$_codexCaptures/low-command-0.180.0-80x24.txt');
+      final reason = pane.indexWhere((line) => line.startsWith('  Reason: '));
+      final no = pane.indexWhere((line) => line.startsWith('  3. No'));
+      final footer = pane.indexWhere((line) => line.contains('to confirm'));
+      expect([reason, no, footer].every((at) => at > 0), isTrue);
+      final view = _codex([
+        ...pane.take(reason + 1),
+        'and on',
+        '',
+        if (words.isNotEmpty) ...['  $words', ''],
+        '  1. No, stop',
+        ...pane
+            .sublist(reason + 1, no)
+            .where((line) => RegExp(r'^. 2\. ').hasMatch(line))
+            .map((line) => line.replaceFirst('  2', '› 2')),
+        '',
+        ...pane.skip(footer),
+      ]);
+      expect(view.rows, hasLength(2));
+      expect(view.whole, isFalse);
+    });
+  }
+
+  // Its own title out of what is read, a row of its command reads as one of Codex's others.
+  for (final words in [
+    'Implement this plan?',
+    'Update available',
+    'Hooks need review',
+    'Question 1/1',
+  ]) {
+    test('a yes of Codex with no No drawn is not whole under: $words', () {
+      final pane = _capture('$_codexCaptures/low-command-0.180.0-80x24.txt');
+      final reason = pane.indexWhere((line) => line.startsWith('  Reason: '));
+      final no = pane.indexWhere((line) => line.startsWith('  3. No'));
+      final footer = pane.indexWhere((line) => line.contains('to confirm'));
+      expect([reason, no, footer].every((at) => at > 0), isTrue);
+      final cut = [
+        ...pane.take(reason + 1),
+        'and on',
+        '',
+        '  $words',
+        '',
+        '  \$ echo hi',
+        '',
+        '  1. Yes, proceed (y)',
+        ...pane
+            .sublist(reason + 1, no)
+            .where((line) => RegExp(r'^. 2\. ').hasMatch(line))
+            .map((line) => line.replaceFirst('  2', '› 2')),
+        '',
+        ...pane.skip(footer),
+      ];
+      final view = _codex(cut);
+      expect(view.rows, hasLength(2));
+      expect(view.whole, isFalse);
+    });
+  }
+
+  /// In a pane too low for its answers (#6258): it draws a few of them.
+  test('a dialog that hides some of its answers is not whole', () {
+    // All of theirs are drawn: these are answered as ever.
+    const all = {
+      'low-question-2.1.358-42x16',
+      'low-three-0.180.0-80x24',
+      'low-command-0.180.0-80x24',
+    };
+    final captures = [
+      for (final folder in [_claudeCaptures, _codexCaptures])
+        for (final file in Directory(folder).listSync().whereType<File>())
+          if (file.uri.pathSegments.last.startsWith('low-')) file,
+    ];
+    expect(captures, hasLength(55));
+    for (final file in captures) {
+      final name = file.uri.pathSegments.last.replaceAll('.txt', '');
+      // Its rows are all drawn too, but not whole at any size: it names a command it would let run again.
+      if (name == 'low-permission-2.1.358-80x14') continue;
+      final view = parseQuestionLines(
+        _capture(file.path),
+        file.path.contains('/codex/')
+            ? QuestionEngine.codex
+            : QuestionEngine.claude,
+      );
+      expect(
+        view != null && !view.partial && view.whole,
+        all.contains(name),
+        reason: name,
+      );
+    }
   });
 
   test('Claude Code\'s "Type something else" is not offered as an answer', () {

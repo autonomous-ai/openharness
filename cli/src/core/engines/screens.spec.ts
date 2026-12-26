@@ -23,7 +23,7 @@ describe('core screen evidence', () => {
     expect(t.inline).not.toHaveBeenCalled()
     t.handles.mockReturnValue(false)
     expect(await t.screen.read(t.row, capture)).toEqual(t.answer)
-    expect(t.inline).toHaveBeenCalledWith('claude', capture)
+    expect(t.inline).toHaveBeenCalledWith('claude', capture, undefined, undefined)
     t.inline.mockReturnValueOnce(undefined as never)
     expect(await t.screen.read(t.row, capture)).toBeNull()
     // The other engines' readers load in the core's process on first use (engines/inProcess.ts): awaited, and
@@ -32,6 +32,13 @@ describe('core screen evidence', () => {
     expect(await t.screen.read(t.row, capture)).toEqual(t.answer)
     t.inline.mockReturnValueOnce(Promise.resolve(undefined) as never)
     expect(await t.screen.read(t.row, capture)).toBeNull()
+  })
+  // A line its terminal wrapped is one, wider than the pane: the pane's columns say where its rows end (#6253).
+  it('gives a question\'s reader the pane\'s columns, where they are known', async () => {
+    const t = setup()
+    await t.screen.question(t.row, capture, 43)
+    await t.screen.question(t.row, capture)
+    expect(t.remote.mock.calls).toEqual([['claude', capture, 43], ['claude', capture, undefined]])
   })
   // The question watcher reads the dialog with the question, in one read (#5479).
   it('gives the question watcher the question and the dialog the person waits on', async () => {
@@ -56,9 +63,9 @@ describe('core screen evidence', () => {
     const permission = (whole: boolean) => ({ ...t.answer, question: { kind: 'question', permission: true, question: 'git status', command: 'git status', whole, rows: [], multi: false, typeRow: null } })
     const inline = vi.fn((_engine: unknown, _capture: string | null, waits?: readonly string[] | null) => permission(!!waits)) as never
     const screen = createScreens({ resolve: () => t.row, transport: { read: t.remote }, inline, handles: () => false, waiting })
-    expect((await screen.question(t.row, capture)).question).toMatchObject({ whole: true })
+    expect((await screen.question(t.row, capture, 43)).question).toMatchObject({ whole: true })
     expect(waiting).toHaveBeenCalledExactlyOnceWith(t.row)
-    expect(vi.mocked(inline as () => void).mock.calls).toEqual([['claude', capture], ['claude', capture, ['git status']]])
+    expect(vi.mocked(inline as () => void).mock.calls).toEqual([['claude', capture, undefined, 43], ['claude', capture, ['git status'], 43]])
     for (const nothing of [async () => null, async () => { throw new Error('away') }]) {
       waiting.mockImplementationOnce(nothing)
       expect((await screen.question(t.row, capture)).question).toMatchObject({ whole: false })

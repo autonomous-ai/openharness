@@ -29,7 +29,7 @@ describe('terminal_info', () => {
     let answer!: (info: TerminalPaneInfo | null) => void
     const { deps, replies, ask } = setup({ paneInfo: vi.fn(() => new Promise<TerminalPaneInfo | null>((resolve) => { answer = resolve })) })
     ask({ agentId: 'a1' })
-    expect(deps.paneInfo).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%7' })
+    expect(deps.paneInfo).toHaveBeenCalledWith('a1', { backend: 'tmux', paneId: '%7' })
     expect(replies).toEqual([])
     answer({ command: 'node', path: '/work/app', pid: 4242, tty: '/dev/ttys004', rows: 24 })
     await vi.waitFor(() => expect(replies).toHaveLength(1))
@@ -40,7 +40,7 @@ describe('terminal_info', () => {
   it('asks a ptyhost row\'s own pane, never a tmux pane of the same id', async () => {
     const { deps, replies, ask } = setup()
     ask({ agentId: 'pty' })
-    expect(deps.paneInfo).toHaveBeenCalledExactlyOnceWith({ backend: 'ptyhost', instance: 'p1', paneId: '%7' })
+    expect(deps.paneInfo).toHaveBeenCalledExactlyOnceWith('pty', { backend: 'ptyhost', instance: 'p1', paneId: '%7' })
     await vi.waitFor(() => expect(replies).toHaveLength(1))
   })
 

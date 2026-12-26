@@ -10,8 +10,10 @@ import { join } from 'node:path'
 import { until, type IsolatedDaemon } from './daemon.js'
 
 /** What the script looks for in a call: the swap's keep of its pane, asked right before the old engine is stopped, and
- *  its respawn; and a pane made for an agent, which a start that restores one waits for with its socket already open. */
-const CALLS = { keepPane: 'remain-on-exit on', respawn: 'respawn-pane', createPane: 'new-session' } as const
+ *  its respawn; and a pane made for an agent, which a start that restores one waits for with its socket already open.
+ *  The keep is one command run on the pane's own server (lib/tmuxBackend.ts `onServer`): its quoted words, then what
+ *  another server says instead. A create and a respawn set the same option with more commands after it. */
+const CALLS = { keepPane: `'remain-on-exit' 'on' display-message`, respawn: 'respawn-pane', createPane: 'new-session' } as const
 
 export class TmuxGate {
   private constructor(private readonly folder: string) {}
@@ -24,7 +26,7 @@ export class TmuxGate {
     writeFileSync(join(d.binDir, 'tmux'), `#!/bin/sh
 gate='${folder}' real='${readlinkSync(join(d.root, 'tools', 'tmux'))}'
 said="$*" script=
-if [ "$said" = 'start-server ; source-file -' ]; then
+if [ "$said" = 'source-file -' ] || [ "$said" = 'start-server ; source-file -' ]; then
   script="$gate/script.$$"
   cat > "$script"
   said=$(cat "$script")

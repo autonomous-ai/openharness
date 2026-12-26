@@ -1,5 +1,5 @@
 import { SgrCarry } from '../../lib/sgrCarry.js'
-import { mutedAt } from '../kit/pane.js'
+import { mutedAt, stripAnsi, stripLinks } from '../kit/pane.js'
 
 /** The `Messages to be submitted…` header Codex draws under its working line (#5520). It ends `(press esc to interrupt
  *  and send immediately)` too, so a pane wide enough to draw it on one line would read it as the working line. */
@@ -14,11 +14,11 @@ export const WORKING_LINE = /^\s*[•◦⠁-⣿]\s+(.{1,60}?)\s+\([^\n]*\besc to
 /** The header of Codex's queued follow-up inputs, drawn under its working line (0.175.0, asyncQuestions.ts). */
 export const QUEUED_HEADER = /^• Queued follow-up inputs$/
 
-/** The screen's rows with their styles (OSC stripped), the same rows as plain text without trailing spaces, and whether the
- *  capture carries styles at all. */
+/** The screen's rows with their styles and no link's codes, the same rows as plain text without trailing spaces, and
+ *  whether the capture carries styles at all. */
 function rows(screen: string): { raw: string[], lines: string[], styled: boolean } {
-  const raw = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').split(/\r?\n/)
-  return { raw, lines: raw.map((row) => row.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trimEnd()), styled: /\x1b\[[0-9;:]*m/.test(screen) }
+  const raw = stripLinks(screen).split(/\r?\n/)
+  return { raw, lines: raw.map((row) => stripAnsi(row).trimEnd()), styled: /\x1b\[[0-9;:]*m/.test(screen) }
 }
 
 /** Whether [raw], whose plain text is [line], is drawn as Codex draws its live working line: its `(` before the seconds or

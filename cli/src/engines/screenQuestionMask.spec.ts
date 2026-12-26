@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { screenFor } from './screens.js'
-import { stripAnsi } from './kit/questionPane.js'
+import { stripAnsi } from './kit/pane.js'
 import type { QuestionView, ShapedQuestion } from './facets/screen.js'
 import { AskQuestionController, QuestionWatcher } from '../lib/questionController.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -25,6 +25,8 @@ function edit(capture: string, edits: Array<[string, string]>): string {
     return text.replace(from, to)
   }, capture)
 }
+/** Codex's capture draws two of its question's four answers (#6258): here those two are all. */
+const CODEX = edit(fixture('question-codex'), [['option 1/4', 'option 1/2']])
 type Engine = 'claude' | 'codex'
 const read = (engine: Engine, capture: string): QuestionView => {
   const view = screenFor(engine).inspect(capture).question
@@ -45,7 +47,7 @@ const asked: Record<string, { engine: Engine; capture: string; question: string;
   },
   Codex: {
     engine: 'codex',
-    capture: edit(fixture('question-codex'), [
+    capture: edit(CODEX, [
       ['Which colour should the demo use?', `Which colour goes with ${KEY}?`],
       ['1. Red ', `1. Red ${KEY} `],
     ]),
@@ -64,7 +66,7 @@ const alike: Record<string, { engine: Engine; capture: string; options: string[]
   },
   Codex: {
     engine: 'codex',
-    capture: edit(fixture('question-codex'), [['1. Red ', `1. Red ${KEY} `], ['2. Green ', `2. Red ${OTHER_KEY} `]]),
+    capture: edit(CODEX, [['1. Red ', `1. Red ${KEY} `], ['2. Green ', `2. Red ${OTHER_KEY} `]]),
     options: ['(1) Red [secret]', '(2) Red [secret]'],
   },
 }
@@ -107,7 +109,7 @@ describe('a Claude Code permission with a key in it', () => {
     const view = read('claude', capture)
     const { controller, apply, sendText } = answering('claude', [capture])
     expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: 'No' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[2] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[2] }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 })
@@ -125,7 +127,7 @@ describe('a pane question with a key in it', () => {
     const { controller, apply, sendKey, sendText } = answering(engine, [capture])
     expect(await controller.answer({ agentId: 'agent', answers: { [question]: option } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledOnce()
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: read(engine, capture).rows[0] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: read(engine, capture).rows[0] }), undefined)
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()
   })
@@ -136,7 +138,7 @@ describe('a pane question with a key in it', () => {
     const { controller, apply, sendText } = answering(engine, [capture])
     expect(await controller.answer({ agentId: 'agent', answers: { [view.question]: options[1] } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledOnce()
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 
@@ -152,7 +154,7 @@ describe('a pane question with a key in it', () => {
     const { controller, apply, sendText } = answering('claude', [capture])
     expect(await controller.answer({ agentId: 'agent',
       answers: { [view.question]: Buffer.from(label).subarray(0, 80).toString() } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }))
+    expect(apply).toHaveBeenCalledWith(expect.objectContaining({ kind: 'select', row: view.rows[1] }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 
@@ -283,7 +285,7 @@ describe('two tabbed questions that mask to the same words', () => {
     expect(announced.map(({ shaped }) => shaped.q)).toEqual(['(1) Use [secret] for this step?'])
     expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
       answers: { [announced[0].shaped.key]: 'Red' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }), undefined)
 
     // The dialog moved on to the second tab: a question of its own, announced under an id of its own.
     pane = () => tabbed(2, OTHER_KEY)
@@ -293,8 +295,8 @@ describe('two tabbed questions that mask to the same words', () => {
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledTimes(3)
-    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }))
+    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }), undefined)
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }), undefined)
     expect(sendText).not.toHaveBeenCalled()
     watcher.stopAll()
   })
@@ -306,7 +308,7 @@ describe('two tabbed questions that mask to the same words', () => {
  * in its own.
  */
 describe('two Codex questions that mask to the same words', () => {
-  const asking = (place: 1 | 2, key: string) => edit(fixture('question-codex'), [
+  const asking = (place: 1 | 2, key: string) => edit(CODEX, [
     ['Question 1/1 (1 unanswered)', `Question ${place}/2 (${3 - place} unanswered)`],
     ['Which colour should the demo use?', `Which colour goes with ${key}?`],
   ])
@@ -335,7 +337,7 @@ describe('two Codex questions that mask to the same words', () => {
     await vi.advanceTimersByTimeAsync(1_500)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[0].requestId,
       answers: { [announced[0].shaped.key]: 'Red' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '1', label: 'Red' }) }), undefined)
 
     pane = second
     await vi.advanceTimersByTimeAsync(1_500)
@@ -349,7 +351,7 @@ describe('two Codex questions that mask to the same words', () => {
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledTimes(2)
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }), undefined)
     expect(sendText).not.toHaveBeenCalled()
   })
 })

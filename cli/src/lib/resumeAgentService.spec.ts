@@ -29,6 +29,10 @@ import { AtomicWriteUnconfirmed } from './secureState.js'
 import { FOLDER_NOT_ANSWERING, folderNotAnswering } from './workspaceCheck.js'
 import { LINKED_FILE } from './claudeHomes.js'
 import { linkClaudeProfile } from './claudeProfiles.js'
+import { paneServers } from './paneServers.js'
+
+// The tmux server each tmux pane is on, as the daemon has it on record.
+beforeEach(() => { vi.spyOn(paneServers, 'of').mockImplementation((_agentId, runtime) => runtime.backend === 'tmux' ? '41:9' : undefined) })
 
 const publication = vi.hoisted(() => ({
   agent: '', wait: undefined as undefined | (() => Promise<void>), release: undefined as undefined | (() => void),
@@ -201,6 +205,15 @@ it.each(['gone', 'unknown', 'dead', 'exited'] as const)('keeps a resumed shell u
   expect(releaseHold).not.toHaveBeenCalled()
   expect(deps.stoppedAgents.resumeReservedAt(saved.agentId)).not.toBeNull()
   expect(registry.byAgent(saved.agentId)?.launch?.state).not.toBe('ready')
+})
+
+it.each(['claude', 'terminal'] as const)('does not confirm a resumed %s whose pane another tmux server answers for', async engine => {
+  rewrite(engine === 'terminal' ? { engine, sessionId: '', transcriptPath: '' } : {})
+  vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
+  paneState.mockImplementation(async (_runtime, server) => server === '41:9' ? 'gone' : { dead: false, engineExit: engine === 'terminal' ? null : 1 })
+  expect(await start()).toMatchObject({ ok: false, error: engine === 'terminal' ? 'RESUME_UNCONFIRMED' : 'RESUME_FAILED' })
+  // No shell is kept for a pane that is gone.
+  expect(registry.list().filter(row => row.launch?.state === 'ready')).toEqual([])
 })
 
 it.each(['prior exit', 'failed readiness'] as const)('rechecks that the %s process remains gone before retirement', async phase => {
@@ -1241,8 +1254,8 @@ describe('existing runtime and readiness verification', () => {
   it('rechecks a pending allocation after reconnect without spawning again', async () => {
     ;(await live()); expect(await start()).toMatchObject({ ok: true }); expect(create).not.toHaveBeenCalled()
     // Asked of the pane's own backend, about the pane the row records.
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex')
-    expect(releaseHold).toHaveBeenCalledWith({ backend: 'tmux', paneId: pane }, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex', '41:9')
+    expect(releaseHold).toHaveBeenCalledWith({ backend: 'tmux', paneId: pane }, expect.any(Function), '41:9')
   })
   it('confirms nothing of a pending allocation with no tmux backend to ask', async () => {
     ;(await live()); noBackend()
@@ -1440,22 +1453,22 @@ describe('resume on the pty host', () => {
     expect(ptyCreate).toHaveBeenCalledOnce()
     expect(buildEngineLaunchArgv).toHaveBeenCalledWith('codex', expect.objectContaining({ resumeSessionId: saved.sessionId }))
     expect(ptyCreate.mock.calls[0][0].command).toEqual(['fixture-engine'])
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex')
-    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex', undefined)
+    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
     tmuxUntouched()
   })
 
   it('opens a stopped shell in a new pty host pane', async () => {
     rewrite({ engine: 'terminal', sessionId: '', transcriptPath: '' })
     expect(await start()).toMatchObject({ ok: true, session: { runtimes: [pty], launch: { state: 'ready' } } })
-    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
     tmuxUntouched()
   })
 
   it('closes a cancelled allocation on the pty host', async () => {
     ptyCreate.mockImplementation(async () => { deps.restartJobs.cancel(saved.agentId); return { state: 'succeeded', runtime: pty } })
     expect(await start()).toMatchObject({ error: 'AGENT_CHANGED' })
-    expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty)
+    expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, undefined, undefined)
     tmuxUntouched()
   })
 
@@ -1480,8 +1493,8 @@ describe('resume on the pty host', () => {
   it('rechecks a pending pty host allocation through its own backend', async () => {
     ;(await live({ runtimes: [pty] }))
     expect(await start()).toMatchObject({ ok: true }); expect(ptyCreate).not.toHaveBeenCalled()
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex')
-    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(ptyTerminal, pty, 'codex', undefined)
+    expect(ptyReleaseHold).toHaveBeenCalledWith(pty, expect.any(Function), undefined)
     tmuxUntouched()
   })
 
@@ -1490,7 +1503,7 @@ describe('resume on the pty host', () => {
     vi.mocked(resolvePaneEngineProcess).mockResolvedValue(null)
     ptyPaneState.mockResolvedValueOnce({ dead: false, engineExit: 1 }).mockResolvedValueOnce('gone')
     expect(await start()).toMatchObject({ ok: false, error: 'RESUME_FAILED' })
-    expect(ptyPaneState).toHaveBeenCalledWith(pty)
+    expect(ptyPaneState).toHaveBeenCalledWith(pty, undefined)
     expect(deps.retainExitedSession).toHaveBeenCalledWith(expect.objectContaining({ agentId: saved.agentId }), false, expect.objectContaining({ current: expect.any(Function) }))
     tmuxUntouched()
   })
@@ -1506,8 +1519,8 @@ describe('resume on the pty host', () => {
     const tmux = { backend: 'tmux' as const, paneId: pane }
     ;(await live({ runtimes: [pty, tmux] }))
     expect(await start()).toMatchObject({ ok: true })
-    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, tmux, 'codex')
-    expect(releaseHold).toHaveBeenCalledWith(tmux, expect.any(Function))
+    expect(resolvePaneEngineProcess).toHaveBeenCalledWith(tmuxTerminal, tmux, 'codex', '41:9')
+    expect(releaseHold).toHaveBeenCalledWith(tmux, expect.any(Function), '41:9')
     expect(ptyReleaseHold).not.toHaveBeenCalled()
   })
 })
@@ -1564,7 +1577,7 @@ it('publishes a resumed engine that named itself between the look and the refres
     expect(confirm.mock.calls.map(call => call[1].processIdentity)).toEqual([started, identity])
     expect(confirm.mock.calls[0]![2]!.expires).toEqual(expect.any(Number))
     expect(confirm.mock.calls[1]![2]!.expires).toBe(confirm.mock.calls[0]![2]!.expires)
-    expect(resolvePaneEngineProcess).toHaveBeenLastCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex')
+    expect(resolvePaneEngineProcess).toHaveBeenLastCalledWith(tmuxTerminal, { backend: 'tmux', paneId: pane }, 'codex', '41:9')
     expect(releaseHold).toHaveBeenCalledOnce()
     expect(deps.stoppedAgents.resumeReservedAt(saved.agentId)).toBeNull()
     expect(log).toHaveBeenCalledWith(`[resume] publication · engine renamed · ${saved.agentId.slice(0, 8)}`)

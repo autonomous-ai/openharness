@@ -3,6 +3,7 @@
  * (nativeSubmission.ts) share with the core's reading for the engines not yet behind a facet
  * (lib/sessionInput.ts). Moved verbatim from sessionInput.ts, so a prompt is judged as it was before.
  */
+import { pastIdeLabels } from './pane.js'
 
 export function visibleTerminal(value: string): string {
   return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
@@ -64,11 +65,12 @@ const MARKED_ROW = /^[›»❯>](?:\s|$)/
 /**
  * Whether [capture] shows [draft] word for word from the last marked row on, spaces aside: beside an engine's reading that its
  * box holds exactly that, which a label counting as many characters is taken for too. Not where nothing is drawn over that
- * row: a draft as tall as the pane may begin out of sight.
+ * row: a draft as tall as the pane may begin out of sight. An IDE's label before it is no word of it.
  */
 export function draftShown(capture: string, draft: string): boolean {
   const bare = (text: string): string => text.replace(/\s+/g, '')
   const rows = visibleTerminal(capture).split('\n')
   const first = rows.findLastIndex((row) => MARKED_ROW.test(row))
-  return rows.slice(0, Math.max(0, first)).some((row) => /[\p{L}\p{N}]/u.test(row)) && bare(rows.slice(first).join('')).slice(1).startsWith(bare(draft))
+  const held = bare(rows.slice(first).join('')).slice(1), words = bare(draft)
+  return rows.slice(0, Math.max(0, first)).some((row) => /[\p{L}\p{N}]/u.test(row)) && (held.startsWith(words) || pastIdeLabels(held).startsWith(words))
 }

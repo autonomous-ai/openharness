@@ -366,7 +366,7 @@ describe('what the person is told', () => {
       ['org_settings_open', 'Claude Code is asking you to approve your organization\'s settings. Answer it in its terminal, then send the message again.'],
       ['held_message_open', 'Claude Code is asking whether to deliver a message from another session. Answer it in its terminal, then send the message again.'],
       ['mcp_input_open', 'Claude Code has an MCP server asking for your input. Answer it in its terminal, then send the message again.'],
-      ['resume_open', 'Claude Code is asking whether to resume this conversation. Answer it in its terminal, then send the message again.'],
+      ['resume_open', 'Claude Code is asking whether to resume this conversation. Answer it in the app or in its terminal, then send the message again.'],
       ['credits_open', 'Claude Code is asking whether to use usage credits. Answer it in its terminal, then send the message again.'],
       ['auto_mode_open', 'Claude Code is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.'],
       ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],

@@ -17,12 +17,13 @@ describe.skipIf(!hasTmux)('tmuxPaneInfo', () => {
   const env: NodeJS.ProcessEnv = { ...process.env, TMUX_TMPDIR: dir }
   delete env.TMUX
   const tmux = (...args: string[]) => execFileSync('tmux', ['-S', socket, ...args], { env }).toString().trim()
-  let pane = ''
+  let pane = '', server = ''
 
   beforeAll(async () => {
     // A command whose name is certain (on macOS `sh` is bash).
     tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'info', '-x', '80', '-y', '17', '-c', dir, 'sleep 600')
     pane = tmux('display-message', '-p', '-t', 'info', '#{pane_id}')
+    server = tmux('display-message', '-p', '#{pid}:#{start_time}')
     // The pane's process is tmux's own fork until it execs `sleep`: on the Linux CI runner
     // (2026-10-22) the read below came first and named `tmux`. Wait for the exec, briefly.
     const deadline = Date.now() + 5_000
@@ -38,7 +39,7 @@ describe.skipIf(!hasTmux)('tmuxPaneInfo', () => {
   })
 
   it("reads the pane's command, folder, pid and tty as tmux knows them", async () => {
-    const info = await tmuxPaneInfo(pane, socket)
+    const info = await tmuxPaneInfo(pane, server, socket)
     expect(info?.command).toBe('sleep')
     expect(info?.path.endsWith(dir.split('/').pop()!)).toBe(true)
     expect(info?.pid).toBeGreaterThan(0)
@@ -47,7 +48,8 @@ describe.skipIf(!hasTmux)('tmuxPaneInfo', () => {
     expect(info?.rows).toBeGreaterThan(10)
   })
 
-  it('is null for a pane tmux does not know', async () => {
-    expect(await tmuxPaneInfo('%99999', socket)).toBeNull()
+  it('is null for a pane tmux does not know, and from another server', async () => {
+    expect(await tmuxPaneInfo('%99999', server, socket)).toBeNull()
+    expect(await tmuxPaneInfo(pane, '41:9', socket)).toBeNull()
   })
 })

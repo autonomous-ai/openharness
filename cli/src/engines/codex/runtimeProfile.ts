@@ -5,7 +5,8 @@ import { sessionCodexHome } from '../../lib/engineHomes.js'
 import { CODEX_EFFORTS } from './launch.js'
 import { parseCodexCatalog, type CodexCatalogModel } from './modelPicker.js'
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
-import { addOption, currentPaneUi, encodeRuntimeProfile, parseVersion, record, runtimeModelLabel, stripAnsi, text, versionAtLeast } from '../kit/runtime.js'
+import { addOption, currentPaneUi, encodeRuntimeProfile, parseVersion, record, runtimeModelLabel, text, versionAtLeast } from '../kit/runtime.js'
+import { stripAnsi } from '../kit/pane.js'
 
 const CODEX_CONTROL_MIN_VERSION: [number, number, number] = [0, 144, 0]
 

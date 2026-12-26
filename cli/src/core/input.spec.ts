@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
+import { paneServers } from '../lib/paneServers.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
@@ -797,6 +798,29 @@ describe('the session input controller\'s dependencies', () => {
     expect(await session.injectTeam!('a1', 'from a teammate', 'd1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
     expect(await session.inject('a1', 'from the app')).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
+  })
+
+  // An IDE connected draws what is open there first in Claude Code's box, over two rows of a narrow pane (#6246): taken for a
+  // draft, it held every delivery for as long as the file was open. Words beside it are one, on whichever row.
+  it('a delivery goes into a box with only an IDE\'s label, as a message from an app does, and waits for words beside it', async () => {
+    const lines: string[] = []
+    for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
+    const run = deps()
+    const wired = sessionInputDeps(run.deps, () => lock(run.calls))
+    const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
+    const drawn = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/ide-${name}.txt`, import.meta.url), 'utf8')
+    for (const size of ['80x24', '40x24', '28x24']) {
+      run.calls.length = 0
+      run.setPane(drawn(`long-box-empty-2.1.358-${size}`))
+      expect(await wired.inject('a1', 'from the app')).toMatchObject({ state: 'succeeded' })
+      expect(await wired.inject('a1', 'from the orchestrator', true)).toMatchObject({ state: 'succeeded' })
+      expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app', 'submit a1 from the orchestrator'])
+      run.setPane(drawn(`long-words-2.1.358-${size}`))
+      expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    }
+    run.setPane(drawn('word-below-2.1.358-28x24'))
+    expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
+    expect(lines.join('\n')).not.toMatch(/⧉|made-up|notes/)
   })
 
   // Claude Code says `Starting MCP servers` under its empty box as it starts, which is no draft: a message is typed then
@@ -1611,6 +1635,7 @@ describe('what became of a message, told to the app that sent it', () => {
 describe('a person\'s message to a plain Terminal', () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.spyOn(paneServers, 'of').mockReturnValue('41:9')
     for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })

@@ -1,0 +1,150 @@
+[48;5;236m  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+  [38;5;231mword word [39m    
+
+[38;5;231m[49m●[39m Answer 7
+
+[38;5;220m────────────────
+[39m  [1m[38;5;220mResume[0m [1m[38;5;220mthis
+[0m  [1m[38;5;220mconversation
+[0m  [1m[38;5;220m?
+
+[0m  This
+  conversation
+  has been
+  inactive for
+  1d 6h 5m
+  and is
+  250.2k
+  tokens long.
+  Resuming it
+  will use
+  about [1m13%[0m of
+  your 5-hour
+  usage
+  limit.
+
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mRes…[39m  [38;5;248m 
+[39m    [38;5;248m2.[39m Sta…  [38;5;248mC
+[39m             [38;5;248ml
+[39m             [38;5;248ma
+[39m             [38;5;248mu
+[39m             [38;5;248md
+[39m             [38;5;248me
+[39m             [38;5;248m 
+[39m             [38;5;248mc
+[39m             [38;5;248ma
+[39m             [38;5;248mn
+[39m             [38;5;248m 
+[39m             [38;5;248ml
+[39m             [38;5;248mo
+[39m             [38;5;248mo
+[39m             [38;5;248mk
+[39m             [38;5;248m 
+[39m             [38;5;248mt
+[39m             [38;5;248mh
+[39m             [38;5;248mi
+[39m             [38;5;248ms
+[39m             [38;5;248m 
+[39m             [38;5;248mo
+[39m             [38;5;248mn
+[39m             [38;5;248me
+[39m             [38;5;248m 
+[39m             [38;5;248mu
+[39m             [38;5;248mp
+[39m             [38;5;248m 
+[39m             [38;5;248mi
+[39m             [38;5;248mf
+[39m             [38;5;248m 
+[39m             [38;5;248my
+[39m             [38;5;248mo
+[39m             [38;5;248mu
+[39m             [38;5;248m 
+[39m             [38;5;248mr
+[39m             [38;5;248me
+[39m             [38;5;248mf
+[39m             [38;5;248me
+[39m             [38;5;248mr
+[39m             [38;5;248m 
+[39m             [38;5;248mt
+[39m             [38;5;248mo
+[39m             [38;5;248m 
+[39m             [38;5;248mi
+[39m             [38;5;248mt
+[39m             [38;5;248m 
+[39m             [38;5;248ml
+[39m             [38;5;248ma
+[39m             [38;5;248mt
+[39m             [38;5;248me
+[39m             [38;5;248mr
+[38;5;220m ↑[39m [38;5;220m29[39m [38;5;220mmore[39m [38;5;220mline…
+[39m  [38;5;248menter[39m [38;5;248mto
+[39m  [38;5;248mconfirm[39m [38;5;248m·
+[39m  [38;5;248mesc[39m [38;5;248mto
+[39m  [38;5;248mresume
+

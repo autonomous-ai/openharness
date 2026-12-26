@@ -88,7 +88,7 @@ try {
     paneState: forbidden, rootProcess: forbidden, inventory: forbidden }
   const stop = createStopAgentService({ registry, stoppedAgents: stopped, restartJobs, stopJobs,
     // Both dependency shapes are fixture-only: the same workload can target the recorded older tree.
-    tmuxBackend: stopBackend, backendFor: (runtime: { backend: string }) => runtime.backend === 'tmux' ? stopBackend : undefined,
+    tmuxBackend: stopBackend, backendFor: (runtime: { backend: string }) => runtime.backend === 'tmux' ? stopBackend : undefined, serverOf: async () => '1:1',
     agentReconciler: { suppress() {}, holdRoute() {}, releaseRoute() {}, trigger: async () => {} },
     forgetSession: removeAgent, markDeleted() {}, clearDeleted() {}, stopNative: async () => {} })
   const resume = createResumeAgentService({ registry, stoppedAgents: stopped, restartJobs, stopJobs, pinnedControls: new Set(),

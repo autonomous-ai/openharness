@@ -1,11 +1,11 @@
 import { activity, backgroundCommands, ownTurn } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
-import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, cells, claudeTop, fileLinks, isApprovalDialog, leastCells, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi, stripColours } from '../kit/pane.js'
+import { approves, askBar, cells, claudeTop, heldCard, isApprovalDialog, leastCells, locateQuestionPane, mostCells, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
-import { maskPaneView } from '../../lib/paneQuestionMask.js'
+import { cutFolder, maskPaneView, shownWords } from '../../lib/paneQuestionMask.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
 import { composerState } from './composer.js'
 import { policy } from './submissionPolicy.js'
@@ -36,16 +36,24 @@ function leadsWidth(capture: string, start: number): number {
     ? cells(lines[top].trimEnd()) : 0
 }
 
+/** A rule from the pane's first column on, its rows' own edge. */
+const DRAWN_RULE_RE = /^([\u2500\u2594\u254c])\1+$/
+
 /** How wide a pane the permission whose first row is at [start] is drawn for, its frame's width, and whether it is still to be
  *  drawn anew: a letter stands in the last column, which Claude Code leaves free (#6247). Only its frame, its rules and its
- *  boxes start in the first. Neither where its frame is off the pane. */
-function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'undrawn'> {
+ *  boxes start in the first. Whether nothing stands there, not a blank: no row under its frame is a cut one. None of them
+ *  where its frame is off the pane. */
+function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'undrawn' | 'uncut'> {
   const lines = plainRows(capture), top = claudeTop(lines, start)
   if (top < 0) return {}
   const frame = cells(lines[top].trimEnd())
-  const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(fileLinks(line).row.trimEnd()) >= frame)
-  return { frame, ...(full && { undrawn: true }) }
+  const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(line.trimEnd()) >= frame)
+  const uncut = lines.slice(top + 1).every((line) => DRAWN_RULE_RE.test(line) || mostCells(line) < frame)
+  return { frame, ...(full && { undrawn: true }), ...(uncut && { uncut: lines.length - top - (lines.at(-1) === '' ? 1 : 0) }) }
 }
+
+/** Whether row [i] holds a link: put on one row or without its count, a heading would lose it. */
+const linked = (drawn: string, i: number): boolean => { const row = drawn.split('\n')[i]; return stripAnsi(row) !== stripColours(row) }
 
 /** The first row of a heading its pane has no room for (2.1.358 at 43 cells, __fixtures__/permission-subagent-*): in two
  *  columns, `Bash        · from the general-purpose` over `command     agent`, or its kind whole and only the agent's name
@@ -61,6 +69,7 @@ function oneRowHeading(drawn: string, start: number): string | null {
   const lines = plainRows(drawn), top = ownTop(lines, start)
   const broken = top < 0 ? null : BROKEN_RE.exec(lines[top + 1].trimEnd())
   if (!broken) return null
+  if (linked(drawn, top + 1) || linked(drawn, top + 2)) return null
   const at = broken[1].length, next = lines[top + 2].trimEnd(), first = broken[1].trim(), rest = next.slice(0, at).trim()
   const kind = `${first} ${rest}`.trim(), whose = `${broken[2]} ${next.slice(at)}`
   // Two blanks or more before the `·` are a column's, with the rest of the kind under it.
@@ -82,16 +91,13 @@ function requestCount(drawn: string, start: number): { capture: string; nth: num
   const lines = plainRows(drawn), top = ownTop(lines, start)
   const heading = top < 0 ? '' : lines[top + 1].trimEnd()
   const count = COUNTED_RE.exec(heading)
-  if (!count || cells(heading) !== cells(lines[top].trimEnd()) - 1) return null
+  if (!count || linked(drawn, top + 1) || cells(heading) !== cells(lines[top].trimEnd()) - 1) return null
   const nth = Number(count[2]), waiting = Number(count[3]), rows = drawn.split('\n')
   return waiting < 2 || nth > waiting ? null
     : { capture: rows.with(top + 1, stripAnsi(rows[top + 1]).slice(0, count[1].length)).join('\n'), nth, waiting }
 }
 
-/** The words of [view] a mask may hide one of. */
-const shownWords = (view: QuestionView): string => JSON.stringify([view.question, view.command, view.rows.map((row) => row.label)])
-
-export function questionPane(drawn: string): PaneView {
+export function questionPane(drawn: string, cols?: number): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
   const walked = walkedChoice(drawn)
@@ -108,13 +114,17 @@ export function questionPane(drawn: string): PaneView {
   // A pane that starts at the dialog's row 1 has cut its question line, as Claude Code's fullscreen renderer cuts a dialog
   // taller than its pane (#4872): open, and too little to announce. Under the dialog's own rule a blank question is a
   // repaint, read again at the next look (lib/askQuestion.spec.ts), so only the cut one is partial.
-  const view = found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view
+  const view = cutFolder(found.view?.kind === 'question' && !found.view.question && startsAtRowOne(capture) ? { ...found.view, partial: true } : found.view, drawn, cols)
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  if (walked) return view
+  if (walked) {
+    const under = rows.slice(rows.findLastIndex((row) => ruled(stripAnsi(row))) + 1).filter((row) => stripAnsi(row) !== stripColours(row))
+    return view?.kind === 'question' && approves(view) && under.length > 0 ? heldCard(view, JSON.stringify(under)) : view
+  }
   // As drawn: a key is broken at the pane's edge, which a heading put on one row may reach past.
-  const read = maskPaneView(view, drawn, questionTab(capture, found.at), found.spaced)
+  const shown = maskPaneView(view, drawn, questionTab(capture, found.at), found.spaced, cols)
+  const read = found.linked !== undefined && shown?.kind === 'question' ? heldCard(shown, found.linked) : shown
   if (read?.kind === 'review') return unansweredTab(capture, found.at) ? { ...read, unanswered: true } : read
   if (read?.kind !== 'question') return read
   // Two that read alike, one after the other, differ in the count's first number alone, so from the second on the mark
@@ -256,26 +266,27 @@ const SHOWN_CHOICES: readonly ShownChoice[] = [
  * (SHOWN_CHOICES), so each line wins over rows drawn under it. The shared parser reads numbered rows only:
  * before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
- * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
+ * as every row walked to is. With the cursor moved, an answer would land on another row: open, and partial.
  * The question is the screen's own title, fixed, so a screen taller than its pane still rings, and no line of its body
  * (the model's proposal, the person's allow rules) is ever read. Read only below the prompt box and the screen's last
  * rule, with its footer the screen's last line and the block over it, past the mark a short pane draws, its rows alone
  * and whole: so its words in a draft, the scrollback or over Windows' `>` box are no question.
  */
 function walkedChoice(capture: string): FoundDialog | null {
-  // The gate, as the reader runs at every look: the capture's last line, the only one stripped of its colour, against
-  // each screen's footer, which walkedRows requires there too. So the gate never misses a screen the reader would read,
-  // and needs no word of a row, which a theme colouring word by word splits (#5640).
-  const last = lastLine(capture)
+  // The gate, as the reader runs at every look: the capture's last line, or its last two as one, the only ones stripped
+  // of their colour, against each screen's footer, which footerLine requires there too. So the gate never misses a screen
+  // the reader would read, and needs no word of a row, which a theme colouring word by word splits (#5640).
+  const ends = lastLines(capture)
+  const endsWith = (footer: RegExp) => ends.some(line => footer.test(line))
   let lines: string[] | undefined
   for (const choice of SHOWN_CHOICES) {
-    if (!choice.footer.test(last)) continue
+    if (!endsWith(choice.footer)) continue
     lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
     const found = shownRows(lines, choice)
     if (found) return found
   }
   for (const choice of WALKED_CHOICES) {
-    if (!choice.footer.test(last)) continue
+    if (!endsWith(choice.footer)) continue
     lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
     const found = walkedRows(lines, choice)
     if (found) return found
@@ -283,15 +294,29 @@ function walkedChoice(capture: string): FoundDialog | null {
   return null
 }
 
-/** The capture's last line with any text, stripped of its colour, read back from the end: the screen's footer, if any. */
-function lastLine(capture: string): string {
+/** Lines a narrow pane wrapped, as the one line they are. */
+const unwrapped = (lines: string[]): string => lines.map((line, index) => index ? line.trim() : line.trimEnd()).join(' ')
+
+/** The capture's last line with any text, stripped of its colour, read back from the end: the screen's footer, if any;
+ *  and with the line right over it, a footer a phone's width wrapped (#6250). */
+function lastLines(capture: string): string[] {
+  let last: string | undefined
   for (let end = capture.length; end > 0;) {
     const start = capture.lastIndexOf('\n', end - 1) + 1
     const line = stripAnsi(capture.slice(start, end)).replace(/\u00a0/g, ' ')
-    if (line.trim()) return line
+    if (last !== undefined) return line.trim() ? [last, unwrapped([line, last])] : [last]
+    if (line.trim()) last = line
     end = start - 1
   }
-  return ''
+  return last === undefined ? [] : [last]
+}
+
+/** The line [footer] starts on, the screen's last from [from] on: whole, or over two lines (lastLines). -1 with none. */
+function footerLine(lines: string[], from: number, footer: RegExp): number {
+  const end = lines.findLastIndex(line => line.trim())
+  if (end < from) return -1
+  if (footer.test(lines[end])) return end
+  return end > from && lines[end - 1].trim() && footer.test(unwrapped([lines[end - 1], lines[end]])) ? end - 1 : -1
 }
 
 /** [choice] read by its own line under the screen's last rule, with its footer the last line: no row, cursor or count is
@@ -303,8 +328,8 @@ function lastLine(capture: string): string {
  *  it, as a pane under about 58 columns wraps the notice, and the notice is drawn where the terminal is small. */
 function shownRows(lines: string[], choice: ShownChoice): FoundDialog | null {
   const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
-  const footer = lines.findLastIndex(line => line.trim())
-  if (footer < from || !choice.footer.test(lines[footer])) return null
+  const footer = footerLine(lines, from, choice.footer)
+  if (footer < 0) return null
   const text = lines.slice(from, footer).map(line => line.trim()).filter(Boolean)
   const top = choice.shownBy !== choice.title && text[0] === choice.title ? text.slice(1) : text
   if (from === 0) {
@@ -317,19 +342,40 @@ function shownRows(lines: string[], choice: ShownChoice): FoundDialog | null {
   return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
 }
 
+/** [choice]'s rows as [block] draws them, all of it and nothing else: each on a line of its own, or over the lines a
+ *  narrow pane wrapped it to (#6250), whole. Null for anything else. */
+function drawnRows(block: string[], choice: WalkedChoice): RegExpExecArray[] | null {
+  const drawn: RegExpExecArray[] = []
+  let at = 0
+  for (const row of choice.rows) {
+    // It ends at the first line that makes it whole, so a line left over is no row's: none is read.
+    let end = at, read: RegExpExecArray | null = null
+    while (!read && end < block.length) read = row.drawn.exec(unwrapped(block.slice(at, ++end)))
+    if (!read) return null
+    drawn.push(read)
+    at = end
+  }
+  return at === block.length ? drawn : null
+}
+
 function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
   const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
-  const footer = lines.findLastIndex(line => line.trim())
-  if (footer < from || !choice.footer.test(lines[footer])) return null
+  const footer = footerLine(lines, from, choice.footer)
+  if (footer < 0) return null
   let last = footer - 1
   while (last >= from && (!lines[last].trim() || SCROLLED_RE.test(lines[last]))) last--
-  const first = last - choice.rows.length + 1
-  if (first < from || lines[first - 1]?.trim()) return null
-  const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))
-  if (drawn.some((row, index) => !row || !row[1] !== (index > 0))) return null
+  let first = last + 1
+  while (first > from && lines[first - 1].trim()) first--
+  // Never right under the rule: there a draft's rows stand, its box's bottom not drawn.
+  if (first === from && from > 0) return null
+  const drawn = drawnRows(lines.slice(first, last + 1), choice)
+  if (!drawn || drawn.filter(row => row[1]).length !== 1) return null
+  // The cursor on another row, as a person picks in the terminal: open still, and no walk starts from there, so it is told
+  // as one not whole in view (#6250).
+  const partial = !drawn[0][1]
   const rows = choice.rows.map(({ label, onComputer }, index) =>
     ({ number: String(index), label, checked: false, walk: 'down' as const, ...onComputer && { onComputer } }))
-  return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
+  return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null, ...partial && { partial } }, at: footer }
 }
 
 /** The session goal proposal's one row, in the new form and the replace form, and the title each draws over its body
@@ -418,19 +464,46 @@ function questionTab(capture: string, at: number): number | null {
 export const inspectRuntimePane = (capture: string) => inspectPane('claude', capture, takeover)
 export const paneModal = (capture: string) => readModal('claude', capture, takeover)
 export const screen: EngineScreen = {
-  inspect: capture => {
+  inspect: (capture, cols) => {
     const modal = paneModal(capture)
     // A dialog that waits on the person is never a question to offer a dial, a window or the phone, however its rows are
     // drawn: the account dialog's rows name the person's accounts (#5479), and numbered over a select footer, the shared
     // parser read the fullscreen offer's last bullet as a question (2.1.351, #5622).
-    const reading = assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : questionPane(capture),
+    // First: it is known by its own footer at the end, while the readers of any dialog take in the conversation over it.
+    const resume = personDialogOf(modal) ? null : resumeQuestion(capture)
+    const reading = assembleScreen('claude', capture, inspectRuntimePane(capture), personDialogOf(modal) ? null : resume ?? questionPane(capture, cols),
       modal, composerState(capture), activity(capture), false, policy.typesWhileBusy)
+    // No turn runs there, whatever the conversation drawn right over it says: a Stop's key would resume it.
+    if (resume) return { ...reading, activity: null, busy: false, turn: { drawn: false }, messageHold: 'resume_open', pane: { ...reading.pane, draft: false } }
     // Busy, a turn or a sub-agent is at work, and what runs beside it is not all that goes on (#6127).
     const background = reading.busy ? 0 : backgroundCommands(capture)
-    // At a permission over words the turn is what waits, and the dialog tells it: a row of one before it can stand at the edge.
-    const over = overDraft(capture), turn = over === 'form' ? { drawn: true } : over === 'draft' ? undefined : ownTurn(capture)
+    // At a dialog over words, or a plan behind them, the turn is what waits, and the dialog tells it: a row of one before it
+    // can stand at the edge.
+    const turn = overDraft(capture) ? undefined : ownTurn(capture)
     return { ...reading, ...(background > 0 && { background }), ...(turn && { turn }) }
   },
+}
+
+/**
+ * Claude Code's question on resuming a long idle conversation, in 2.1.358's words (#6257), by its own footer at the
+ * screen's end, under the last rule, and one of its rows. A pane too short scrolls the rest away, a row of it too, and says
+ * `↑ 3 more lines`; both answers still go in by their numbers. So the card always has both, and the title alone where it is
+ * cut, never half of what it costs. Read by the shared parser, it was its last line and the rows in sight.
+ *
+ * Its hold is its own, as no key but an answer is right there: its Esc resumes, and after one Ctrl-C, for under a second,
+ * so does another, over a footer that says so. The marker is `>` on Windows.
+ */
+const RESUME_FOOTER = /\n\s*(?:enter\s+to\s+confirm\s+·\s+esc\s+to\s+resume|ctrl\+c\s+again\s+to\s+resume)\s*$/
+const RESUME_ROW = /(?:^|\n)\s*(?:[❯>]\s*)?(?:1\.\s+Resume\s*(?:\n|$)|2\.\s+Start\b)|(?:^|\n)\s*↑ \d+ more line/
+const RESUME_TITLE = 'Resume this conversation?'
+function resumeQuestion(capture: string): QuestionView | null {
+  const text = belowBox(plainLines(capture)).join('\n').trimEnd(), footer = RESUME_FOOTER.exec(text)
+  if (!footer) return null
+  const dialog = text.slice(0, footer.index), row = RESUME_ROW.exec(dialog)
+  if (!row) return null
+  const over = dialog.slice(0, row.index).replace(/\s+/g, ' ').trim()
+  return { kind: 'question', question: over.startsWith(RESUME_TITLE) ? over : RESUME_TITLE, multi: false, typeRow: null, dialog: dialog.trim(),
+    rows: ['Resume', 'Start a new conversation'].map((label, index) => ({ number: String(index + 1), label, checked: false })) }
 }
 
 /**
@@ -483,29 +556,26 @@ const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ 
  * (NO_COLOR) reads as no dialog.
  */
 const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
-/** As a narrow pane cuts it, never shorter than this says it. */
-const OVER_DRAFT_CUT = /^(Send or clear your message.*)…$/
-/** An MCP server's form says more in that sentence, and its last row is this, which an answer that ends with the words under it
- *  has not. Such a form over words is its turn's, and Esc closes it: the Stop alone goes by that (#6216). */
+/** An MCP server's form or URL to open ends it on one key more (#6222). */
 const OVER_DRAFT_FORM = `${OVER_DRAFT} · esc to decline`
-const FORM_ENDS = /^\s+(?:❯\s)?Accept\s{2,}(?:❯\s)?Decline\s*$/
-function overDraft(capture: string): 'draft' | 'form' | null {
+/** As a narrow pane cuts it, never shorter than this says it. */
+const OVER_DRAFT_CUT = /^(Send or clear.*)…$/
+function overDraft(capture: string): boolean {
   const raw = capture.split('\n'), box = claudeBox(raw)
-  if (!box?.typed) return null
+  return !!box?.typed && (drawnOver(raw, box.top) || behindDraft(raw, box.top))
+}
+function drawnOver(raw: string[], top: number): boolean {
   const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
   const footer: number[] = []
-  for (let index = box.top - 2; index >= 0 && footer.length < 3; index -= 1) {
-    if (!/^ {2}\S/.test(line(index))) return null
+  for (let index = top - 2; index >= 0 && footer.length < 3; index -= 1) {
+    if (!/^ {2}\S/.test(line(index))) return false
     footer.unshift(index)
-    const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)?.[1]
-    const says = (sentence: string) => words === sentence || (cut !== undefined && sentence.startsWith(cut))
-    // Cut where the two are one still, it is told as a permission, which no key goes into from afar.
-    const over = says(OVER_DRAFT) ? 'draft' : says(OVER_DRAFT_FORM) ? 'form' : null
-    if (!over) continue
-    if (!footer.every((row) => inColour(raw[row]!)) || !underDialog(index, line)) return null
-    return over === 'draft' || FORM_ENDS.test(line(raw.findLastIndex((row, at) => at < index && stripAnsi(row).trim() !== ''))) ? over : null
+    const words = footer.map((row) => line(row).trim()).join(' '), cut = OVER_DRAFT_CUT.exec(words)
+    if (words === OVER_DRAFT || words === OVER_DRAFT_FORM || (cut && OVER_DRAFT_FORM.startsWith(cut[1]!))) {
+      return footer.every((row) => inColour(raw[row]!)) && underDialog(index, line)
+    }
   }
-  return null
+  return false
 }
 
 /**
@@ -523,6 +593,24 @@ function underDialog(end: number, line: (index: number) => string): boolean {
   return false
 }
 
+/**
+ * A plan to approve waits behind a draft (2.1.358, #6222): not drawn until the box is empty, one sentence over the notice row
+ * says so, wrapped and never cut. By the whole sentence, each of its rows from the pane's first column, where no word of a reply
+ * or of the person's stands. A mod's band may stand under it, from that column too, so the place alone says nothing; with all
+ * that is under it, it takes half of the pane at most.
+ */
+const BEHIND_DRAFT = "Claude has a question for you. It shows once you send or clear what you're typing."
+function behindDraft(raw: string[], top: number): boolean {
+  const highest = Math.floor(raw.length / 2), rows = raw.slice(highest, top - 1).map((row) => stripAnsi(row).trimEnd())
+  return rows.some((_, last) => {
+    let words = ''
+    for (let index = last; index >= 0 && /^\S/.test(rows[index]!) && words.length < BEHIND_DRAFT.length; index -= 1) {
+      words = words ? `${rows[index]} ${words}` : rows[index]!
+    }
+    return words === BEHIND_DRAFT
+  })
+}
+
 /** Whether every letter of [row] is drawn in a foreground colour. */
 function inColour(row: string): boolean {
   let at = 0
@@ -533,10 +621,13 @@ function inColour(row: string): boolean {
   return !/\S/.test(row.slice(at)) || colourAt(row, FOREGROUND)
 }
 
+const plainLines = (capture: string): string[] => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+const belowBox = (lines: string[]): string[] => lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
+
 function takeover(capture: string): PaneTakeover | null {
   if (scrolledAway(capture)) return 'scrolled'
-  if (overDraft(capture) === 'draft') return 'draft'
-  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  if (overDraft(capture)) return 'draft'
+  const lines = plainLines(capture)
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
   // titled rule (`/rename`, task #2428) or on Windows under its `>` box, the trust question quoted in the transcript read
@@ -544,7 +635,7 @@ function takeover(capture: string): PaneTakeover | null {
   // drawn in its place under a rule of its own, the screen's last: read below it. Read from anywhere on the screen, a reply
   // quoting a waiting screen's lines read as that screen over the transcript view, the Rewind menu and a live permission
   // prompt, whose rows it then dropped (#5622).
-  const below = lines.slice(Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1)
+  const below = belowBox(lines)
   // A row Claude Code wrapped is read whole: with the one or two rows under it, as 28 columns wrap them (#6250).
   // Of the last rows only: a dialog is no taller than the pane, and what stands there with no box found may be long.
   const rows = below.flatMap((line, index) => {
@@ -582,6 +673,8 @@ function takeover(capture: string): PaneTakeover | null {
   // Whether to load files a CLAUDE.md or .claude/rules imports from outside the folder (2.1.351, #5622): a third trust.
   if (anyTwo(IMPORTS_LINES)) return 'trust'
   if (shown(/^\s*Select login method:\s*$/, /^\s*(?:❯\s*)?1\. Claude account with subscription\b/)) return 'sign_in'
+  // The text style, before that sign-in at a home's first start (#6257): the person sets Claude Code up from there.
+  if (FIRST_RUN_FOOTER.test(below.join('\n')) && FIRST_RUN_ROWS.every(own => shown(own))) return 'sign_in'
   // Three screens at the launch that wait on the person (2.1.351, #5622), each by any two of its own lines, as the account
   // dialog is: the bypass warning held every message as a hidden prompt, the API key's was read as a permission prompt,
   // which the generic check further on would still read it as, and the fullscreen offer's bullet as a question.
@@ -594,7 +687,7 @@ function takeover(capture: string): PaneTakeover | null {
   // Three no capture reached, read from source (2.1.351, #5622): managed settings to approve at the launch, a resume that
   // re-reads a long idle conversation at a cost to the usage limit, and a model that now runs on usage credits.
   if (anyTwo(ORG_SETTINGS_LINES)) return 'org_settings'
-  if (anyTwo(RESUME_LINES)) return 'resume'
+  if (anyTwo(RESUME_LINES) || anyTwo(RESUME_SUMMARY_LINES)) return 'resume'
   if (anyTwo(CREDITS_LINES)) return 'credits'
   // Auto mode's classifier billing notice, from source too (2.1.351, #5640): continuing turns on usage credits, the
   // person's to agree to, which `Stay in auto mode?` would not say. It held every message as a hidden prompt.
@@ -623,6 +716,10 @@ const ACCOUNT_LINES = [
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Copy to \S/,
   /^\s*(?:❯\s*)?(?:\d+\.\s*)?Continue, and don['’]t ask again\b/,
 ]
+/** The first start's text styles: two rows whole at every width, over its own footer at the screen's end. `/theme` draws
+ *  the rows in a session, over another. The marker is `>` on Windows, and the style in use has a `✔`. */
+const FIRST_RUN_ROWS = [/^\s*(?:[❯>]\s*)?(?:✔\s*)?Dark mode\s*$/, /^\s*(?:[❯>]\s*)?(?:✔\s*)?Light mode\s*$/]
+const FIRST_RUN_FOOTER = /\benter\s+to\s+continue\s+·\s+ctrl\+t\s+to\s+(?:disable|enable)\s+highlighting\s*$/
 /** The waiting screens' own lines (2.1.351, #5622), title first: a title or body line by its start, a row whole, with or
  *  without its `❯` and number. `No, exit` and `Not now` are drawn by other screens too, so they never count. */
 const row = (label: string) => new RegExp(`^\\s*(?:❯\\s*)?(?:\\d+\\.\\s*)?${label}\\s*$`)
@@ -678,6 +775,11 @@ const RESUME_LINES = [
   /^\s*Continue this conversation\?/,
   /^\s*This conversation has been inactive for\b/,
   row('Compact, then continue'),
+]
+/** The same choice where a summary of the conversation was saved: from the strings of 2.1.351 and 2.1.358, both. */
+const RESUME_SUMMARY_LINES = [
+  row('Resume from summary \\(instant, recommended\\)'),
+  row('Resume full session as-is'),
 ]
 /** A model that now runs on usage credits, offered to switch: from source, 2.1.351, 87901923-87902019. The trial-ended
  *  menu's `Add funds to continue with usage credits` is no row of it: that menu is a question. */

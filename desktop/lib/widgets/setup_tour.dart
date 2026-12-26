@@ -99,9 +99,9 @@ List<TourSlide> tourSlides() {
       kicker: 'On the go',
       title: 'Your agents\nin your pocket.',
       copy:
-          'The Harness phone app shows every session on all your machines. '
+          'Tim on your phone shows every session on all your machines. '
           'When an agent needs you, answer from anywhere.',
-      artLabel: 'The Harness phone app showing an agent that needs an answer',
+      artLabel: 'Tim on a phone, showing an agent that needs an answer',
       art: (_) => const TourPhoneArt(),
     ),
     TourSlide(

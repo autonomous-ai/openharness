@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from './registry.js'
 import { paneServers } from './paneServers.js'
 import type { TerminalBackend } from './terminalBackend.js'
@@ -25,7 +25,7 @@ function backend(instanceId: string, submit: TerminalBackend['submitText']): Ter
     name: 'tmux', instanceId, prepare: vi.fn(), capabilities: vi.fn(),
     create: vi.fn(), kill: vi.fn(), inventory: vi.fn(),
     validate: vi.fn(async () => ({ state: 'alive' as const })), capture: vi.fn(), typeLiteral: vi.fn(), submitText: submit,
-    sendKey: vi.fn(), setTitle: vi.fn(), notify: vi.fn(),
+    sendKey: vi.fn(), setTitle: vi.fn(),
     releaseHold: vi.fn(), paneState: vi.fn(), paneInfo: vi.fn(), rootProcess: vi.fn(),
   }
 }
@@ -57,6 +57,7 @@ function submitBy(onFirst: Awaited<ReturnType<TerminalBackend['submitText']>>) {
 }
 
 describe('TerminalBackendCoordinator', () => {
+  afterEach(() => { paneServers.keep([]) })
   it.each(['leased', 'direct'] as const)('carries a revoked key predicate through the %s route', async route => {
     const native = backend('tmux:default', vi.fn())
     const allowed = () => false
@@ -161,10 +162,13 @@ describe('TerminalBackendCoordinator', () => {
     const coordinator = new TerminalBackendCoordinator([backend('tmux:default', vi.fn())], ['tmux'])
     const current = session()
     current.primaryRuntimeKey = terminalRouteKey(second)
-    const titles = new Map([[terminalRouteKey(tmux), 'first title'], [terminalRouteKey(second), 'second title']])
-    expect(coordinator.titleFor(current, titles)).toBe('second title')
-    expect(coordinator.titleFor(current, new Map([[terminalRouteKey(tmux), 'first title']]))).toBe('first title')
+    for (const runtime of current.runtimes) paneServers.made(current.agentId, runtime, '10:1')
+    const first = [terminalRouteKey(tmux), { title: 'first title', server: '10:1' }] as const
+    expect(coordinator.titleFor(current, new Map([first, [terminalRouteKey(second), { title: 'second title', server: '10:1' }]]))).toBe('second title')
+    expect(coordinator.titleFor(current, new Map([first]))).toBe('first title')
     expect(coordinator.titleFor(current, new Map())).toBeUndefined()
+    // Another server's pane of that number: somebody else's title.
+    expect(coordinator.titleFor(current, new Map([first, [terminalRouteKey(second), { title: 'second title', server: '20:1' }]]))).toBe('first title')
   })
 
   it('fails over only when dispatch is proven not to have started', async () => {
@@ -201,6 +205,7 @@ describe('TerminalBackendCoordinator', () => {
     tmuxBackend.capture = vi.fn(async () => ({ state: 'succeeded' as const, value: 'saved screen' }))
     const coordinator = new TerminalBackendCoordinator([tmuxBackend], ['tmux'])
     const current = { ...session(), engine, active: false }
+    paneServers.made(current.agentId, tmux, '10:1')
     await expect(coordinator.capture(current)).resolves.toMatchObject({ state: 'failed' })
     await expect(coordinator.acquireLease(current)).resolves.toMatchObject({ state: 'failed' })
     await expect(coordinator.validate(current)).resolves.toMatchObject({ state: 'gone' })
@@ -208,7 +213,7 @@ describe('TerminalBackendCoordinator', () => {
     await expect(coordinator.captureRetained(current, { historyLines: 2000 })).resolves.toEqual({
       state: 'succeeded', value: 'saved screen',
     })
-    expect(tmuxBackend.capture).toHaveBeenCalledExactlyOnceWith(tmux, { historyLines: 2000 })
+    expect(tmuxBackend.capture).toHaveBeenCalledExactlyOnceWith(tmux, { historyLines: 2000 }, '10:1')
     expect(tmuxBackend.validate).not.toHaveBeenCalled()
     expect(current.active).toBe(false)
   })
@@ -351,6 +356,7 @@ describe('TerminalBackendCoordinator', () => {
     native.validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'no engine' }))
     const onWrite = vi.fn(), coordinator = new TerminalBackendCoordinator([native], ['tmux'], { onWrite })
     const row: RegisteredSession = { ...session(), engine: 'terminal', processIdentity: null }
+    paneServers.made(row.agentId, tmux, '10:1')
     const running: TerminalPaneRead = { dead: false, exitStatus: null, command: 'zsh', engineExit: null }
     for (const [pane, answer] of [['gone', 'ended'], [{ ...running, dead: true }, 'ended'], ['unknown', 'unknown']] as const) {
       vi.mocked(native.paneState).mockResolvedValueOnce(pane)
@@ -359,7 +365,7 @@ describe('TerminalBackendCoordinator', () => {
     vi.mocked(native.paneState).mockResolvedValue(running)
     const lease = await coordinator.leaseShell(row)
     if (typeof lease === 'string') throw new Error(lease)
-    expect(native.paneState).toHaveBeenCalledWith(tmux)
+    expect(native.paneState).toHaveBeenCalledWith(tmux, '10:1')
     expect(coordinator.leaseIsCurrent(lease, row)).toBe(true)
     expect(coordinator.leaseIsCurrent(lease, { ...row, runtimes: [second], primaryRuntimeKey: terminalRouteKey(second) })).toBe(false)
     expect(onWrite).not.toHaveBeenCalled()
@@ -367,6 +373,35 @@ describe('TerminalBackendCoordinator', () => {
     expect(onWrite).toHaveBeenCalledOnce()
     expect(native.submitText).toHaveBeenCalledExactlyOnceWith(tmux, 'ls', undefined)
     expect(native.validate).not.toHaveBeenCalled()
+  })
+
+  it('reads what a pane runs, and its state, on the agent\'s own server, and nothing with none on record', async () => {
+    const native = backend('tmux:default', vi.fn()), coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    const info = { command: 'zsh', path: '/work', pid: 42, tty: '/dev/pts/3', rows: 24 }, state: TerminalPaneRead = { dead: false, exitStatus: null, command: 'zsh', engineExit: null }
+    vi.mocked(native.paneInfo).mockImplementation(async (_runtime, server) => server ? info : null)
+    vi.mocked(native.paneState).mockResolvedValue(state)
+    expect([await coordinator.paneInfo('agent-1', tmux), await coordinator.paneState('agent-1', tmux)]).toEqual([null, 'unknown'])
+    expect(native.paneState).not.toHaveBeenCalled()
+    paneServers.made('agent-1', tmux, '10:1')
+    expect([await coordinator.paneInfo('agent-1', tmux), await coordinator.paneState('agent-1', tmux)]).toEqual([info, state])
+    expect([vi.mocked(native.paneInfo).mock.lastCall, vi.mocked(native.paneState).mock.lastCall]).toEqual([[tmux, '10:1'], [tmux, '10:1']])
+    // No backend to ask.
+    coordinator.replaceBackends([])
+    expect([await coordinator.paneInfo('agent-1', tmux), await coordinator.paneState('agent-1', tmux)]).toEqual([null, 'unknown'])
+  })
+
+  it('opens no window on a pane that turned out to be another agent\'s as it was opened', async () => {
+    const native = backend('tmux:default', vi.fn()), handle = streamHandle()
+    vi.mocked(handle.close).mockRejectedValue(new Error('already closed'))
+    native.openStream = vi.fn(async () => {
+      paneServers.made('maker', tmux, '10:1')
+      return { state: 'succeeded' as const, value: handle }
+    })
+    const current = { ...session(), runtimes: [tmux] }
+    paneServers.made(current.agentId, tmux, '10:1')
+    expect(await new TerminalBackendCoordinator([native], ['tmux']).openStream(current, { cols: 80, rows: 24 }, { onData: vi.fn(), onClose: vi.fn() }))
+      .toEqual({ state: 'failed', reason: 'TERMINAL_RUNTIME_UNAVAILABLE' })
+    expect(handle.close).toHaveBeenCalledOnce()
   })
 
   it('leases no shell of an agent that has an engine, of a dormant row, nor of one whose backend is not there', async () => {
@@ -382,13 +417,14 @@ describe('TerminalBackendCoordinator', () => {
     vi.mocked(native.paneState).mockResolvedValue({ dead: false, exitStatus: null, command: 'zsh', engineExit: null })
     vi.mocked(native.capture).mockResolvedValue({ state: 'succeeded', value: '$ ' })
     const row: RegisteredSession = { ...session(), engine: 'terminal', processIdentity: null, primaryRuntimeKey: terminalRouteKey(second) }
+    paneServers.made(row.agentId, second, '10:1')
     await coordinator.capture(row)
-    expect(native.capture).toHaveBeenCalledExactlyOnceWith(second, undefined)
+    expect(native.capture).toHaveBeenCalledExactlyOnceWith(second, undefined, '10:1')
     expect(await coordinator.leaseShell(row)).toMatchObject({ runtime: second })
   })
 
   // What Harness types can start or stop an engine in a pane nobody views: discovery looks within 5 s (#5674).
-  it('tells onWrite before each write it dispatches, and not for a read', async () => {
+  it('tells onWrite before each write it dispatches, and not for a read but one that failed', async () => {
     const log: string[] = []
     const dispatched = (op: string) => vi.fn(async () => {
       log.push(op)
@@ -407,6 +443,10 @@ describe('TerminalBackendCoordinator', () => {
     await coordinator.captureLease(acquired.value)
     await coordinator.validateLease(acquired.value, current)
     expect(log).toEqual([])
+    vi.mocked(terminal.capture).mockResolvedValue({ state: 'failed', reason: 'gone' })
+    await coordinator.capture(current)
+    await coordinator.captureLease(acquired.value)
+    expect(log.splice(0)).toEqual(['told', 'told'])
 
     await coordinator.submitText(current, 'hello')
     await coordinator.typeLiteral(current, 'hello')
@@ -613,6 +653,7 @@ describe('a window on a host that is not tmux', () => {
       // In the same turn: nothing was waited for.
       expect(own.openStream).toHaveBeenCalledExactlyOnceWith(pty, { engine: 'claude', processIdentity: current.processIdentity }, size, sink, false)
       expect(await opening).toEqual(opened)
+      expect(await coordinator.serverOf(current.agentId, pty)).toBeUndefined()
       expect(look).not.toHaveBeenCalled()
     }
   })

@@ -22,7 +22,7 @@ import { TEAM_CONFIG_FILES } from './layout.js'
 const TEAM_USER = 'harnessteam'
 
 /** What the boot job's log says once a boot. */
-export const OLD_TEAM_ACCOUNT_LINE = 'harness: this is an old Harness Team account, which runs nothing now. Remove it in Harness on this computer\'s own account.'
+export const OLD_TEAM_ACCOUNT_LINE = 'harness: this is an old Harness Team account, which runs nothing now. Remove it in Tim on this computer\'s own account.'
 
 export function isOldTeamAccount(platform: NodeJS.Platform = process.platform,
   read: (path: string) => string = (path) => readFileSync(path, 'utf8'), user: () => string = () => userInfo().username): boolean {

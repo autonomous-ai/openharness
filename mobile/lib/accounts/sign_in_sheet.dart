@@ -61,7 +61,7 @@ String signInFailureLine(
     'UNKNOWN_TYPE' ||
     'E2EE_REQUIRED' => updateLine(machineName),
     // The page is one a newer Harness may open: this phone is the one behind.
-    'PAGE_NEWER' => 'Update Harness on this phone.',
+    'PAGE_NEWER' => 'Update Tim on this phone.',
     kNotCaught =>
       "Couldn't sign in to $name from this phone. Sign in on $machineName.",
     // The engine's own line, and a refused page's.

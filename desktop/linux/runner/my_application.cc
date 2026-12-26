@@ -191,6 +191,84 @@ static gboolean is_tiling_session() {
   return FALSE;
 }
 
+// The viewer plugin cuts each viewer's rectangle out of the input shape of FlView's parent window:
+// the app's own, where X then gives the mouse to whatever is behind Tim (#6245). A viewer lies
+// above FlView and gets its mouse without a hole, so the plugin is given a window to cut that is
+// never shown. FlView is realized by now and stays in the app's window.
+static void keep_input_shape_whole(GtkWidget* view) {
+  GdkWindowAttr attributes = {};
+  attributes.window_type = GDK_WINDOW_CHILD;
+  attributes.wclass = GDK_INPUT_ONLY;
+  attributes.width = attributes.height = 1;
+  GdkWindow* unseen = gdk_window_new(gtk_widget_get_window(view), &attributes, 0);
+  if (unseen == nullptr) {
+    g_warning("No window to keep the app's input shape whole: a viewer may let clicks through.");
+    return;
+  }
+  gtk_widget_set_parent_window(view, unseen);
+}
+
+// Whether the press being handled right now is in this widget, not only somewhere in the window.
+static gboolean is_pressed(GtkWidget* widget) {
+  g_autoptr(GdkEvent) event = gtk_get_current_event();
+  const GdkEventType type = event != nullptr ? gdk_event_get_event_type(event) : GDK_NOTHING;
+  if (type != GDK_BUTTON_PRESS && type != GDK_TOUCH_BEGIN) return FALSE;
+  GtkWidget* pressed = gtk_get_event_widget(event);
+  return pressed != nullptr &&
+         (pressed == widget || gtk_widget_is_ancestor(pressed, widget));
+}
+
+// The keyboard is a viewer's only once the person presses in it, and stays there until they press
+// elsewhere or it goes. The plugin takes it for every viewer again at each showing and each new
+// window size, and a viewer that is hidden leaves it with nobody. A page's own prompt, inside the
+// viewer that has the keyboard, may take it.
+static void window_set_focus_cb(GtkWindow* window, GtkWidget* widget, gpointer user_data) {
+  // GTK would keep a pointer to a view that is going away.
+  if (gtk_widget_in_destruction(GTK_WIDGET(window))) return;
+  GtkWidget* view = GTK_WIDGET(user_data);
+  if (widget == nullptr) {
+    gtk_widget_grab_focus(view);
+    return;
+  }
+  static const gchar kHolder[] = "keyboard-holder";
+  GtkWidget* holder = static_cast<GtkWidget*>(g_object_get_data(G_OBJECT(window), kHolder));
+  if (widget == view || widget == holder || is_pressed(widget) ||
+      (holder != nullptr && gtk_widget_is_ancestor(widget, holder))) {
+    g_object_set_data(G_OBJECT(window), kHolder, widget);
+    return;
+  }
+  gtk_widget_grab_focus(holder != nullptr ? holder : view);
+}
+
+// FlView takes no focus at a press by itself: after one in a viewer the keyboard would stay there.
+static void view_pressed_cb(GtkGestureMultiPress*, gint, gdouble, gdouble, gpointer user_data) {
+  gtk_widget_grab_focus(GTK_WIDGET(user_data));
+}
+
+static void share_keyboard_with_viewers(GtkWindow* window, GtkWidget* view) {
+  g_signal_connect_object(window, "set-focus", G_CALLBACK(window_set_focus_cb), view,
+                          G_CONNECT_AFTER);
+  // Held for the app's lifetime, as its window is.
+  GtkGesture* press = gtk_gesture_multi_press_new(view);
+  gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press), 0);
+  gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(press),
+                                             GTK_PHASE_CAPTURE);
+  g_signal_connect(press, "pressed", G_CALLBACK(view_pressed_cb), view);
+}
+
+// A viewer gets the size the plugin asked for. GTK's own answer is its natural size, its whole
+// page's: it covered the pane below, and the divider once its pane shrank. GTK's minimum size will
+// not do: it drops the request of a viewer that lies partly above or left of the window.
+static gboolean place_viewer_cb(GtkOverlay*, GtkWidget* viewer, GdkRectangle* place, gpointer) {
+  gint width, height;
+  gtk_widget_get_size_request(viewer, &width, &height);
+  // With its margins, which put it in its place: GTK takes them off again. Never below 0, as for a
+  // viewer wholly above the window.
+  *place = {0, 0, MAX(gtk_widget_get_margin_start(viewer) + width, 0),
+            MAX(gtk_widget_get_margin_top(viewer) + height, 0)};
+  return TRUE;
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
@@ -273,6 +351,7 @@ static void my_application_activate(GApplication* application) {
   GtkWidget* viewer_overlay = gtk_overlay_new();
   gtk_container_add(GTK_CONTAINER(viewer_overlay), GTK_WIDGET(view));
   gtk_container_add(GTK_CONTAINER(window), viewer_overlay);
+  g_signal_connect(viewer_overlay, "get-child-position", G_CALLBACK(place_viewer_cb), nullptr);
   gtk_widget_show(viewer_overlay);
   g_signal_connect(view, "key-press-event", G_CALLBACK(super_as_meta_cb),
                    nullptr);
@@ -284,6 +363,8 @@ static void my_application_activate(GApplication* application) {
   g_signal_connect_swapped(view, "first-frame", G_CALLBACK(first_frame_cb),
                            self);
   gtk_widget_realize(GTK_WIDGET(view));
+  keep_input_shape_whole(GTK_WIDGET(view));
+  share_keyboard_with_viewers(window, GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   install_clipboard_image_channel(view);

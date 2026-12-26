@@ -27,6 +27,8 @@ it('takes a turn\'s asking and its open call as short text, or none', () => {
   for (const asking of [7, null, 'x'.repeat(201)]) expect(liveTurn({ ...turn, asking })).toBe(false)
   for (const call of [undefined, 'toolu_2']) expect(liveTurn({ ...turn, call })).toBe(true)
   for (const call of [7, null, 'x'.repeat(201)]) expect(liveTurn({ ...turn, call })).toBe(false)
+  for (const commands of [undefined, null, [], ['npm test', 'ls']]) expect(liveTurn({ ...turn, commands })).toBe(true)
+  for (const commands of ['ls', [7], Array(9).fill('ls'), ['x'.repeat(8193)]]) expect(liveTurn({ ...turn, commands })).toBe(false)
   for (const question of [undefined, true]) expect(liveTurn({ ...turn, question })).toBe(true)
   for (const question of [false, null, 'yes']) expect(liveTurn({ ...turn, question })).toBe(false)
 })

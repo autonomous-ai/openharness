@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QueuedReading } from '../facets/screen.js'
-import { stripAnsi } from '../kit/questionPane.js'
+import { stripAnsi } from '../kit/pane.js'
 import { QUEUED_OF, QUEUED_OPTIONS, QUEUED_SENT, QUEUED_SUBMITTED, QUEUED_TEXT } from '../worker/screenProtocol.js'
 import { isQueuedView, readQueued } from './asyncQuestions.js'
 import { composerState } from './composer.js'

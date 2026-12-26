@@ -224,7 +224,7 @@ class _ProductUsagePreferenceState extends State<ProductUsagePreference> {
                   'These event counts are separate from active computer counts.\n\n'
                   'Sign-in checks your preference. Account, computer, and agent identifiers are not stored '
                   'with the combined totals. The 10-day daily records use a coded ID instead of your account '
-                  'and are deleted when you turn sharing off. Queued local counters older than 35 days are discarded when Harness next runs. '
+                  'and are deleted when you turn sharing off. Queued local counters older than 35 days are discarded when Tim next runs. '
                   'Server retry receipts are scheduled to expire after 36 days; combined totals after 13 months. Background cleanup may lag. '
                   'Combined totals cannot be removed for one person. Apart from those 10-day records, reports create no per-person history. '
                   'Previously collected activity records expire after 35 days. '

@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 import { cleanPaneTitle } from './tmux.js'
+import { WAITING_PANE_FORMAT } from './nativePaneHold.js'
 import { listTmuxPanes, paneFormat, parsePanes } from './tmuxAgentDiscovery.js'
 import { resetTmuxVersionCache } from './tmuxVersion.js'
 
@@ -33,6 +34,12 @@ it('reads the server each pane is on after its root pid', () => {
 // The title rides in discovery's own listing, so no second `list-panes` reads it (#5674). The pane's id is listed again
 // before it: a cwd ends at the first `|<pane id>|`, and the title runs from there to the owner tag after the last `|`.
 describe('each pane\'s title, from the one listing', () => {
+  it('says whether each pane is a waiting shell only in the listing that asks', () => {
+    expect(paneFormat(true, true)).toBe(paneFormat(true).replace('#{start_time}|', `#{start_time}:${WAITING_PANE_FORMAT}|`))
+    expect(parsePanes('%1|42:7:1766000000:0|s|/w|o\n%2|43:7:1766000000:1|s|/w|o\n%3|44:7:1766000000|s|/w|o\n').map(({ server, waiting }) => [server, waiting]))
+      .toEqual([['7:1766000000', false], ['7:1766000000', true], ['7:1766000000', undefined]])
+  })
+
   it('parses each pane\'s title from the one listing', () => {
     expect(paneFormat(true)).toBe(`#{pane_id}|#{pane_pid}:#{pid}:#{start_time}|#{session_name}|#{pane_current_path}|#{pane_id}|#{s/^(${'.'.repeat(160)}).*/\\1/:pane_title}|#{@harness_daemon}`)
     expect(parsePanes('%1|42:7:1766000000|harness-claude-1|/work/a|%1|✳ Fix the login test|daemon-a\n%2|43:7:1766000000|harness-codex-2|/work/b|%2||daemon-a\n')).toEqual([

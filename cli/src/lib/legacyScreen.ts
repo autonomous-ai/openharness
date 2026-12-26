@@ -12,7 +12,7 @@ import { readOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
  * readers it imports, only when one of their sessions needs them (engines/inProcess.ts `screens`).
  * [waiting]: the commands the engine's own record says wait for the person, once it was asked (core/engines/screens.ts).
  */
-export function legacyScreen(engine: AgentEngine, capture: string | null, waiting?: readonly string[] | null) {
+export function legacyScreen(engine: AgentEngine, capture: string | null, waiting?: readonly string[] | null, cols?: number) {
   // A pane that was not read may show agy's permission prompt, where a message's Enter runs the command: it holds the message,
   // as Claude Code's and Codex's do.
   if (capture === null) return engine === 'agy' ? { ...uncapturedScreen(), messageHold: 'screen_unreadable' as const } : uncapturedScreen()
@@ -31,7 +31,7 @@ export function legacyScreen(engine: AgentEngine, capture: string | null, waitin
   const view = parseEngineQuestionPane(engine, capture, waiting)
   const reading = {
     ...assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
-      maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null),
+      maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view), undefined, cols), null, agy?.composer, (openclaw ?? agy)?.activity ?? null),
     ...(agy?.background && { background: agy.background, waits: true as const }),
     ...(agy?.waiting && { waiting: true as const }),
     ...(turn && { turn }),

@@ -3,6 +3,7 @@
  * just left, written out on disk: what it serves, when it checks, who keeps the bridge, and how it goes. /proc's rows and
  * the Store's count are handed in; tmux is a private server of the test's own.
  */
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -665,6 +666,31 @@ describe('the home bridge service', () => {
     expect(record(h).oldProcesses).toBe(1)
     expect(existsSync(h.oldHome)).toBe(true)
     bridge.stop()
+  })
+
+  it('keeps the bridge while tmux does not answer', async () => {
+    const tmux = await isolatedTmux()
+    restore.push(() => tmux.close())
+    vi.stubEnv('TMUX', undefined)
+    vi.stubEnv('TMUX_PANE', undefined)
+    vi.stubEnv('TMUX_TMPDIR', tmux.root)
+    const h = movedHome()
+    await tmux.run('new-session', '-d', '-s', 'agent', 'sleep 600')
+    await tmux.run('set-option', '-p', '-t', 'agent', '@harness_daemon', h.bridge.newTag)
+    const server = Number(await tmux.run('display-message', '-p', '#{pid}'))
+    // The call waits on this thread: another process has the server go on, should its limit not end it.
+    const later = spawn(process.execPath, ['-e', `setTimeout(() => process.kill(${server}, 'SIGCONT'), 9000)`], { stdio: 'ignore' })
+    process.kill(server, 'SIGSTOP')
+    try {
+      const { bridge, log } = start(h, { tmux: undefined })
+      await settle()
+      expect(existsSync(join(h.state, BRIDGE_FILE))).toBe(true)
+      expect(log.mock.calls).toEqual([['home bridge: a check failed: Error · tried again in 10 minutes']])
+      bridge.stop()
+    } finally {
+      later.kill('SIGKILL')
+      process.kill(server, 'SIGCONT')
+    }
   })
 
   // The master hands this process a PATH that may hold no tmux; only the core adopted it, on its own PATH.

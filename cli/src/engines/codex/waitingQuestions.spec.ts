@@ -301,7 +301,8 @@ describe('a cut request_user_input (#6154)', () => {
 // was down kept the id, told nobody, and took the answer meant for the one before.
 describe('a question of Codex is one asking (#6153)', () => {
   const FIRST = '1766538000000|call_1', SECOND = '1766538000000|call_2'
-  const ONE = readFileSync(new URL('../../lib/__fixtures__/question-codex.txt', import.meta.url), 'utf8')
+  // The capture draws two of its four answers (#6258): here those two are all.
+  const ONE = readFileSync(new URL('../../lib/__fixtures__/question-codex.txt', import.meta.url), 'utf8').replace('option 1/4', 'option 1/2')
   const edit = (capture: string, from: string, to: string) => {
     expect(capture.split(from)).toHaveLength(2)
     return capture.replace(from, to)
@@ -345,13 +346,13 @@ describe('a question of Codex is one asking (#6153)', () => {
     expect(await t.answer(before)).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
     expect(t.keys).toEqual([])
     expect(await t.answer(t.ids[0])).toEqual({ ok: true })
-    expect(t.keys).toEqual(['2', 'Enter'])
+    expect(t.keys).toEqual(['2'])
     t.watcher.stopAll()
   })
 
   it('one asking keeps its id in a daemon started again, its cursor on another option too', async () => {
     const before = await told({ pane: ONE, asking: FIRST })
-    const moved = [['› 1. Red ', '  1. Red '], ['  2. Green ', '› 2. Green '], ['option 1/4', 'option 2/4']].reduce((pane, [from, to]) => edit(pane, from, to), ONE)
+    const moved = [['› 1. Red ', '  1. Red '], ['  2. Green ', '› 2. Green '], ['option 1/2', 'option 2/2']].reduce((pane, [from, to]) => edit(pane, from, to), ONE)
     expect(await told({ pane: ONE, asking: FIRST })).toBe(before)
     expect(await told({ pane: moved, asking: FIRST })).toBe(before)
   })

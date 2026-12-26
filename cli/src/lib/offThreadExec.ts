@@ -20,7 +20,7 @@
  */
 import type { ExecFileException } from 'node:child_process'
 import { Worker } from 'node:worker_threads'
-import { HELD_MS, MAX_WINDOWS, reportOutputHeld, type HeldOutput } from './patientExec.js'
+import { END_WAIT_MS, HELD_MS, MAX_WINDOWS, reportOutputHeld, type HeldOutput } from './patientExec.js'
 
 export interface ProbeOptions {
   timeout?: number
@@ -60,6 +60,7 @@ interface Reply {
 // before the child's exit was read and reported an answered child as success with nothing in it (found in
 // review, 2026-10-15). The window runs in slices of at most HELD_MS, as there: a late slice gets the window
 // again; the last one on time kills from the check phase, after an answer that landed in the same instant is read.
+// The child is ended as patientExec.ts `endChild` ends one.
 // A pipe another process holds open past the deadline is closed as patientExec.ts `endHeldOutput` closes it (#5749);
 // the main thread logs it, once a call.
 // Built when the worker starts, not at load: patientExec.ts imports this module, so its constants are not
@@ -67,7 +68,7 @@ interface Reply {
 const workerSource = (): string => `
 const { parentPort } = require('node:worker_threads')
 const { execFile } = require('node:child_process')
-const HELD_MS = ${HELD_MS}, MAX_WINDOWS = ${MAX_WINDOWS}
+const HELD_MS = ${HELD_MS}, MAX_WINDOWS = ${MAX_WINDOWS}, END_WAIT_MS = ${END_WAIT_MS}
 const deadline = (ms, expire) => {
   let cancelled = false, windows = 1, left = ms, timer
   const arm = () => {
@@ -82,6 +83,12 @@ const deadline = (ms, expire) => {
   }
   arm()
   return () => { cancelled = true; clearTimeout(timer) }
+}
+const endChild = (child, signal) => {
+  child.kill(signal)
+  if (signal === 'SIGKILL' || process.platform === 'win32' || child.exitCode !== null || child.signalCode !== null) return
+  const timer = setTimeout(() => child.kill('SIGKILL'), END_WAIT_MS)
+  child.once('exit', () => clearTimeout(timer))
 }
 const children = new Map()
 parentPort.on('message', (m) => {
@@ -114,7 +121,7 @@ parentPort.on('message', (m) => {
     children.set(m.id, child)
     if (timeout > 0) cancel = deadline(timeout, () => {
       timedOut = true
-      child.kill(killSignal)
+      endChild(child, killSignal)
       if (child.exitCode === null && child.signalCode === null) child.once('exit', endHeldOutput)
       else endHeldOutput()
     })

@@ -9,7 +9,7 @@ interface TerminalSessionDeps {
   agents: Pick<CoreApi['agents'], 'byAgent' | 'displayName' | 'terminalAvailable'>
   /** The pane's state, as its own backend reads it (`TerminalBackend.paneState`): asked with the row's runtime,
    *  never the bare `tmuxPane`, which is a ptyhost pane's id on a ptyhost row. */
-  paneState: (runtime: TerminalRuntimeRef) => Promise<TerminalPaneRead>
+  paneState: (agentId: string, runtime: TerminalRuntimeRef) => Promise<TerminalPaneRead>
   processState: typeof checkPidRuntime
 }
 
@@ -27,7 +27,7 @@ export function createTerminalSessions(deps: TerminalSessionDeps): Pick<Terminal
     const identity = (value: ReturnType<typeof deps.agents.byAgent>) => JSON.stringify([value?.engine, value?.sessionId,
       value?.registeredAt, value?.tmuxPane, value?.launch?.state, value?.processIdentity])
     const before = identity(session)
-    const pane = await deps.paneState(primaryRuntime(session))
+    const pane = await deps.paneState(agentId, primaryRuntime(session))
     if (pane === 'gone' || pane === 'unknown' || pane.engineExit == null) return { exited: false }
     const process = await deps.processState(session)
     return { exited: process.state === 'gone' && identity(deps.agents.byAgent(agentId)) === before }

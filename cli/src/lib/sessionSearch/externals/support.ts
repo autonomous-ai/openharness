@@ -11,8 +11,11 @@ import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path'
 import { openTranscript } from '../../../engines/kit/transcriptOpen.js'
 import { isHarnessSession, paneOwnerFormat } from '../../harnessSessionLabel.js'
 import { lstartMs } from '../../lstart.js'
+import { patientExec } from '../../patientExec.js'
 import { startMarkerMs } from '../../processProof.js'
 import { processRows } from '../../processTable.js'
+import { asksTmux, heardTmuxServer } from '../../tmux.js'
+import { TMUX_SERVER_FORMAT, tmuxServerIn } from '../../paneServers.js'
 import { tmuxFeatures } from '../../tmuxVersion.js'
 import { type AgentCommandOwnershipSnapshot, agentCommandOwnershipSnapshot, agentCommandOwnershipSnapshotAsync } from '../../engineBin.js'
 import { WINDOWS_FILES_MAX_PIDS, windowsOpenFiles, type WindowsFilesRead, type WindowsOpenFiles } from '../../windows/openFiles.js'
@@ -455,8 +458,9 @@ export async function processTtys(
 type Ask = (command: string, args: readonly string[], timeout: number) => Promise<{ stdout: string; failed: boolean; stderr: string }>
 
 const ask: Ask = (command, args, timeout) => new Promise((resolve) => {
-  execFile(command, [...args], { timeout }, (error, stdout, stderr) => {
-    resolve({ stdout: String(stdout), failed: !!error, stderr: String(stderr) })
+  // Node's own time limit reads a tmux that did not answer as one with no pane (patientExec.ts).
+  asksTmux(patientExec(execFile))(command, [...args], { timeout }, (error, stdout, stderr) => {
+    resolve({ stdout, failed: !!error, stderr })
   })
 })
 
@@ -472,12 +476,13 @@ export async function harnessTtys(
   // Before tmux 3.0 the tag is not a pane option (`paneOwnerFormat`).
   paneOptions?: boolean,
 ): Promise<Set<string> | null> {
-  const format = `#{pane_tty}\t#{session_name}\t${paneOwnerFormat(paneOptions ?? (await tmuxFeatures()).paneOptions)}`
+  const format = `#{pane_tty}\t#{session_name}\t${paneOwnerFormat(paneOptions ?? (await tmuxFeatures()).paneOptions)}\t${TMUX_SERVER_FORMAT}`
   const { stdout, failed, stderr } = await exec('tmux', ['list-panes', '-a', '-F', format], 3_000)
   if (failed && !/no server running|error connecting to .*\(No such file or directory\)/i.test(stderr)) return null
   const ttys = new Set<string>()
   for (const line of stdout.split('\n')) {
-    const [tty, session, tag] = line.split('\t')
+    const [tty, session, tag, server] = line.split('\t')
+    heardTmuxServer(tmuxServerIn(server ?? ''))
     if (tty && (tag || (session && isHarnessSession(session)))) ttys.add(tty)
   }
   return ttys

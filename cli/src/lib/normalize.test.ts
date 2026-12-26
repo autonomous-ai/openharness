@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { describe, it, expect } from 'vitest'
 import {
   lastTurnTextFromRawLines,
@@ -375,6 +376,25 @@ describe('slash-command prompts', () => {
     expect(lineToEvents(modelCmd, state)).toEqual([])
     expect(state.turnOpen).toBe(false)
   })
+
+  it.each([
+    ['space around it', '<command-name> \n/goal\n </command-name>', '/goal'],
+    ['two: the first', '<command-name>/goal</command-name><command-name>/review</command-name>', '/goal'],
+    ['an opening tag with no end before it', '<command-name>/review <command-name>/goal</command-name>', '/goal'],
+    ['a closing tag before the opening one', '</command-name><command-name>/goal</command-name>', '/goal'],
+    ['another tag inside it: no name', '<command-name>/goal<b></command-name>', null],
+    ['an empty one: no name', '<command-name> </command-name>', null],
+  ])('the name of the command: %s', (_name, text, userMessage) => {
+    expect(lineToEvents(userPrompt('n1', text), newTurnState()))
+      .toEqual(userMessage === null ? [] : [{ type: 'turn_started', payload: { userMessage } }])
+  })
+
+  it('the name of the command answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const text = `<command-name>${' '.repeat(64_000)}x`
+    const events = runInNewContext('read()', { read: () => lineToEvents(userPrompt('n2', text), newTurnState()) }, { timeout: 5_000 })
+    expect(JSON.stringify(events) === JSON.stringify([{ type: 'turn_started', payload: { userMessage: text } }])).toBe(true)
+  }, 30_000)
 
   it('leads the recap with the command text', () => {
     expect(lastTurnTextFromRawLines([goalCmd, goalStdout, asstText('a1', 'done')])).toEqual({

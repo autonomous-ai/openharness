@@ -29,7 +29,7 @@ vi.mock('../lib/folderCheck.js', async (real) => {
 })
 vi.mock('../lib/deleteAgentFallback.js', () => ({ checkPidRuntime: vi.fn() }))
 /** The pane's state as its own backend reads it (`TerminalBackend.paneState`), asked with the row's runtime. */
-const tmuxPaneState = vi.fn<(runtime: TerminalRuntimeRef) => Promise<TerminalPaneRead>>()
+const tmuxPaneState = vi.fn<(agentId: string, runtime: TerminalRuntimeRef) => Promise<TerminalPaneRead>>()
 const OWNER = { local: false, owner: true }
 let dataDir: string
 function setup() {
@@ -150,7 +150,7 @@ describe('shells through a service', () => {
       tmuxPaneState.mockClear()
       vi.mocked(tmuxPaneState).mockResolvedValueOnce(pane as Awaited<ReturnType<typeof tmuxPaneState>>)
       expect(await ask('shell_visit_status', { agentId: 'agent' })).toEqual({ exited: false })
-      expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%2' })
+      expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith('agent', { backend: 'tmux', paneId: '%2' })
     }
     expect(checkPidRuntime).not.toHaveBeenCalled()
     vi.mocked(tmuxPaneState).mockResolvedValue({ dead: false, engineExit: 0 } as Awaited<ReturnType<typeof tmuxPaneState>>)
@@ -178,7 +178,7 @@ describe('shells through a service', () => {
     tmuxPaneState.mockResolvedValue({ dead: false, engineExit: 0 } as TerminalPaneRead)
     vi.mocked(checkPidRuntime).mockResolvedValue({ state: 'gone', reason: 'fixture' })
     expect(await ask('shell_visit_status', { agentId: 'agent' })).toEqual({ exited: true })
-    expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith(pty)
+    expect(tmuxPaneState).toHaveBeenCalledExactlyOnceWith('agent', pty)
   })
   it('verifies an inactive resumed engine instead of stranding its parked shell', async () => {
     const { core, ask } = setup()

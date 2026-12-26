@@ -298,6 +298,21 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 
 Real captures of Codex 0.180.0 in a throwaway home, in a container with no network, against a stand-in model that asks
 for the command; each closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
+
+## Codex 0.180.0's own rows over two lines (#6253)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| approval-command-narrow-0.180.0-48x45.txt | 48 × 45 | `touch notes.txt` in a pane a phone narrowed: its choices over two rows, its title on one |
+| approval-sweep-{touch,python,cp}-0.180.0-36to200x40.json | 36 to 120, 140, 160 and 200 × 40 | a command each, one pane a width by its width: `touch notes.txt`, a `python3 scripts/check.py` with two options, a `cp` of two long paths |
+| approval-sweep-edits-0.180.0-36to200x40.json | the same | edits of `/tmp/garden/notes.txt`, with its `Description:` row |
+| approval-own-words-0.180.0-42to100x40.json | 42, 48 and 100 × 40 | commands that print Codex's title (`head`) or its No row (`no`): `1` with `\n` in the command, `2` over two rows of it |
+| approval-asked-twice-{first,second}-0.180.0-48x40.txt | 48 × 40 | `touch notes.txt` asked twice in one turn: the first dialog, and the second once the first was answered |
+| approval-two-rows-0.180.0-42and48x40.json | 42 and 48 × 40 | commands over two rows, by command and width, a dialog each, from its title to its footer: a path that breaks after a letter, a `/` or a `-`, with nothing, blanks or a line break there. After a line break the `don't ask again` row names the first line only |
+
+Real captures of Codex 0.180.0 against a stand-in model, in a made-up folder; the sweeps are one dialog each, its pane
+resized, each screen taken once five looks 120 ms apart matched. The JSON files have their colours off.
+
 ## A narrow pane (#6110)
 
 Real captures of codex-cli 0.180.0 (Homebrew) and 0.177.4 (npm, in a scratch folder) on macOS (arm64), in a private tmux
@@ -340,3 +355,33 @@ written over.
 
 `stop-list-open-thinking-0.180.0-80x24.txt`: a turn waiting on the model with the `/` list open. Its working line stays over the box.
 Captured by the tester as above; only the folder's name is written over, with one of the same length.
+
+## Codex 0.180.0 at work between two links (#6253)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| `links-working-0.180.0-80x24.txt` | 80 × 24 | a turn at work, an address in the answer over its working line and one in the message that waits under it, each a link (OSC 8) |
+| `links-working-words-in-box-0.180.0-80x24.txt` | 80 × 24 | the same with words in the box, their address a link too |
+
+Real captures (`tmux capture-pane -e`, tmux 3.5a) in a container with no network, on a stand-in model, with no account.
+Nothing in them is written over.
+
+## Codex 0.180.0 in a pane too low for its answers (`low-*-0.180.0-*`, #6258)
+
+Real Codex on a stand-in model, 2026-12-25, in Plan mode: `low-three-*` a question of three answers, `low-four-*` one of four
+long ones (Codex adds `None of the above` to each), `low-command-*` a command's approval, asked at 80x24, the pane then resized.
+`-last-`: the cursor on the last row. Its footer's `option 1/5` is the total, drawn with nothing hidden too. An approval says
+nothing: at 42x12 its No is gone.
+`low-again-long-*`, `low-command-row-*` and `low-command-rows-*`: commands of made-up words, some numbered, their
+approval's `don't ask again` row as long as the command; `down` once or twice in the last two kinds. A lone `↑` or `↓` stands where
+rows are hidden, if there is room for it; `-touch*`: nor is there for the blank row over the answers.
+
+## Codex 0.180.0 and marks tmux draws wider (`approval-command-wide-0.180.0-90x24.txt`, #6258)
+
+Real Codex on a stand-in model, tmux 3.4: a command whose second row holds thirty marks of one cell to Codex and two to tmux,
+so the row's end is off the pane. A command's name in the row over its title is written over, at the same length.
+
+`approval-command-reason-wide-0.180.0-90x34.txt`: the same in a reason, whose rows run on over the command's. The talk above
+is left out, and some words are written over at the same length.
+
+`approval-command-record-0.180.0-90x24.txt`: a command of two rows, read beside the command in Codex's own record (#6258).

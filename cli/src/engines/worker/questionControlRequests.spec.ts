@@ -8,12 +8,12 @@ import { questionControlStep, questionControlAction, QUESTION_CONTROL_APPLY as A
   QUESTION_CONTROL_IN_FLIGHT, QUESTION_CONTROL_QUERY_MS, QUESTION_CONTROL_WAIT_MS } from './questionControlProtocol.js'
 
 const row = { number: '2', label: 'Coffee', checked: false }
-const step: QuestionStep = { kind: 'select', row, enterSubmits: true }
+const step: QuestionStep = { kind: 'select', row }
 const request = { version: 1, token: 'a'.repeat(64), step, requestId: 'core-request' }
 const asker = { owner: true, local: true }
 const denied = { version: 1, error: 'ANSWER_FAILED' }
 function setup(engine: 'claude' | 'codex' = 'claude') {
-  const control: EngineQuestionControl = { apply: vi.fn(async () => true) }
+  const control: EngineQuestionControl = { standing: vi.fn(async () => 'open' as const), apply: vi.fn(async () => true) }
   const deps = { load: vi.fn(async () => control), recycle: vi.fn(), query: vi.fn(async () => ({ version: 1, value: true, requestId: 'core-reply' } as Record<string, unknown>)) }
   const requests = engineQuestionControlRequests(engine, deps)
   return { requests, control, deps }
@@ -54,7 +54,7 @@ describe('private question-control worker', () => {
       expect(query).toBe('engine.questionControl'); expect(payload.token).toBe(request.token)
       keys.push(payload.action.key ?? `text:${payload.action.text}`)
     }
-    expect(keys).toEqual([...(engine === 'codex' ? ['2', 'Enter'] : ['2']), '2', '2', 'text:My answer', 'Enter', '2', 'Tab', '2', 'text:Custom choice', 'Enter', 'Tab', 'Enter'])
+    expect(keys).toEqual(['2', '2', '2', 'text:My answer', 'Enter', '2', 'Tab', '2', 'text:Custom choice', 'Enter', 'Tab', 'Enter'])
   })
 
   it('presses Shift+Left or Shift+Right as a step of its own: one key, then the repaint wait (#5520)', async () => {
@@ -66,6 +66,18 @@ describe('private question-control worker', () => {
       expect(s.deps.query.mock.calls.map(call => (call as unknown as [string, { action: unknown }])[1].action)).toEqual([{ kind: 'key', key }])
       expect(wait.mock.calls).toEqual([[350]])
     }
+  })
+
+  it('asks whether the call stands before the step, and takes no other shape of the question', async () => {
+    const s = setup(), asked = { transcriptPath: '/record.jsonl', call: 'mine' }
+    expect(await s.requests[APPLY]({ ...request, asked }, asker)).toEqual({ version: 1, ok: true, standing: 'open' })
+    expect(s.control.standing).toHaveBeenCalledExactlyOnceWith(asked)
+    expect(s.control.apply).toHaveBeenCalledOnce()
+    for (const value of [null, 'mine', {}, { call: 'mine' }, { ...asked, call: '' }, { ...asked, call: 'x'.repeat(129) }, { ...asked, transcriptPath: 7 }, { ...asked, target: '%9' }])
+      expect(await s.requests[APPLY]({ ...request, asked: value }, asker)).toEqual(denied)
+    s.control.standing = vi.fn(async () => 'over' as const)
+    expect(await s.requests[APPLY]({ ...request, asked }, asker)).toEqual({ version: 1, ok: true, standing: 'over' })
+    expect(s.control.apply).toHaveBeenCalledOnce()
   })
 
   it('takes no other key as a press, and no shifted key but the two as an effect (#5520)', () => {
@@ -92,7 +104,7 @@ describe('private question-control worker', () => {
   })
 
   it('bounds the step and effect vocabulary, including total payload bytes', () => {
-    for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: 1 }, { ...step, row: { ...row, number: 'C-c' } },
+    for (const value of [null, [], {}, { ...step, terminal: '%9' }, { ...step, enterSubmits: true }, { ...step, row: { ...row, number: 'C-c' } },
       { ...step, row: { ...row, walk: 'up' } }, { kind: 'text', row, text: 'a\u0000b' }, { kind: 'text', row, text: 'x'.repeat(32769) },
       { kind: 'review', key: 'C-c' }, { kind: 'multiple', rows: Array(100).fill(row) }, { kind: 'multiple', rows: [], freeText: { row, text: 2 } },
       { kind: 'multiple', rows: Array(5).fill({ ...row, label: 'x'.repeat(262144) }) }]) expect(questionControlStep(value)).toBe(false)

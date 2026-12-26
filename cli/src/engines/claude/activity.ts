@@ -1,6 +1,6 @@
 import type { ScreenReading } from '../facets/screen.js'
 import { screenLines } from '../kit/composer.js'
-import { claudeBox, claudeBoxBottom, typedToken } from '../kit/pane.js'
+import { claudeBox, claudeBoxBottom, stripAnsi, typedToken } from '../kit/pane.js'
 
 /** Claude Code's own row under its box: its permission mode, or its shortcut hint. */
 const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
@@ -49,7 +49,8 @@ const AGENTS = /^\S Waiting for [1-9]\d* background agents? to finish$/u
 const WAITS = /^\S Waiting for \d/u
 /** The row picked in a list over the box, as 2.1.358 draws the `/` list; indented, as no message of the person's is. */
 const PICKED = /^ +❯ \S/
-/** Drawn over the last row above the box, in its middle, while its view is scrolled up (`Jump to bottom (ctrl+end) ↓`). */
+/** Drawn over the row above its notices', or above a mod's band there, in its middle, while its view is scrolled up (`Jump to
+ *  bottom (ctrl+end) ↓`). */
 const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
 /** What it says at the edge once a Stop, or its key, ended a turn or its sub-agents. */
@@ -84,13 +85,15 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const box = claudeBox(raw), bottom = claudeBoxBottom(lines)
   if (!box || bottom < 0) return undefined
   const { top } = box
-  const over = lines.slice(0, top), near = over.findLast((line) => line) ?? ''
+  // The row right over the box is Claude Code's for its notices, the effort level or a hint it may cut with `…`: none of its
+  // turn's. [near]: the rows over that one up to a blank, a mod's band among them.
+  const over = lines.slice(0, top), near = over.slice(over.lastIndexOf('', -2) + 1, -1)
   const list = /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim()))
     && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
   const last = over.findLastIndex((line) => AT_EDGE.test(line))
   // With the rows a narrow pane wraps it onto, and none of what is drawn under it. Its `…` is looked for in all of them: a
   // step's name can wrap onto a row that starts as those do, or read as a finished turn's, which has none.
-  const rows = last < 0 ? [] : over.slice(last), blank = rows.indexOf('')
+  const rows = last < 0 ? [] : over.slice(last, -1), blank = rows.indexOf('')
   const whole = blank < 0 ? rows : rows.slice(0, blank), under = whole.findIndex((line) => /^ +[⎿◻◼✔☐☒]/u.test(line))
   const said = whole.slice(0, under < 0 ? whole.length : under).join(' ').replace(/ {2,}/g, ' ')
   const footer = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))
@@ -101,13 +104,13 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const room = !!footer && !footer.endsWith('…') && footer.length + HINT_ROOM <= lines[bottom]!.length - 2
   // Where a turn at work would have the hint.
   const hinted = room && !box.typed && !footer.includes('↓ to manage')
-  if (list || SCROLLED.test(near)) {
+  if (list || near.some((line) => SCROLLED.test(line))) {
     const gone = !list && last >= 0 && !waits && hinted
     return { drawn: null, ...(list && { list }), ...(gone && { gone }) }
   }
   const empty = !box.typed && { empty: true as const }
   if (agents) return { drawn: false, agents, ...empty }
-  if (waits || OVER_WORDS.test(near)) return undefined
+  if (waits || near.some((line) => OVER_WORDS.test(line))) return undefined
   const queued = over.some((line, index) => index > last && QUEUED.test(line))
   const own = (index: number) => !queued && OWN_UNDER.test(raw[index] ?? '')
   const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
@@ -118,8 +121,7 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
 
 /** Native live indicator, read only from the current footer. */
 export function activity(screen: string): { label: string; indicator: string } | null {
-  const lines = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/)
+  const lines = stripAnsi(screen).split(/\r?\n/)
   let end = lines.length
   // The expanded agent tree sits BELOW the prompt and can push the live
   // spinner out of the last 16 rows. Anchor to the actual input/footer pair,

@@ -1,0 +1,24 @@
+
+
+› DO:exec_command {"cmd":"cd sub && ls -la  notes\ncat "a
+  b"","sandbox_permissions":"require_escalated","justification":"Look?","workdir":"/tmp"}
+
+
+    ▸ Running cd sub && ls -la  notes …
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Look?
+
+  $ cd sub && ls -la  notes
+  cat "a b"
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `cd sub` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

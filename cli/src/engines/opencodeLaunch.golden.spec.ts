@@ -140,7 +140,7 @@ it('records create, fork, relaunch and actual retarget dispatch before the extra
       terminals: (() => {
         const tmux = { name: 'tmux', holdOpen: async () => ({ state: 'succeeded' }), respawn: async () => ({ state: 'succeeded' }),
           clearEnv: async (_pane: unknown, names: string[]) => { event(['clearEnv', names]); return { state: 'succeeded' } }, releaseHold: async () => {} }
-        return { backendFor: () => tmux, instances: () => [tmux] }
+        return { backendFor: () => tmux, instances: () => [tmux], serverOf: async () => '41:9' }
       })(),
       registry: { resolve: () => source, byAgent: () => source,
         // The row names no process while its pane is respawned (core/agents/restart.ts `namingNone`).

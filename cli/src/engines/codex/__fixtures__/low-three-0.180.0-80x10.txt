@@ -1,0 +1,15 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+                                                   
+[48;5;236m                                                                                
+  [2mQuestion 1/1 (1 unanswered)[0m[48;5;236m                                                   
+  [38;5;75mWhich colour should the garden shed have?                                   [39m  
+                                                                                
+  [1m[38;5;232m[48;5;75m› 1. Keep the one we have (Recommended)  [0m[38;5;232m[48;5;75mNothing to buy.[1m                    [0m[48;5;236m  
+    2. A dark blue                         [2mAs on the garden gate.[0m[48;5;236m               
+                                                                                
+  [2moption 1/4 | [0;1m[38;5;255m[48;5;236mtab[0m[38;5;247m[48;5;236m to add notes[2m[39m | [0;1m[38;5;255m[48;5;236menter[0m[38;5;247m[48;5;236m to submit answer[2m[39m | [0;1m[38;5;255m[48;5;236mesc[0m[38;5;247m[48;5;236m to interrupt[39m

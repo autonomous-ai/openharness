@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEngine } from '../engines/types.js'
 import { screenFor } from '../engines/screens.js'
 import { CLAUDE_TRUST_PROMPT } from './__fixtures__/takeoverScreens.js'
-import { BACK_OFF_MIN, LAUNCH_READ_MS, LAUNCHES_MAX, QuestionWatcher, dialogRequestId, type QuestionView, type QuestionWatcherDeps } from './questionController.js'
+import { AskQuestionController, BACK_OFF_MIN, LAUNCH_READ_MS, LAUNCHES_MAX, QuestionWatcher, dialogRequestId, type AskQuestionDeps, type QuestionView, type QuestionWatcherDeps } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -17,6 +17,9 @@ const QUESTION = fixture('question-single.txt')
 const APPROVAL = fixture('permission-claude.txt')
 /** Codex 0.178.0's own captures (#5649, engines/codex/__fixtures__). */
 const codex = (name: string) => readFileSync(new URL(`../engines/codex/__fixtures__/${name}`, import.meta.url), 'utf8')
+const AUTO_MODE_OFFER = readFileSync(new URL('../engines/claude/__fixtures__/auto-mode-default-offer-2.1.358-42x39.txt', import.meta.url), 'utf8')
+/** Its cursor on No, as Down leaves it. */
+const MOVED_OFFER = AUTO_MODE_OFFER.replace('❯', ' ').replace('    No,', '  ❯ No,')
 const CODEX_UPDATE_PROMPT = codex('update-prompt-0.178.0-100x30.txt')
 
 // A pane Harness opened, before its conversation binds (#5650): read from its launch on the watcher's own path, and a
@@ -126,6 +129,202 @@ describe('a pane read from its launch until it binds (#5650)', () => {
     t.watcher.readLaunch({ ...t.row, registeredAt: 2, primaryRuntimeKey: 'tmux:%2' })
     await t.advance(15_000)
     expect(t.reads).toHaveLength(26)
+    t.watcher.stopAll()
+  })
+
+  // The phone's Continue records the folder's trust and restarts the engine in the same pane (#6250): 24 to 54 s of Needs you.
+  it('a restart in the same pane is read as a launch: the dialog the old engine stood at closes within 5 s, once its slow reads began', async () => {
+    const t = launching('claude', { processIdentity: { pid: 1, startMarker: 'old', executable: '/bin/claude' } as never })
+    t.state.screen = CLAUDE_TRUST_PROMPT
+    t.watcher.readLaunch(t.row)
+    await t.advance(20_000)
+    expect(t.calls).toEqual([['dialog', dialogRequestId('a1', 'trust'), 'a1|trust']])
+    t.state.screen = NONE
+    t.row.processIdentity = null
+    t.watcher.readLaunch(t.row)
+    t.row.processIdentity = { pid: 2, startMarker: 'new', executable: '/bin/claude' } as never
+    t.watcher.readLaunch(t.row)
+    await t.advance(5_000)
+    expect(t.calls.slice(1)).toEqual([['gone', dialogRequestId('a1', 'trust'), 'a1']])
+    t.watcher.stopAll()
+  })
+
+  // Its Yes is answered on the computer, and refused from anywhere else: No, chosen next, is this question's still (#6250).
+  it('takes an answer to a launch\'s question after one that was refused, before its conversation binds', async () => {
+    const t = launching('claude')
+    t.state.screen = AUTO_MODE_OFFER
+    t.watcher.readLaunch(t.row)
+    await t.advance(POLL_MS)
+    const [[, requestId]] = t.calls
+    const keys: string[] = []
+    const deps: AskQuestionDeps = {
+      getSession: t.deps.getSession, capture: async () => t.state.screen, sendText: async () => true, wait: async () => {},
+      sendKey: async (_target, key) => { keys.push(key); if (key === 'Enter') t.state.screen = NONE; return true },
+      questionControlFor: () => undefined, heldRequestId: (id, view) => t.watcher.heldRequestId(id, view),
+      readQuestion: (session, capture) => screenFor(session.engine).inspect(capture).question,
+    }
+    const answers = new AskQuestionController(deps)
+    answers.remember(requestId, 'a1')
+    const pick = (label: string) => answers.answer({ requestId, agentId: 'a1', answers: { 'Make auto mode your default permission mode?': label } })
+    expect(await pick('Yes, set auto mode as my default permission mode (answer on the computer)')).toMatchObject({ ok: false, error: 'ANSWER_FAILED' })
+    expect(keys).toEqual([])
+    expect(await pick('No, keep current mode')).toEqual({ ok: true })
+    expect(keys).toEqual(['Down', 'Enter'])
+    t.watcher.stopAll()
+  })
+
+  // Answered by hand in a Harness terminal, its card stood 14 and over 49 s (#6250).
+  describe('a key typed by hand into its terminal', () => {
+    it.each<[string, (t: ReturnType<typeof launching>) => void]>([
+      ['before its conversation binds', () => {}],
+      ['once it is bound', (t) => t.bind()],
+    ])('brings the quick reads back to a question told, %s: its close is told within 5 s of the answer', async (_when, then) => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(3_000)
+      then(t)
+      await t.advance(20_000)
+      t.watcher.typed(t.row)
+      t.state.screen = NONE
+      await t.advance(5_000)
+      expect(t.deps.onQuestionGone).toHaveBeenCalledExactlyOnceWith(t.row.sessionId || 'a1', dialogRequestId('a1', 'trust'))
+      t.watcher.stopAll()
+    })
+
+    it('costs no read of its own: many keys at once, the one window; with no question told, none', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(20_000)
+      const before = t.reads.length
+      for (let key = 0; key < 50; key++) t.watcher.typed(t.row)
+      expect(t.reads).toHaveLength(before)
+      await t.advance(25_000)
+      expect(t.reads).toHaveLength(before + 7)
+      expect(t.deps.onDialog).toHaveBeenCalledOnce()
+      t.state.screen = NONE
+      t.watcher.typed(t.row)
+      await t.advance(15_000)
+      expect(t.deps.onQuestionGone).toHaveBeenCalledOnce()
+      const closed = t.reads.length
+      t.watcher.typed(t.row)
+      await t.advance(15_000)
+      expect(t.reads).toHaveLength(closed)
+      t.watcher.stopAll()
+    })
+
+    it('has one left unread, its slow reads over, read for the window and no longer', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.bind()
+      await t.advance(60 * MINUTE)
+      const before = t.reads.length
+      t.watcher.typed(t.row)
+      await t.advance(60 * MINUTE)
+      expect(t.reads).toHaveLength(before + 7)
+      expect(vi.getTimerCount()).toBe(0)
+      t.watcher.typed(t.row)
+      t.state.screen = NONE
+      await t.advance(5_000)
+      expect(t.deps.onQuestionGone).toHaveBeenCalledOnce()
+      t.watcher.stopAll()
+    })
+
+    it('starts no read past a launch read\'s cap', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(3 * 60 * MINUTE)
+      const before = t.reads.length
+      t.watcher.typed(t.row)
+      await t.advance(MINUTE)
+      expect(t.reads).toHaveLength(before)
+      expect(t.calls).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it('an answer from elsewhere, the cursor moved off its first row, types nothing', async () => {
+      const t = launching('claude')
+      const sendKey = vi.fn(async () => true)
+      t.state.screen = MOVED_OFFER
+      const answers = new AskQuestionController({ getSession: t.deps.getSession, capture: async () => t.state.screen, sendText: async () => true,
+        wait: async () => {}, sendKey, questionControlFor: () => undefined, readQuestion: (session, capture) => screenFor(session.engine).inspect(capture).question })
+      expect(await answers.answer({ requestId: '', agentId: 'a1', answers: { 'Make auto mode your default permission mode?': 'No, keep current mode' } }))
+        .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
+      expect(sendKey).not.toHaveBeenCalled()
+    })
+
+    // Our own walk leaves the cursor on the row it picked, till Claude Code draws what comes next.
+    it('an answer walked to a later row is taken, its screen still drawn for some looks', async () => {
+      const t = launching('claude')
+      t.state.screen = AUTO_MODE_OFFER
+      const answers = new AskQuestionController({ getSession: t.deps.getSession, capture: async () => t.state.screen, sendText: async () => true,
+        wait: async () => {}, sendKey: async (_target: string, key: string) => { if (key === 'Down') t.state.screen = MOVED_OFFER; return true },
+        questionControlFor: () => undefined, readQuestion: (session, capture) => screenFor(session.engine).inspect(capture).question })
+      expect(await answers.answer({ requestId: '', agentId: 'a1', answers: { 'Make auto mode your default permission mode?': 'No, keep current mode' } })).toEqual({ ok: true })
+    })
+
+    it('first seen with its cursor moved, it is told whole, once, when the cursor is back; the dialog told before it closes', async () => {
+      const t = launching('claude')
+      t.state.screen = CLAUDE_TRUST_PROMPT
+      t.watcher.readLaunch(t.row)
+      await t.advance(3_000)
+      t.state.screen = MOVED_OFFER
+      await t.advance(4_500)
+      expect(t.calls).toEqual([['dialog', dialogRequestId('a1', 'trust'), 'a1|trust'], ['gone', dialogRequestId('a1', 'trust'), 'a1']])
+      t.state.screen = AUTO_MODE_OFFER
+      await t.advance(3_000)
+      expect(t.calls.slice(2)).toEqual([['question', expect.any(String)]])
+      t.watcher.stopAll()
+    })
+
+    it('drawn as a turn starts with its cursor moved, it is that turn\'s still', async () => {
+      const t = launching('claude')
+      t.bind()
+      t.state.screen = MOVED_OFFER
+      t.watcher.noteTurnStart('s1')
+      t.watcher.start('s1')
+      await t.advance(4_500)
+      expect(t.calls).toEqual([])
+      t.state.screen = AUTO_MODE_OFFER
+      await t.advance(3_000)
+      expect(t.calls).toEqual([['question', expect.any(String)]])
+      t.watcher.stopAll()
+    })
+
+    // No is picked with Down, then Enter: between the two its question stands still.
+    it('moving the cursor off its first row, for however long, closes nothing and rings nothing', async () => {
+      const t = launching('claude')
+      t.state.screen = AUTO_MODE_OFFER
+      t.watcher.readLaunch(t.row)
+      await t.advance(20_000)
+      const rung = [...t.calls]
+      expect(rung).toHaveLength(1)
+      t.state.screen = MOVED_OFFER
+      t.watcher.typed(t.row)
+      await t.advance(60_000)
+      t.state.screen = AUTO_MODE_OFFER
+      t.watcher.typed(t.row)
+      await t.advance(60_000)
+      expect(t.calls).toEqual(rung)
+      t.watcher.stopAll()
+    })
+  })
+
+  it('a pane\'s first process, seen after its launch, is that launch still: no read more', async () => {
+    const t = launching('codex', { processIdentity: null })
+    t.watcher.readLaunch(t.row)
+    await t.advance(15_000)
+    expect(t.reads).toHaveLength(7)
+    t.row.processIdentity = { pid: 1, startMarker: 'first', executable: '/bin/codex' } as never
+    t.watcher.readLaunch(t.row)
+    await t.advance(15_000)
+    expect(t.reads).toHaveLength(7)
+    t.row.processIdentity = null
+    t.watcher.readLaunch(t.row)
+    await t.advance(15_000)
+    expect(t.reads).toHaveLength(7)
     t.watcher.stopAll()
   })
 

@@ -1026,7 +1026,7 @@ the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`, or `Close` alone
 where a second try from the phone ends the same (a removed account, `This
-account is already added.`, `Update Harness on this phone.`, and Codex's System default whose redirect the phone
+account is already added.`, `Update Tim on this phone.`, and Codex's System default whose redirect the phone
 can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 <computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
@@ -1394,38 +1394,40 @@ dial on this computer: one button (`Install`, `Installing…`, `Retry`, `Open`),
 a failure line under its detail in the danger color, announced as a live
 region, and no row once the app is installed and running. `Not now` on the band
 leaves the row. Installed but not opened, `Retry` and `Open` only open it. The
-copy, exact: the band's `Your dial follows apps and terminal tabs with the
-Harness menu-bar app.`; the row's `Menu-bar app` and `Follows the app and
-terminal tab in front.` On Windows and Linux: the band's `Your dial follows
-apps with the Harness tray app.`; the row's `Tray app` and `Follows the app in
-front.` On every OS, the failure lines `Couldn’t download the app.`,
+copy, exact: the band's `Your dial follows apps and terminal tabs with
+Harness Device.`; the row's `Harness Device` and `In the menu bar. Follows the
+app and terminal tab in front.` On Windows and Linux: the band's `Your dial
+follows apps with Harness Device.`; the row's `Harness Device` and `In the
+tray. Follows the app in front.` On every OS, the failure lines `Couldn’t download the app.`,
 `Couldn’t verify the download.`, `Couldn’t install the app.` and `Installed.
 Couldn’t open it.`
 
 ```text
- ↓  Your dial follows apps and terminal tabs with the Harness menu-bar app.       Not now  [ Install ]
- ↓  Your dial follows apps and terminal tabs with the Harness menu-bar app.       Not now  [ Installing… ]
+ ↓  Your dial follows apps and terminal tabs with Harness Device.                 Not now  [ Install ]
+ ↓  Your dial follows apps and terminal tabs with Harness Device.                 Not now  [ Installing… ]
  ⚠  Couldn’t download the app.                                                    Not now  [ Retry ]
 
-┌────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
-│ Menu-bar app                                   [ Install ] │   │ Menu-bar app                        [ Retry ] │
-│ Follows the app and terminal tab in front.                 │   │ Follows the app and terminal tab in front.    │
-└────────────────────────────────────────────────────────────┘   │ Couldn’t verify the download.                 │
-                                                                 └───────────────────────────────────────────────┘
-┌────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
-│ Menu-bar app                                      [ Open ] │   │ Menu-bar app                         [ Open ] │
-│ Follows the app and terminal tab in front.                 │   │ Follows the app and terminal tab in front.    │
-└────────────────────────────────────────────────────────────┘   │ Installed. Couldn’t open it.                  │
-                                                                 └───────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ Harness Device                                   [ Install ] │   │ Harness Device                      [ Retry ] │
+│ In the menu bar. Follows the app and terminal tab in front.  │   │ In the menu bar. Follows the app and          │
+└──────────────────────────────────────────────────────────────┘   │ terminal tab in front.                        │
+                                                                   │ Couldn’t verify the download.                 │
+                                                                   └───────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ Harness Device                                      [ Open ] │   │ Harness Device                       [ Open ] │
+│ In the menu bar. Follows the app and terminal tab in front.  │   │ In the menu bar. Follows the app and          │
+└──────────────────────────────────────────────────────────────┘   │ terminal tab in front.                        │
+                                                                   │ Installed. Couldn’t open it.                  │
+                                                                   └───────────────────────────────────────────────┘
 
 Windows and Linux:
 
- ↓  Your dial follows apps with the Harness tray app.                             Not now  [ Install ]
+ ↓  Your dial follows apps with Harness Device.                                   Not now  [ Install ]
 
-┌────────────────────────────────────────────────────────────┐
-│ Tray app                                       [ Install ] │
-│ Follows the app in front.                                  │
-└────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│ Harness Device                                   [ Install ] │
+│ In the tray. Follows the app in front.                       │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 **Device artwork** (`devices/device_artwork.dart`; gallery `device-max`) — a
