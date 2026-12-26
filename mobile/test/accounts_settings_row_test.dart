@@ -313,4 +313,192 @@ void main() {
     }, sizes: {'SE': smallPhone});
     await close(tester, rig);
   });
+
+  group('a computer whose Harness is from before accounts', () {
+    /// What its `usage_read` answers: Claude at [used] of its week, [session] of its 5-hour window when given, and Codex
+    /// signed out.
+    Json usage(double used, {double? session}) => {
+      'providers': [
+        {
+          'provider': 'claude',
+          'outcome': 'answered',
+          'httpStatus': 200,
+          'body': {
+            'five_hour': ?switch (session) {
+              final session? => {
+                'utilization': session,
+                'resets_at': now
+                    .add(const Duration(hours: 2, minutes: 5, seconds: 50))
+                    .toIso8601String(),
+              },
+              null => null,
+            },
+            'seven_day': {
+              'utilization': used,
+              'resets_at': inThreeDays.toIso8601String(),
+            },
+          },
+        },
+        {'provider': 'codex', 'outcome': 'signedOut'},
+      ],
+    };
+
+    /// `Mac Studio` with an account at 26% of its week, and `Old Mac`, which answers [answer] (thrown when it is no map).
+    Future<ViewerRig> older(WidgetTester tester, Object answer) async {
+      final rig = await phone(
+        tester,
+        first: weeks([('system', 'key-a', 26, justNow)]),
+        more: [remoteMachine('old', name: 'Old Mac')],
+      );
+      rig.conn('old').answers['usage_read'] = (_) => switch (answer) {
+        final Json json => json,
+        _ => throw answer,
+      };
+      return rig;
+    }
+
+    int reads(ViewerRig rig, String machineId) =>
+        rig.conn(machineId).payloadsOf('usage_read').length;
+
+    Finder on(String machineId, Finder finder) => find.descendant(
+      of: find.byKey(ValueKey('accounts-$machineId')),
+      matching: finder,
+    );
+
+    Future<void> openAccounts(WidgetTester tester) async {
+      await tapInView(tester, find.text('Accounts'));
+      await frames(tester);
+    }
+
+    testWidgets('is read for its usage: the row and its lines say it, with no '
+        'switch, Sign out or sheet', (tester) async {
+      final rig = await older(tester, usage(40));
+      await openSettings(tester, rig.app);
+      expect(value(tester), '40% used');
+      expect((reads(rig, 'old'), reads(rig, 'm')), (1, 0));
+
+      await openAccounts(tester);
+      await tester.ensureVisible(on('old', find.text('Old Mac')));
+      await frames(tester);
+      expect(
+        on('old', find.text('Claude Code: 40% used · resets in 3d 9h')),
+        findsOneWidget,
+      );
+      expect(on('old', find.text('Codex: Not signed in')), findsOneWidget);
+      expect(on('old', find.byType(SettingsRow)), findsNothing);
+      expect(on('old', find.text('Sign out')), findsNothing);
+      await tester.tap(
+        on('old', find.text('Claude Code: 40% used · resets in 3d 9h')),
+      );
+      await frames(tester);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(reads(rig, 'old'), 1, reason: 'Accounts over Settings asks again');
+      await close(tester, rig);
+    });
+
+    testWidgets('a spent 5-hour window there says Limited', (tester) async {
+      final rig = await older(tester, usage(40, session: 100));
+      await openSettings(tester, rig.app);
+      expect(value(tester), 'Limited · resets in 2h 5m');
+      await close(tester, rig);
+    });
+
+    testWidgets('one that does not answer says so, and one that could not reach '
+        'its lab says why', (tester) async {
+      var rig = await older(tester, refusal('TIMEOUT'));
+      await openSettings(tester, rig.app);
+      expect(value(tester), '26% used');
+      await openAccounts(tester);
+      await tester.ensureVisible(on('old', find.text('Old Mac')));
+      await frames(tester);
+      expect(on('old', find.text('No answer')), findsOneWidget);
+      await close(tester, rig);
+
+      rig = await older(tester, {
+        'providers': [
+          {'provider': 'claude', 'outcome': 'unreachable'},
+        ],
+      });
+      await openSettings(tester, rig.app);
+      await openAccounts(tester);
+      await tester.ensureVisible(on('old', find.text('Old Mac')));
+      await frames(tester);
+      expect(
+        on('old', find.text('Claude Code: Could not reach Claude')),
+        findsOneWidget,
+      );
+      await close(tester, rig);
+    });
+
+    testWidgets('gone offline, it leaves the value it gave', (tester) async {
+      final rig = await older(tester, usage(40));
+      await openSettings(tester, rig.app);
+      expect(value(tester), '40% used');
+      await push(rig, 'old', 'node_status', {'online': false});
+      await frames(tester);
+      expect(value(tester), '40% used');
+      await close(tester, rig);
+    });
+
+    testWidgets('after a sign-out, nothing it said stays', (tester) async {
+      final rig = await older(tester, usage(40));
+      await openSettings(tester, rig.app);
+      expect(value(tester), '40% used');
+      await tester.runAsync(rig.app.logout);
+      await frames(tester);
+      expect(value(tester), isNull);
+      await close(tester, rig);
+    });
+
+    testWidgets('it is asked nothing in a pocket, or with Settings closed; its '
+        'turn ending asks it again, once a minute at most', (tester) async {
+      final rig = await older(tester, usage(40));
+      await openSettings(tester, rig.app);
+      expect(reads(rig, 'old'), 1);
+
+      Future<void> turnEnds() async {
+        await rig.app.handleEventForTest('old', {
+          'type': 'turn_ended',
+          'payload': {'agentId': 'a'},
+        });
+        await tester.pump();
+      }
+
+      await turnEnds();
+      await tester.pump(const Duration(minutes: 1));
+      expect(reads(rig, 'old'), 2, reason: 'at the end of its minute');
+
+      for (final state in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await turnEnds();
+      await tester.pump(const Duration(minutes: 3));
+      expect(reads(rig, 'old'), 2, reason: 'nothing from a pocket');
+      for (final state in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pump(const Duration(minutes: 1));
+      expect(reads(rig, 'old'), 3, reason: 'back in front');
+
+      for (var minute = 0; minute < 30; minute++) {
+        await tester.pump(const Duration(minutes: 1));
+      }
+      expect(reads(rig, 'old'), 3, reason: 'nothing on a clock');
+
+      await tester.pumpWidget(const SizedBox());
+      await frames(tester);
+      await turnEnds();
+      await tester.pump(const Duration(minutes: 2));
+      expect(reads(rig, 'old'), 3, reason: 'Settings is closed');
+      await close(tester, rig);
+    });
+  });
 }
