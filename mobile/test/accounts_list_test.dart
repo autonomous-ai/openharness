@@ -1080,19 +1080,19 @@ void main() {
 
     const minute = Duration(minutes: 1);
 
-    test('says what is used of the fuller limit, and when it resets', () {
+    test('says what is used of the week, and when it resets', () {
       expect(
         line([
+          windowJson(61, at: _ago(minute), window: 'five_hour'),
           windowJson(
-            61,
+            20,
             at: _ago(minute),
             resetsAt: _in(const Duration(hours: 3, minutes: 11)),
           ),
-          windowJson(20, at: _ago(minute), window: 'seven_day'),
           // One model's week leaves the account its other models.
           windowJson(99, at: _ago(minute), window: 'model', model: 'Fable'),
         ]),
-        '61% used · resets in 3h 11m',
+        '20% used · resets in 3h 11m',
       );
       expect(line([windowJson(0.4, at: _ago(minute))]), '<1% used');
       expect(line([windowJson(99.6, at: _ago(minute))]), '99% used');
@@ -1140,6 +1140,36 @@ void main() {
         'Limited · resets in 3h 11m',
       );
       expect(line(const [], limitedUntil: _ago(minute)), isNull);
+      // Its 5-hour window or week spent says it before any agent stopped at it, until the later reset (#6267).
+      final session = windowJson(
+        100,
+        at: _ago(minute),
+        resetsAt: _in(const Duration(minutes: 21, seconds: 30)),
+        window: 'five_hour',
+      );
+      final week = windowJson(
+        8,
+        at: _ago(minute),
+        resetsAt: _in(const Duration(days: 3)),
+      );
+      expect(line([session, week]), 'Limited · resets in 21m');
+      expect(
+        line([
+          session,
+          week,
+        ], limitedUntil: _in(const Duration(hours: 2, minutes: 5))),
+        'Limited · resets in 2h 5m',
+      );
+      expect(
+        line([
+          windowJson(
+            100,
+            at: _ago(minute),
+            resetsAt: _in(const Duration(hours: 3, minutes: 11)),
+          ),
+        ], limitedUntil: _in(const Duration(minutes: 10))),
+        'Limited · resets in 3h 11m',
+      );
       expect(line(const [], state: 'out'), 'Sign in to see usage');
       expect(line(const [], state: 'missing'), 'Folder not found');
       expect(line(const [], state: 'apiKey'), 'Uses an API key');

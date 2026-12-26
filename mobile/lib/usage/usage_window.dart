@@ -49,6 +49,7 @@ class UsageWindow {
     required this.label,
     required this.usedPercent,
     this.resetsAt,
+    this.oneModel = false,
   });
 
   /// What the window is called on screen — `Session`, `Weekly`, `Fable`.
@@ -63,6 +64,11 @@ class UsageWindow {
   /// countdown; printing "resets in 0m" for an answer we never got would be a
   /// measurement invented out of a silence.
   final DateTime? resetsAt;
+
+  /// Whether it limits one model alone (Claude's Fable week) rather than the whole account. Set where the lab's answer
+  /// or a computer's reading of it is read, as only there is it known: a label could say either. A spent one stops that
+  /// model, never the account, so it never makes the account Limited ([spentUntil]).
+  final bool oneModel;
 
   /// The countdown as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null
   /// when there is no reset time or it has already passed.
@@ -91,6 +97,14 @@ String percentUsed(double used) {
   return '${used > 99 && used < 100 ? 99 : used.clamp(0, 100).round()}%';
 }
 
+/// What is used of an account's one figure ([ProviderUsage.figure], [AccountUsage.shown]): `8% used` for its week; any
+/// other window is `Session 9% used`, whatever the lab calls it (Codex's is labelled from its length, `5h`), so one
+/// reading reads the same on every screen (#6267). The lists that name each window keep the lab's name.
+String figureUsed(UsageWindow window) => [
+  if (window.label != kWeeklyWindowLabel) 'Session',
+  '${percentUsed(window.usedPercent)} used',
+].join(' ');
+
 /// How long a figure passes for a live one. An older one is shown with its [oldAge], or where nothing says when its
 /// window starts over, not at all.
 const kUsageMaxAge = Duration(hours: 1);
@@ -106,6 +120,25 @@ String? oldAge(DateTime at, DateTime now) {
 String withReset(String line, DateTime? resetsAt, DateTime now) {
   final left = countdownLabel(resetsAt, now);
   return left == null ? line : '$line · resets in $left';
+}
+
+/// Until when [windows] stop their account as of [now] (#6267): its 5-hour window or its week is spent and starts over
+/// after [now]. With both spent, the later reset, as the account runs again only once both have. Null while it runs. One
+/// model's own window ([UsageWindow.oneModel]) never counts. The lab's answer ([ProviderUsage.limitedUntil]) and the
+/// computers' readings of an account (`AccountUsage.limitedUntil`) both go by it.
+DateTime? spentUntil(Iterable<UsageWindow> windows, DateTime now) {
+  DateTime? until;
+  for (final window in windows) {
+    final resets = window.resetsAt;
+    if (window.oneModel ||
+        window.usedPercent < 100 ||
+        resets == null ||
+        !resets.isAfter(now)) {
+      continue;
+    }
+    if (until == null || resets.isAfter(until)) until = resets;
+  }
+  return until;
 }
 
 /// One account's reading: every window it reports, or why there is none.
@@ -153,17 +186,25 @@ class ProviderUsage {
 
   bool get hasFigures => status == UsageStatus.ok && windows.isNotEmpty;
 
-  /// The window closest to being spent — the limit that will actually stop the
-  /// work first.
-  ///
-  /// The ONE window an account's figure is read off, on the Usage page and on
-  /// the model sheet alike, as on the desktop. It used to be the weekly one on
-  /// the page, which made the app contradict itself — and a weekly figure can
-  /// look healthy while a shorter window is already exhausted. The detail
-  /// behind the figure still shows every window.
-  UsageWindow? get tightest {
-    if (windows.isEmpty) return null;
-    return windows.reduce((a, b) => b.usedPercent > a.usedPercent ? b : a);
+  /// The account's one figure (#6267): its week, on the Usage page, its Settings row and the model sheet alike, as on
+  /// the desktop; else the one window there is. Null with none. The detail behind the figure still shows every window.
+  UsageWindow? get figure =>
+      windows.where((each) => each.label == kWeeklyWindowLabel).firstOrNull ??
+      windows.firstOrNull;
+
+  /// Until when the account is stopped as of [now] ([spentUntil]). Null while it runs.
+  DateTime? limitedUntil(DateTime now) => spentUntil(windows, now);
+
+  /// The words of [figure] as of [now]: `Limited · resets in 21m` while the account is stopped ([limitedUntil]), else
+  /// what is used of it ([figureUsed]). Null with no figure. Every screen that prints the lab's answer says it with this,
+  /// so none can say `8% used` of an account that cannot run.
+  String? figureLine(DateTime now) {
+    final figure = this.figure;
+    if (figure == null) return null;
+    final until = limitedUntil(now);
+    return until == null
+        ? figureUsed(figure)
+        : withReset('Limited', until, now);
   }
 }
 

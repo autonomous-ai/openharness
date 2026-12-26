@@ -123,8 +123,8 @@ String? identityLine(EngineAccount account) {
   return said.isEmpty ? null : said;
 }
 
-/// What is used of [account], by [usage], with its reset, or with its age once it is an old figure; or why it isn't
-/// known. Null: nothing has read it yet, or a CLI too old to say that it did.
+/// What is used of [account]'s week, by [usage] ([AccountUsage.shown]), with its reset, or with its age once it is an old
+/// figure; or why it isn't known. Null: nothing has read it yet, or a CLI too old to say that it did.
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
@@ -137,8 +137,8 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
       return account.unknownLine ?? "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
-  if (isLimited(account, now)) {
-    return withReset('Limited', account.limitedUntil, now);
+  if (limitedUntil(account, usage, now) case final until?) {
+    return withReset('Limited', until, now);
   }
   final shown = usage?.shown(now);
   if (shown == null) {
@@ -146,14 +146,35 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
         ? kUsageUnavailable
         : null;
   }
-  final used = '${percentUsed(shown.usedPercent)} used';
+  final used = figureUsed(shown);
   return switch (oldAge(shown.at, now)) {
     final age? => '$used · $age ago',
     null => withReset(used, shown.resetsAt, now),
   };
 }
 
-bool isLimited(EngineAccount account, DateTime now) =>
+/// Until when [account] is Limited as of [now] (#6267): an agent stopped at its limit there ([EngineAccount.limitedUntil]),
+/// or its 5-hour window or week is spent by [usage] ([AccountUsage.limitedUntil]). With both, the later reset, as it runs
+/// again only once both have. Null while neither stands.
+DateTime? limitedUntil(
+  EngineAccount account,
+  AccountUsage? usage,
+  DateTime now,
+) {
+  final recorded = account.limitedUntil, spent = usage?.limitedUntil(now);
+  final until = recorded == null || spent != null && spent.isAfter(recorded)
+      ? spent
+      : recorded;
+  return until != null && until.isAfter(now) ? until : null;
+}
+
+bool isLimited(EngineAccount account, AccountUsage? usage, DateTime now) =>
+    limitedUntil(account, usage, now) != null;
+
+/// Whether [account]'s computer recorded an agent stopped at its limit there, until a time ahead of [now]. Only this takes a
+/// button away (a switch, Move all): a spent reading says Limited ([limitedUntil]) but is no refusal, as one who pays for
+/// more goes on past it, and the computer answers the rest (#6267).
+bool stoppedThere(EngineAccount account, DateTime now) =>
     account.limitedUntil?.isAfter(now) ?? false;
 
 String useHereLine(EngineAccount account) =>

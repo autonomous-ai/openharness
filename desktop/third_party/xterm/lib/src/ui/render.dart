@@ -16,6 +16,7 @@ import 'package:xterm/src/ui/painter.dart';
 import 'package:xterm/src/ui/prompt_placeholder.dart';
 import 'package:xterm/src/ui/selection_mode.dart';
 import 'package:xterm/src/ui/terminal_size.dart';
+import 'package:xterm/src/ui/terminal_text_cache.dart';
 import 'package:xterm/src/ui/terminal_text_style.dart';
 import 'package:xterm/src/ui/terminal_theme.dart';
 import 'package:xterm/src/utils/unicode_v11.dart';
@@ -61,7 +62,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           theme: theme,
           textStyle: textStyle,
           textScaler: textScaler,
-        );
+        ) {
+    // The text outlives the terminals that drew it, and a terminal hears of
+    // new fonts only while it is attached. Adding a listener twice adds none.
+    PaintingBinding.instance.systemFonts
+        .addListener(TerminalTextCache.shared.clear);
+  }
 
   Terminal _terminal;
   set terminal(Terminal terminal) {
@@ -123,7 +129,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     if (!value) {
       _outputRepaintTimer?.cancel();
       _outputRepaintTimer = null;
-      // A hidden tile draws nothing, so it holds no recorded lines either.
+      // A hidden tile holds no recorded lines, nor the text they hold.
       _painter.clearLineCache();
     }
     if (attached) {
@@ -701,6 +707,10 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
       );
     }
     _painter.endFrame();
+    // Painted all the same, but nothing kept: hiding a tile can paint it once
+    // more (a new size or theme in the same frame reaches this layer before the
+    // Offstage above it), and a muted tile can stay in sight under a panel.
+    if (!_renderingEnabled) _painter.clearLineCache();
 
     if (_terminal.buffer.absoluteCursorY >= effectFirstLine &&
         _terminal.buffer.absoluteCursorY <= effectLastLine) {

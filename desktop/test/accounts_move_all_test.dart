@@ -28,6 +28,7 @@ class _Daemon extends WsConn {
     this.counts = true,
     this.running = 3,
     this.limited,
+    this.spent = false,
     this.engine = 'claude',
     this.switches = true,
   }) : super(
@@ -52,6 +53,10 @@ class _Daemon extends WsConn {
 
   /// Until when Work is at its limit.
   final DateTime? limited;
+
+  /// Whether that is its 5-hour window spent, which no agent has stopped at yet, rather than its computer's record of one
+  /// that did (#6267).
+  final bool spent;
   String inUse = 'default';
 
   /// Its Move all, as `moving` says it.
@@ -117,8 +122,16 @@ class _Daemon extends WsConn {
                 'email': '$id@example.invalid',
                 'state': 'in',
                 'inUse': id == inUse,
-                'usage': const <Object?>[],
-                if (id == 'work' && limited != null)
+                'usage': [
+                  if (id == 'work' && spent && limited != null)
+                    {
+                      'window': 'five_hour',
+                      'usedPercent': 100,
+                      'resetsAt': limited!.millisecondsSinceEpoch,
+                      'at': DateTime.now().millisecondsSinceEpoch,
+                    },
+                ],
+                if (id == 'work' && !spent && limited != null)
                   'limitedUntil': limited!.millisecondsSinceEpoch,
                 if (counts)
                   'agents': [
@@ -140,6 +153,7 @@ class _Fixture {
     bool counts = true,
     int running = 3,
     DateTime? limited,
+    bool spent = false,
     this.engine = 'claude',
     bool switches = true,
   }) {
@@ -152,6 +166,7 @@ class _Fixture {
         counts: counts,
         running: running,
         limited: limited,
+        spent: spent,
         engine: engine,
         switches: switches,
       ),
@@ -489,23 +504,34 @@ void main() {
     });
   }
 
-  testWidgets(
-    'with that account at its limit, Move all agents here is dimmed, with its reset',
-    (tester) async {
-      final f = _Fixture(
-        tester,
-        limited: DateTime.now().add(const Duration(hours: 3, minutes: 30)),
-      );
-      await f.show();
-      await tester.tap(find.byTooltip('More for Work'));
-      await tester.pumpAndSettle();
-      // On the row, and in the menu.
-      expect(find.textContaining('Limited · resets in 3h'), findsNWidgets(2));
-      await tester.tap(find.text('Move all agents here'));
-      await tester.pumpAndSettle();
-      expect(find.text('Move 3 agents to Work?'), findsNothing);
-    },
-  );
+  // At its limit by an agent that stopped there, or by its 5-hour window spent before any did (#6267). Both say Limited;
+  // only the stop dims Move all: a reading is no refusal, and one who pays for more goes on past it.
+  for (final (why, spent) in [
+    ('an agent stopped', false),
+    ('its 5-hour window spent', true),
+  ]) {
+    testWidgets(
+      'with that account at its limit ($why), Move all agents here says its reset, and ${spent ? 'still moves them' : 'is dimmed'}',
+      (tester) async {
+        final f = _Fixture(
+          tester,
+          limited: DateTime.now().add(const Duration(hours: 3, minutes: 30)),
+          spent: spent,
+        );
+        await f.show();
+        await tester.tap(find.byTooltip('More for Work'));
+        await tester.pumpAndSettle();
+        // On the row, and in the menu.
+        expect(find.textContaining('Limited · resets in 3h'), findsNWidgets(2));
+        await tester.tap(find.text('Move all agents here'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Move 3 agents to Work?'),
+          spent ? findsOneWidget : findsNothing,
+        );
+      },
+    );
+  }
 
   testWidgets(
     'with none to move, Use asks nothing, and there is nothing to move here',

@@ -366,6 +366,8 @@ export class BackendSocket {
   } | null = null
   tokenUsageProvider: ((session: RegisteredSession) => AgentTokenUsage | null) | null = null
   runtimeProfileProvider: ((session: RegisteredSession) => string | null) | null = null
+  /** The model's version and level, as its frame carries them beside `selectedModel`. */
+  modelNamesProvider: ((session: RegisteredSession) => { modelId?: string; modelEffort?: string }) | null = null
   /** The engine's own workspace, when its tools do not run in the pane's folder (OpenClaw's). */
   workspaceProvider: ((session: RegisteredSession) => string | null) | null = null
   /** Backend-resolved machine id, persisted by the SSO login preflight. */
@@ -1532,6 +1534,7 @@ export class BackendSocket {
     return agentFrame(s, {
       tokenUsage: this.tokenUsageProvider?.(s) ?? null,
       selectedModel: this.runtimeProfileProvider?.(s) ?? null,
+      modelNames: this.modelNamesProvider?.(s),
       workspace: this.workspaceProvider?.(s) ?? null,
       terminalAvailable: registry.terminalAvailable(s.agentId),
       parts: this.framePartsProvider?.(s),

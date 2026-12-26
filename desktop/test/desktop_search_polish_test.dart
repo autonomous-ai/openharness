@@ -165,12 +165,11 @@ class _ReviewSubscriptions extends ModelsMenuController {
       'title': 'Anthropic',
       'account': 'developer.with.a.long.email@example.com',
       'accountKey': 'aabbccddeeff0011',
-      'status': '8% remaining',
-      'remainingPercent': 8.0,
+      'status': '42% used',
+      'usedPercent': 42.0,
       'details': [
-        'Limiting window: Session',
-        'Session — 8% remaining · resets in 30m',
-        'Weekly — 58% remaining · resets in 5d 10h',
+        'Session — 92% used · resets in 30m',
+        'Weekly — 42% used · resets in 5d 10h',
       ],
     },
     {

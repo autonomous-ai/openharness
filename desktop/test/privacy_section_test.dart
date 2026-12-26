@@ -142,6 +142,23 @@ void main() {
     expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
   });
 
+  testWidgets('See what’s shared discloses long stalls', (tester) async {
+    await show(
+      tester,
+      ({bool? enabled}) async => {'enabled': true, 'revision': 0},
+    );
+    final stalls = find.textContaining(
+      'The Mac app also shares counts of long stalls, by a fixed list of places',
+    );
+    expect(stalls, findsNothing);
+    await tester.tap(find.text('See what’s shared'));
+    await tester.pumpAndSettle();
+    expect(stalls, findsOneWidget);
+    await tester.tap(find.text('Hide shared fields'));
+    await tester.pumpAndSettle();
+    expect(stalls, findsNothing);
+  });
+
   testWidgets('See what’s shared names the dial and voice', (tester) async {
     await show(
       tester,

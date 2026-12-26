@@ -760,6 +760,7 @@ void main() {
   Json claudeAccounts(
     List<(String, String, double)> accounts, {
     DateTime? resetsAt,
+    String window = 'seven_day',
   }) => {
     'engines': [
       {
@@ -770,7 +771,14 @@ void main() {
               id,
               number: i + 1,
               name: name,
-              usage: [windowJson(used, at: DateTime.now(), resetsAt: resetsAt)],
+              usage: [
+                windowJson(
+                  used,
+                  at: DateTime.now(),
+                  resetsAt: resetsAt,
+                  window: window,
+                ),
+              ],
             ),
         ],
         'newAgents': accounts.first.$1,
@@ -814,6 +822,22 @@ void main() {
     },
   );
 
+  // A plan with no week says which window its figure is, as Accounts does (#6267).
+  testWidgets("the agent's menu says Session for a plan with no week", (
+    tester,
+  ) async {
+    final page = _Page(tester)
+      ..accounts = claudeAccounts([
+        ('id-from', 'Personal', 12),
+        ('id-to', 'Work', 9),
+      ], window: 'five_hour')
+      ..on = 'id-to';
+    await page.open(null);
+    await page.menu();
+    expect(find.text('Work · Session 9% used'), findsOneWidget);
+    await page.close();
+  });
+
   group("from the agent's menu, it goes on with another account (#5897)", () {
     /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,
     /// Key an API key's, and Twin Personal's own login in a second folder: another account, which takes it (#5907).
@@ -844,6 +868,20 @@ void main() {
             ),
             accountJson('id-key', number: 4, name: 'Key', state: 'apiKey'),
             accountJson('id-twin', key: 'key-id-from', number: 5, name: 'Twin'),
+            // Its 5-hour window spent, before any agent stopped at it (#6267).
+            accountJson(
+              'id-spent',
+              number: 6,
+              name: 'Spent',
+              usage: [
+                windowJson(
+                  100,
+                  at: DateTime.now(),
+                  resetsAt: DateTime.now().add(const Duration(hours: 2)),
+                  window: 'five_hour',
+                ),
+              ],
+            ),
           ],
           'newAgents': 'id-from',
         },
@@ -866,7 +904,7 @@ void main() {
         expect(find.text('Work'), findsOneWidget);
         expect(find.text('37% used'), findsOneWidget);
         expect(find.text('Sign in to see usage'), findsOneWidget);
-        expect(find.textContaining('Limited'), findsOneWidget);
+        expect(find.textContaining('Limited'), findsNWidgets(2));
         expect(find.text('Uses an API key'), findsOneWidget);
         // None of those takes it, nor the one it is on: a tap asks nothing and leaves the list open.
         for (final name in [
@@ -880,6 +918,13 @@ void main() {
           expect(find.text('Work'), findsOneWidget, reason: name);
         }
         expect(page.sent, isEmpty);
+        // Spent by its reading, it says Limited and still takes it: a reading is no refusal, and its computer answers.
+        // Only an agent stopped there, as on Busy, keeps it off (#6267).
+        await tester.tap(find.text('Spent'));
+        await frames(tester);
+        expect(page.conn.switches, [
+          {'agentId': 'b', 'to': 'id-spent'},
+        ]);
         await page.close();
       },
     );

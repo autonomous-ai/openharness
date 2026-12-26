@@ -6,7 +6,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
+import 'package:harness/screens/swarm_screen.dart';
+import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/widgets/pane_grid.dart';
+import 'package:xterm/src/ui/terminal_text_cache.dart';
 import 'package:xterm/xterm.dart';
 
 import 'swarm_screen_test.dart' show terminal;
@@ -331,4 +334,166 @@ void main() {
       enabled.dispose();
     },
   );
+
+  testWidgets('visiting tabs leaves only the text of the one shown held', (
+    tester,
+  ) async {
+    final cache = TerminalTextCache.shared;
+    final app = createApp();
+    app.machineStates['m']!.nodeOnline = true;
+    for (var tab = 0; tab < 4; tab++) {
+      if (tab > 0) app.newSwarm();
+      for (var pane = 0; pane < 3; pane++) {
+        final session = terminal('a$tab-$pane', []);
+        app.adoptSessionForTest(session);
+        await _output(
+          session,
+          0,
+          [for (var row = 0; row < 20; row++) 'tab $tab pane $pane row $row é']
+              .join('\r\n'),
+          keyframe: true,
+        );
+      }
+    }
+    final tabs = [for (final tab in app.swarms) tab.id];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SwarmScreen(notifier: app, projectStore: SwarmProjectStore()),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // The tabs differ in their words only, so each holds as much as the first.
+    final one = cache.debugHeld;
+    expect(one, greaterThan(20));
+    for (final tab in [...tabs, ...tabs.reversed]) {
+      app.selectSwarm(tab);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(cache.debugHeld, one, reason: 'tab ${tabs.indexOf(tab)}');
+    }
+    app.newSwarm();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(cache.debugHeld, 0, reason: 'an empty tab');
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
+
+  group('a terminal holds no text once hidden, also when the same frame', () {
+    Widget pane(
+      Terminal buffer,
+      FocusNode focus, {
+      required bool shown,
+      double height = 200,
+      TerminalTheme theme = TerminalThemes.defaultTheme,
+    }) => MaterialApp(
+      home: Column(
+        children: [
+          Offstage(
+            offstage: !shown,
+            child: TickerMode(
+              enabled: shown,
+              child: SizedBox(
+                height: height,
+                child: TerminalView(
+                  buffer,
+                  focusNode: focus,
+                  theme: theme,
+                  renderingEnabled: shown,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final hiding = <String, Widget Function(Terminal buffer, FocusNode focus)>{
+      'does nothing else': (buffer, focus) => pane(buffer, focus, shown: false),
+      'has output': (buffer, focus) {
+        buffer.write('last words');
+        return pane(buffer, focus, shown: false);
+      },
+      'moves the focus': (buffer, focus) {
+        focus.unfocus();
+        return pane(buffer, focus, shown: false);
+      },
+      'has another theme': (buffer, focus) =>
+          pane(buffer, focus, shown: false, theme: TerminalThemes.whiteOnBlack),
+      'has another size': (buffer, focus) =>
+          pane(buffer, focus, shown: false, height: 150),
+    };
+    for (final MapEntry(key: name, value: hide) in hiding.entries) {
+      testWidgets(name, (tester) async {
+        final cache = TerminalTextCache.shared;
+        final buffer = Terminal()..write('pane text é\r\nsecond row\r\n');
+        final focus = FocusNode();
+        await tester.pumpWidget(pane(buffer, focus, shown: true));
+        focus.requestFocus();
+        await tester.pump();
+        expect(cache.debugHeld, greaterThan(0));
+
+        await tester.pumpWidget(hide(buffer, focus));
+        expect(cache.debugHeld, 0);
+        await tester.pump(const Duration(seconds: 1));
+        expect(cache.debugHeld, 0);
+        await tester.pumpWidget(const SizedBox());
+        focus.dispose();
+      });
+    }
+  });
+
+  testWidgets('a terminal not rendering but in sight still paints, holding no '
+      'text', (tester) async {
+    final buffer = Terminal()..write('\x1b[41m \x1b[0m some text');
+    Widget view({required bool enabled, required TerminalTheme theme}) =>
+        MaterialApp(
+          home: RepaintBoundary(
+            key: const ValueKey('terminal pixels'),
+            child: TerminalView(
+              buffer,
+              renderingEnabled: enabled,
+              theme: theme,
+            ),
+          ),
+        );
+    await tester.pumpWidget(
+      view(enabled: true, theme: TerminalThemes.defaultTheme),
+    );
+    await tester.pumpWidget(
+      view(enabled: false, theme: TerminalThemes.defaultTheme),
+    );
+    await tester.pumpWidget(view(enabled: false, theme: _greenForRed));
+    final state = tester.state<TerminalViewState>(find.byType(TerminalView));
+    expect(await _firstCellColor(tester, state), _greenForRed.red);
+    expect(TerminalTextCache.shared.debugHeld, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
+
+final _greenForRed = TerminalTheme(
+  cursor: const Color(0xFFFFFFFF),
+  selection: const Color(0xFF808080),
+  foreground: const Color(0xFFFFFFFF),
+  background: const Color(0xFF000000),
+  black: const Color(0xFF000000),
+  red: const Color(0xFF00C000),
+  green: const Color(0xFF00FF00),
+  yellow: const Color(0xFFFFFF00),
+  blue: const Color(0xFF0000FF),
+  magenta: const Color(0xFFFF00FF),
+  cyan: const Color(0xFF00FFFF),
+  white: const Color(0xFFFFFFFF),
+  brightBlack: const Color(0xFF808080),
+  brightRed: const Color(0xFFFF0000),
+  brightGreen: const Color(0xFF00FF00),
+  brightYellow: const Color(0xFFFFFF00),
+  brightBlue: const Color(0xFF0000FF),
+  brightMagenta: const Color(0xFFFF00FF),
+  brightCyan: const Color(0xFF00FFFF),
+  brightWhite: const Color(0xFFFFFFFF),
+  searchHitBackground: const Color(0xFFFFFF00),
+  searchHitBackgroundCurrent: const Color(0xFFFF0000),
+  searchHitForeground: const Color(0xFF000000),
+);

@@ -50,10 +50,10 @@ class AgentAccountLine extends ChangeNotifier {
     final account = accounts.where((each) => each.id == _id).firstOrNull;
     if (account == null) return null;
     // What is used now, never when it resets: the row is one line on a narrow phone (#5852).
-    final used = _accounts.usageOf(account)?.shown(now)?.usedPercent;
+    final shown = _accounts.usageOf(account)?.shown(now);
     return [
       accountName(account),
-      if (used != null) '${percentUsed(used)} used',
+      if (shown != null) figureUsed(shown),
     ].join(' · ');
   }
 
@@ -73,7 +73,7 @@ class AgentAccountLine extends ChangeNotifier {
         !_accounts.switchesAgents(_machineId, engine) ||
         !account.hasLogin ||
         account.state == AccountState.apiKey ||
-        (account.limitedUntil?.isAfter(now) ?? false) ||
+        stoppedThere(account, now) ||
         own.state == AccountState.apiKey) {
       return false;
     }

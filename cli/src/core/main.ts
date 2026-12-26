@@ -275,7 +275,7 @@ import { type ActivityFrame } from '../lib/turnActivity.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
-import { agentFrame, agentStarting, lastActivityAt, type AgentFrame } from '../lib/agentFrame.js'
+import { agentFrame, agentStarting, lastActivityAt, type AgentFrame, type AgentFrameContext } from '../lib/agentFrame.js'
 import { reconcilePass } from '../lib/sessionSync.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import { createUsageLink } from './usageLink.js'
@@ -462,10 +462,11 @@ let usagePortRef: UsageSnapshots | null = null
 /** Set by runForeground once models can be asked: what an agent's frame says of its grid. */
 let gridAnnotationRef: ((grid: AgentGridTarget) => GridAnnotation | null) | null = null
 
-function projectFrame(s: RegisteredSession, selectedModel: string | null, workspace: string | null): Promise<AgentFrame> {
+function projectFrame(s: RegisteredSession, selectedModel: string | null, modelNames: AgentFrameContext['modelNames'], workspace: string | null): Promise<AgentFrame> {
   return agentFrame(s, {
     tokenUsage: usagePortRef?.get(s) ?? null,
     selectedModel,
+    modelNames,
     workspace,
     terminalAvailable: registry.terminalAvailable(s.agentId),
     parts: framePartsRef?.(s),
@@ -865,7 +866,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // Telling the app and the dial about agents (core/agents/events.ts). The socket is read when each
   // frame goes out: until it exists, frames are dropped, and start-up announces every agent again.
   const projectSession = (s: RegisteredSession): Promise<AgentFrame> =>
-    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.workspace(s))
+    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.modelNames(s), runtimeProfiles.workspace(s))
   const agentEvents = createAgentEvents({
     sink: () => backendRef,
     terminalAvailable: (agentId) => registry.terminalAvailable(agentId),
@@ -2008,6 +2009,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
 
   backend.runtimeProfileProvider = (session) => runtimeProfiles.selectedModel(session)
+  backend.modelNamesProvider = (session) => runtimeProfiles.modelNames(session)
   backend.workspaceProvider = (session) => runtimeProfiles.workspace(session)
   backend.framePartsProvider = frameParts.forFrame
   // `harness remote` names the tile it was typed in by its pane; the registry knows whose it is (lib/terminalHandoff.ts).

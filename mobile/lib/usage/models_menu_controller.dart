@@ -112,11 +112,9 @@ class ModelsMenuController extends ChangeNotifier {
     final String status;
     final details = <String>[];
     if (valid) {
-      // Show the limit that will stop work first. Weekly-only summaries can
-      // look healthy while a shorter window is already exhausted.
-      final limiting = reading.tightest!;
-      status = limiting.usedLabel;
-      details.add('Limiting window: ${limiting.label}');
+      // The account's week, the one figure on every screen, or Limited while a spent limit stops it (#6267); each
+      // window has its own line.
+      status = reading.figureLine(now)!;
       for (final window in windows) {
         details.add(
           withReset(

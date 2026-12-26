@@ -57,7 +57,7 @@ class _FooterSubscriptions extends ModelsMenuController {
   }
 }
 
-/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it.
+/// A subscription's row with [left] percent of it left, as ⌘K ▸ Models says it: what is used.
 Map<String, Object?> subscription(
   String engine,
   String account,
@@ -67,11 +67,9 @@ Map<String, Object?> subscription(
   'engine': engine,
   'title': engine == 'claude' ? 'Anthropic' : 'OpenAI',
   'account': account,
-  'remainingPercent': left,
   'usedPercent': left == null ? null : 100 - left,
-  'status': status ?? '$left% remaining',
-  'details': ['Weekly — $left% remaining'],
-  'usedDetails': ['Weekly limit'],
+  'status': status ?? '${100 - (left ?? 0)}% used',
+  'details': ['Weekly limit'],
 };
 
 class _PRConnection extends WsConn {
@@ -123,12 +121,15 @@ class _WindowNameConnection extends _PRConnection {
   }
 }
 
-/// An account of this computer with 61% of its session used, read and starting over so many minutes from now.
+/// An account of this computer with [used] percent of its session used, read and starting over so many minutes from now,
+/// and with [week], that percent of its week used, starting over in days.
 Map<String, dynamic> _usedAccount(
   String id, {
   required int at,
   required int resetsAt,
   int? limitedUntil,
+  double used = 61,
+  double? week,
 }) {
   int time(int minutes) =>
       clock.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
@@ -141,10 +142,17 @@ Map<String, dynamic> _usedAccount(
     'usage': [
       {
         'window': 'five_hour',
-        'usedPercent': 61,
+        'usedPercent': used,
         'resetsAt': time(resetsAt),
         'at': time(at),
       },
+      if (week != null)
+        {
+          'window': 'seven_day',
+          'usedPercent': week,
+          'resetsAt': time(5000),
+          'at': time(at),
+        },
     ],
   };
 }
@@ -523,9 +531,9 @@ void main() {
         Finder selector(String agent) =>
             find.byKey(ValueKey(('pane-model', 'm', agent)));
         expect(selectors, findsNWidgets(2));
-        expect(find.text('GPT-6 Astra'), findsOneWidget);
-        expect(find.text('Fable'), findsOneWidget);
-        expect(find.textContaining('High'), findsNothing);
+        // Each with the effort its engine reported (#6271).
+        expect(find.text('GPT-6 Astra · High'), findsOneWidget);
+        expect(find.text('Fable · High'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('workspace-status-bar')),
@@ -611,7 +619,7 @@ void main() {
     );
     final all = WorkspaceSubscriptionUsage.fromRows([
       subscription('claude', 'aaaaaa', 0),
-      subscription('claude', 'cccccc', .3, status: '<1% remaining'),
+      subscription('claude', 'cccccc', .3, status: '99% used'),
       subscription('codex', 'bbbbbb', null, status: 'Usage unavailable'),
       subscription('codex', 'dddddd', 99.6),
     ]);
@@ -990,8 +998,30 @@ void main() {
           native: native,
         );
         final limited = footer.stripInk;
+        // Said in place of the figure while it stands (#6267).
+        expect(footer.strip, 'Limited');
         expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
         expect(footer.strip, '61%');
+        expect(footer.stripInk, isNot(limited));
+        await footer.close();
+      },
+    );
+
+    testWidgets(
+      'a spent 5-hour window says Limited in red until it starts over (native=$native)',
+      (tester) async {
+        final footer = await _AgingFooter.show(
+          tester,
+          () => [
+            _usedAccount('default', at: 0, resetsAt: 3, used: 100, week: 8),
+          ],
+          native: native,
+        );
+        final limited = footer.stripInk;
+        // No agent has stopped at it yet: the lab's answer says it (#6267).
+        expect(footer.strip, 'Limited');
+        expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+        expect(footer.strip, '8%');
         expect(footer.stripInk, isNot(limited));
         await footer.close();
       },
@@ -1018,8 +1048,13 @@ void main() {
             ],
             native: native,
           );
-          expect(footer.pane, 'account ${count - 1} 61%');
+          // The focused pane's says Limited while it stands (#6267).
+          expect(
+            footer.pane,
+            'account ${count - 1} ${limited == count - 1 ? 'Limited' : '61%'}',
+          );
           expect(await footer.minutes(5), [0, 0, 0, 1, 0]);
+          expect(footer.pane, 'account ${count - 1} 61%');
           await footer.close();
         },
       );

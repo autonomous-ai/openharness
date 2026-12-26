@@ -28,7 +28,7 @@ ProviderUsage _figure(String id, UsageProvider provider, double used) =>
       account: '$id-${provider.name}',
       email: '$id@example.com',
       fetchedAt: clock.now(),
-      windows: [UsageWindow(label: 'Session', usedPercent: used)],
+      windows: [UsageWindow(label: kWeeklyWindowLabel, usedPercent: used)],
     );
 
 MachineUsageRead _answered(String id) => MachineUsageRead(
@@ -387,12 +387,12 @@ void main() {
         daemons.script['m2'] = [_answered, _empty];
         menu.start();
         async.flushMicrotasks();
-        expect(_row(menu, 'm1')!['status'], '80% remaining');
+        expect(_row(menu, 'm1')!['status'], '20% used');
         _at(async, _m(50));
         expect(daemons.reads('m1'), greaterThan(1));
         expect(daemons.reads('m2'), 2);
-        expect(_row(menu, 'm1')!['status'], '80% remaining');
-        expect(_row(menu, 'm2')!['status'], '80% remaining');
+        expect(_row(menu, 'm1')!['status'], '20% used');
+        expect(_row(menu, 'm2')!['status'], '20% used');
         _at(async, _m(62));
         expect(_row(menu, 'm1')!['status'], 'Usage unavailable');
         expect(_row(menu, 'm2')!['status'], 'Usage unavailable');
@@ -406,14 +406,14 @@ void main() {
       daemons.script['m1'] = [_answeredBoth, (id) => _late(id, claude: 50)];
       menu.start();
       async.flushMicrotasks();
-      expect(_row(menu, 'm1')!['status'], '80% remaining');
-      expect(_row(menu, 'm1', engine: 'codex')!['status'], '60% remaining');
+      expect(_row(menu, 'm1')!['status'], '20% used');
+      expect(_row(menu, 'm1', engine: 'codex')!['status'], '40% used');
       _at(async, _m(2));
       menu.turnEnded('m1');
       async.flushMicrotasks();
       expect(daemons.reads('m1'), 2);
-      expect(_row(menu, 'm1')!['status'], '50% remaining');
-      expect(_row(menu, 'm1', engine: 'codex')!['status'], '60% remaining');
+      expect(_row(menu, 'm1')!['status'], '50% used');
+      expect(_row(menu, 'm1', engine: 'codex')!['status'], '40% used');
     });
   });
 
@@ -425,7 +425,7 @@ void main() {
       _at(async, _m(55));
       menu.start();
       async.flushMicrotasks();
-      expect(_row(menu, 'm1')!['status'], '80% remaining');
+      expect(_row(menu, 'm1')!['status'], '20% used');
       _at(async, _m(61));
       menu.turnEnded('m1');
       async.flushMicrotasks();

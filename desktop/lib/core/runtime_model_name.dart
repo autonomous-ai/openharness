@@ -33,15 +33,11 @@ String? runtimeModelName(
           .first
           .trimRight();
     }
-    if (model.isEmpty ||
-        model == '<synthetic>' ||
-        model.length > 256 ||
-        RegExp(r'[\x00-\x1f\x7f]').hasMatch(model)) {
-      return null;
-    }
+    final id = runtimeModelId(model);
+    if (id == null) return null;
     return (
-      id: model,
-      name: modelDisplayName(model),
+      id: id,
+      name: modelDisplayName(id),
       effort: match[4]!.toLowerCase(),
     );
   } on ArgumentError {
@@ -51,19 +47,57 @@ String? runtimeModelName(
   }
 }
 
-/// A model as people know it: "Opus 5.5" for `claude-opus-5-5`, "Opus" for the `opus` alias, "GPT-5.6 Sol" for
-/// `gpt-5.6-sol`. Other names stay exact.
+/// A model id as an engine names it (`claude-opus-5-6`), from a frame: bounded, and without a character that draws unseen
+/// or moves the text around it (controls, bidi marks, zero-width, line separators), else null.
+String? runtimeModelId(Object? value) {
+  if (value is! String) return null;
+  // Looked at whole: an odd character at an end is refused, not trimmed into a clean id.
+  final id = value.trim();
+  if (id.isEmpty ||
+      id == '<synthetic>' ||
+      value.length > 256 ||
+      RegExp(
+        r'[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb\u{E0000}-\u{E007F}]',
+        unicode: true,
+      ).hasMatch(value)) {
+    return null;
+  }
+  return id;
+}
+
+/// An effort level the engine named (`high`), from a frame; never `auto`, which says no level (#6271).
+String? runtimeEffort(Object? value) =>
+    value is String &&
+        value != 'auto' &&
+        RegExp(r'^[a-z0-9_-]{1,32}$').hasMatch(value)
+    ? value
+    : null;
+
+/// What every place calls an agent's model (#6271): a [local] model by its own name alone, else the engine's model as
+/// people know it with its [effort] where the engine said one. Null where nothing named a model.
+({String name, String? effort})? agentModel({
+  String? local,
+  String? observed,
+  String? effort,
+}) => local != null
+    ? (name: local, effort: null)
+    : observed != null
+    ? (name: observed, effort: effort)
+    : null;
+
+/// A model as people know it: "Opus 5.5" for `claude-opus-5-5`, its dated and long-context ids too
+/// (`claude-opus-5-5-20261101[1m]`), "Opus" for the `opus` alias, "GPT-5.6 Sol" for `gpt-5.6-sol`. Other names stay exact.
 String modelDisplayName(String model) {
   // Claude may report only a family alias. Never invent a version for it.
   final claude = RegExp(
-    r'^(?:claude-)?(fable|opus|sonnet|haiku)(?:-(\d+(?:[-.]\d{1,2})*))?(\[1m\])?$',
+    r'^(?:claude-)?(fable|opus|sonnet|haiku)(?:-(\d+(?:[-.]\d{1,2})*))?(?:-\d{8})?(?:\[1m\])?$',
     caseSensitive: false,
   ).firstMatch(model);
   if (claude != null) {
     final family = claude[1]!.toLowerCase();
     final version = claude[2]?.replaceAll('-', '.');
     return '${family[0].toUpperCase()}${family.substring(1)}'
-        '${version == null ? '' : ' $version'}${claude[3] ?? ''}';
+        '${version == null ? '' : ' $version'}';
   }
   final gpt = RegExp(
     r'^gpt-(\d+(?:\.\d+)*)(?:-(astra|sol|terra|luna|codex))?$',
@@ -78,11 +112,11 @@ String modelDisplayName(String model) {
 }
 
 /// One compact label for native and Flutter model controls. Unknown effort
-/// words stay exact so a newer daemon does not get mislabeled by an older app.
+/// words stay exact so a newer daemon does not get mislabeled by an older app;
+/// `auto` names no level, so it shows none (#6271).
 String modelLabelWithEffort(String model, String? effort) {
-  if (effort == null || effort.isEmpty) return model;
+  if (effort == null || effort.isEmpty || effort == 'auto') return model;
   final label = switch (effort) {
-    'auto' => 'Auto',
     'none' => 'None',
     'off' => 'Off',
     'minimal' => 'Minimal',

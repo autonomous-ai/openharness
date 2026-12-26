@@ -16,8 +16,10 @@ import 'package:flutter/services.dart';
 import 'package:xterm/xterm.dart';
 
 import '../browser/browser_panel.dart' show BrowserButton;
+import '../clipboard/clipboard_unread.dart';
 import '../clipboard/native_clipboard.dart';
 import '../core/models.dart';
+import '../core/runtime_model_name.dart';
 import '../core/runtime_platform.dart';
 import '../logging/app_log.dart';
 import '../state/app_state.dart';
@@ -2330,93 +2332,131 @@ class _TerminalPanelState extends State<TerminalPanel>
         target.streamId == streamId;
     if (!stillOwnsPaste()) return;
 
-    ClipboardData? data;
-    try {
-      data = await Clipboard.getData(Clipboard.kTextPlain);
-    } on PlatformException {
-      if (mounted && stillOwnsPaste()) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(
-            content: Text('Could not read the clipboard. Try Paste again.'),
-          ),
+    // Whoever pasted looks at this pane yet, also while it catches up.
+    bool stillShown() =>
+        mounted && identical(widget.session, target) && !widget.readOnly;
+    void say(String words) =>
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text(words)));
+
+    final machine = widget.notifier.stateOf(target.machineId);
+    final guest = widget.sharedGuest;
+    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    final acceptsPicture =
+        !isTerminalEngine(target.engineId) &&
+        (guest ||
+            (machine != null &&
+                (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
+                machine.terminalImagePasteAvailable));
+    Future<Object?> capture() async {
+      if (acceptsPicture &&
+          !kIsWeb &&
+          defaultTargetPlatform == TargetPlatform.macOS) {
+        // A clipboard that never answers is said as one that is late (#6256): what waited behind it goes as after
+        // any read that failed.
+        return NativeClipboard.readTerminalPaste().timeout(
+          const Duration(seconds: 5),
+          onTimeout: () =>
+              throw PlatformException(code: NativeClipboard.timedOut),
         );
       }
-      return;
-    }
-    // Reading the clipboard crosses a platform boundary. The pane may have
-    // changed agents, become read only, closed, or reconnected in that time.
-    if (!stillOwnsPaste()) return;
-    final text = data?.text;
-    final machine = widget.notifier.stateOf(target.machineId);
-    // A guest's shared machine is never dialled, so its state holds none of
-    // the paste features; the guest's daemon took this pane as write, and
-    // relays a paste and an upload as the owner's remote panes send them
-    // (#5035).
-    final guest = widget.sharedGuest;
-    if (text != null && text.isNotEmpty) {
-      _controller.clearSelection();
-      if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
-        await target.pasteText(text);
-      } else {
-        target.terminal.paste(text);
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      if (text != null && text.isNotEmpty) return text;
+      if (acceptsPicture && stillOwnsPaste()) {
+        return NativeClipboard.readImagePng();
       }
-      return;
+      return null;
     }
-    // An empty clipboard has no input for a shell. Ctrl-V there means
-    // quoted-insert, so the agent image-paste fallback would change its mode.
-    // Where Ctrl-V is a key and not paste, a guest still types it like any
-    // other key.
-    if (isTerminalEngine(target.engineId)) return;
-    // A local engine reads its own clipboard on Ctrl-V — except under WSL,
-    // where WSLg leaves a Windows screenshot there as BMP or not at all, and
-    // Codex/Claude Code find no image (openharness#107). WSL and native Windows
-    // read the image here and hand it to the daemon like a remote paste. Without
-    // a clipboard writer there, the daemon pastes the saved image's file path,
-    // avoiding assumptions about an engine's clipboard shortcut or OS session.
-    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-    if (guest ||
-        (machine != null &&
-            (!machine.isLocalMachine || RuntimePlatform.isWsl || windows) &&
-            machine.terminalImagePasteAvailable)) {
-      final imageBytes = await NativeClipboard.readImagePng();
-      if (!stillOwnsPaste()) return;
-      if (imageBytes != null &&
-          imageBytes.isNotEmpty &&
-          imageBytes.length <= terminalLocalImagePasteMaxPayloadBytes) {
-        final pasted = await target.pasteImage(imageBytes);
-        final stalled = target.lastStalledUpload;
-        if (!pasted && stalled != null && mounted) {
+
+    // Whether it went, for a picture once the agent has it: reading crosses a platform boundary, and the pane may have
+    // changed agents, become read only, closed, or reconnected in that time. Text goes only to the pane that still owns
+    // the paste; a picture to the session it was read for, while that stream lives.
+    var stalled = false;
+    FutureOr<bool> paste(Object? value) {
+      stalled = false;
+      if (value is String && value.isNotEmpty) {
+        if (!stillOwnsPaste()) return false;
+        _controller.clearSelection();
+        if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
+          unawaited(target.pasteText(value));
+        } else {
+          target.terminal.paste(value);
+        }
+        return true;
+      }
+      // Empty Ctrl-V in a shell would change its mode to quoted-insert.
+      if (isTerminalEngine(target.engineId)) return true;
+      if (value is Uint8List && value.isNotEmpty) {
+        if (!target.acceptsInput || target.streamId != streamId) return false;
+        if (mounted && identical(widget.session, target) && widget.readOnly) {
+          return false;
+        }
+        if (value.length <= terminalLocalImagePasteMaxPayloadBytes) {
+          return _uploadPicture(target, value).then((pasted) {
+            stalled = !pasted && target.lastStalledUpload != null;
+            return pasted;
+          });
+        }
+        if (guest && stillOwnsPaste()) {
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
             SnackBar(
               content: Text(
-                'The image upload stopped at ${(stalled.percent * 100).round()}%: '
-                'part of it never reached the machine. Paste again to retry.',
+                tooLargeToSend(
+                  'The image',
+                  terminalLocalImagePasteMaxPayloadBytes,
+                ),
               ),
             ),
           );
         }
-        return;
       }
-      // A guest's image has no other way to the owner's agent: say why this
-      // one did not go, as a drop does.
-      if (guest &&
-          mounted &&
-          imageBytes != null &&
-          imageBytes.length > terminalLocalImagePasteMaxPayloadBytes) {
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(
-            content: Text(
-              tooLargeToSend(
-                'The image',
-                terminalLocalImagePasteMaxPayloadBytes,
-              ),
-            ),
-          ),
-        );
-      }
+      if (!stillOwnsPaste()) return false;
+      if (!guest) target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      return true;
     }
-    if (guest) return;
-    target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+
+    await target.readPaste(
+      // A pane's read, the picture's too: it holds what comes after it itself, so a field's Enter does not wait on it.
+      read: () => NativeClipboard.forPane(capture),
+      deliver: paste,
+      refused: () {
+        // A stalled upload has said so itself.
+        if (stillShown() && !stalled) {
+          say('Nothing was pasted. Try Paste again.');
+        }
+      },
+      kept: () {
+        if (!stillShown()) return;
+        sayOnce(
+          ScaffoldMessenger.maybeOf(context),
+          'Not sent: the picture is still on its way.',
+        );
+      },
+      unread: (error, lost) {
+        if (stillShown() && !sayIfClipboardUnread(error, lost: lost)) {
+          say(clipboardUnread(lost: lost));
+        }
+      },
+    );
+  }
+
+  Future<bool> _uploadPicture(TerminalSession target, Uint8List bytes) async {
+    final pasted = await target.pasteImage(bytes);
+    final stalled = target.lastStalledUpload;
+    if (!pasted &&
+        stalled != null &&
+        mounted &&
+        identical(widget.session, target)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'The image upload stopped at ${(stalled.percent * 100).round()}%: '
+            'part of it never reached the machine. Paste again to retry.',
+          ),
+        ),
+      );
+    }
+    return pasted;
   }
 
   /// ⌘⌫ — kill back to the start of the line, the way a macOS text field does it.
@@ -3606,7 +3646,7 @@ class _TerminalHeader extends StatelessWidget {
                   agentLabel: agent == null
                       ? null
                       : HarnessAgentPicker.label(agent.engine ?? ''),
-                  model: agent?.gridModel ?? agent?.modelName,
+                  model: _modelLabel(agent),
                   onChangeAgent: changeAgent,
                   onChangeModel: changeModel,
                 ),
@@ -3621,6 +3661,18 @@ class _TerminalHeader extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// The agent's model as its header names it (#6271), for the identity menu; null where nothing named one.
+  static String? _modelLabel(Agent? agent) {
+    final shown = agentModel(
+      local: agent?.gridModel,
+      observed: agent?.modelName,
+      effort: agent?.modelEffort,
+    );
+    return shown == null
+        ? null
+        : modelLabelWithEffort(shown.name, shown.effort);
   }
 
   /// This pane's model control: the header's label, or with [menuOnly] none,
@@ -3641,6 +3693,7 @@ class _TerminalHeader extends StatelessWidget {
     machineId: session.machineId,
     currentModel: agent?.gridModel,
     subscriptionModel: agent?.modelName,
+    subscriptionEffort: agent?.modelEffort,
     webSearch: agent?.gridWebSearch,
     engineLabel: session.engineId,
     controller: pickerController,

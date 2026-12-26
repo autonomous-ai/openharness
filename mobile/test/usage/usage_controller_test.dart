@@ -68,7 +68,7 @@ void main() {
       .where((a) => a.provider == provider)
       .firstOrNull
       ?.reading
-      .tightest
+      .figure
       ?.usedPercent;
 
   test('nobody asked yet: not loading, and no answer', () {

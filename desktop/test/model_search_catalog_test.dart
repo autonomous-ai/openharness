@@ -32,14 +32,14 @@ class _MachineSubscriptions extends ModelsMenuController {
       'title': 'OpenAI',
       'account': 'same@example.com',
       'accountKey': 'local-account',
-      'status': signedOut ? 'Not signed in' : '50% remaining',
+      'status': signedOut ? 'Not signed in' : '50% used',
     },
     {
       'engine': 'codex',
       'title': 'OpenAI',
       'account': 'same@example.com',
       'accountKey': 'remote-account',
-      'status': '75% remaining',
+      'status': '25% used',
     },
   ];
 
@@ -382,7 +382,7 @@ void main() {
             'local-account',
       );
       expect(search.canSelectModel(own), isTrue);
-      expect(search.modelRowStatus(own), '50% remaining');
+      expect(search.modelRowStatus(own), '50% used');
     } finally {
       search.dispose();
       grouped.dispose();

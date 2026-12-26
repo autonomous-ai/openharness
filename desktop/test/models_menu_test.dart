@@ -167,7 +167,7 @@ void main() {
   );
 
   test(
-    'remaining means the limiting window, with account deduplication',
+    "the figure is the account's week, as used, with account deduplication",
     () async {
       final machines = {
         'local': MachineUsage(
@@ -186,6 +186,7 @@ void main() {
               account: '1122334455667788',
               email: 'work@example.com',
               session: 50,
+              weekly: 45,
             ),
           ],
         ),
@@ -199,24 +200,95 @@ void main() {
       await menu.refresh();
       expect(menu.rows, hasLength(2));
       expect(menu.rows.first['title'], 'Anthropic');
-      expect(menu.rows.first['status'], '15% remaining');
-      expect(menu.rows.first['details'], contains('Weekly — 70% remaining'));
-      // The same for the status bar, which says what is used.
-      expect(menu.rows.first['usedPercent'], 85);
-      expect(menu.rows.first['usedDetails'], contains('Weekly — 30% used'));
-      expect('${menu.rows.first['usedDetails']}', isNot(contains('remaining')));
+      // The week, though the session is fuller (#6267); said as what is used, as everywhere else.
+      expect(menu.rows.first['status'], '30% used');
+      expect(menu.rows.first['usedPercent'], 30);
+      expect(menu.rows.first['details'], [
+        'Session — 85% used',
+        'Weekly — 30% used',
+      ]);
+      expect(menu.rows.first.containsKey('remainingPercent'), isFalse);
       expect(menu.rows.first['account'], 'dev@example.com');
       expect(menu.rows.first['machines'], ['Shared Mac']);
       expect(menu.rows.first['accountKey'], 'aabbccddeeff0011');
       expect(menu.rows.last['title'], 'Anthropic');
       expect(menu.rows.last['account'], 'work@example.com');
-      expect(menu.rows.last['status'], '50% remaining');
+      expect(menu.rows.last['status'], '45% used');
       expect(
         menu.rows.map((row) => row['details']).toString(),
         isNot(contains('aabbccddeeff0011')),
       );
     },
   );
+
+  test('a plan with no week says which window its figure is', () async {
+    final machines = {
+      'local': MachineUsage(
+        machineName: 'This Mac',
+        isLocal: true,
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'aabbccddeeff0011',
+            fetchedAt: instant,
+            windows: const [UsageWindow(label: 'Session', usedPercent: 9)],
+          ),
+        ],
+      ),
+    };
+    final menu = ModelsMenuController(
+      machines: () => machines.keys,
+      readMachine: (id) async => _answered(machines[id]!),
+      now: () => instant,
+    );
+    addTearDown(menu.dispose);
+    await menu.refresh();
+    // As Accounts says it (#6267): the same reading reads the same on every screen.
+    expect(menu.rows.single['status'], 'Session 9% used');
+    expect(menu.rows.single['usedPercent'], 9);
+    expect(menu.rows.single['limited'], isFalse);
+  });
+
+  // A spent 5-hour window stops the account though its week is low: it says so, over the week's bar (#6267).
+  test('a spent 5-hour window says Limited, over the week', () async {
+    final machines = {
+      'local': MachineUsage(
+        machineName: 'This Mac',
+        isLocal: true,
+        readings: [
+          ProviderUsage(
+            provider: UsageProvider.claude,
+            status: UsageStatus.ok,
+            account: 'aabbccddeeff0011',
+            fetchedAt: instant,
+            windows: [
+              UsageWindow(
+                label: 'Session',
+                usedPercent: 100,
+                resetsAt: instant.add(const Duration(minutes: 21, seconds: 30)),
+              ),
+              UsageWindow(
+                label: kWeeklyWindowLabel,
+                usedPercent: 8,
+                resetsAt: instant.add(const Duration(days: 3, hours: 9)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    };
+    final menu = ModelsMenuController(
+      machines: () => machines.keys,
+      readMachine: (id) async => _answered(machines[id]!),
+      now: () => instant,
+    );
+    addTearDown(menu.dispose);
+    await menu.refresh();
+    expect(menu.rows.single['status'], 'Limited · resets in 21m');
+    expect(menu.rows.single['limited'], isTrue);
+    expect(menu.rows.single['usedPercent'], 8);
+  });
 
   test(
     'no startup work; opening joins the read under way and reads at most once '
@@ -302,7 +374,7 @@ void main() {
       );
       await next;
       expect(menu.rows.single['account'], 'b@example.com');
-      expect(menu.rows.single['status'], '15% remaining');
+      expect(menu.rows.single['status'], '30% used');
     });
 
     for (final expires in [false, true]) {
@@ -384,18 +456,17 @@ void main() {
       final first = menu.refresh();
       answer.complete(reading());
       await first;
-      expect(menu.rows.single['status'], '15% remaining');
+      expect(menu.rows.single['status'], '30% used');
 
       now = now.add(const Duration(minutes: 61));
       expect(menu.rows.single['status'], 'Usage unavailable');
       answer = Completer<ProviderUsage>();
       final second = menu.refresh();
       expect(menu.rows.single['status'], 'Checking usage…');
-      expect(menu.rows.single['remainingPercent'], isNull);
       expect(menu.rows.single['usedPercent'], isNull);
       answer.complete(reading(fetched: now));
       await second;
-      expect(menu.rows.single['status'], '15% remaining');
+      expect(menu.rows.single['status'], '30% used');
     },
   );
 
@@ -407,7 +478,7 @@ void main() {
       addTearDown(menu.dispose);
       await menu.refresh();
       now = now.add(const Duration(minutes: 30));
-      expect(menu.rows.single['status'], '15% remaining');
+      expect(menu.rows.single['status'], '30% used');
       expect(menu.rows.single['details'], contains('Read 30 min ago'));
     },
   );
@@ -425,25 +496,19 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     await menu.refresh();
     expect(local.calls, 2);
-    expect(menu.rows.single['status'], '15% remaining');
+    expect(menu.rows.single['status'], '30% used');
   });
 
-  test(
-    'a positive fraction of remaining usage is not rounded to zero',
-    () async {
-      final menu = _localMenu(
-        _Local(() async => reading(session: 99.6)),
-        () => instant,
-      );
-      addTearDown(menu.dispose);
-      await menu.refresh();
-      expect(menu.rows.single['status'], '<1% remaining');
-      expect(
-        menu.rows.single['usedDetails'],
-        contains(startsWith('Session — 99% used')),
-      );
-    },
-  );
+  test('a week close to its limit is never rounded up to it', () async {
+    final menu = _localMenu(
+      _Local(() async => reading(weekly: 99.6)),
+      () => instant,
+    );
+    addTearDown(menu.dispose);
+    await menu.refresh();
+    expect(menu.rows.single['status'], '99% used');
+    expect(menu.rows.single['details'], contains('Weekly — 99% used'));
+  });
 
   test(
     'read errors and a late response after disposal are contained',

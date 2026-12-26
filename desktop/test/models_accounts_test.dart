@@ -63,7 +63,7 @@ _Json _account(
     'usage': [
       if (used != null)
         {
-          'window': 'five_hour',
+          'window': 'seven_day',
           'usedPercent': used,
           'resetsAt': at(const Duration(hours: 3, seconds: 30)),
           'at': at(-read),
@@ -245,7 +245,7 @@ class _Readings extends ModelsMenuController {
       'title': 'Anthropic',
       'account': 'ada@example.invalid',
       'accountKey': 'ada',
-      'status': '27% remaining',
+      'status': '73% used',
       'local': true,
     },
     {
@@ -253,7 +253,7 @@ class _Readings extends ModelsMenuController {
       'title': 'OpenAI',
       'account': 'ada@example.invalid',
       'accountKey': 'ada',
-      'status': '84% remaining',
+      'status': '16% used',
       'local': true,
     },
   ];
@@ -695,7 +695,8 @@ void main() {
       for (final opens in [window.openChip, window.openModels]) {
         await opens();
         expect(window.said('default').last, '73% used · 2h ago');
-        expect(window.said('full').last, 'Limited · resets in 2h 0m');
+        // Its week is spent too: until the later reset (#6267).
+        expect(window.said('full').last, 'Limited · resets in 3h 0m');
         expect(window.said('out').last, 'Sign in to see usage');
         expect(window.said('gone').last, 'Folder not found');
         expect(window.said('unsure').last, "Couldn't check the sign-in");
@@ -792,8 +793,8 @@ void main() {
         await opens();
         expect(window.heading, ['Subscriptions']);
         expect(window.accountRows, 0);
-        expect(find.text('27% remaining'), findsWidgets);
-        expect(find.text('84% remaining'), findsWidgets);
+        expect(find.text('73% used'), findsWidgets);
+        expect(find.text('16% used'), findsWidgets);
         await window.close();
       }
     });
@@ -806,7 +807,7 @@ void main() {
       await window.openAgent(studio);
       await window.show();
       await window.openModels();
-      expect(find.text('27% remaining'), findsWidgets);
+      expect(find.text('73% used'), findsWidgets);
       expect(find.textContaining('not found'), findsNothing);
       expect(find.textContaining('Not signed in'), findsNothing);
 
@@ -816,7 +817,9 @@ void main() {
       await window.settle();
       expect(window.heading, ['New agents · Mac Studio']);
       expect(window.accountRows, 3);
-      expect(find.textContaining('remaining'), findsNothing);
+      // The subscriptions' figures are gone, its accounts' lines in their place.
+      expect(find.text('73% used'), findsNothing);
+      expect(find.text('16% used'), findsNothing);
     });
   });
 
@@ -939,10 +942,13 @@ void main() {
           _account('default', used: 20),
           _account('full', number: 1, name: 'Full', used: 100, limited: true),
           _account('out', number: 2, name: 'Lab', state: 'out'),
+          // Its week spent, before any agent stopped at it (#6267).
+          _account('spent', number: 3, name: 'Spent', used: 100),
         ]),
       );
       for (final (row, why) in [
-        (window.row('full'), 'Limited · resets in 2h 0m'),
+        // Its week is spent too: until the later reset.
+        (window.row('full'), 'Limited · resets in 3h 0m'),
         (window.row('out'), 'Not signed in'),
       ]) {
         await window.tap(row);
@@ -950,6 +956,19 @@ void main() {
         expect(find.text(why), findsWidgets);
       }
       expect(studio.asked, isEmpty);
+      // A spent reading says Limited, but is no refusal: one who pays for more goes on past it, so the pane switches
+      // there, and its computer answers. Only an agent stopped there takes the button away, as 'Full' (#6267).
+      await window.tap(window.row('spent'));
+      expect(find.text('Limited · resets in 3h 0m'), findsWidgets);
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await tester.tap(window.button('Switch this pane'));
+      await window.settle();
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('spent')},
+        ],
+      ]);
     });
 
     for (final (what, own, offers) in [

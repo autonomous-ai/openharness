@@ -138,7 +138,7 @@ void main() {
             selected: false,
             title: 'three',
             detail: '7f0c59',
-            status: '11% remaining',
+            status: '89% used',
           ),
         ),
       ]);
@@ -146,7 +146,7 @@ void main() {
       final edges = [
         tester.getRect(find.text('a')).right,
         tester.getRect(find.text('firmware-engineer-daniel')).right,
-        tester.getRect(find.text('11% remaining')).right,
+        tester.getRect(find.text('89% used')).right,
       ];
       for (final edge in edges) {
         expect((edge - edges.first).abs(), lessThan(0.5));

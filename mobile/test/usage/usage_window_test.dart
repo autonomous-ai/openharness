@@ -88,7 +88,7 @@ void main() {
       expect(loading.fetchedAt, isNull);
       expect(loading.account, isNull);
       expect(loading.hasFigures, isFalse);
-      expect(loading.tightest, isNull);
+      expect(loading.figure, isNull);
     });
 
     test('has figures only when it answered AND reported a window', () {
@@ -109,32 +109,42 @@ void main() {
       );
     });
 
-    test('the tightest window is the one closest to being spent', () {
+    test("an account's figure is its week, however full its session", () {
       const reading = ProviderUsage(
         provider: UsageProvider.claude,
         status: UsageStatus.ok,
-        windows: [weekly, session, fable],
+        windows: [session, weekly, fable],
       );
-      expect(reading.tightest, same(session));
+      expect(reading.figure, same(weekly));
+      expect(reading.figure!.usedLabel, '40% used');
     });
 
-    test(
-      'a healthy weekly window does not stand in for a spent shorter one',
-      () {
-        // The weekly window used to head the Usage page while the model sheet
-        // printed the tightest — one account, two different figures.
-        const reading = ProviderUsage(
-          provider: UsageProvider.claude,
-          status: UsageStatus.ok,
-          windows: [
-            weekly,
-            UsageWindow(label: 'Session', usedPercent: 97),
-          ],
-        );
-        expect(reading.tightest!.label, 'Session');
-        expect(reading.tightest!.usedLabel, '97% used');
-      },
-    );
+    test('with no week, the one window there is', () {
+      const reading = ProviderUsage(
+        provider: UsageProvider.codex,
+        status: UsageStatus.ok,
+        windows: [session],
+      );
+      expect(reading.figure, same(session));
+    });
+
+    // Every screen calls a figure that is not the week "Session", whatever the lab calls the window (#6267).
+    test('a figure that is not the week says Session, whatever its window is called', () {
+      expect(
+        figureUsed(
+          const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+        ),
+        '8% used',
+      );
+      expect(
+        figureUsed(const UsageWindow(label: 'Session', usedPercent: 9)),
+        'Session 9% used',
+      );
+      expect(
+        figureUsed(const UsageWindow(label: '5h', usedPercent: 9)),
+        'Session 9% used',
+      );
+    });
   });
 
   group('parseResetTimestamp', () {

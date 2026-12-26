@@ -529,25 +529,26 @@ class _GridModelPickerState extends State<GridModelPicker> {
     TerminalFontScope.watch(context);
     if (widget.menuOnly) return const SizedBox.shrink();
     final sentence = _webSearchSentence;
+    final shown = agentModel(
+      local: widget.currentModel,
+      observed: widget.subscriptionModel,
+      effort: widget.subscriptionEffort,
+    );
     final model =
-        widget.currentModel ??
-        widget.subscriptionModel ??
+        shown?.name ??
         switch (widget.engineLabel?.toLowerCase()) {
           'codex' => 'OpenAI',
           'claude' => 'Anthropic',
           'opencode' => 'OpenCode',
           _ => 'Model',
         };
-    final current = modelLabelWithEffort(
-      model,
-      widget.currentModel == null && widget.subscriptionModel != null
-          ? widget.subscriptionEffort
-          : null,
-    );
+    final current = modelLabelWithEffort(model, shown?.effort);
     final label = _expecting ? 'Switching…' : current;
     if (widget.paneHeader) {
       return PaneHeaderTextButton(
         text: label,
+        // Short of room, the effort goes before the name is cut (#6271).
+        shortText: _expecting ? null : model,
         fullText: current,
         label: 'Model: $current',
         tooltip: [
@@ -713,8 +714,8 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
         account.toLowerCase().contains(needle);
   }
 
-  /// Amber once the tightest window is nearly out, so the bar and the figure agree.
-  static const _lowWater = 20.0;
+  /// Amber once the account's figure is nearly used up, so the bar and the figure agree.
+  static const _highWater = 80.0;
 
   @override
   Widget build(BuildContext context) {
@@ -828,9 +829,18 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
   }
 
   Widget _subscriptionRowWidget() {
-    final percent = widget.subscription?['remainingPercent'];
-    final low = percent is double && percent <= _lowWater;
+    final used = widget.subscription?['usedPercent'];
+    // A stopped account's status stands alone (#6267); Running low is for a high week that stops nothing yet.
+    final limited = widget.subscription?['limited'] == true;
+    final low = !limited && used is double && used >= _highWater;
     final status = widget.subscription?['status'] as String?;
+    // `Limited · resets in 21m` is wider than the row's right-hand column: its reset goes on the line under it, where
+    // Running low would be.
+    final cut = limited ? status?.indexOf(' · ') ?? -1 : -1;
+    final first = cut < 0 ? status : status!.substring(0, cut);
+    final second = cut < 0
+        ? (low ? 'Running low' : null)
+        : status!.substring(cut + 3);
     final account = (widget.subscription?['account'] as String?) ?? '';
     return ModelPickerRow(
       title:
@@ -845,7 +855,7 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
             (widget.subscription?['title'] as String?) ??
             engineIdentity(widget.engineLabel).label,
       ),
-      // Absent rather than "unknown": a row that cannot say how much is left says nothing, which
+      // Absent rather than "unknown": a row that cannot say how much is used says nothing, which
       // reads as "no figure" instead of as a figure that happens to be missing.
       trailing: status == null
           ? null
@@ -854,29 +864,32 @@ class _ModelPickerPanelState extends State<_ModelPickerPanel>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  percent is double ? '${percent.floor()}% left' : status,
+                  first!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.end,
                   style: AppType.body(
-                    color: low ? AppColors.warning : AppColors.textSoft,
+                    color: limited || low
+                        ? AppColors.warning
+                        : AppColors.textSoft,
                   ).copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
-                if (percent is double) ...[
+                if (second != null) ...[
                   const SizedBox(height: 2),
                   Text(
-                    low ? 'Running low' : 'Healthy',
+                    second,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.end,
-                    style: AppType.body(color: AppColors.muted)
-                        .copyWith(fontSize: 11),
+                    style: AppType.body(
+                      color: limited ? AppColors.warning : AppColors.muted,
+                    ).copyWith(fontSize: 11),
                   ),
                 ],
               ],
             ),
-      meter: percent is double ? percent / 100 : null,
-      note: low ? AppColors.warning : AppColors.accent,
+      meter: used is double ? used / 100 : null,
+      note: limited || low ? AppColors.warning : AppColors.accent,
       onTap: () => widget.close(const _Choice.ownLogin()),
     );
   }
@@ -905,7 +918,7 @@ Map<String, Object?>? subscriptionRowFor(
   final key = engine?.trim().toLowerCase();
   if (key == null || key.isEmpty) return null;
   final matching = rows.where((row) => row['engine'] == key);
-  return matching.where((row) => row['remainingPercent'] != null).firstOrNull ??
+  return matching.where((row) => row['usedPercent'] != null).firstOrNull ??
       matching.firstOrNull;
 }
 
