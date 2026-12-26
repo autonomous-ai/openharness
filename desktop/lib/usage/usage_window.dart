@@ -107,33 +107,28 @@ String withReset(String line, DateTime? resetsAt, DateTime now) {
   return left == null ? line : '$line · resets in $left';
 }
 
-/// How long a figure passes for a live one. An older one is shown with its [oldAge], or where nothing says when its
-/// window starts over, not at all.
+/// How long a figure that names no reset stands: after that its window may have started over.
 const kUsageMaxAge = Duration(hours: 1);
 
-/// The age of a figure of [at] that is no live one, `2h` or `3d`. Null for one that is.
-String? oldAge(DateTime at, DateTime now) {
-  final age = now.difference(at);
-  if (age < kUsageMaxAge) return null;
-  return age.inDays < 1 ? '${age.inHours}h' : '${age.inDays}d';
-}
-
-/// When a figure of [at] was read, for a tooltip. Null while it is fresh.
+/// When a figure of [at] was read, for a tooltip, the one place that says how old a figure is (#6267): beside a figure
+/// an hour count read as a reset. Null while it is fresh.
 String? readAgeLine(DateTime at, DateTime now) {
-  final age = now.difference(at).inMinutes;
-  return age < 2 ? null : 'Read ${oldAge(at, now) ?? '$age min'} ago';
+  final age = now.difference(at);
+  if (age.inMinutes < 2) return null;
+  final said = age.inHours < 1
+      ? '${age.inMinutes} min'
+      : age.inDays < 1
+      ? '${age.inHours}h'
+      : '${age.inDays}d';
+  return 'Read $said ago';
 }
 
-/// One limit as a line of a tooltip, with its [oldAge] where it is known to be read [at].
-String windowUsedLine(UsageWindow window, DateTime now, {DateTime? at}) {
-  final used = '${window.label} — ${percentUsed(window.usedPercent)} used';
-  final age = at == null ? null : oldAge(at, now);
-  return withReset(
-    age == null ? used : '$used · $age ago',
-    window.resetsAt,
-    now,
-  );
-}
+/// One limit as a line of a tooltip, with its reset.
+String windowUsedLine(UsageWindow window, DateTime now) => withReset(
+  '${window.label} — ${percentUsed(window.usedPercent)} used',
+  window.resetsAt,
+  now,
+);
 
 /// Until when [windows] stop their account as of [now] (#6267): its 5-hour window or its week is spent and starts over
 /// after [now]. With both spent, the later reset, as the account runs again only once both have. Null while it runs. One

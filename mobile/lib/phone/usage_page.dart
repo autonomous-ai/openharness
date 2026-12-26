@@ -585,10 +585,18 @@ class _WindowRow extends StatelessWidget {
         UsageBar(usedPercent: window.usedPercent, color: color),
         // No reset time means no countdown — never "resets in 0m", which would
         // read as a measurement rather than as the silence it is.
-        if (resetsIn != null) ...[
+        // While Limited the headline has its own reset, so this line says the
+        // week's figure the headline stands in for, with the week's reset:
+        // never two "Resets in" for one card (#6267).
+        if (limited != null || resetsIn != null) ...[
           const SizedBox(height: 6),
           Text(
-            'Resets in $resetsIn',
+            limited == null
+                ? 'Resets in $resetsIn'
+                : [
+                    window.usedLabel,
+                    if (resetsIn != null) 'resets in $resetsIn',
+                  ].join(' · '),
             style: TextStyle(color: AppPalette.textFaint, fontSize: 11.5),
           ),
         ],

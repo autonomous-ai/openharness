@@ -1846,6 +1846,45 @@ void main() {
       return focus;
     }
 
+    // The rows of what an approval shows, and of the talk over it, may be numbered too.
+    testWidgets('a tap on a numbered row that is no answer presses nothing', (
+      tester,
+    ) async {
+      final focus = await _Focus.open(
+        tester,
+        agents: [edgeAgent('a', engine: 'codex')],
+      );
+      focus.session.terminal.write(
+        [
+          '\x1b[2J\x1b[H• Two steps:',
+          '  1. Bread',
+          '',
+          '  Would you like to run the following command?',
+          '',
+          r"  $ cat > list.txt <<'E'",
+          '  1. Milk',
+          '  2. Eggs',
+          '  E',
+          '',
+          '› 1. Yes, proceed (y)',
+          '  2. No, and tell Codex what to do (esc)',
+          '',
+          '  Press enter to confirm or esc to cancel',
+        ].join('\r\n'),
+      );
+      await frames(tester);
+      final before = focus.typed.length;
+      for (final row in ['1. Bread', '1. Milk', '2. Eggs']) {
+        await focus.tapRow(row);
+        await frames(tester);
+      }
+      expect(focus.typed.skip(before), isEmpty);
+      await focus.tapRow('1. Yes');
+      await frames(tester);
+      expect(focus.typed.skip(before), ['1']);
+      await focus.close();
+    });
+
     testWidgets('a tap on "1. Update now" presses 1, with no Return after it', (
       tester,
     ) async {

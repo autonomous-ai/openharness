@@ -47,8 +47,10 @@ String? runtimeModelName(
   }
 }
 
-/// A model id as an engine names it (`claude-opus-5-6`), from a frame: bounded, and without a character that draws unseen
-/// or moves the text around it (controls, bidi marks, zero-width, line separators), else null.
+/// A model id as an engine names it (`claude-opus-5-6`), from a frame — and any model name shown beside it, a local
+/// model's or one an engine's screen gives: bounded, else null. Refused whole where a character draws nothing, moves
+/// the text around it or reads as the label's own `·` ([_unseen]), or where combining marks pile up past a letter's
+/// room ([_marks]).
 String? runtimeModelId(Object? value) {
   if (value is! String) return null;
   // Looked at whole: an odd character at an end is refused, not trimmed into a clean id.
@@ -56,14 +58,27 @@ String? runtimeModelId(Object? value) {
   if (id.isEmpty ||
       id == '<synthetic>' ||
       value.length > 256 ||
-      RegExp(
-        r'[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb\u{E0000}-\u{E007F}]',
-        unicode: true,
-      ).hasMatch(value)) {
+      _unseen.hasMatch(value) ||
+      _marks.allMatches(value).length > 8 ||
+      _marks3.hasMatch(value)) {
     return null;
   }
   return id;
 }
+
+/// Controls, every format character (bidi marks, zero-width, tags), a piece of a pair, line separators, the label's
+/// `·`, and the characters that draw nothing without being format ones: the grapheme joiner, the Hangul fillers,
+/// Khmer's inherent vowels, Mongolian's selectors, the variation selectors, the deprecated formats, the musical
+/// formats, the tag and selector planes.
+final _unseen = RegExp(
+  r'[\p{Cc}\p{Cf}\p{Cs}\u00b7\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2028\u2029\u2060-\u206f\u3164\ufe00-\ufe0f'
+  r'\uffa0\u{1D173}-\u{1D17A}\u{E0000}-\u{E01EF}]',
+  unicode: true,
+);
+
+/// A combining mark that rides on the letter before it, which draws over its neighbors once more than 2 stack.
+final _marks = RegExp(r'[\p{Mn}\p{Me}]', unicode: true);
+final _marks3 = RegExp(r'[\p{Mn}\p{Me}]{3}', unicode: true);
 
 /// An effort level the engine named (`high`), from a frame; never `auto`, which says no level (#6271).
 String? runtimeEffort(Object? value) =>

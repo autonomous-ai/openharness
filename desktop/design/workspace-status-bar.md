@@ -266,9 +266,8 @@ computers report, by the limiting window Models uses. Round whole percentages, b
 `<1%` and 99% until it is all used; show unknown as `—`. Below 80% is neutral, 80–94% uses `usageLow`,
 and 95% or more, or an account at its limit, uses `usageCritical`. Only percentages change color;
 provider icons retain their real artwork. Each tooltip names its account and says what is used, when
-each window resets and, from 2 minutes, how old the reading is (`Read 12 min ago`); from an hour on each
-window's line says its own age (`Session — 61% used · 2h ago · resets in 1h 5m`). The last figure
-stands until its window's reset, from an hour on with its age, `61% · 2h`; then it is `—`, as one with
+each window resets and, from 2 minutes, how old the reading is (`Read 2h ago`), the one place that says
+it. The last figure stands until its window's reset, however old, `61%`; then it is `—`, as one with
 no reset named is after an hour. Once the folder of the account in use is gone, the value is `—` and the
 tooltip says `Work's folder is gone.` in place of its name and usage: no new agent starts until another
 is picked or it is back. A click opens that engine's accounts above the footer, no longer Models: what
@@ -280,7 +279,7 @@ or usage readings.
 With 2 or more accounts of an engine on this computer, its control lists every account's percent after
 the icon, `94% · 65% · 100% · 1%`: the one in use first in the bar's ink, the others quieter in the order
 of Settings ▸ Accounts, amber and red as above, `—` with no reading, at most 4 figures then `+N`. Each
-figure has its own tooltip (`Work · 65% used · resets in 3h 11m`) and semantics node (`Work, 65% used`), the
+figure has its own tooltip (`Work · 65% used · resets in 3h 11m`, `Read 2h ago` under it from 2 minutes) and semantics node (`Work, 65% used`), the
 ` · ` before it with it, `+N`'s listing its accounts; on AppKit a segment's `tooltip` and `label` give a
 tool-tip rect and a VoiceOver element over its figure. The bar has no age there.
 Too narrow for every figure, each engine keeps its first figure alone; then engines go under `+N` as

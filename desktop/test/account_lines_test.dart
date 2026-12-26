@@ -96,15 +96,14 @@ void main() {
     expect(identityLine(_account()), isNull);
   });
 
-  test('a figure stands until its reset, and from an hour on says its age', () {
+  test('a figure stands until its reset and says it however old (#6267)', () {
     const threeHours = Duration(hours: 3, minutes: 11);
     for (final (ago, said) in const [
       (Duration.zero, '61% used · resets in 3h 11m'),
       (Duration(minutes: 59, seconds: 59), '61% used · resets in 3h 11m'),
-      (Duration(hours: 1), '61% used · 1h ago'),
-      (Duration(hours: 2, minutes: 59), '61% used · 2h ago'),
-      (Duration(hours: 23, minutes: 59), '61% used · 23h ago'),
-      (Duration(days: 3, hours: 5), '61% used · 3d ago'),
+      (Duration(hours: 1), '61% used · resets in 3h 11m'),
+      (Duration(hours: 14), '61% used · resets in 3h 11m'),
+      (Duration(days: 3, hours: 5), '61% used · resets in 3h 11m'),
     ]) {
       final usage = _usage(61, resetsIn: threeHours, ago: ago);
       expect(usageLine(_account(), usage, _now), said);
@@ -129,7 +128,7 @@ void main() {
     ]) {
       expect(usageLine(_account(), _usage(61, ago: ago), _now), said);
     }
-    // The week is shown with its own age, and once it is over the 5-hour window never stands in for it (#6267).
+    // The week keeps its reset however old, and once it is over the 5-hour window never stands in for it (#6267).
     final session = AccountWindow(
       limit: AccountLimit.fiveHour,
       label: 'Session',
@@ -138,7 +137,7 @@ void main() {
       resetsAt: _now.add(threeHours),
     );
     for (final (resetsIn, said) in const [
-      (Duration(days: 2), '90% used · 2h ago'),
+      (Duration(days: 2), '90% used · resets in 2d 0h'),
       (Duration.zero, 'Usage unavailable'),
     ]) {
       final both = AccountUsage([

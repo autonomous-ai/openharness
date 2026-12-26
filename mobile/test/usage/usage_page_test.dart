@@ -208,6 +208,9 @@ void main() {
     expect(find.text('Limited · resets in 21m'), findsOneWidget);
     expect(inkOf(tester, 'Limited · resets in 21m'), AppPalette.warn);
     expect(find.text('8% used'), findsNothing);
+    // One reset per word: the week's own figure and reset go under its bar, never a second "Resets in".
+    expect(find.text('8% used · resets in 3d 8h'), findsOneWidget);
+    expect(find.textContaining('Resets in'), findsNothing);
     expect(filled(tester, 0), moreOrLessEquals(0.08, epsilon: 0.001));
     await takePicture(tester, 'phone-usage-limited');
     expect(summary(tester.binding.clock.now()), 'Limited · resets in 21m');

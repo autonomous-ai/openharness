@@ -4127,6 +4127,9 @@ class AppNotifier extends ChangeNotifier {
           // The model sheet's sentence under a Local model.
           prev.gridWebSearch != agent.gridWebSearch ||
           prev.selectedModel != agent.selectedModel ||
+          prev.modelName != agent.modelName ||
+          prev.modelEffort != agent.modelEffort ||
+          prev.modelId != agent.modelId ||
           // What a tab's name votes with — see `identityEngine`.
           prev.dsh != agent.dsh ||
           prev.dshName != agent.dshName ||

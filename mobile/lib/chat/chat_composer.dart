@@ -7,6 +7,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:harness_mobile/chat/chat_attached.dart';
 import 'package:harness_mobile/chat/command_list.dart';
 import 'package:harness_mobile/core/agent_command.dart';
+import 'package:harness_mobile/phone/agent_model_rows.dart' show ModelLabelText;
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
@@ -36,6 +37,7 @@ class ChatComposer extends StatefulWidget {
     this.onRemoveAttached,
     this.clearAbove = 0,
     this.model,
+    this.modelShort,
     this.onModel,
     this.mic,
     this.commands,
@@ -69,9 +71,12 @@ class ChatComposer extends StatefulWidget {
   /// height it is given ([ChatAttached.clearAbove]).
   final double clearAbove;
 
-  /// The agent and the model it is running, as the chip says it (`Claude Opus 5.5 · Medium`);
+  /// The model the agent is running, as the chip says it (`Opus 5.6 · High`), else its engine (`Claude`);
   /// null leaves the chip out.
   final String? model;
+
+  /// What the chip says where [model] has no room: the model without its effort (`Opus 5.6`).
+  final String? modelShort;
 
   /// Opens the agent's Model sheet (`chat/agent_settings_sheet.dart`); null leaves the chip a label.
   final VoidCallback? onModel;
@@ -401,6 +406,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   ),
                   child: _ModelChip(
                     label: widget.model!,
+                    short: widget.modelShort,
                     onTap: widget.onModel,
                   ),
                 ),
@@ -496,11 +502,12 @@ class _RoundButton extends StatelessWidget {
   );
 }
 
-/// The agent and the model it runs, as a pill; a tap opens the agent's Model sheet.
+/// The model the agent runs, else its engine, as a pill; a tap opens the agent's Model sheet.
 class _ModelChip extends StatelessWidget {
-  const _ModelChip({required this.label, this.onTap});
+  const _ModelChip({required this.label, this.short, this.onTap});
 
   final String label;
+  final String? short;
   final VoidCallback? onTap;
 
   @override
@@ -521,10 +528,9 @@ class _ModelChip extends StatelessWidget {
           child: Align(
             alignment: Alignment.centerLeft,
             widthFactor: 1,
-            child: Text(
+            child: ModelLabelText(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              short: short,
               style: AppType.label(color: AppPalette.textPrimary),
             ),
           ),
