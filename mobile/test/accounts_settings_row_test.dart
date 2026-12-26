@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'accounts_list_fixture.dart';
 import 'phone_edge/edge_fixture.dart' hide settle;
+import 'support/window_picture.dart';
 import 'viewer_app_fixture.dart';
 
 void main() {
@@ -166,6 +167,29 @@ void main() {
     // Side is Limited: it comes before Work's fuller week.
     expect(value(tester), 'Limited · resets in 3h 11m');
     expect(places(tester), before);
+    await close(tester, rig);
+  });
+
+  // Set HARNESS_PHONE_PICTURES to a folder to write what a person sees on the way: Settings, Accounts, an account's sheet.
+  testWidgets('from Settings to an account: the row, the page with one account '
+      'Limited, and its sheet', (tester) async {
+    await loadPictureFonts(tester);
+    final rig = await phone(tester);
+    await openSettings(tester, rig.app);
+    expect(value(tester), 'Limited · resets in 3h 11m');
+    await takePicture(tester, 'phone-settings-accounts');
+
+    await tapInView(tester, find.text('Accounts'));
+    await frames(tester);
+    // Side's row says it, as the Settings row under the page does.
+    expect(find.text('Side'), findsOneWidget);
+    expect(find.text('Limited · resets in 3h 11m'), findsNWidgets(2));
+    await takePicture(tester, 'phone-accounts-limited');
+
+    await tapInView(tester, find.text('Side'));
+    await frames(tester);
+    expect(find.text('5-hour limit'), findsOneWidget);
+    await takePicture(tester, 'phone-account-sheet-limited');
     await close(tester, rig);
   });
 
@@ -414,6 +438,7 @@ void main() {
 
     testWidgets('is read for its usage: the row and its lines say it, with no '
         'switch, Sign out or sheet', (tester) async {
+      await loadPictureFonts(tester);
       final rig = await older(tester, usage(40));
       await openSettings(tester, rig.app);
       expect(value(tester), '40% used');
@@ -422,6 +447,7 @@ void main() {
       await openAccounts(tester);
       await tester.ensureVisible(on('old', find.text('Old Mac')));
       await frames(tester);
+      await takePicture(tester, 'phone-accounts-older-harness');
       expect(
         on('old', find.text('Claude Code: 40% used · resets in 3d 9h')),
         findsOneWidget,
