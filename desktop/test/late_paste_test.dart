@@ -22,6 +22,9 @@ import 'swarm_state_test.dart' show createApp;
 import 'terminal_clipboard_test.dart' show mount;
 
 final _unread = find.text('Could not read the clipboard. Try Paste again.');
+final _lost = find.text(
+  'Could not read the clipboard. Some of what you typed was not sent.',
+);
 final _notPasted = find.text('Nothing was pasted. Try Paste again.');
 final _kept = find.text('Not sent: the picture is still on its way.');
 
@@ -235,10 +238,30 @@ void main() {
     expect(sent, isEmpty);
     await giveUp(tester);
     expect(sent, ['keys  word']);
-    expect(_unread, findsOneWidget);
+    expect(_lost, findsOneWidget);
+    expect(_unread, findsNothing);
     await enter(tester);
     await wait(tester);
     expect(sent, ['keys  word\r']);
+  });
+
+  pane('a paste given up on after words alone loses none, and says so', (
+    tester,
+  ) async {
+    await paste(tester);
+    session.terminal.textInput(' word');
+    await giveUp(tester);
+    expect(sent, ['keys  word']);
+    expect(_unread, findsOneWidget);
+    // What is lost at the next one is said too, after it.
+    await paste(tester);
+    await enter(tester);
+    await giveUp(tester);
+    await tester.pumpAndSettle();
+    expect(_lost, findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(_lost, findsOneWidget);
   });
 
   for (final (name, data) in const [
@@ -793,6 +816,98 @@ void main() {
     expect(sent, ['picture 3', 'keys a', 'paste text', 'keys \r']);
   });
 
+  picturePane(
+    'a paste made while a picture is read is read before it uploads',
+    (tester) async {
+      wire = const Duration(milliseconds: 200);
+      await paste(tester);
+      session.terminal.textInput('a');
+      await paste(tester);
+      expect(reads, hasLength(1));
+      await picture(tester, 3);
+      await tester.pump();
+      expect(sent, isEmpty);
+      expect(reads, hasLength(2));
+      reads.last.complete('text');
+      await enter(tester);
+      await settle(tester);
+      expect(sent, ['picture 3', 'keys a', 'paste text', 'keys \r']);
+    },
+  );
+
+  picturePane('the same picture pasted again after a word goes again', (
+    tester,
+  ) async {
+    wire = const Duration(milliseconds: 100);
+    await paste(tester);
+    await picture(tester, 3);
+    session.terminal.textInput('a');
+    await paste(tester);
+    await picture(tester, 3);
+    await settle(tester);
+    expect(sent, ['picture 3', 'keys a', 'picture 3']);
+  });
+
+  picturePane('Cancel lets text pasted behind the picture go', (tester) async {
+    wire = const Duration(milliseconds: 200);
+    await paste(tester);
+    await picture(tester, 3);
+    await paste(tester);
+    reads.last.complete('text');
+    await wait(tester);
+    await session.cancelUpload();
+    await settle(tester);
+    expect(sent, ['paste text']);
+  });
+
+  picturePane('Cancel of a dropped file leaves the paste being read', (
+    tester,
+  ) async {
+    wire = null;
+    final file = session.pasteFile('a.txt', Uint8List(3));
+    await paste(tester);
+    session.terminal.textInput('two');
+    await enter(tester);
+    await session.cancelUpload();
+    expect(await file, isFalse);
+    await wait(tester);
+    expect(sent, isEmpty);
+    reads.last.complete('text');
+    await settle(tester, 3);
+    expect(sent, ['paste text', 'keys two\r']);
+  });
+
+  testWidgets('words that wait as the link is lost and the pane closes', (
+    tester,
+  ) async {
+    final closing =
+        TerminalSession(
+            machineId: 'm',
+            agentId: 'a0',
+            agentName: 'a0',
+            engineId: 'claude',
+            send: (_, _) async => true,
+            sendBinary: (_) async => true,
+          )
+          ..status = TerminalSessionStatus.controlling
+          ..streamId = 'stream-a0';
+    unawaited(
+      closing.readPaste(
+        read: () => Completer<String?>().future,
+        deliver: (_) => true,
+        refused: () {},
+        kept: () {},
+        unread: (_, _) {},
+      ),
+    );
+    closing.terminal.textInput('two');
+    closing
+      ..transportLost()
+      ..dispose();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   picturePane('text pasted behind a refused picture goes with the words', (
     tester,
   ) async {
@@ -834,6 +949,7 @@ void main() {
       'bytesWritten': 3,
       'totalBytes': 3,
     });
+    expect(session.uploadProgress!.bytesWritten, 0);
     await says('terminal_paste_image_result', {'outcome': 'clipboard'});
     expect(sent, ['keys \x1b']);
     await says('terminal_chunked_upload_begin_result', {'accepted': true});
@@ -1133,7 +1249,7 @@ void main() {
         kept: () {},
         read: () => read.future,
         deliver: (_) => true,
-        unread: (_) {},
+        unread: (_, _) {},
       ),
       throwsStateError,
     );
@@ -1195,7 +1311,7 @@ void main() {
         kept: () {},
         read: () => Completer<String?>().future,
         deliver: (_) => true,
-        unread: (_) {},
+        unread: (_, _) {},
       ),
     );
     final message = session.sendComposerText('hello');
@@ -1375,20 +1491,25 @@ void main() {
   );
 
   for (final platform in [TargetPlatform.macOS, TargetPlatform.linux]) {
-    testWidgets('$platform: only a Mac read of files holds Enter back', (
-      tester,
-    ) async {
-      final read = Completer<Object?>();
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const channel = MethodChannel('harness/clipboard_image');
-      messenger.setMockMethodCallHandler(channel, (_) => read.future);
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final files = NativeClipboard.readFilePaths();
-      expect(NativeClipboard.reading, platform == TargetPlatform.macOS);
-      read.complete(null);
-      await files;
-      expect(NativeClipboard.reading, isFalse);
-    }, variant: TargetPlatformVariant.only(platform));
+    testWidgets(
+      '$platform: only a Mac read of files or a picture holds Enter back',
+      (tester) async {
+        final read = Completer<Object?>();
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const channel = MethodChannel('harness/clipboard_image');
+        messenger.setMockMethodCallHandler(channel, (_) => read.future);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final picture = NativeClipboard.readImagePng();
+        expect(NativeClipboard.reading, platform == TargetPlatform.macOS);
+        final files = NativeClipboard.readFilePaths();
+        expect(NativeClipboard.reading, platform == TargetPlatform.macOS);
+        read.complete(null);
+        await files;
+        await picture;
+        expect(NativeClipboard.reading, isFalse);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
   }
 }

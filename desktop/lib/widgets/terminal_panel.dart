@@ -2426,13 +2426,14 @@ class _TerminalPanelState extends State<TerminalPanel>
       },
       kept: () {
         if (!stillShown()) return;
-        // Once on screen, however often Enter is pressed.
-        ScaffoldMessenger.maybeOf(context)?.removeCurrentSnackBar();
-        say('Not sent: the picture is still on its way.');
+        sayOnce(
+          ScaffoldMessenger.maybeOf(context),
+          'Not sent: the picture is still on its way.',
+        );
       },
-      unread: (error) {
-        if (stillShown() && !sayIfClipboardUnread(error)) {
-          say('Could not read the clipboard. Try Paste again.');
+      unread: (error, lost) {
+        if (stillShown() && !sayIfClipboardUnread(error, lost: lost)) {
+          say(clipboardUnread(lost: lost));
         }
       },
     );

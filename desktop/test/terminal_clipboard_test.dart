@@ -1159,7 +1159,12 @@ void main() {
       await tester.pump();
 
       expect(input(frames), 'a');
-      expect(find.textContaining('Try Paste again'), findsOneWidget);
+      expect(
+        find.text(
+          'Could not read the clipboard. Some of what you typed was not sent.',
+        ),
+        findsOneWidget,
+      );
       conversion.complete(Uint8List.fromList([1]));
       await tester.pump();
       expect(controls, isNot(contains('terminal_chunked_upload_begin')));

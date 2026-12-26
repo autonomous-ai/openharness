@@ -64,6 +64,7 @@ void main() {
       onDisk: const [],
     ),
     Future<CopiedFiles> Function()? readFiles,
+    Future<Uint8List?> Function()? readImage,
     bool enabled = true,
     int limitBytes = HarnessAttachments.maxBytes,
   }) async {
@@ -82,7 +83,7 @@ void main() {
             enabled: enabled,
             focusNode: focus,
             readFiles: readFiles ?? () async => copied,
-            readImage: () async => image,
+            readImage: readImage ?? () async => image,
             child: TextField(controller: task, focusNode: focus),
           ),
         ),
@@ -117,6 +118,29 @@ void main() {
     expect(names(box.files), [kPastedImageName, 'pasted-image-2.png']);
     debugDefaultTargetPlatformOverride = null;
   });
+
+  for (final code in ['CLIPBOARD_TIMED_OUT', 'CLIPBOARD_READ_FAILED']) {
+    testWidgets('a picture that could not be read is said: $code', (
+      tester,
+    ) async {
+      const runner = MethodChannel('harness/clipboard_image');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        runner,
+        (_) async => throw PlatformException(code: code),
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(runner, null));
+      final box = await mount(tester, readImage: NativeClipboard.readImagePng);
+      await paste(tester);
+      expect(box.files.isEmpty, isTrue);
+      expect(box.task.text, isEmpty);
+      expect(
+        find.text('Could not read the clipboard. Try Paste again.'),
+        findsOneWidget,
+      );
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   testWidgets('text pastes into the task, a picture beside it or not', (
     tester,

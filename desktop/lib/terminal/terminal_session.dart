@@ -103,6 +103,9 @@ class _ReadingPaste {
   /// Its answer comes too late: a key dropped it, or the stream it was for ended.
   bool dropped = false;
 
+  /// Done once the clipboard was read, for the paste behind it to be read at once.
+  final read = Completer<void>();
+
   /// What was read, while it uploads.
   Object? picture;
 
@@ -1356,7 +1359,7 @@ class TerminalSession extends ChangeNotifier {
     var left = false;
     try {
       if (reading != null) {
-        if (!await behindPaste(ends: true) || _keptBack()) return false;
+        if (!await behindPaste(ends: true)) return false;
         took = true;
         _attached = false;
       }
@@ -1414,7 +1417,8 @@ class TerminalSession extends ChangeNotifier {
   /// picture is slower than [_pictureWait].
   ///
   /// A Mac reads it off the main thread, for up to 2 s when the app that owns the clipboard is late (#6256), and takes
-  /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why), or its picture does not
+  /// keys meanwhile. They wait and go after the paste. When none comes ([unread] says why, and whether anything that
+  /// waited was lost), or its picture does not
   /// reach the agent, what was typed goes up to the first key that ends a line: an agent would get half a prompt, a
   /// shell would run half a command. Other systems have no such limit on the read, so nothing waits for it there.
   ///
@@ -1424,7 +1428,7 @@ class TerminalSession extends ChangeNotifier {
     required FutureOr<bool> Function(Object? value) deliver,
     required void Function() refused,
     required void Function() kept,
-    required void Function(PlatformException error) unread,
+    required void Function(PlatformException error, bool lost) unread,
     Object? uploading,
   }) async {
     if (!acceptsInput) return;
@@ -1434,7 +1438,7 @@ class TerminalSession extends ChangeNotifier {
       if (waiting.isEmpty ? before.picture != null : !waiting.last.again) {
         final same = waiting.isEmpty ? before.picture : null;
         // The clipboard as it is now, not as it is once an upload is through. While its owner is late it is asked once.
-        final copied = before.picture == null ? null : (read()..ignore());
+        final copied = before.read.future.then((_) => read())..ignore();
         waiting.add((
           ends: false,
           again: true,
@@ -1442,7 +1446,7 @@ class TerminalSession extends ChangeNotifier {
             if (!goes) return;
             unawaited(
               readPaste(
-                read: copied == null ? read : () => copied,
+                read: () => copied,
                 deliver: deliver,
                 refused: refused,
                 kept: kept,
@@ -1460,6 +1464,7 @@ class TerminalSession extends ChangeNotifier {
     if (holds) _readingPaste = reading;
     try {
       final value = await read();
+      reading.read.complete();
       // An upload takes no place among the keys: those before it are to have left.
       if (holds && value is Uint8List) await _inOrder(() async => true);
       if (reading.dropped) return;
@@ -1472,7 +1477,7 @@ class TerminalSession extends ChangeNotifier {
       final FutureOr<bool> delivered = again ? true : deliver(value);
       final bool pasted;
       if (delivered is Future<bool>) {
-        if (holds && !reading.dropped) {
+        if (holds) {
           reading.picture = value;
           _readingPaste = reading;
         }
@@ -1482,8 +1487,7 @@ class TerminalSession extends ChangeNotifier {
         if (reading.dropped || !holds) return;
         if (through == null) {
           _slowPicture = reading..kept = kept;
-          _letGo(reading, pasted: false, again: true);
-          if (reading.waiting.any((waited) => waited.ends)) kept();
+          if (_letGo(reading, pasted: false, again: true)) kept();
           pasted = await delivered;
           if (!identical(_slowPicture, reading)) return;
           _slowPicture = null;
@@ -1498,8 +1502,7 @@ class TerminalSession extends ChangeNotifier {
       if (!pasted) refused();
     } on PlatformException catch (error) {
       if (reading.dropped) return;
-      _letGo(reading, pasted: false);
-      unread(error);
+      unread(error, _letGo(reading, pasted: false));
     } finally {
       // Any other error of the read: nothing may wait for ever.
       if (identical(_readingPaste, reading)) _drop(reading);
@@ -1513,13 +1516,17 @@ class TerminalSession extends ChangeNotifier {
   }
 
   /// Lets go what waited for [reading], in its order; one more paste goes when [again], which it does when [pasted].
-  void _letGo(_ReadingPaste reading, {required bool pasted, bool? again}) {
+  /// Answers whether something did not go.
+  bool _letGo(_ReadingPaste reading, {required bool pasted, bool? again}) {
     _readingPaste = null;
-    var goes = true;
+    var goes = true, lost = false;
     for (final waited in reading.waiting) {
       goes = goes && (pasted || !waited.ends);
-      waited.go(goes && ((again ?? pasted) || !waited.again));
+      final went = goes && ((again ?? pasted) || !waited.again);
+      lost |= !went;
+      waited.go(went);
     }
+    return lost;
   }
 
   /// What waited for [reading] goes nowhere, nor does its paste.
@@ -1933,7 +1940,9 @@ class TerminalSession extends ChangeNotifier {
               _onTerminalOutput(data);
             } else {
               // After the stream's end is known, if that is why.
-              scheduleMicrotask(() => _noteNotSent(data));
+              scheduleMicrotask(() {
+                if (!_disposed) _noteNotSent(data);
+              });
             }
           },
         ));

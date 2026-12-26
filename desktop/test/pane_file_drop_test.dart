@@ -64,7 +64,7 @@ class _LatePaste {
           unawaited(pane.session.pasteText(text! as String));
           return true;
         },
-        unread: (_) {},
+        unread: (_, _) {},
       ),
     );
     return pane;
