@@ -4355,6 +4355,7 @@ describe('an agent that stops at its limit', () => {
       it.each<[string, () => AgentView]>([
         ['none yet', () => row({ sessionId: '', transcriptPath: null })],
         ['the one before', () => row({ sessionId: OTHER_SESSION, transcriptPath: join(dirname(path), `${OTHER_SESSION}.jsonl`) })],
+        ['its file before', () => row({ transcriptPath: join(dirname(path), `${OTHER_SESSION}.jsonl`) })],
         ['a shell', () => row({ engine: 'terminal', sessionId: '', transcriptPath: null })],
       ])('one that stopped in a conversation the service has not been told of, but %s, is answered with its limit', async (_, was) => {
         begin({ live: async () => [agent] })
@@ -4423,6 +4424,20 @@ describe('an agent that stops at its limit', () => {
         service.tell({ kind: 'running', session: { ...row({ sessionId: '', transcriptPath: null }), frameEpoch: 'core:7' } })
         await ask()
         expect(put.mock.calls.map(([session]) => (session as AgentView).frameEpoch)).toEqual(put.mock.calls.map(() => 'core:7'))
+      })
+
+      it('one the core says as the service was told it is not told of again', async () => {
+        const put = vi.fn(), live = vi.fn(async () => [agent])
+        service = started({ now: Date.now, live, door: door({ look: async () => IDLE, settled: async () => IDLE }) }, '', put)
+        writeFileSync(path, refused(Date.now()))
+        service.tell({ kind: 'running', session: agent })
+        await soon(() => { expect(last()).toMatchObject({ show: 'choice' }) })
+        const told = put.mock.calls.length
+        const answer = await ask()
+        expect(answer).toMatchObject({ agents: [{ id: 'one', limit: LIMIT }] })
+        expect(answer).not.toHaveProperty('unread')
+        expect(live).toHaveBeenCalledOnce()
+        expect(put.mock.calls).toHaveLength(told)
       })
 
       it('its switch says who asked for it while it is under way', async () => {
