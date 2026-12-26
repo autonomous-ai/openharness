@@ -5274,7 +5274,18 @@ class _TerminalPageState extends State<TerminalPage>
               );
             } else {
               Navigator.of(context).push(
-                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
+                phoneRoute(
+                  (_) => AccountsPage(
+                    notifier: widget.notifier,
+                    opensOn: (
+                      machineId: widget.machineId,
+                      accountId: account.accounts
+                          .where(account.isOn)
+                          .firstOrNull
+                          ?.id,
+                    ),
+                  ),
+                ),
               );
             }
           },

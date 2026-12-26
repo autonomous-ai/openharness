@@ -111,8 +111,9 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
     return SettingsRow(
       title: 'Accounts',
       value: _said,
-      onTap: () => Navigator.of(context)
-          .push(phoneRoute((_) => AccountsPage(notifier: _notifier))),
+      onTap: () =>
+          Navigator.of(context)
+              .push(phoneRoute((_) => AccountsPage(notifier: _notifier))),
     );
   }
 
@@ -158,6 +159,9 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
   }
 }
 
+/// A computer, by its id, and one of its accounts where that is known.
+typedef AccountsPlace = ({String machineId, String? accountId});
+
 /// Settings ▸ Accounts: the Claude Code and Codex accounts on each of the person's computers, what is used of them, and
 /// the one new agents start on. An account is added and signed in to as on the Desktop's page: its computer runs the
 /// login, and its page opens on the phone.
@@ -171,8 +175,9 @@ class AccountsPage extends StatefulWidget {
 
   final AppNotifier notifier;
 
-  /// The computer whose accounts are brought into view as it opens, by its id.
-  final String? opensOn;
+  /// What is brought into view as it opens: the account, where it is known and its computer's list has it, else that
+  /// computer's accounts.
+  final AccountsPlace? opensOn;
 
   /// The account it begins to sign in to, as that row's `Sign in` does: as it opens, or once a list has it.
   final SignInFinder? signInTo;
@@ -204,7 +209,7 @@ class _AccountsPageState extends State<AccountsPage>
   /// Until every list that can be read is, what is over [AccountsPage.opensOn]'s section grows, and it is brought into
   /// view again.
   late bool _follows = widget.notifier.accountsMachines.any(
-    (each) => each.machine.machineId == widget.opensOn,
+    (each) => each.machine.machineId == widget.opensOn?.machineId,
   );
   final _opensOn = GlobalKey();
 
@@ -359,12 +364,14 @@ class _AccountsPageState extends State<AccountsPage>
     return null;
   }
 
-  Widget _computer(MachineState machine) {
+  Widget _computer(MachineState machine, {String? opensAt}) {
     final id = machine.machine.machineId;
     return _ComputerAccounts(
       key: ValueKey('accounts-$id'),
       accounts: _accounts,
       olderUsage: widget.notifier.olderUsage,
+      opensAt: opensAt,
+      opensOn: _opensOn,
       machine: machine,
       adding: _adding,
       addError: _addError,
@@ -378,6 +385,24 @@ class _AccountsPageState extends State<AccountsPage>
         ),
       ),
     );
+  }
+
+  /// [machine]'s accounts, with what [AccountsPage.opensOn] brings into view: its account's row once the list has it,
+  /// else the computer.
+  Widget _placed(MachineState machine) {
+    final place = widget.opensOn;
+    if (place == null || place.machineId != machine.machine.machineId) {
+      return _computer(machine);
+    }
+    final account = place.accountId;
+    final listed =
+        account != null &&
+        _accounts
+            .of(place.machineId)
+            .any((engine) => engine.accounts.any((each) => each.id == account));
+    return listed
+        ? _computer(machine, opensAt: account)
+        : KeyedSubtree(key: _opensOn, child: _computer(machine));
   }
 
   @override
@@ -418,12 +443,7 @@ class _AccountsPageState extends State<AccountsPage>
                               const _Line(kLinkComputer, top: 22),
                             for (final machine
                                 in widget.notifier.accountsMachines)
-                              KeyedSubtree(
-                                key: machine.machine.machineId == widget.opensOn
-                                    ? _opensOn
-                                    : null,
-                                child: _computer(machine),
-                              ),
+                              _placed(machine),
                           ],
                         ),
                       );
@@ -448,6 +468,8 @@ class _ComputerAccounts extends StatelessWidget {
     super.key,
     required this.accounts,
     required this.olderUsage,
+    required this.opensAt,
+    required this.opensOn,
     required this.machine,
     required this.adding,
     required this.addError,
@@ -459,6 +481,10 @@ class _ComputerAccounts extends StatelessWidget {
 
   /// What a Harness from before accounts says of its accounts' usage, in place of its accounts.
   final UsageController olderUsage;
+
+  /// The account whose row is brought into view as the page opens, by [opensOn].
+  final String? opensAt;
+  final GlobalKey opensOn;
   final MachineState machine;
 
   /// Where an account is being added, on any computer: nothing here can be pressed meanwhile.
@@ -533,7 +559,10 @@ class _ComputerAccounts extends StatelessWidget {
                   SettingsGroup(
                     children: [
                       for (final account in engine.accounts) ...[
-                        _row(context, engine, account),
+                        KeyedSubtree(
+                          key: account.id == opensAt ? opensOn : null,
+                          child: _row(context, engine, account),
+                        ),
                         if (engine.moving case final moving?
                             when moving.to == account.id)
                           _MoveLine(

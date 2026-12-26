@@ -153,7 +153,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         phoneRoute(
           (_) => AccountsPage(
             notifier: notifier,
-            opensOn: widget.machineId,
+            opensOn: (machineId: widget.machineId, accountId: choice.state.to),
             signInTo: signInTo,
           ),
         ),

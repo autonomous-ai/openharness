@@ -114,7 +114,10 @@ void main() {
     double scale = 1,
   }) async {
     await tester.pumpWidget(
-      phoneApp(textScale: scale, Scaffold(body: SettingsPage(notifier: app))),
+      phoneApp(
+        textScale: scale,
+        Scaffold(body: SettingsPage(notifier: app)),
+      ),
     );
     await frames(tester);
   }
@@ -403,32 +406,35 @@ void main() {
       await close(tester, rig);
     });
 
-    testWidgets('one that does not answer says so, and one that could not reach '
-        'its lab says why', (tester) async {
-      var rig = await older(tester, refusal('TIMEOUT'));
-      await openSettings(tester, rig.app);
-      expect(value(tester), '26% used');
-      await openAccounts(tester);
-      await tester.ensureVisible(on('old', find.text('Old Mac')));
-      await frames(tester);
-      expect(on('old', find.text('No answer')), findsOneWidget);
-      await close(tester, rig);
+    testWidgets(
+      'one that does not answer says so, and one that could not reach '
+      'its lab says why',
+      (tester) async {
+        var rig = await older(tester, refusal('TIMEOUT'));
+        await openSettings(tester, rig.app);
+        expect(value(tester), '26% used');
+        await openAccounts(tester);
+        await tester.ensureVisible(on('old', find.text('Old Mac')));
+        await frames(tester);
+        expect(on('old', find.text('No answer')), findsOneWidget);
+        await close(tester, rig);
 
-      rig = await older(tester, {
-        'providers': [
-          {'provider': 'claude', 'outcome': 'unreachable'},
-        ],
-      });
-      await openSettings(tester, rig.app);
-      await openAccounts(tester);
-      await tester.ensureVisible(on('old', find.text('Old Mac')));
-      await frames(tester);
-      expect(
-        on('old', find.text('Claude Code: Could not reach Claude')),
-        findsOneWidget,
-      );
-      await close(tester, rig);
-    });
+        rig = await older(tester, {
+          'providers': [
+            {'provider': 'claude', 'outcome': 'unreachable'},
+          ],
+        });
+        await openSettings(tester, rig.app);
+        await openAccounts(tester);
+        await tester.ensureVisible(on('old', find.text('Old Mac')));
+        await frames(tester);
+        expect(
+          on('old', find.text('Claude Code: Could not reach Claude')),
+          findsOneWidget,
+        );
+        await close(tester, rig);
+      },
+    );
 
     testWidgets('gone offline, it leaves the value it gave', (tester) async {
       final rig = await older(tester, usage(40));
