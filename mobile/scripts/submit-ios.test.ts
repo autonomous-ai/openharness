@@ -2042,3 +2042,28 @@ test("the store's text is printed without control characters, its spaces kept: A
   assert.ok(dry.out.includes('"Prepared 2Jdescription."'), dry.out);
   assert.doesNotMatch(dry.out, control);
 });
+
+test('a path the stop of a long list names is printed as the store was asked for it: an id holding ESC reaches the terminal encoded', async (t) => {
+  const control = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+  const at = '/v2/appAvailabilities/availability-1%1B[2J/territoryAvailabilities';
+  const row = (i: number) => ({
+    type: 'territoryAvailabilities', id: `ta-${i}`, attributes: { available: true }, relationships: { territory: { data: { type: 'territories', id: `T${i}` } } },
+  });
+  const rows = await rig(t, (s) => { s.availability = { id: 'availability-1\u001b[2J', availableInNewTerritories: true }; });
+  rows.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities')
+    ? { status: 200, body: { data: Array.from({ length: 201 }, (_, i) => row(i)), links: { self: `${rows.srv.url}${e.path}` } } }
+    : null);
+  const wide = await go(rows, args(rows));
+  assert.equal(wide.code, 1, wide.out);
+  assert.ok(wide.out.includes(`stopped at 1 countries: more than 200 rows in a page at ${at}`), wide.out);
+  assert.doesNotMatch(wide.out, control);
+
+  const pages = await rig(t, (s) => { s.availability = { id: 'availability-1\u001b[2J', availableInNewTerritories: true }; });
+  pages.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities')
+    ? { status: 200, body: { data: [row(0)], links: { self: `${pages.srv.url}${e.path}`, next: `${pages.srv.url}${e.path}?cursor=1` } } }
+    : null);
+  const long = await go(pages, args(pages));
+  assert.equal(long.code, 1, long.out);
+  assert.ok(long.out.includes(`stopped at 1 countries: more than 40 pages at ${at}`), long.out);
+  assert.doesNotMatch(long.out, control);
+});
