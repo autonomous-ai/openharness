@@ -7299,8 +7299,8 @@ class AppNotifier extends ChangeNotifier {
     onTurnEnded = usage.turnEnded;
     // A computer found to be from before accounts is asked as its list says so.
     addListener(usage.machinesChanged);
-    // After the frame that opened it: with nobody to ask, the answer lands at once, and a redraw asked for inside a build
-    // is refused.
+    // After the frame that opened it: a computer no longer kept is forgotten at once, and a redraw asked for inside a
+    // build is refused.
     scheduleMicrotask(() {
       if (!identical(_olderUsage, usage) || _olderUsageOpen.isEmpty) return;
       created ? unawaited(usage.refresh()) : usage.resume();

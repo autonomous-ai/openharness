@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
 /// The one model both vendors are read into, and the two parsers every figure
-/// on the Usage page passes through. A figure here is only ever as right as
+/// on the phone passes through. A figure here is only ever as right as
 /// these are, so the edges are pinned rather than trusted.
 void main() {
   final now = DateTime(2026, 9, 27, 12);
@@ -21,56 +21,28 @@ void main() {
     );
   });
 
-  group('resetsInLabel', () {
-    UsageWindow resetting(Duration? after) => UsageWindow(
-      label: 'Session',
-      usedPercent: 10,
-      resetsAt: after == null ? null : now.add(after),
-    );
+  group('countdownLabel', () {
+    String? resetting(Duration? after) =>
+        countdownLabel(after == null ? null : now.add(after), now);
 
     test('says nothing when the vendor gave no reset time', () {
       // Null is not zero: "resets in 0m" for an answer never given would be a
       // measurement invented out of a silence.
-      expect(resetting(null).resetsInLabel(now: now), isNull);
+      expect(resetting(null), isNull);
     });
 
     test(
       'says nothing once the reset has passed, or is under a minute off',
       () {
-        expect(
-          resetting(const Duration(minutes: -5)).resetsInLabel(now: now),
-          isNull,
-        );
-        expect(
-          resetting(const Duration(seconds: 59)).resetsInLabel(now: now),
-          isNull,
-        );
+        expect(resetting(const Duration(minutes: -5)), isNull);
+        expect(resetting(const Duration(seconds: 59)), isNull);
       },
     );
 
     test('minutes under an hour, hours and minutes under a day, then days', () {
-      expect(
-        resetting(const Duration(minutes: 43)).resetsInLabel(now: now),
-        '43m',
-      );
-      expect(
-        resetting(const Duration(hours: 4, minutes: 34))
-            .resetsInLabel(now: now),
-        '4h 34m',
-      );
-      expect(
-        resetting(const Duration(days: 5, hours: 11)).resetsInLabel(now: now),
-        '5d 11h',
-      );
-    });
-
-    test('reads the wall clock when no time is passed in', () {
-      final window = UsageWindow(
-        label: 'Weekly',
-        usedPercent: 1,
-        resetsAt: DateTime.now().add(const Duration(hours: 2, minutes: 30)),
-      );
-      expect(window.resetsInLabel(), anyOf('2h 29m', '2h 30m'));
+      expect(resetting(const Duration(minutes: 43)), '43m');
+      expect(resetting(const Duration(hours: 4, minutes: 34)), '4h 34m');
+      expect(resetting(const Duration(days: 5, hours: 11)), '5d 11h');
     });
   });
 

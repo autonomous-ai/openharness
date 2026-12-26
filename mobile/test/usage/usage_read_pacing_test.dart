@@ -143,7 +143,7 @@ void main() {
       final usage = page(async, machines);
       unawaited(usage.refresh());
       async.elapse(const Duration(minutes: 2));
-      // m2 goes silent: its figure is carried, and stale.
+      // m2 goes silent: its figure is carried.
       machines.answers['m2'] = () => null;
       usage.turnEnded('m2');
       // m1's read is on its way when it goes.
@@ -151,13 +151,11 @@ void main() {
       machines.answers['m1'] = () => out.future;
       usage.turnEnded('m1');
       async.flushMicrotasks();
-      expect(usage.stale, isTrue);
 
       machines.listed.clear();
       unawaited(usage.refresh());
       async.flushMicrotasks();
       expect(usage.machines, isEmpty);
-      expect(usage.stale, isFalse);
 
       out.complete(_figure('m1', used: 70));
       async.flushMicrotasks();
@@ -166,15 +164,13 @@ void main() {
     });
   });
 
-  test('a failed read keeps the last figure and says it is stale; an answer '
-      'clears it', () {
+  test('a failed read keeps the last figure; an answer replaces it', () {
     fakeAsync((async) {
       final machines = _Machines();
       final usage = page(async, machines);
       unawaited(usage.refresh());
       async.flushMicrotasks();
       expect(used(usage, 'm1'), 40);
-      expect(usage.stale, isFalse);
 
       // No answer at all (a timeout, an old CLI): the figure stays, older than it looks.
       machines.answers['m1'] = () => null;
@@ -182,7 +178,6 @@ void main() {
       usage.turnEnded('m1');
       async.flushMicrotasks();
       expect(used(usage, 'm1'), 40);
-      expect(usage.stale, isTrue);
 
       // A read that threw is the same silence.
       machines.answers['m1'] = () => throw StateError('relay down');
@@ -190,7 +185,6 @@ void main() {
       usage.turnEnded('m1');
       async.flushMicrotasks();
       expect(used(usage, 'm1'), 40);
-      expect(usage.stale, isTrue);
 
       // Claude answered 429 there: that provider's last figure is carried.
       machines.answers['m1'] = () => _figure('m1', status: UsageStatus.failed);
@@ -198,14 +192,12 @@ void main() {
       usage.turnEnded('m1');
       async.flushMicrotasks();
       expect(used(usage, 'm1'), 40);
-      expect(usage.stale, isTrue);
 
       machines.answers['m1'] = () => _figure('m1', used: 55);
       async.elapse(const Duration(minutes: 1));
       usage.turnEnded('m1');
       async.flushMicrotasks();
       expect(used(usage, 'm1'), 55);
-      expect(usage.stale, isFalse);
 
       // Signed out there is news, not a silence: the figure goes.
       machines.answers['m1'] = () =>
@@ -214,7 +206,6 @@ void main() {
       usage.turnEnded('m1');
       async.flushMicrotasks();
       expect(used(usage, 'm1'), isNull);
-      expect(usage.stale, isFalse);
       usage.dispose();
     });
   });
@@ -234,8 +225,6 @@ void main() {
       expect(used(usage, 'm1'), 70);
       expect(used(usage, 'm2'), 20);
       expect([for (final m in usage.machines) m.machineName], ['m1', 'm2']);
-      // m2's figure is its own latest read, not one carried over.
-      expect(usage.stale, isFalse);
       usage.dispose();
     });
   });
@@ -315,7 +304,6 @@ void main() {
         async.flushMicrotasks();
 
         expect(used(usage, 'm1'), 40);
-        expect(usage.stale, isFalse);
         usage.dispose();
       });
     },

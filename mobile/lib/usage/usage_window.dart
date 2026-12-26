@@ -70,19 +70,13 @@ class UsageWindow {
   /// model, never the account, so it never makes the account Limited ([spentUntil]).
   final bool oneModel;
 
-  /// The countdown as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null
-  /// when there is no reset time or it has already passed.
-  ///
-  /// Minute granularity on purpose: the Usage page redraws once a minute while
-  /// it is open, so a seconds figure would be wrong for most of its life.
-  String? resetsInLabel({DateTime? now}) =>
-      countdownLabel(resetsAt, now ?? DateTime.now());
-
   /// `20% used`, as the desktop words it.
   String get usedLabel => '${percentUsed(usedPercent)} used';
 }
 
-/// The time to [at] as [UsageWindow.resetsInLabel] prints it.
+/// The countdown to [at] as the rail prints it — `4h 34m`, `5d 11h`, `43m` — or null when there is none or it has
+/// passed. Minute granularity on purpose: Accounts redraws once a minute while it is open, so a seconds figure would be
+/// wrong for most of its life.
 String? countdownLabel(DateTime? at, DateTime now) {
   if (at == null) return null;
   final left = at.difference(now);
