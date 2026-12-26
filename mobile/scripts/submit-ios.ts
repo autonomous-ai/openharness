@@ -252,6 +252,13 @@ function jwt(c: Creds, iat: number, exp: number): string {
   return `${signed}.${sign('sha256', Buffer.from(signed), { key: c.key, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`;
 }
 
+// The store's text as it may be printed: without control characters (C0, DEL and C1), as ESC and CSI
+// start a terminal's commands and a line end would start a line this script never wrote. Every print
+// of the store's text goes through it but the values already held to a fixed list or shape.
+function plain(value: unknown): string {
+  return String(value).replace(/\p{Cc}/gu, '');
+}
+
 // Apple's error answers are printed as status, code and title only: a detail can quote what was sent.
 function appleError(status: number, text: string): string {
   let errors: { code?: unknown; title?: unknown }[] = [];
@@ -260,7 +267,7 @@ function appleError(status: number, text: string): string {
   } catch {
     // Not JSON: the status says enough.
   }
-  return [`status ${status}`, ...errors.slice(0, 3).map((e) => `code ${String(e.code)}, title ${String(e.title)}`)].join('; ');
+  return [`status ${status}`, ...errors.slice(0, 3).map((e) => `code ${plain(e.code)}, title ${plain(e.title)}`)].join('; ');
 }
 
 // An answer's body, read as it comes so that one past its bound stops the run before it is all in
@@ -601,11 +608,11 @@ async function readAgain(ctx: Ctx, versionId: string, want: {
 }): Promise<void> {
   const differ: string[] = [];
   const v = (await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data;
-  if (v.attributes.releaseType !== want.releaseType) differ.push(`the release choice is ${v.attributes.releaseType}`);
+  if (v.attributes.releaseType !== want.releaseType) differ.push(`the release choice is ${plain(v.attributes.releaseType)}`);
   if ((await ctx.api.one(`/v1/appStoreVersions/${versionId}/build`))?.id !== want.buildId) differ.push('another build is on it');
   const all = await localizations(ctx, versionId);
   const others = all.map((l) => l.attributes.locale).filter((l) => l !== LOCALE);
-  if (others.length) differ.push(`it has texts in ${others.join(', ')}`);
+  if (others.length) differ.push(`it has texts in ${plain(others.join(', '))}`);
   const loc = all.find((l) => l.attributes.locale === LOCALE);
   for (const [k, text] of Object.entries(want.texts)) if (loc?.attributes[k] !== text) differ.push(`${k} is not as given`);
   if (want.order) {
@@ -640,7 +647,7 @@ async function countriesStep(ctx: Ctx, appId: string, file: Map<string, boolean>
     if (!store.has(territory)) differ.push(`${territory} is not in the store`);
     else if (store.get(territory) !== on) differ.push(`${territory} is ${onOff(store.get(territory))} in the store, ${onOff(on)} in the file`);
   }
-  for (const territory of store.keys()) if (!file.has(territory)) differ.push(`${territory} is not in the file`);
+  for (const territory of store.keys()) if (!file.has(territory)) differ.push(`${plain(territory)} is not in the file`);
   if (differ.length) stop(`${differ.length} differ from the file: ${differ.slice(0, 10).join('; ')}${differ.length > 10 ? '; and more' : ''}`);
   const on = [...file.values()].filter(Boolean).length;
   ctx.log(`1 countries: as the file says, ${on} of ${file.size} on`);
@@ -658,10 +665,10 @@ async function buildStep(ctx: Ctx, appId: string, version: string, number: strin
   // The docs don't say the filter matches exactly: only that number counts.
   const numbered = res.data.filter((b) => b.attributes?.version === number);
   const mine = numbered.filter((b) => versionOf(b) === version);
-  if (!mine.length) stop(numbered.length ? `build ${number} is ${numbered.map(versionOf).join(', ')}'s, not ${version}'s` : `no build ${number} of ${version}`);
+  if (!mine.length) stop(numbered.length ? `build ${number} is ${plain(numbered.map(versionOf).join(', '))}'s, not ${version}'s` : `no build ${number} of ${version}`);
   if (mine.length > 1) stop(`${mine.length} builds ${number} of ${version}; which one goes is not for this script to pick`);
   const b = mine[0].attributes;
-  if (b.processingState !== 'VALID') stop(`build ${number} is ${b.processingState}, not VALID`);
+  if (b.processingState !== 'VALID') stop(`build ${number} is ${plain(b.processingState)}, not VALID`);
   // Either is VALID and still can't go to review.
   if (b.expired === true) stop(`build ${number} has expired`);
   if (b.buildAudienceType === 'INTERNAL_ONLY') stop(`build ${number} is for internal testing only`);
@@ -686,7 +693,7 @@ async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{
     const other = items.find((i) => !record || i.relationships?.appStoreVersion?.data?.id !== record.id);
     if (other) {
       const held = versions.find((v) => v.id === other.relationships?.appStoreVersion?.data?.id);
-      stop(`an open review submission (${s.attributes.state}) holds ${held ? held.attributes.versionString : 'something else'}; it is left as it is`);
+      stop(`an open review submission (${plain(s.attributes.state)}) holds ${held ? plain(held.attributes.versionString) : 'something else'}; it is left as it is`);
     }
     submission = s;
     holdsRecord = items.length > 0;
@@ -696,8 +703,8 @@ async function inFlightStep(ctx: Ctx, appId: string, version: string): Promise<{
   // lets it go on: READY_FOR_REVIEW beside an empty draft waits somewhere else.
   const drafted = (v: Resource) => v === named && stateOf(v) === 'READY_FOR_REVIEW' && submission?.attributes.state === 'READY_FOR_REVIEW' && holdsRecord;
   const busy = versions.find((v) => IN_FLIGHT.has(stateOf(v)) && !drafted(v));
-  if (busy) stop(`${busy.attributes.versionString} is ${stateOf(busy)}; nothing here cancels or releases it`);
-  if (named && !EDITABLE.has(stateOf(named)) && !drafted(named)) stop(`${version} is ${stateOf(named)}; a version is filled in only while it is being prepared`);
+  if (busy) stop(`${plain(busy.attributes.versionString)} is ${stateOf(busy)}; nothing here cancels or releases it`);
+  if (named && !EDITABLE.has(stateOf(named)) && !drafted(named)) stop(`${version} is ${plain(stateOf(named))}; a version is filled in only while it is being prepared`);
   ctx.log(`3 in flight: ${named && drafted(named) ? `only ${version}, in its draft submission` : 'nothing'}`);
   return { record, live, submission };
 }
@@ -736,7 +743,7 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
       if (!asset) continue;
       const name = `${type}/${String(saved.length + 1).padStart(2, '0')}-${path.basename(shot.attributes.fileName)}`;
       const url = String(asset.templateUrl).replace('{w}', asset.width).replace('{h}', asset.height).replace('{f}', 'png');
-      const bytes = await fileServer(`fetching ${name}`, url);
+      const bytes = await fileServer(`fetching ${plain(name)}`, url);
       mkdirSync(path.join(dir, type), { recursive: true, mode: 0o700 });
       writeFileSync(path.join(dir, name), bytes, { mode: 0o600 });
       saved.push(name);
@@ -771,7 +778,7 @@ async function recordStep(ctx: Ctx, appId: string, version: string, record: Reso
     return record.id;
   }
   if (record) {
-    const was = record.attributes.versionString;
+    const was = plain(record.attributes.versionString);
     if (ctx.dry) {
       ctx.log(`5 record: would rename ${was} to ${version}`);
       return record.id;
@@ -813,7 +820,7 @@ async function releaseStep(ctx: Ctx, versionId: string | undefined, wanted: stri
   const read = async () => (versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data.attributes.releaseType : undefined);
   const stands = await read();
   if (stands === wanted) return ctx.log(`6 release: ${wanted}`);
-  if (ctx.dry) return ctx.log(`6 release: would be ${wanted} (stands: ${stands ?? 'none'})`);
+  if (ctx.dry) return ctx.log(`6 release: would be ${wanted} (stands: ${plain(stands ?? 'none')})`);
   await change(ctx, `the release choice ${wanted}`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${versionId}`, {
     data: { type: 'appStoreVersions', id: versionId, attributes: { releaseType: wanted } },
   }), async () => yes((await read()) === wanted));
@@ -838,10 +845,10 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: bool
   // Texts in another language would go to review as they stand, What's New empty: only en-US is filled.
   const all = await localizations(ctx, versionId);
   const locales: string[] = all.map((l) => l.attributes.locale);
-  if (locales.length) ctx.log(`8 texts: languages: ${locales.join(', ')}`);
+  if (locales.length) ctx.log(`8 texts: languages: ${plain(locales.join(', '))}`);
   const others = locales.filter((l) => l !== LOCALE);
   if (locales.includes(LOCALE) && others.length) {
-    problem(ctx, `the record also has texts in ${others.join(', ')}, which this script doesn't fill: remove them on the website, then run again`);
+    problem(ctx, `the record also has texts in ${plain(others.join(', '))}, which this script doesn't fill: remove them on the website, then run again`);
   }
   if (!texts) return ctx.log('8 texts: none given');
   const keys = Object.keys(texts) as TextKey[];
@@ -854,7 +861,7 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: bool
   for (const k of keys) {
     const head = `8 texts: ${k}, ${measure(k, texts[k] as string)}`;
     if (!differ.includes(k)) ctx.log(`${head}: as given`);
-    else ctx.log(`${head}\n    ${fromLive ? 'on sale: ' : 'stands:  '} ${JSON.stringify(stands(k))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
+    else ctx.log(`${head}\n    ${fromLive ? 'on sale: ' : 'stands:  '} ${plain(JSON.stringify(stands(k)))}\n    ${ctx.dry ? 'would be' : 'becomes'}: ${JSON.stringify(texts[k])}`);
   }
   if (!differ.length || ctx.dry) return;
   const id = loc.id;
@@ -870,7 +877,7 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: bool
   } catch (e) {
     if (!(e instanceof Stop) || !held) throw e;
     const shown = differ.filter((k) => held?.attributes?.[k] !== texts[k]);
-    stop(`${e.message}${shown.map((k) => `\n  ${k}\n    holds: ${JSON.stringify(held?.attributes?.[k] ?? null)}\n    sent:  ${JSON.stringify(texts[k])}`).join('')}`);
+    stop(`${e.message}${shown.map((k) => `\n  ${k}\n    holds: ${plain(JSON.stringify(held?.attributes?.[k] ?? null))}\n    sent:  ${JSON.stringify(texts[k])}`).join('')}`);
   }
   ctx.log(`8 texts: ${differ.join(', ')} written, read back`);
 }
@@ -964,7 +971,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
 }
 
 async function removePicture(ctx: Ctx, type: string, setId: string, shot: Resource): Promise<void> {
-  await change(ctx, `${type}/${shot.attributes.fileName} removed`, () => ctx.api.write('DELETE', `/v1/appScreenshots/${shot.id}`),
+  await change(ctx, `${type}/${plain(shot.attributes.fileName)} removed`, () => ctx.api.write('DELETE', `/v1/appScreenshots/${shot.id}`),
     async () => yes(!(await picturesIn(ctx, setId)).some((s) => s.id === shot.id)));
 }
 
@@ -1014,12 +1021,12 @@ async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Pro
     const state = a.assetDeliveryState?.state;
     if (state === 'FAILED') {
       const codes = (a.assetDeliveryState.errors ?? []).map((e: { code?: string }) => e.code).join(', ');
-      stop(`${name} ended FAILED${codes ? ` (${codes})` : ''}; the old pictures stay`);
+      stop(`${name} ended FAILED${codes ? ` (${plain(codes)})` : ''}; the old pictures stay`);
     }
     if (state !== 'COMPLETE') return undefined;
     // Read back at its size: the store's image is the file's.
     if (a.imageAsset?.width !== file.width || a.imageAsset?.height !== file.height) {
-      stop(`${name} reads back at ${a.imageAsset?.width} x ${a.imageAsset?.height}, not ${file.width} x ${file.height}`);
+      stop(`${name} reads back at ${plain(a.imageAsset?.width)} x ${plain(a.imageAsset?.height)}, not ${file.width} x ${file.height}`);
     }
     return true;
   });
