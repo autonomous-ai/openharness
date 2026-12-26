@@ -99,6 +99,30 @@ void main() {
       read({'selectedModel': opus, 'modelEffort': 'low'}).modelEffort,
       'high',
     );
+    // Nothing that would draw unseen or move the text: bidi marks, zero-width, line separators, C1 controls.
+    for (final id in [
+      'claude-opus-5-6\u2028Approved',
+      '\u202Eclaude-opus-5-6',
+      'claude-opus\u200b-5-6',
+      'claude-opus-5-6\u2066',
+      'claude-opus-5-6\u0085',
+      'claude-opus-5-6\ufeff',
+      'claude\u00ad-opus-5-6',
+      'claude-opus-5-6\u{E0041}',
+      'claude-opus\ufff9-5-6',
+    ]) {
+      expect(
+        read({'selectedModel': opus, 'modelId': id}).modelName,
+        'Opus',
+        reason: id,
+      );
+    }
+    // selectedModel's own level is bounded as the field's is.
+    expect(
+      read({'selectedModel': 'runtime-v1:a:claude:opus@${'x' * 33}'})
+          .modelEffort,
+      isNull,
+    );
     // A change of the id alone is a change to the roster.
     expect(
       AppNotifier.agentsEqual(

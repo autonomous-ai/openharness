@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/workspace_status.dart';
 import 'package:harness/widgets/grid_model_picker.dart';
 
 import 'support/real_fonts.dart';
@@ -109,6 +110,19 @@ void main() {
     });
   }
 
+  testWidgets('the status bar\'s detail names the model as the header does', (
+    tester,
+  ) async {
+    final app = await _pane(tester, 'claude', {
+      'selectedModel': 'runtime-v1:a0:claude:opus@high',
+      'modelId': 'claude-opus-5-6',
+    });
+    final detail = WorkspacePaneContext.focused(app)!.detail.split('\n');
+    expect(detail, contains('Opus 5.6 · High'));
+    expect(detail, isNot(contains('Opus 5.6')));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a narrow pane drops the effort first, then shortens the name', (
     tester,
   ) async {
@@ -117,7 +131,8 @@ void main() {
       'modelId': 'claude-opus-5-6',
     });
     final seen = <String>[];
-    for (var width = 1280.0; width >= 240; width -= 20) {
+    var cut = false;
+    for (var width = 1280.0; width >= 160; width -= 20) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -126,8 +141,14 @@ void main() {
         find.descendant(of: _header, matching: find.byType(RichText)),
       );
       // The effort is never cut: it shows whole, or not at all.
-      if (shown == 'Opus 5.6 · High')
+      if (shown == 'Opus 5.6 · High') {
         expect(paragraph.didExceedMaxLines, isFalse, reason: '$width');
+      }
+      // Only the name is ever cut.
+      if (paragraph.didExceedMaxLines) {
+        expect(shown, 'Opus 5.6', reason: '$width');
+        cut = true;
+      }
       if (seen.isEmpty || seen.last != shown) {
         seen.add(shown);
         await captureControls(
@@ -138,6 +159,7 @@ void main() {
       }
     }
     expect(seen, ['Opus 5.6 · High', 'Opus 5.6']);
+    expect(cut, isTrue, reason: 'the name is cut once even it has no room');
     // Its tooltip still says it all once the effort is gone.
     expect(tester.widget<GridModelPicker>(_header).subscriptionEffort, 'high');
     expect(find.byTooltip(RegExp('Opus 5.6 · High')), findsOneWidget);

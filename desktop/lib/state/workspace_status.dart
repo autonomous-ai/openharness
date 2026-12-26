@@ -1,5 +1,6 @@
 import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
 import '../core/models.dart';
+import '../core/runtime_model_name.dart';
 import '../shared/theme/prompt_style.dart';
 import '../shared/theme/status_line_style.dart';
 import '../widgets/engine_identity.dart';
@@ -263,15 +264,20 @@ class WorkspacePaneContext {
         machine?.machine.displayName ??
         pane.machineId;
     final engine = agent?.engine ?? pane.session?.engineId;
-    final provider =
-        agent?.gridModel ??
-        agent?.modelName ??
-        switch (engine) {
-          'codex' => 'OpenAI',
-          'claude' => 'Anthropic',
-          'terminal' || null => '',
-          _ => engineIdentity(engine).label,
-        };
+    // The model as its pane's header names it (#6271).
+    final model = agentModel(
+      local: agent?.gridModel,
+      observed: agent?.modelName,
+      effort: agent?.modelEffort,
+    );
+    final provider = model != null
+        ? modelLabelWithEffort(model.name, model.effort)
+        : switch (engine) {
+            'codex' => 'OpenAI',
+            'claude' => 'Anthropic',
+            'terminal' || null => '',
+            _ => engineIdentity(engine).label,
+          };
     final projectName = project?.label ?? '';
     final branch = agent?.gitContext?.branchLabel ?? project?.shownBranch;
     return WorkspacePaneContext(

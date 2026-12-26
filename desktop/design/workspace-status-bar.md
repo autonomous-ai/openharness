@@ -292,7 +292,7 @@ its local model ID, else the full model id the daemon reports (`modelId`), else 
 (`selectedModel`), such as `Opus 5.6`, `GPT-6.2 Sol` or `Opus`: family and version, without a date or `[1m]`. Keep versions
 when reported; never infer a version from a family alias. Older daemons fall back to the provider name.
 After the name comes the effort the engine reported, `Opus 5.6 · High`: `selectedModel`'s level, else `modelEffort` where
-that says auto, else none; never the word Auto (#6271). The header and the pane's identity menu take this one label.
+that says auto, else none; never the word Auto (#6271). The header, the pane's identity menu and the status bar's detail for the focused pane take this one label.
 Never infer effort or append subscription effort to a local model name.
 Keep this label visible without requiring hover, including while disconnected;
 disable switching when the pane is read-only. Agent and model use a hand cursor,

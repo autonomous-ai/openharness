@@ -47,14 +47,19 @@ String? runtimeModelName(
   }
 }
 
-/// A model id as an engine names it (`claude-opus-5-6`), from a frame: bounded and without control characters, else null.
+/// A model id as an engine names it (`claude-opus-5-6`), from a frame: bounded, and without a character that draws unseen
+/// or moves the text around it (controls, bidi marks, zero-width, line separators), else null.
 String? runtimeModelId(Object? value) {
   if (value is! String) return null;
+  // Looked at whole: an odd character at an end is refused, not trimmed into a clean id.
   final id = value.trim();
   if (id.isEmpty ||
       id == '<synthetic>' ||
-      id.length > 256 ||
-      RegExp(r'[\x00-\x1f\x7f]').hasMatch(id)) {
+      value.length > 256 ||
+      RegExp(
+        r'[\x00-\x1f\x7f-\x9f\xad\u034f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ufff9-\ufffb\u{E0000}-\u{E007F}]',
+        unicode: true,
+      ).hasMatch(value)) {
     return null;
   }
   return id;

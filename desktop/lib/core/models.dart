@@ -948,7 +948,7 @@ class Agent {
       modelName: modelId == null ? null : modelDisplayName(modelId),
       modelEffort: model?.effort == null || model?.effort == 'auto'
           ? runtimeEffort(j['modelEffort'])
-          : model?.effort,
+          : runtimeEffort(model?.effort),
       modelId: modelId,
       workspace: _safeDetail(j['workspace']),
       namedState: _safeDetail(j['namedState']),
