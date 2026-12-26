@@ -45,9 +45,10 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
   /// Settings is in front: not in a pocket.
   bool _inFront = true;
 
-  /// What it said last while Settings is open: a read that fails or is slow leaves it, rather than a value that comes and
-  /// goes. Nothing of it outlives the page, or the account.
-  String? _said;
+  /// What it said last while Settings is open, worded anew as of each drawing: a read that fails or is slow leaves it,
+  /// rather than a value that comes and goes, and a reset that has passed since is not said as still to come (#6267).
+  /// Nothing of it outlives the page, or the account.
+  String? Function(DateTime now)? _said;
 
   @override
   void initState() {
@@ -105,12 +106,13 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
 
   @override
   Widget build(BuildContext context) {
+    final now = _notifier.syncClock();
     // Signed out, or none of the person's own: nothing said before stands.
     if (_notifier.accountsMachines.isEmpty) _said = null;
-    _said = _closestToEnd(DateTime.now()) ?? _said;
+    _said = _closestToEnd(now) ?? _said;
     return SettingsRow(
       title: 'Accounts',
-      value: _said,
+      value: _said?.call(now),
       onTap: () =>
           Navigator.of(context)
               .push(phoneRoute((_) => AccountsPage(notifier: _notifier))),
@@ -120,10 +122,10 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
   /// Of the accounts signed in on the person's own computers, the one closest to its end as of [now], as its row says it:
   /// Limited before any that runs, else the fullest week. One account on two computers is one figure, its newest
   /// ([AccountsController.usageOf]); an older Harness's figure counts as its line says it. Null while nothing is read: no
-  /// figure is never 0%.
-  String? _closestToEnd(DateTime now) {
-    ({bool limited, double used, String line})? closest;
-    void consider(bool limited, double used, String line) {
+  /// figure is never 0%. What it gives words that reading as of the time it is asked.
+  String? Function(DateTime now)? _closestToEnd(DateTime now) {
+    ({bool limited, double used, String? Function(DateTime) line})? closest;
+    void consider(bool limited, double used, String? Function(DateTime) line) {
       final other = closest;
       if (other == null ||
           limited && !other.limited ||
@@ -138,10 +140,16 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
         for (final account in engine.accounts) {
           if (account.state != AccountState.signedIn) continue;
           final usage = accounts.usageOf(account);
-          if (limitLine(account, usage, now) case final line?) {
+          String? line(DateTime at) =>
+              limitLine(account, usage, at) ??
+              switch (usage?.shown(at)) {
+                final shown? => figureUsed(shown),
+                null => null,
+              };
+          if (limitLine(account, usage, now) != null) {
             consider(true, 100, line);
           } else if (usage?.shown(now) case final shown?) {
-            consider(false, shown.usedPercent, figureUsed(shown));
+            consider(false, shown.usedPercent, line);
           }
         }
       }
@@ -152,7 +160,7 @@ class _AccountsSettingsRowState extends State<AccountsSettingsRow>
       consider(
         reading.limitedUntil(now) != null,
         figure.usedPercent,
-        reading.figureLine(now)!,
+        (at) => reading.figureAt(at) == null ? null : reading.figureLine(at),
       );
     }
     return closest?.line;
@@ -417,8 +425,12 @@ class _AccountsPageState extends State<AccountsPage>
             const PhoneHeader(title: 'Accounts'),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () =>
-                    Future.wait([_accounts.refresh(), _automatic.refresh()]),
+                onRefresh: () => Future.wait([
+                  _accounts.refresh(),
+                  _automatic.refresh(),
+                  // A Harness from before accounts: through its minute, which the spinner doesn't wait for.
+                  widget.notifier.olderUsage.refresh(),
+                ]),
                 child: Listener(
                   onPointerDown: (_) => _asked = null,
                   child: ListenableBuilder(

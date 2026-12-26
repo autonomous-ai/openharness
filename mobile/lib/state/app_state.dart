@@ -3826,7 +3826,8 @@ class AppNotifier extends ChangeNotifier {
   static const staleProbesBeforeRedial = 2;
 
   /// The clock the agent list's tick, the silence watch, the question of a return ([_proveLine]), [sentMessages], an
-  /// agent page's Interrupt and [olderUsage]'s minute read: a field only so a test under a fake clock moves it.
+  /// agent page's Interrupt, [olderUsage]'s minute read and the Settings Accounts row's value read: a field only so a test
+  /// under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
