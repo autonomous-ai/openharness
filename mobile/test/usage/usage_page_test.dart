@@ -56,8 +56,12 @@ class _Usage extends AppNotifier {
 /// as what is used of it — the figure the model sheet and the desktop print
 /// (#6267).
 void main() {
-  setUp(() => lastUsageSummary.value = null);
-  tearDown(() => lastUsageSummary.value = null);
+  setUp(() => lastUsageRead.value = null);
+  tearDown(() => lastUsageRead.value = null);
+
+  /// What the Settings row says of the accounts the page last read, as of [now].
+  String? summary(DateTime now) =>
+      usageSummaryLabel(lastUsageRead.value ?? const [], now);
 
   ProviderUsage reading(UsageProvider provider, List<UsageWindow> windows) =>
       ProviderUsage(
@@ -135,7 +139,7 @@ void main() {
     await takePicture(tester, 'phone-usage-open');
 
     // The Settings row prints the same words, for the account closest to its limit.
-    expect(lastUsageSummary.value, '40% used');
+    expect(summary(tester.binding.clock.now()), '40% used');
     final settings = _Usage(const []);
     addTearDown(settings.dispose);
     await tester.pumpWidget(
@@ -165,7 +169,7 @@ void main() {
       ),
     ]);
     // As Accounts says it (#6267).
-    expect(lastUsageSummary.value, 'Session 9% used');
+    expect(summary(tester.binding.clock.now()), 'Session 9% used');
   });
 
   // A spent 5-hour window stops the account though its week is low (#6267): its card heads with Limited, in the warning
@@ -206,7 +210,7 @@ void main() {
     expect(find.text('8% used'), findsNothing);
     expect(filled(tester, 0), moreOrLessEquals(0.08, epsilon: 0.001));
     await takePicture(tester, 'phone-usage-limited');
-    expect(lastUsageSummary.value, 'Limited · resets in 21m');
+    expect(summary(tester.binding.clock.now()), 'Limited · resets in 21m');
   });
 
   // The Settings row is drawn long after the page read it: its Limited and countdown are of the moment it is drawn, so
@@ -333,7 +337,7 @@ void main() {
     expect(inkOf(tester, '94% used'), AppPalette.usageLow);
     expect(inkOf(tester, '95% used'), AppPalette.usageCritical);
     // Claude's headline is its 80% week; Codex's 95% is the most used.
-    expect(lastUsageSummary.value, '95% used');
+    expect(summary(tester.binding.clock.now()), '95% used');
   });
 
   testWidgets('an untouched window is an empty bar, a spent one a full bar', (
@@ -395,7 +399,14 @@ void main() {
     // The open read resolves at once with nobody to ask, inside the build
     // that mounts the page: telling the row then would be a setState during
     // build.
-    lastUsageSummary.value = '85% used';
+    lastUsageRead.value = [
+      UsageAccount(
+        reading: reading(UsageProvider.claude, const [
+          UsageWindow(label: kWeeklyWindowLabel, usedPercent: 85),
+        ]),
+        isLocal: false,
+      ),
+    ];
     final app = _Usage(const []);
     addTearDown(app.dispose);
     await tester.pumpWidget(
@@ -413,7 +424,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('No usage data'), findsOneWidget);
-    expect(lastUsageSummary.value, '85% used');
+    expect(summary(tester.binding.clock.now()), '85% used');
   });
 
   group('an open page with nothing new to read', () {

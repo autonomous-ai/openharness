@@ -130,8 +130,8 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Hands the Settings row the figure the reads came to — see
-  /// [lastUsageSummary].
+  /// Hands the Settings row the accounts the reads came to — see
+  /// [lastUsageRead].
   ///
   /// Only once a read has actually LANDED: a controller still on its first
   /// round trip would otherwise clear a perfectly good figure from the row
@@ -139,10 +139,7 @@ class _UsagePageState extends State<UsagePage> with WidgetsBindingObserver {
   /// blank and come back.
   void _rememberSummary() {
     if (!_usage.hasAnswer) return;
-    lastUsageSummary.value = usageSummaryLabel(
-      _usage.accounts,
-      (widget.now ?? DateTime.now)(),
-    );
+    lastUsageRead.value = _usage.accounts;
   }
 
   @override
