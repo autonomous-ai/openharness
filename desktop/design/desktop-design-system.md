@@ -1835,7 +1835,7 @@ waiting for keychain access. Allow it, then refresh.`, wrapped in the column. On
 0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour: never the 5-hour figure in its place. At any limit, the 5-hour one
-too, the line is `Limited · resets in 21m` in `usageCritical`, until that reset; then the week's again. An account with
+too, the line is `Limited · resets in 21m` in `usageCritical`, over the week's bar, until that reset; then the week's line again. An account with
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
