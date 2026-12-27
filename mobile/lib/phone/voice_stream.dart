@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:math' show min;
 
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
@@ -137,8 +139,11 @@ final class VoiceStreamRefused extends VoiceStreamEnd {
 /// `finalize` round trip after the stop.
 ///
 /// The phone's twin of the daemon's `cli/src/cable/voiceStream.ts`. Opened at the take's start;
-/// audio waits for `ready`. A 401 before the upgrade earns one forced token refresh and one
-/// reconnect, the only one: a socket lost mid-take is not reopened, and the take's rest goes to the
+/// audio waits for `ready`. A 401 before the upgrade earns one forced token refresh a take.
+///
+/// A stream that does not open, or is lost, while the take is recorded is opened again
+/// ([reopenAfter], #6299), one at a time, from the end of the last confirmed word: that far the
+/// backend was paid, and the audio after it is kept here. What no stream confirmed goes to the
 /// batch path at the stop ([VoiceStreamFailed]). No words and no audio reach a log.
 class VoiceStream {
   VoiceStream(this._dial, {required this.lang})
@@ -162,6 +167,21 @@ class VoiceStream {
   /// The largest audio frame sent: the route refuses one past 16 KB.
   static const frameBytes = 8192;
 
+  /// The waits before the take's stream is opened again, all it gets in one take.
+  static const reopenAfter = [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+    Duration(seconds: 8),
+  ];
+
+  static const _bytesPerMs = sampleRate * 2 ~/ 1000;
+
+  /// The most audio kept to open again with, 60 s: measured, a new stream transcribes that much
+  /// sent at once whole, and more not.
+  static const _keptMost = 60000 * _bytesPerMs;
+
   final VoiceStreamDial _dial;
   final String lang;
 
@@ -171,21 +191,35 @@ class VoiceStream {
   _Phase _phase = _Phase.opening;
   VoiceSocket? _socket;
   StreamSubscription<Object?>? _frames;
-  String? _tokenUsed;
   bool _refreshed = false;
+
+  /// The one wait before a stream is live: for its upgrade, its `ready`, or to open it again.
   Timer? _opening;
   Timer? _final;
   bool _finishing = false;
-  bool _closed = false;
   Completer<VoiceStreamEnd>? _end;
   VoiceStreamRefused? _refusal;
 
-  /// Audio that came before `ready`: the backend refuses audio before it. Bounded by the open and
-  /// ready waits, seven seconds at most.
-  final List<Uint8List> _queue = [];
+  /// How often the stream was dialled again.
+  int _tries = 0;
 
+  /// The audio after the last confirmed word, the last 60 s of it: what a stream is sent at its
+  /// `ready`, as the backend refuses audio before it. A live stream in a long silence confirms
+  /// nothing, so the oldest goes and the stream goes on: only opening again waits for a next word.
+  final Queue<Uint8List> _kept = Queue();
+
+  /// Where [_kept] begins in the take, and where the take's audio ends so far, in bytes.
+  int _keptFrom = 0;
+  int _pushed = 0;
+
+  /// The take's confirmed words, and where they end in it, across its streams.
   String _confirmed = '';
   int _confirmedMs = 0;
+
+  /// Where the live stream began: the words confirmed by those before it, and its first byte in the
+  /// take, which its own times count from.
+  String _before = '';
+  int _streamFrom = 0;
 
   // The take's measures (design §5): numbers only.
   final Stopwatch _clock = Stopwatch();
@@ -198,6 +232,7 @@ class VoiceStream {
   int? _finalMs;
   int _partials = 0;
   bool _lost = false;
+  int _reopened = 0;
 
   /// The socket went while the take was still being recorded.
   bool get lost => _lost;
@@ -215,15 +250,15 @@ class VoiceStream {
 
   /// The microphone's next buffer.
   void push(Uint8List pcm) {
-    if (_closed || _finishing || pcm.isEmpty) return;
+    if (_over || _finishing || pcm.isEmpty) return;
     _firstAudioMs ??= _clock.elapsedMilliseconds;
-    switch (_phase) {
-      case _Phase.live:
-        _sendAudio(pcm);
-      case _Phase.opening:
-        _queue.add(pcm);
-      case _Phase.done || _Phase.gone:
-        break;
+    _kept.add(pcm);
+    _pushed += pcm.length;
+    _dropKept(_pushed - _keptMost);
+    if (_phase == _Phase.live) {
+      _sendAudio(pcm);
+    } else if (_gap) {
+      _takeOver();
     }
   }
 
@@ -238,8 +273,11 @@ class VoiceStream {
       _settle(refusal);
     } else if (_phase == _Phase.gone) {
       _settle(heard);
+    } else if (_phase != _Phase.live && _tries > 0) {
+      // Lost, and not back yet: the batch path is not made to wait for it.
+      _takeOver();
     } else {
-      // Before `ready`, [_ready] sends it behind the queued audio.
+      // Before `ready`, [_ready] sends it behind the kept audio.
       if (_phase == _Phase.live) _sendText('finalize');
       _final = Timer(doneWait, () {
         _final = null;
@@ -254,11 +292,8 @@ class VoiceStream {
   /// A [finish] still waiting is answered as failed, so nothing waits on a take nobody wants, nor
   /// keeps its audio.
   void close() {
-    if (_closed) return;
-    _closed = true;
-    _leave();
-    _final?.cancel();
-    _queue.clear();
+    if (_over) return;
+    _finishAs(_Phase.gone);
     _settle(heard);
   }
 
@@ -272,22 +307,22 @@ class VoiceStream {
     String ms(int? value) => value == null ? '-' : '$value';
     return 'stream open=${ms(_openMs)} first=${ms(_firstWordMs)} '
         'final=${ms(_finalMs)} partials=$_partials end=$end '
-        'take=${length.inMilliseconds}ms lost=${_lost ? 1 : 0}';
+        'take=${length.inMilliseconds}ms lost=${_lost ? 1 : 0} '
+        'reopened=$_reopened';
   }
 
-  Future<void> _connect() async {
-    _opening = Timer(openWait, () {
-      _opening = null;
-      _takeOver();
-    });
+  /// Dials; with the token the backend [refused], by a forced refresh.
+  Future<void> _connect({String? refused}) async {
+    final wait = _opening = Timer(openWait, _takeOver);
     final String token;
     try {
-      token = await _dial.token(_refreshed, _refreshed ? _tokenUsed : null);
+      token = await _dial.token(refused != null, refused);
     } catch (_) {
-      return _takeOver();
+      if (identical(_opening, wait)) _takeOver();
+      return;
     }
-    if (_phase != _Phase.opening || _closed) return;
-    _tokenUsed = token;
+    // Another wait, or none: this try was given up on, and the next may be on its way.
+    if (!identical(_opening, wait)) return;
     final VoiceSocket socket;
     try {
       socket = _socket = _dial.connect(_dial.url(lang), token);
@@ -301,23 +336,20 @@ class VoiceStream {
       _socket = null;
       socket.close();
       final status = error is VoiceSocketRefused ? error.status : null;
-      if (status == 401 && !_refreshed && _phase == _Phase.opening) {
+      if (status == 401) {
+        // A fresh token refused too: no other will do.
+        if (_refreshed) return _takeOver(again: false);
         _refreshed = true;
         _opening?.cancel();
-        return _connect();
+        return _connect(refused: token);
       }
       if (status == 429) return _refuse(const VoiceStreamRefused(daily: false));
       return _takeOver();
     }
-    if (!identical(_socket, socket) || _phase != _Phase.opening || _closed) {
-      socket.close();
-      return;
-    }
+    // Given up on meanwhile, and closed then.
+    if (!identical(_socket, socket)) return;
     _opening?.cancel();
-    _opening = Timer(readyWait, () {
-      _opening = null;
-      _takeOver();
-    });
+    _opening = Timer(readyWait, _takeOver);
     _frames = socket.frames.listen(
       _frame,
       onDone: () => _socketClosed(socket),
@@ -346,10 +378,10 @@ class VoiceStream {
     if (type == 'partial' && _phase == _Phase.live) return _partial(decoded);
     if (type == 'done' && _phase == _Phase.live) {
       if (!_finishing || decoded['partial'] == true) return _takeOver();
-      _phase = _Phase.done;
-      _leave();
-      final text = decoded['text'];
-      return _settle(VoiceStreamDone(text is String ? text.trim() : ''));
+      _finishAs(_Phase.done);
+      // Its text is this stream's alone.
+      final text = decoded['text'] is String ? decoded['text'] as String : '';
+      return _settle(VoiceStreamDone(join(_before, text)));
     }
     if (type == 'error') {
       // A spent day only: the batch route would be refused the same way. A quota the backend could
@@ -371,11 +403,11 @@ class VoiceStream {
     _phase = _Phase.live;
     _opening?.cancel();
     _opening = null;
-    _openMs = _clock.elapsedMilliseconds;
-    for (final pcm in _queue) {
-      _sendAudio(pcm);
-    }
-    _queue.clear();
+    _openMs ??= _clock.elapsedMilliseconds;
+    if (_tries > 0) _reopened++;
+    _before = _confirmed;
+    _streamFrom = _keptFrom;
+    _kept.forEach(_sendAudio);
     if (_finishing) _sendText('finalize');
   }
 
@@ -392,39 +424,61 @@ class VoiceStream {
     if (frame['final'] == true) {
       if (text.isNotEmpty) _confirmed = join(_confirmed, text);
       if (end is num && end.isFinite && end >= 0) {
-        final ms = (end * 1000).round();
+        final ms = (_streamFrom / _bytesPerMs + end * 1000).round();
         if (ms > _confirmedMs) _confirmedMs = ms;
+        _dropKept(_confirmedMs * _bytesPerMs);
       }
     }
   }
 
-  /// The stream gave no final it can trust: close it, hear nothing more from it, and leave the
-  /// take's rest to the batch path at the stop.
-  void _takeOver() {
-    if (_phase == _Phase.done || _phase == _Phase.gone || _closed) return;
-    final wasLive = _phase == _Phase.live;
-    _phase = _Phase.gone;
-    _leave();
-    _final?.cancel();
-    _final = null;
-    _queue.clear();
-    if (_finishing) {
-      _settle(heard);
-    } else if (wasLive) {
-      // Lost mid-take, for the measures.
-      _lost = true;
+  /// Lets go of the kept audio before [to], a byte of the take.
+  void _dropKept(int to) {
+    while (_kept.isNotEmpty && _keptFrom < to) {
+      final pcm = _kept.removeFirst();
+      final cut = min(to - _keptFrom, pcm.length);
+      _keptFrom += cut;
+      if (cut < pcm.length) _kept.addFirst(Uint8List.sublistView(pcm, cut));
     }
   }
 
+  /// Audio after the last confirmed word is no longer kept: a new stream would skip it.
+  bool get _gap => _keptFrom > _confirmedMs * _bytesPerMs;
+
+  /// The stream gave no final it can trust: close it, and hear nothing more from it. While the take
+  /// is recorded it is opened again after a wait; past the stop, the last try or a [_gap], or with
+  /// [again] false, the take's rest is left to the batch path at the stop.
+  void _takeOver({bool again = true}) {
+    if (_over) return;
+    // Lost mid-take, for the measures.
+    if (_phase == _Phase.live && !_finishing) _lost = true;
+    if (_finishing || !again || _gap || _tries == reopenAfter.length) {
+      _finishAs(_Phase.gone);
+      return _settle(heard);
+    }
+    _phase = _Phase.waiting;
+    _leave();
+    _opening = Timer(reopenAfter[_tries++], () {
+      _phase = _Phase.opening;
+      unawaited(_connect());
+    });
+  }
+
   void _refuse(VoiceStreamRefused refusal) {
-    if (_phase == _Phase.done || _phase == _Phase.gone || _closed) return;
-    _phase = _Phase.gone;
+    if (_over) return;
     _refusal = refusal;
+    _finishAs(_Phase.gone);
+    _settle(refusal);
+  }
+
+  bool get _over => _phase == _Phase.done || _phase == _Phase.gone;
+
+  /// The take's last stream ends as [phase]: no socket, wait or audio is left.
+  void _finishAs(_Phase phase) {
+    _phase = phase;
     _leave();
     _final?.cancel();
     _final = null;
-    _queue.clear();
-    if (_finishing) _settle(refusal);
+    _kept.clear();
   }
 
   void _settle(VoiceStreamEnd end) {
@@ -481,4 +535,5 @@ class VoiceStream {
   }
 }
 
-enum _Phase { opening, live, done, gone }
+/// [waiting]: not live now, dialled again after its wait. [done] and [gone] are final.
+enum _Phase { opening, live, waiting, done, gone }
