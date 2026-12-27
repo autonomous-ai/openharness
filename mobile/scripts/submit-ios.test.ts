@@ -1410,6 +1410,36 @@ test('a submission Apple refuses leaves the record in its draft; the next run su
   assertFilled(r.store, 'WAITING_FOR_REVIEW');
 });
 
+test('an item put in the submission after step 3 stops the run just before it is submitted, sending nothing: a new submission or an earlier run\'s draft', async (t) => {
+  const why = /stopped at 11 submission: the review submission now holds something besides 1\.0\.16; nothing was submitted/;
+  const other = (s: Store, submissionId: string) => s.items.push({ id: 'item-other', submissionId, versionId: 'ver-live' });
+  const fresh = await rig(t);
+  fresh.srv.afterRequest = (e) => {
+    if (e.method === 'POST' && e.path === '/v1/reviewSubmissionItems') other(fresh.store, fresh.store.submissions[0].id);
+  };
+  const made = await go(fresh, args(fresh, '--submit'));
+  assert.equal(made.code, 1, made.out);
+  assert.match(made.out, why);
+  assert.equal(count(made, 'PATCH', /^\/v1\/reviewSubmissions\//), 0);
+  // An earlier run left the record in its draft, which held only it at step 3.
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/') ? { status: 409, body: apiError('409', 'STATE_ERROR', 'Not ready.') } : null);
+  assert.equal((await go(r, args(r, '--submit'))).code, 1);
+  r.srv.failOn = null;
+  let looked = false;
+  r.srv.afterRequest = (e) => {
+    if (!looked && e.method === 'GET' && /^\/v1\/reviewSubmissions\/[^/]+\/items$/.test(e.path)) {
+      looked = true;
+      other(r.store, r.store.submissions[0].id);
+    }
+  };
+  const res = await go(r, args(r, '--submit'));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, why);
+  assert.deepEqual(res.writes, []);
+  assert.equal(record(r.store)?.state, 'READY_FOR_REVIEW');
+});
+
 test('a version of another number in a draft submission stops the run, and the draft is left as it is', async (t) => {
   const r = await rig(t, (s) => {
     const v = prepared(s);
