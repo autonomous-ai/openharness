@@ -31,6 +31,8 @@ const MAX_ANSWER_BYTES = 8 * 2 ** 20;
 // The largest display type's pixels, uncompressed with alpha, are 1290 x 2796 x 4 = 14.4 MB, which
 // a PNG of it doesn't pass: twice that is room to spare.
 const MAX_PICTURE_BYTES = 30 * 2 ** 20;
+// About 200 territories at a row of up to 80 characters each, comments and all.
+const MAX_COUNTRIES_BYTES = 16 * 2 ** 10;
 // A picture is at most MAX_PICTURE_BYTES, and Apple's parts are megabytes each.
 const MAX_UPLOAD_PARTS = 50;
 const WAIT = { intervalMs: 2_000, limitMs: 300_000 };
@@ -426,6 +428,8 @@ const yes = (seen: boolean): true | undefined => (seen ? true : undefined);
 // The file names every territory, so one the store adds later is a difference to look at, not a
 // default nobody chose.
 function readCountries(file: string): Map<string, boolean> {
+  const size = plainFileSize(file, 'the countries file');
+  if (size > MAX_COUNTRIES_BYTES) stop(`the countries file is ${size} bytes; one of about 200 territories is at most ${MAX_COUNTRIES_BYTES / 2 ** 10} KB; not read`);
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
@@ -443,6 +447,15 @@ function readCountries(file: string): Map<string, boolean> {
   }
   if (!rows.size) stop('the file names no territory');
   return rows;
+}
+
+// A local file is read whole, so it is held first to a plain file (a link followed) and its size
+// given for its bound: a device or a pipe says it holds 0 bytes, and /dev/zero never ends.
+function plainFileSize(file: string, what: string): number {
+  const st = statSync(file, { throwIfNoEntry: false });
+  if (!st) stop(`can't read ${what}`);
+  if (!st.isFile()) stop(`${what} is not a plain file; not read`);
+  return st.size;
 }
 
 // In the order a person sees in a folder: 2 before 10.
@@ -470,7 +483,7 @@ function readText(dir: string, k: TextKey | 'notes', file: string): string | und
   // A file is read whole, so its size is held first to eight bytes for each unit of its limit: a
   // character is at most four in UTF-8 and a CRLF two, with room for blank space at its end.
   const [max, unit] = LIMITS[k];
-  const size = statSync(p).size;
+  const size = plainFileSize(p, file);
   if (size > 8 * max) stop(`${file} is ${size} bytes on disk, more than a text of at most ${max} ${unit} can be; not read`);
   let text: string;
   try {
@@ -525,7 +538,7 @@ function readPictures(dir: string): Map<string, Picture[]> {
     sets.set(type, names.map((name) => {
       // A picture is read whole: one past what any display type's PNG can be is refused before that.
       const file = path.join(dir, type, name);
-      if (statSync(file).size > MAX_PICTURE_BYTES) stop(`${type}/${name} is over ${MAX_PICTURE_BYTES / 2 ** 20} MB; not read`);
+      if (plainFileSize(file, `${type}/${name}`) > MAX_PICTURE_BYTES) stop(`${type}/${name} is over ${MAX_PICTURE_BYTES / 2 ** 20} MB; not read`);
       const bytes = readFileSync(file);
       const size = /\.png$/i.test(name) ? pngHead(bytes) : null;
       if (!size) stop(`${type}/${name} is not a PNG`);

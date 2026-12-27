@@ -1890,6 +1890,8 @@ test('a list longer than its bound stops the run instead of reading on', async (
       return { id: `ta-${code}`, territory: code, available: true };
     });
   });
+  // The store's list stops the run before it is held to the file, which is bounded on its own.
+  writeFileSync(r.countries, 'AAA true\n');
   const res = await go(r, args(r));
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 1 countries: more than 40 pages/);
