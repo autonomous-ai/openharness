@@ -7,6 +7,8 @@ import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
+import 'package:harness_mobile/phone/tty_controls.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
@@ -517,6 +519,98 @@ void main() {
     expect(voice.kept, isNotNull);
     expect(batch.calls, hasLength(1));
     expect(messages(), isEmpty);
+  });
+
+  void keyboardUp(WidgetTester tester) {
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+  }
+
+  testWidgets('the keyboard coming up during the first upload keeps the take, '
+      'and a tap sends it', (tester) async {
+    await open(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    await talk(tester, 500);
+    backend.socket.drop();
+    batch.pending = Completer<String>();
+    await tester.tap(mic);
+    await settle(tester);
+    expect(voice.status, VoiceInputStatus.transcribing);
+    keyboardUp(tester);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+    expect(batch.calls.single.cancel.isCancelled, isTrue);
+    // More of its ticks leave it.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 910);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+
+    tester.view.resetViewInsets();
+    await tester.pump(const Duration(seconds: 1));
+    batch
+      ..pending = null
+      ..replies.add('một hai');
+    await tester.tap(mic);
+    await settle(tester);
+    expect(messages(), ['một hai']);
+    await tester.pump(allTries);
+  });
+
+  testWidgets('the keyboard coming up over words held from a failed send '
+      'leaves them, and a kept take with them', (tester) async {
+    await open(tester);
+    unawaited(voice.submitText('một hai', (_) async => false));
+    await settle(tester);
+    await voice.startListening();
+    recorder.speak(500);
+    backend.socket.drop();
+    batch.error = offline;
+    unawaited(voice.submit((_) async => true));
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    expect(voice.transcript, 'một hai');
+    keyboardUp(tester);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+    expect(voice.transcript, 'một hai');
+    await tester.pump(allTries);
+    await tester.pump(const Duration(seconds: 1));
+  });
+
+  testWidgets("Find's mic over a kept take sends it into the search, and "
+      'starts none', (tester) async {
+    await failOnce(tester);
+    batch.error = offline;
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    batch
+      ..error = null
+      ..replies.add('hai');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TerminalSearchOverlay(
+            notifier: app,
+            animation: const AlwaysStoppedAnimation(1),
+            onClose: () {},
+            showing: (machineId: 'm', agentId: 'a'),
+            voice: voice,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final starts = recorder.starts;
+    await tester.tap(find.byType(TtyFieldMic));
+    await settle(tester);
+    expect(recorder.starts, starts);
+    expect(voice.kept, isNull);
+    final field = tester.widget<EditableText>(find.byType(EditableText).first);
+    expect(field.controller.text, 'một hai hai');
+    expect(messages(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(allTries);
   });
 
   testWidgets("a swipe down on a kept take's retry face deletes it, and its "

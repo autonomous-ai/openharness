@@ -338,6 +338,20 @@ void main() {
     await end(tester);
   });
 
+  testWidgets('sign-out confirmed: the words that come a moment later are not '
+      'sent', (tester) async {
+    await home(tester);
+    batch.pending = Completer<String>();
+    await speak(tester);
+    expect(shown(tester).status, VoiceInputStatus.transcribing);
+    unawaited(app.logout());
+    expect(batch.calls.single.cancel.isCancelled, isTrue);
+    batch.pending!.complete('chạy lại các test');
+    await settle(tester);
+    expect(messages(), isEmpty);
+    await end(tester);
+  });
+
   testWidgets('eight takes are kept for agents not on screen; over that the '
       'oldest goes, and its mic says so', (tester) async {
     await home(tester, agents: 10);

@@ -286,8 +286,7 @@ class MemoryKeyValueStore implements LocalKeyValueStore {
 }
 
 /// `/api/voice/stt` behind the app's own client, in memory: [answer] replies to each upload once
-/// its body is in, [pace] says how long each chunk of it takes to go, and a send timeout is kept
-/// as Dio's own adapter keeps it.
+/// its body is in, and [pace] says how long each chunk of it takes to go.
 class FakeUploads implements HttpClientAdapter {
   final uploads = <({String lang, bool fallback, int bytes})>[];
   FutureOr<ResponseBody> Function(int upload) answer = (_) =>
@@ -353,16 +352,7 @@ class FakeUploads implements HttpClientAdapter {
       }
     }
 
-    final limit = options.sendTimeout;
-    await (limit == null
-        ? body()
-        : body().timeout(
-            limit,
-            onTimeout: () => throw DioException.sendTimeout(
-              timeout: limit,
-              requestOptions: options,
-            ),
-          ));
+    await body();
     uploads.add((
       lang: options.uri.queryParameters['lang']!,
       fallback: options.uri.queryParameters['fallback'] == '1',

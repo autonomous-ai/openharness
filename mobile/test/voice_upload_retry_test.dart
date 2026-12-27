@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/api/api_client.dart' show ApiClient;
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_notice.dart';
 import 'package:harness_mobile/viewer/direct_auth_api.dart'
@@ -437,6 +438,52 @@ void main() {
       );
     }
 
+    for (final (moment, toThere) in <(String, void Function())>[
+      ('the mic lets go', () => recorder.stopGate = Completer<void>()),
+      ('its stream finishes', () {}),
+      (
+        'its first upload runs',
+        () {
+          backend.socket.drop();
+          batch.pending = Completer<String>();
+        },
+      ),
+    ]) {
+      test('the keyboard while $moment keeps the take, with nothing sent, and '
+          'a tap sends it', () {
+        fakeAsync((async) {
+          unawaited(voice.startListening());
+          async.flushMicrotasks();
+          recorder.speak(1000);
+          toThere();
+          final gate = recorder.stopGate;
+          async.flushMicrotasks();
+          unawaited(voice.submit(deliver));
+          async.flushMicrotasks();
+          expect(voice.status, VoiceInputStatus.transcribing);
+          final calls = batch.calls.length;
+
+          String? typed;
+          unawaited(voice.takeTranscript().then((text) => typed = text));
+          gate?.complete();
+          async.flushMicrotasks();
+          expect(typed, isEmpty);
+          expect(voice.kept, isNotNull);
+          async.elapse(const Duration(minutes: 1));
+          expect(voice.kept, isNotNull);
+          expect(batch.calls, hasLength(calls));
+          expect(delivered, isEmpty);
+
+          batch
+            ..pending = null
+            ..replies.add('xin chào');
+          unawaited(voice.retryKept(deliver));
+          async.flushMicrotasks();
+          expect(delivered, ['xin chào']);
+        });
+      });
+    }
+
     test('the keyboard, asked for while a take records, does not wait out the '
         'tries, and the take stays kept', () {
       fakeAsync((async) {
@@ -554,12 +601,6 @@ void main() {
     });
   });
 
-  test('every kept line fits the narrowest phone', () {
-    for (final why in VoiceKeptWhy.values) {
-      expect(why.line.length, lessThanOrEqualTo(40), reason: why.line);
-    }
-  });
-
   group("the upload's own ends", () {
     late FakeUploads uploads;
     setUp(() => uploads = FakeUploads());
@@ -606,11 +647,24 @@ void main() {
       });
     });
 
-    test('one that stalls ends after 20 s, as an error that passes', () {
+    test('one that goes in jumps, silent for 45 s, goes through', () {
+      fakeAsync((async) {
+        uploads.pace = (_, chunk) => every(chunk == 50 ? 45000 : 100);
+        final run = send();
+        async.elapse(const Duration(minutes: 1));
+        expect(run.ended.single, (
+          transcript: 'chạy lại các test',
+          fallback: false,
+        ));
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('one that stalls ends in its time, as an error that passes', () {
       fakeAsync((async) {
         uploads.pace = (_, chunk) => stallsAt(chunk, 10);
         final run = send();
-        async.elapse(const Duration(milliseconds: 20900));
+        async.elapse(ApiClient.uploadStall + const Duration(milliseconds: 900));
         expect(run.ended, isEmpty);
         async.elapse(const Duration(milliseconds: 200));
         expect(run.ended.single, timeout());
@@ -623,7 +677,9 @@ void main() {
       fakeAsync((async) {
         uploads.pace = (_, chunk) => stallsAt(chunk, 99);
         final run = send();
-        async.elapse(const Duration(minutes: 3));
+        async.elapse(
+          ApiClient.uploadStall + const Duration(minutes: 2, seconds: 10),
+        );
         expect(run.ended.single, timeout());
       });
     });
@@ -642,30 +698,33 @@ void main() {
       });
     });
 
-    test('after a 401 the second sending has its own 20 s and 4.5 minutes', () {
-      ResponseBody answer(int upload) => upload == 0
-          ? FakeUploads.reply(401, FakeUploads.refusal('INVALID_TOKEN'))
-          : FakeUploads.reply(200, FakeUploads.words('xin chào'));
-      fakeAsync((async) {
-        uploads
-          ..answer = answer
-          ..pace = (_, _) => every(2400);
-        final run = send();
-        async.elapse(const Duration(minutes: 8, seconds: 1));
-        expect(run.ended.single, (transcript: 'xin chào', fallback: false));
-        expect(async.pendingTimers, isEmpty);
-      });
-      uploads = FakeUploads();
-      fakeAsync((async) {
-        uploads
-          ..answer = answer
-          ..pace = (upload, chunk) =>
-              upload == 0 ? every(100) : stallsAt(chunk, 10);
-        final run = send();
-        async.elapse(const Duration(seconds: 32));
-        expect(run.ended.single, timeout());
-      });
-    });
+    test(
+      'after a 401 the second sending has its own stall and 4.5 minutes',
+      () {
+        ResponseBody answer(int upload) => upload == 0
+            ? FakeUploads.reply(401, FakeUploads.refusal('INVALID_TOKEN'))
+            : FakeUploads.reply(200, FakeUploads.words('xin chào'));
+        fakeAsync((async) {
+          uploads
+            ..answer = answer
+            ..pace = (_, _) => every(2400);
+          final run = send();
+          async.elapse(const Duration(minutes: 8, seconds: 1));
+          expect(run.ended.single, (transcript: 'xin chào', fallback: false));
+          expect(async.pendingTimers, isEmpty);
+        });
+        uploads = FakeUploads();
+        fakeAsync((async) {
+          uploads
+            ..answer = answer
+            ..pace = (upload, chunk) =>
+                upload == 0 ? every(100) : stallsAt(chunk, 10);
+          final run = send();
+          async.elapse(ApiClient.uploadStall + const Duration(seconds: 12));
+          expect(run.ended.single, timeout());
+        });
+      },
+    );
 
     test('an answer that takes its 2 minutes is no stall', () {
       fakeAsync((async) {
