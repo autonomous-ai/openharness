@@ -222,6 +222,13 @@ class RunTest(unittest.TestCase):
             code, _ = self.suite([self.KNOWN], wait=0.5, every=0.1)
         self.assertEqual(code, 0)
 
+    def test_a_test_that_fails_after_it_passed_is_red_and_its_text_is_shown(self):
+        code, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "success")], texts={1: "thrown late"})
+        text = "\n".join(said)
+        self.assertEqual(code, 1)
+        self.assertIn("new failure: test/a_test.dart::works", text)
+        self.assertIn("thrown late", text)
+
     def test_many_failures_are_bounded_together(self):
         many = [("test/a_test.dart", f"t{index}", "error") for index in range(3000)]
         _, said = self.suite(many, texts={index: "x\n" * 30 for index in range(3000)})
