@@ -351,7 +351,8 @@ final _facts = RegExp(
     r'\bHandshake error in client\b|\bCERTIFICATE_VERIFY_FAILED\b|\bwas not upgraded to websocket\b',
     r'\bFuture (?:not completed|already completed)\b|\bNo element\b|\bCannot add event after closing\b',
     r'\bNull check operator used on a null value\b|\bConcurrent modification during iteration\b',
-    r'\bWS (?:closed|is not connected)\b|\bWebSocket credential is missing\b|\brelay session is gone\b',
+    r'\bE2EE session is not ready for [a-z][a-z0-9_]{0,63}\b',
+    r'\bWS (?:closed|(?:transport )?is not connected)\b|\bWebSocket credential is missing\b|\brelay session is gone\b',
     r'\bCould not (?:reach Harness|renew your sign-in)\b|\bYour sign-in expired\b|\bNot signed in\b',
   ].join('|'),
 );
