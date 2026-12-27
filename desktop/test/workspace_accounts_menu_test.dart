@@ -1417,7 +1417,7 @@ void main() {
     const alone = [
       'Claude Code\nSystem default · 73% used · resets in 3h 11m',
       'Work · 9% used · resets in 3h 11m\nOn: studio, book',
-      'Home · 20% used · resets in 3h 11m\nOn: book\nSystem default on book',
+      'Home · 20% used · resets in 3h 11m\nOn: book',
       'Team · 55% used · resets in 3h 11m\nOn: book',
     ];
 
@@ -1576,7 +1576,7 @@ void main() {
         expect(tooltips(f), [
           'Claude Code\nSystem default · Acme · 30% used · resets in 3h 11m\n'
               'Lab · Lab Co · Limited · resets in 30m\nOn: book',
-          'Home · 20% used · resets in 3h 11m\nOn: book\nSystem default on book',
+          'Home · 20% used · resets in 3h 11m\nOn: book',
           'Account 3 · Max · 60% used · resets in 3h 11m\nOn: book\n'
               'Grace · Pro · 10% used · resets in 3h 11m\nOn: book',
         ]);
@@ -1717,6 +1717,11 @@ void main() {
           'Work · 9% used · resets in 3h 11m\nOn: book',
           ...alone.skip(2),
         ]);
+        // Its row in the menu says where it is signed out, with the footer's figure of it and no reset: one line.
+        await f.tap(f.control('claude'));
+        expect(said(lineUnder(f, 'Work')), 'Signed out here · 9% used');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
 
         there.claude = [
           for (final each in there.claude!)
@@ -1728,8 +1733,54 @@ void main() {
         await tester.pumpAndSettle();
         expect(f.figures('claude'), '73% · — · 20% · 55%');
         expect(tooltips(f)[1], 'Work · Sign in to see usage');
+        await f.tap(f.control('claude'));
+        expect(said(lineUnder(f, 'Work')), 'Sign in to see usage');
       },
     );
+
+    for (final (case_, row, line) in [
+      (
+        'at its limit there',
+        _account(
+          'bw',
+          key: 'work',
+          number: 1,
+          name: 'Work',
+          limited: const Duration(minutes: 30),
+          usage: [_read(9)],
+        ),
+        'Signed out here · Limited',
+      ),
+      (
+        'with no reading yet',
+        _account('bw', key: 'work', number: 1, name: 'Work'),
+        'Signed out here',
+      ),
+    ]) {
+      testWidgets(
+        'one signed out here and in on another computer $case_ says so in the menu as the footer does',
+        (tester) async {
+          final here = studio()
+            ..claude = [
+              _account('default', inUse: true, usage: [_read(73)]),
+              _account('work', number: 1, name: 'Work', state: 'out'),
+            ];
+          final there = book()
+            ..claude = [
+              for (final each in book().claude!)
+                each['id'] == 'bw' ? row : each,
+            ];
+          final f = _Fixture(tester, [here, there]);
+          await f.show();
+          expect(
+            f.figures('claude'),
+            '73% · ${line.endsWith('Limited') ? 'Limited' : '—'} · 20% · 55%',
+          );
+          await f.tap(f.control('claude'));
+          expect(said(lineUnder(f, 'Work')), line);
+        },
+      );
+    }
 
     testWidgets(
       'the account new agents use here, signed out here, says sign in though another computer has it signed in',
@@ -1751,6 +1802,21 @@ void main() {
         expect(
           tooltips(f).first,
           'Claude Code\nWork · Sign in to see usage\nOn: book',
+        );
+        await f.tap(f.control('claude'));
+        expect(
+          find.descendant(
+            of: f.menu,
+            matching: find.text('Sign in to see usage'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: f.menu,
+            matching: find.textContaining('Signed out here'),
+          ),
+          findsNothing,
         );
       },
     );
@@ -1821,10 +1887,7 @@ void main() {
         tooltips(f)[1],
         'Work · 9% used · resets in 3h 11m\nOn: studio, Laptop',
       );
-      expect(
-        tooltips(f)[2],
-        'Home · 20% used · resets in 3h 11m\nOn: Laptop\nSystem default on Laptop',
-      );
+      expect(tooltips(f)[2], 'Home · 20% used · resets in 3h 11m\nOn: Laptop');
     });
 
     testWidgets(
@@ -1927,7 +1990,7 @@ void main() {
         expect(f.figures('claude'), '— · 55%');
         expect(tooltips(f), [
           "Claude Code\nWork's folder is gone.",
-          'System default · 55% used · resets in 3h 11m\nOn: book\nSystem default on book',
+          'System default · 55% used · resets in 3h 11m\nSystem default on book',
         ]);
       },
     );
