@@ -33,6 +33,8 @@ const MAX_ANSWER_BYTES = 8 * 2 ** 20;
 const MAX_PICTURE_BYTES = 30 * 2 ** 20;
 // About 200 territories at a row of up to 80 characters each, comments and all.
 const MAX_COUNTRIES_BYTES = 16 * 2 ** 10;
+// A .p8 is a PEM of about 250 bytes and the release .env a few lines: 8 KB is room for either.
+const MAX_CREDENTIAL_BYTES = 8 * 2 ** 10;
 // A picture is at most MAX_PICTURE_BYTES, and Apple's parts are megabytes each.
 const MAX_UPLOAD_PARTS = 50;
 const WAIT = { intervalMs: 2_000, limitMs: 300_000 };
@@ -241,10 +243,12 @@ function credentials(keyPath: string, home: string, env: Record<string, string |
     stop('no key file at the path --key gives');
   }
   if (mode & 0o077) stop('the key file is open to group or others: chmod 600 it');
+  small(keyPath, 'the key file');
   let keyId = env.ASC_KEY_ID;
   let issuerId = env.ASC_ISSUER_ID;
   const file = path.join(home, '.appstoreconnect', 'harness-release.env');
   if ((!keyId || !issuerId) && existsSync(file)) {
+    small(file, '~/.appstoreconnect/harness-release.env');
     const vars = envFile(readFileSync(file, 'utf8'));
     keyId = vars.ASC_KEY_ID;
     issuerId = vars.ASC_ISSUER_ID;
@@ -257,6 +261,12 @@ function credentials(keyPath: string, home: string, env: Record<string, string |
     stop('the key file is not a private key');
   }
   return { keyId, issuerId, key };
+}
+
+// Both files are read whole, so each is held first to a plain file of at most MAX_CREDENTIAL_BYTES.
+function small(file: string, what: string): void {
+  const size = plainFileSize(file, what);
+  if (size > MAX_CREDENTIAL_BYTES) stop(`${what} is ${size} bytes, more than ${MAX_CREDENTIAL_BYTES / 2 ** 10} KB; not read`);
 }
 
 // The .env is a shell file release-ios.sh sources; only its two plain assignments are read here.
