@@ -613,6 +613,7 @@ void main() {
         'zorblat',
         'waiting on zorblat',
         'a did not reach zorblat',
+        'a did not reach zorblat-report',
         'zorblat  err=zorblat',
       ]) {
         final out = await _exported(
