@@ -132,8 +132,13 @@ Future<String?> deliverAttachedTask(
     if (stillWanted != null && !stillWanted()) {
       return 'Attachment delivery stopped.';
     }
-    if (!await session.pasteFile(file.name, await file.readBytes()) ||
-        !await session.pasteText(' ')) {
+    // Both the app's own puts, not a person's draft: the task goes in with them (#6217).
+    if (!await session.pasteFile(
+          file.name,
+          await file.readBytes(),
+          app: true,
+        ) ||
+        !await session.appPaste(' ')) {
       // A file's name is the person's content: the log names its place.
       appLog.warn(
         'attach',

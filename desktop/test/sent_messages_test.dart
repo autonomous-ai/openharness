@@ -411,6 +411,66 @@ void main() {
     expect(app.sent.returned('m', 'a'), '${long}end');
   });
 
+  // A line can be several messages as one turn (#6217): one under the other, or the next typed right behind words of
+  // one told sent that may still stand in the agent's box.
+  group('a line that is several messages', () {
+    /// [texts] sent, unanswered as the computer goes, and read once it is back with only [line]: what came back.
+    String? readAfterLoss(_App app, List<String> texts, String line) {
+      for (final text in texts) {
+        app.send(text);
+      }
+      app.sent.reconnected('m', app.now);
+      app.read([app.asked(line)]);
+      return app.sent.returned('m', 'a');
+    }
+
+    _run(
+      'a line equal to one open message is that message, not two shorter ones joined',
+      (app) {
+        expect(
+          readAfterLoss(app, ['fix', 'it', 'fix it'], 'fix it'),
+          'fix\n\nit',
+        );
+      },
+    );
+
+    _run('words right behind those of one never told sent are no join', (app) {
+      expect(readAfterLoss(app, ['fix', 'it'], 'fixit'), 'fix\n\nit');
+    });
+
+    _run('the same words twice: a line of both is both', (app) {
+      expect(readAfterLoss(app, ['yes', 'yes'], 'yes yes'), isNull);
+    });
+
+    _run('the same words twice: a line of one is one', (app) {
+      expect(readAfterLoss(app, ['yes', 'yes'], 'yes'), 'yes');
+    });
+
+    /// [text] sent and told unknown, and the conversation read with only [line]: what came back.
+    String? unknownRead(_App app, String text, String line) {
+      app.after(1000);
+      app.hear(app.send(text), 'unknown');
+      app.read([app.asked(line)]);
+      return app.sent.returned('m', 'a');
+    }
+
+    _run('a given-back copy is not joined; the copy sent again is', (app) {
+      app.hear(app.send('fix'), 'sent');
+      expect(unknownRead(app, 'it', 'nothing'), 'it');
+      // Read for another message while that one stands in the box, given back.
+      expect(unknownRead(app, 'other', 'fixit'), 'it\n\nother');
+      expect(unknownRead(app, 'it', 'fixit'), 'other');
+    });
+
+    _run('a message told sent whose own line was read leads no join after it', (
+      app,
+    ) {
+      app.hear(app.send('fix'), 'sent');
+      expect(unknownRead(app, 'other', 'fix'), 'other');
+      expect(unknownRead(app, 'it', 'fixit'), 'other\n\nit');
+    });
+  });
+
   test("the conversation's end is told by this device's clock", () {
     final heardAt = DateTime(2026, 12, 23, 9, 0, 0, 250);
     for (final apart in const [Duration(minutes: 10), Duration(minutes: -10)]) {

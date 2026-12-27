@@ -14,7 +14,7 @@ class PaneHeaderTextButton extends StatelessWidget {
     super.key,
     required this.text,
     required this.label,
-    this.shortText,
+    this.shorter = const [],
     this.fullText,
     this.tooltip,
     this.onPressed,
@@ -24,8 +24,9 @@ class PaneHeaderTextButton extends StatelessWidget {
 
   final String text, label;
 
-  /// What it shows where [text] has no room, as a model without its effort; cut in turn where that has none either.
-  final String? shortText;
+  /// What it shows where [text] has no room, the first of them that fits, as a model without its effort, then its family;
+  /// the last is cut where none fits.
+  final List<String> shorter;
   final String? fullText, tooltip;
   final VoidCallback? onPressed;
 
@@ -42,11 +43,14 @@ class PaneHeaderTextButton extends StatelessWidget {
       builder: (context, constraints) {
         final padding = math.min(horizontalPadding, constraints.maxWidth / 2);
         final textWidth = math.max(0.0, constraints.maxWidth - padding * 2);
-        final short = fullSize.width > textWidth ? shortText : null;
+        String? short;
+        var labelSize = fullSize;
+        for (final one in fullSize.width > textWidth ? shorter : const []) {
+          short = one;
+          labelSize = workspaceBarTextSizeOf(context, one);
+          if (labelSize.width <= textWidth) break;
+        }
         final text = short ?? this.text;
-        final labelSize = short == null
-            ? fullSize
-            : workspaceBarTextSizeOf(context, short);
         return WorkspaceBarControl(
           label: label,
           tooltip: [

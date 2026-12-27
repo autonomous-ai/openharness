@@ -28,9 +28,7 @@ import '../core/project_folder.dart' show ProjectFolderRequest;
 import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
-// `hide TerminalKey`: this file's own shortcut-label class, unused here, collides with xterm's
-// `TerminalKey` (needed for the local image-drop Ctrl+V nudge — see `_dropImage`).
-import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
+import '../shortcuts/app_shortcuts.dart';
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
 import '../state/desk_sync.dart' show deskMaxArrangedTiles;
@@ -58,7 +56,8 @@ import 'cloud_chat_pane.dart';
 import 'harness_join_guide_screen.dart';
 import 'link_machine_screen.dart';
 import 'new_agent_dialog.dart';
-import 'new_device_notice.dart' show DeviceListReviewLine, showDeviceListReview;
+import 'device_list_review.dart'
+    show DeviceListReviewLine, showDeviceListReview;
 import 'delete_agent_dialog.dart';
 import 'restart_agent_action.dart';
 import 'terminal_panel.dart';
@@ -3491,7 +3490,8 @@ class _PaneFileDropState extends State<PaneFileDrop> {
         _toast('Could not set the clipboard on this machine');
         return;
       }
-      session.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      // Ctrl+V, as the terminal sends it, but the app's put and not a person's key (#6217).
+      session.appInput(const [0x16]);
       return;
     }
 
@@ -3503,7 +3503,7 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       _toast(tooLargeToSend(item.name, terminalLocalImagePasteMaxPayloadBytes));
       return;
     }
-    await session.pasteImage(png);
+    await session.pasteImage(png, app: true);
   }
 
   Future<void> _dropFile(
@@ -3521,8 +3521,10 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       return;
     }
     // Local pane: the file already has a valid path on this same machine — nothing to transfer.
+    // Each path is followed by a space, as New Agent's files are: what comes after it stands apart, so the agent reads
+    // the path whole (#6217). Both asked for at once, so nothing typed gets between them.
     if (reach.local) {
-      await session.pasteText(item.path);
+      await Future.wait([session.appPaste(item.path), session.appPaste(' ')]);
       return;
     }
     // A folder has no single-file byte content to transfer to a remote machine — out of scope.
@@ -3546,7 +3548,9 @@ class _PaneFileDropState extends State<PaneFileDrop> {
       _toast(tooLargeToSend(item.name, terminalLocalPasteFileMaxPayloadBytes));
       return;
     }
-    await session.pasteFile(item.name, bytes);
+    if (await session.pasteFile(item.name, bytes, app: true)) {
+      await session.appPaste(' ');
+    }
   }
 }
 

@@ -178,7 +178,13 @@ class _NoDaemon extends LocalCliDiscovery {
 
 /// A pane on [computer]'s agents `a1` and `a2`, which shows `a1`, with the message box a person types in.
 class _Desk {
-  _Desk(this.tester, {bool local = false, bool outcomes = true}) {
+  /// [marks]: the computer reads the app's marks on what it puts in the agent's box (#6217).
+  _Desk(
+    this.tester, {
+    bool local = false,
+    bool outcomes = true,
+    bool marks = false,
+  }) {
     final machine = Machine(
       machineId: 'm1',
       authMode: MachineAuthMode.remote,
@@ -206,7 +212,8 @@ class _Desk {
       ..connectionStatus = ConnectionStatus.connected
       ..agentLoadStatus = AgentLoadStatus.loaded
       ..agents = [for (final agent in computer.agents) Agent.fromJson(agent)]
-      ..messageOutcomeAvailable = outcomes;
+      ..messageOutcomeAvailable = outcomes
+      ..marksPutsAvailable = marks;
   }
 
   final WidgetTester tester;
@@ -218,6 +225,9 @@ class _Desk {
 
   /// Every `message` the computer was sent, in order.
   final sent = <_Json>[];
+
+  /// Every upload the computer was told of, in order.
+  final uploads = <_Json>[];
 
   /// What was typed in the terminals, a string for each time keys went.
   final keys = <String>[];
@@ -298,6 +308,7 @@ class _Desk {
           scheduleMicrotask(() => _answerOpen(session, payload));
         }
         if (type == 'terminal_chunked_upload_begin') {
+          uploads.add(Map.of(payload));
           scheduleMicrotask(
             () => session.handleFrame('terminal_chunked_upload_begin_result', {
               'streamId': payload['streamId'],
@@ -640,6 +651,36 @@ void main() {
     testWidgets('one whose answer never came', (tester) async {
       final computer = _Computer()..features = null;
       expect(await read(tester, computer, before: true), isFalse);
+    });
+
+    // Its messages say `marksPuts` only where it reads the app's marks (#6217).
+    testWidgets("whether it reads the app's marks", (tester) async {
+      Future<bool> marks(_Json? features, {required bool before}) async {
+        final computer = _Computer()..features = features;
+        final machine = Machine(
+          machineId: 'm1',
+          authMode: MachineAuthMode.remote,
+          name: 'm1',
+          status: 'online',
+        );
+        final app = AppNotifier(
+          config: AppConfig.dev,
+          authSession: AuthSession(),
+          configStore: null,
+          connectionForTest: (_) => computer,
+        )..machines = [machine];
+        final state = app.machineStates['m1'] = MachineState(machine)
+          ..marksPutsAvailable = before;
+        app.connectionStatusForTest('m1', ConnectionStatus.connected);
+        await tester.pump();
+        expect(state.terminalCapabilityLoaded, isTrue);
+        app.dispose();
+        return state.marksPutsAvailable;
+      }
+
+      expect(await marks({'marksPuts': true}, before: false), isTrue);
+      expect(await marks({'messageOutcome': true}, before: true), isFalse);
+      expect(await marks(null, before: true), isFalse);
     });
   });
 
@@ -1659,6 +1700,96 @@ void main() {
     expect(desk.box, _text);
     await desk.close();
   });
+
+  // The app marks the picture it put in the agent's box, so its message goes in with it; words someone else left there
+  // hold it, and the computer says why (#6217). Windows: only there does the line hand a paste with no text to the pane.
+  testWidgets(
+    "a picture pasted in the line goes in with the message; another's draft holds it, and says why",
+    (tester) async {
+      const halfTyped = 'Waiting: a prompt is half typed on Studio.';
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const clipboardImage = MethodChannel('harness/clipboard_image');
+      // A screenshot: pixels on the clipboard, and no text beside them.
+      messenger.setMockMethodCallHandler(
+        clipboardImage,
+        (call) async => switch (call.method) {
+          'readImagePng' => Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+          _ => null,
+        },
+      );
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async => switch (call.method) {
+          'Clipboard.hasStrings' => {'value': false},
+          _ => null,
+        },
+      );
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(clipboardImage, null);
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final desk = _Desk(tester, marks: true);
+      desk.app.stateOf('m1')!.terminalImagePasteAvailable = true;
+      await desk.open();
+      await desk.type('');
+      expect(desk.keyboardInBox, isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await desk.settle();
+      expect(desk.uploads.single['put'], 'app');
+
+      final first = await desk.send(_text);
+      expect(first['marksPuts'], isTrue);
+      await desk.outcome(first, 'sent');
+      await desk.wait(2100);
+      desk.expectNoLine();
+      expect(desk.box, '');
+
+      // Another computer's words are in the box.
+      final second = await desk.send('and the tests');
+      await desk.outcome(second, 'waiting', halfTyped);
+      await desk.wait(2100);
+      desk.expectLine(halfTyped);
+      expect(desk.box, '');
+
+      await desk.outcome(second, 'sent');
+      desk.expectNoLine();
+      await desk.close();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  // The computer typed a message right behind the words of one told sent, left in the agent's box, and both went as one
+  // turn (#6217): the line read is both. Neither is put back, so none goes twice.
+  testWidgets(
+    'a message joined with the next and read shows sent, nothing put back',
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.outcome(await desk.send('fix the login'), 'sent');
+      final next = await desk.send('and the tests');
+      desk.computer.conversation.add((
+        ask: 'fix the loginand the tests',
+        ago: Duration.zero,
+      ));
+      await desk.outcome(next, 'unknown', _unsure);
+      desk.expectNoLine();
+      expect(desk.box, '');
+
+      // Two never heard of, asked for once the computer is back: one turn with a space between.
+      await desk.send('first');
+      await desk.send('second');
+      desk.computer.conversation
+        ..clear()
+        ..add((ask: 'first second', ago: Duration.zero));
+      await desk.loseConnection();
+      await desk.reconnect();
+      desk.expectNoLine();
+      expect(desk.box, '');
+      await desk.close();
+    },
+  );
 
   testWidgets('a picture goes with the message that takes it', (tester) async {
     final desk = _Desk(tester);

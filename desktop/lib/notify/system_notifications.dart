@@ -564,44 +564,15 @@ class SystemNotifications {
     );
   }
 
-  /// What a device notice puts in the `machineId` slot of a click. The slots carry an agent's address
-  /// and the native side hands them back unchanged, so this marks "not an agent" without a new field
-  /// in the Swift code; [postNotice] puts the device's key in the `agentId` slot.
-  static const deviceNoticeMachine = '@device';
-
   /// What the notices of the removed Swarm put in the `machineId` slot (`@mention`, `@chat`,
-  /// `@message`): a click on one still in the notification centre only brings the window forward
-  /// (swarm_screen.dart). Can go 2026-12-14.
-  static const swarmNoticeMachines = {'@mention', '@chat', '@message'};
-
-  /// News about the ACCOUNT rather than an agent — a device joined it. The same switch and the same
-  /// rules as [post]; a click on it opens that device ([devicePub]), else nothing.
-  void postNotice({
-    required String id,
-    required String title,
-    required String body,
-    String? devicePub,
-  }) {
-    if (!store.value || !supported) return;
-    if (permission.value == NotificationPermission.unavailable) return;
-    _ordered(
-      id,
-      () => notifier
-          .show(
-            id: id,
-            title: title,
-            body: body,
-            machineId: devicePub == null ? '' : deviceNoticeMachine,
-            agentId: devicePub ?? '',
-          )
-          .then((answer) {
-            if (answer != NotificationPermission.unknown) {
-              permission.value = answer;
-            }
-          })
-          .catchError((_) {}),
-    );
-  }
+  /// `@message`), and those about the account's devices (`@device`, until 2027-03-01): a click on one
+  /// still in the notification centre only brings the window forward (swarm_screen.dart).
+  static const swarmNoticeMachines = {
+    '@mention',
+    '@chat',
+    '@message',
+    '@device',
+  };
 
   /// The person got to this agent some other way. Its notification is old news.
   void withdraw(String machineId, String agentId) {

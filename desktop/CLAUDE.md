@@ -827,8 +827,7 @@ add a kind there, not at the call site.
   the account's computers, phones and apps, each device's code, Remove (a computer: sign out AND
   delete its machine record), History… and Show in this window in the Machines picker
   (`state/machine_devices.dart`, `widgets/machine_picker_extras.dart`). A way in from outside the
-  workspace asks for Machines with `AppNotifier.requestMachines` (`openMachines` in
-  `widgets/new_device_notice.dart`). What agents may do with Harness is in Experimental, the
+  workspace asks for Machines with `AppNotifier.requestMachines`. What agents may do with Harness is in Experimental, the
   account's (owner, 2026-10-12): Settings ▸ Agents, which read and wrote this computer's daemon,
   is gone. An experiment an older backend does not name is shown off and unavailable, never a
   failed read (`ExperimentalFeaturesStore._apply`).

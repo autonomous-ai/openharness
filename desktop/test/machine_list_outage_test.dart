@@ -358,6 +358,50 @@ void main() {
     disposedEarly = true;
   });
 
+  test('signed in to another account in a terminal, the window still open: each account has its own removals by a new device', () async {
+    Future<void> remove(String on, String pub) => app.handleEventForTest(on, {
+      'type': 'device_key_removed',
+      'payload': {
+        'pub': pub,
+        'label': pub,
+        'kind': 'viewer',
+        'fingerprint': 'AAAA',
+        'signer': 'new',
+        'signerLabel': 'Pixel',
+        'signerFingerprint': 'BBBB',
+        'signerPending': true,
+        'selfRemoved': false,
+        'at': 1,
+      },
+    });
+    Future<List<String>> held() async => [
+      for (final d in await app.heldDeviceRemovals()) d.label,
+    ];
+    app.ownDaemonMachineIdForTest('local-machine');
+    await remove('local-machine', 'iPad');
+    expect(await held(), ['iPad']);
+
+    app.discovery.servedMachineId = 'new-machine';
+    final shown = app.devicesRevision;
+    app.daemonSnapshotForTest((await app.discovery.discover())!);
+    expect(app.devicesRevision, greaterThan(shown), reason: 'read again');
+    expect(await held(), isEmpty);
+    // Its row, as the machine list brings it.
+    app.machineStates['new-machine'] = MachineState(
+      const Machine(
+        machineId: 'new-machine',
+        name: 'This computer',
+        authMode: MachineAuthMode.remote,
+      ),
+    );
+    await remove('new-machine', 'TV');
+    expect(await held(), ['TV']);
+
+    app.discovery.servedMachineId = 'local-machine';
+    app.daemonSnapshotForTest((await app.discovery.discover())!);
+    expect(await held(), ['iPad']);
+  });
+
   test('a probe that misses while the socket is live does not take the local terminal dark', () async {
     // The 15s refresh ran while the daemon was restarting: the list came from the cache, the
     // probe found nothing. The socket to the daemon, meanwhile, was open and answering. The

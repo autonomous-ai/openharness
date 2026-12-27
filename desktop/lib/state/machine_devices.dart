@@ -11,6 +11,9 @@ const otherAccountMessage =
     'The device list now belongs to a different account than the one you signed in with. '
     'Sign in again to switch accounts.';
 
+/// What a press that could not be saved says.
+const deviceUnsavedMessage = 'Couldn’t save that. Try again.';
+
 /// Asks the person one yes/no question: [title], [detail], and the confirming [action]. True only on
 /// the confirming button.
 typedef DeviceConfirm = Future<bool> Function(
@@ -34,20 +37,16 @@ class MachineDevices extends ChangeNotifier {
   AccountDevices? devices;
   bool loaded = false;
 
+  /// The last read failed. What the one before it said stays.
+  bool unread = false;
+
   /// Bumped on every read that lands, so a row built from the last one knows it is stale.
   int stamp = 0;
   int _revision = -1;
   bool _started = false, _disposed = false, _reading = false, _again = false;
 
-  /// Whether the first read marks the devices it shows as seen. True when the person opened
-  /// Machines; false when the picker opened on its own (a machine asking to be linked), which nobody
-  /// chose to look at.
-  bool markSeen = true;
-  bool _marked = false;
-
-  /// The devices that were new when the list opened: they keep their `New` mark for the visit, though
-  /// opening the list clears the banner that announced them.
-  final Set<String> newPubs = {};
+  /// Said to be the person's own, until the list read after says so.
+  final _settled = <String>{};
   final Set<String> removing = {};
   bool removingUnused = false;
   String? error;
@@ -61,7 +60,6 @@ class MachineDevices extends ChangeNotifier {
   void start() {
     if (_started || _disposed) return;
     _started = true;
-    newPubs.addAll(app.newDevices.map((d) => d.pub));
     app.addListener(_appChanged);
     unawaited(load());
   }
@@ -82,37 +80,21 @@ class MachineDevices extends ChangeNotifier {
     }
     _reading = true;
     _revision = app.devicesRevision;
-    List<String>? banner;
     AccountDevices? next;
-    var read = false;
+    final readable = app.accountDevicesReadable;
     try {
-      if (app.accountDevicesReadable) {
-        next = await app.loadDevices(onListed: (b) => banner = b);
-        read = true;
-      }
+      if (readable) next = await app.loadDevices();
     } catch (_) {
-      next = null;
+      // Said on the page.
     }
     _reading = false;
     if (_disposed) return;
-    devices = next;
+    unread = readable && next == null;
+    if (!unread) devices = next;
     loaded = true;
     stamp++;
-    // What the log kept as new (it outlives the banner and a restart) is marked alongside the
-    // banner's — on every read, so a device that turns up while the list is open is marked too.
-    if (next != null) newPubs.addAll(next.pending);
-    newPubs.addAll(app.newDevices.map((d) => d.pub));
+    _settled.clear();
     _changed();
-    // Looking at the list IS reviewing the new devices: the banner that pointed here is done. After
-    // the first read that answered, so the pending keys are in [newPubs] before they are marked seen.
-    if (read && next != null && markSeen && !_marked) {
-      _marked = true;
-      app.seenNewDevices(
-        pending: next.pending,
-        shown: banner,
-        departed: next.departed,
-      );
-    }
     if (_again) {
       _again = false;
       unawaited(load());
@@ -147,12 +129,13 @@ class MachineDevices extends ChangeNotifier {
         !d.isMachine || !machineIds.contains(d.machineId);
     return [
       if (list.self case final self? when own(self)) self,
-      for (final d in list.listed(newPubs))
+      for (final d in list.listed())
         if (own(d)) d,
     ];
   }
 
-  bool isNew(AccountDevice d) => newPubs.contains(d.pub) || d.pending;
+  /// Until "It's mine" or Remove.
+  bool isNew(AccountDevice d) => d.pending && !_settled.contains(d.pub);
 
   /// What the row under the device's name says: `App · active now`, `Computer · added 2 days ago`, and
   /// whether it is this one, new or suspended.
@@ -187,9 +170,15 @@ class MachineDevices extends ChangeNotifier {
   }
 
   /// "It's mine" on a device that is new: it stops being announced. A suspension it shows is lifted.
-  void mine(AccountDevice d) {
-    app.dismissNewDevice(d.pub, liftSuspension: d.suspended);
-    newPubs.remove(d.pub);
+  Future<void> mine(AccountDevice d) async {
+    _settled.add(d.pub);
+    _say(null);
+    stamp++;
+    _changed();
+    if (await app.dismissNewDevice(d.pub, liftSuspension: d.suspended)) return;
+    _settled.remove(d.pub);
+    _say(deviceUnsavedMessage);
+    stamp++;
     _changed();
   }
 

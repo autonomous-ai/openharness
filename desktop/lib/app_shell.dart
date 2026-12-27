@@ -57,7 +57,6 @@ import 'shortcuts/keymap_native.dart';
 import 'shortcuts/keyboard_practice.dart';
 import 'widgets/shortcuts_sheet.dart';
 import 'widgets/device_app_band.dart';
-import 'widgets/new_device_notice.dart';
 import 'widgets/shared_tab_notice.dart';
 import 'widgets/update_notice.dart';
 import 'widgets/window_chrome.dart';
@@ -634,11 +633,8 @@ class _RootShellState extends ConsumerState<RootShell>
         // overlay it landed on the rail's head — covering the wordmark and the
         // three buttons beside it, which is the one strip of this window that
         // must stay reachable.
-        // Device bands, most urgent first: a removal (red before neutral), a key that joined and left,
-        // a new device, a held computer id, then the menu-bar app's offer, the least urgent. The mobile
-        // app stacks the first four in the same order. They are
-        // the workspace's: a shared harness (`/s/…`, web only) is someone's session, not the place
-        // to review your own devices.
+        // The Harness Device app's offer is the workspace's: a shared harness (`/s/…`, web only) is
+        // someone's session.
         final deviceBands = home && shared == null;
         return Column(
           children: [
@@ -657,14 +653,6 @@ class _RootShellState extends ConsumerState<RootShell>
                 app.status != AppStatus.checkingEnvironment &&
                 app.status != AppStatus.preparingEnvironment)
               UpdateNotice(notifier: app),
-            if (app.visibleDeviceRemovals.isNotEmpty && deviceBands)
-              DeviceRemovalNoticeBand(notifier: app),
-            if (app.departedDevices.isNotEmpty && deviceBands)
-              DeviceDepartedNoticeBand(notifier: app),
-            if (app.newDevices.isNotEmpty && deviceBands)
-              NewDeviceNotice(notifier: app),
-            if (app.deviceConflict != null && deviceBands)
-              DeviceConflictNoticeBand(notifier: app),
             if (deviceBands) DeviceAppBand(offer: app.deviceAppOffer),
             if (deviceBands)
               ListenableBuilder(

@@ -62,7 +62,7 @@ class MachinePickerHeader extends StatelessWidget {
             children: [
               MachineWindowChoice(app: search.app),
               if (devices != null)
-                _DeviceNotices(devices: devices, hooks: hooks),
+                _DeviceNotices(search: search, devices: devices, hooks: hooks),
             ],
           ),
         );
@@ -159,65 +159,89 @@ class MachineWindowChoice extends StatelessWidget {
   }
 }
 
-/// A line the device list asks to be read, tinted like the device bands above the workspace, with
-/// the one button that answers it.
+/// A line the device list asks to be read, with the one button that answers it.
 class _Notice extends StatelessWidget {
   const _Notice({
     required this.text,
     this.textKey,
     this.children = const [],
     this.action,
+    this.red = false,
   });
 
+  /// For what looks like someone else acting.
+  final bool red;
   final String text;
   final Key? textKey;
   final List<String> children;
   final Widget? action;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: grid.AppPalette.warn.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: grid.AppPalette.warn.withValues(alpha: 0.28)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    text,
-                    key: textKey,
-                    style: DesktopChrome.metadata(
-                      color: DesktopChrome.foreground,
+  Widget build(BuildContext context) {
+    final accent = red ? grid.AppPalette.dangerFill : grid.AppPalette.warn;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: accent.withValues(alpha: 0.28)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      text,
+                      key: textKey,
+                      style: DesktopChrome.metadata(
+                        color: DesktopChrome.foreground,
+                      ),
                     ),
-                  ),
-                  for (final line in children)
-                    Text(line, style: DesktopChrome.metadata()),
-                ],
+                    for (final line in children)
+                      Text(line, style: DesktopChrome.metadata()),
+                  ],
+                ),
               ),
-            ),
-            if (action case final action?) ...[
-              const SizedBox(width: 10),
-              action,
+              if (action case final action?) ...[
+                const SizedBox(width: 10),
+                action,
+              ],
             ],
-          ],
+          ),
         ),
       ),
-    ),
+    );
+  }
+}
+
+/// Another key holds this computer's id ([deviceConflictSentence]).
+class DeviceConflictLine extends StatelessWidget {
+  const DeviceConflictLine({super.key, required this.conflict});
+
+  final DeviceConflict conflict;
+
+  @override
+  Widget build(BuildContext context) => _Notice(
+    red: conflict.afterJoin,
+    textKey: const Key('account-devices-conflict'),
+    text: deviceConflictSentence(conflict),
   );
 }
 
 class _DeviceNotices extends StatelessWidget {
-  const _DeviceNotices({required this.devices, required this.hooks});
+  const _DeviceNotices({
+    required this.search,
+    required this.devices,
+    required this.hooks,
+  });
 
+  final SwarmSearchController search;
   final MachineDevices devices;
   final MachinePickerHooks hooks;
 
@@ -226,6 +250,20 @@ class _DeviceNotices extends StatelessWidget {
     final list = devices.devices;
     final unused = devices.unused();
     final notices = <Widget>[
+      // First. The notices scroll when they do not all fit.
+      if (list?.conflict case final conflict?)
+        DeviceConflictLine(conflict: conflict),
+      if (devices.unread)
+        _Notice(
+          textKey: const Key('account-devices-unread'),
+          text: 'Couldn’t read your account’s devices.',
+          action: DesktopPill(
+            key: const Key('account-devices-retry'),
+            label: 'Try again',
+            compact: true,
+            onPressed: () => unawaited(devices.load()),
+          ),
+        ),
       if (list != null && list.frozen)
         _Notice(
           textKey: const Key('account-devices-frozen'),
@@ -328,7 +366,9 @@ class MachinePickerFooter extends StatelessWidget {
       listenable: Listenable.merge([?devices]),
       builder: (context, _) {
         grid.AppTheme.watch(context);
-        final history = devices?.devices?.historyAvailable ?? false;
+        // Nothing was read: the History says that itself, with the removals this app keeps.
+        final history =
+            devices?.devices?.historyAvailable ?? devices?.unread ?? false;
         final finger = workspaceIsCompact(context);
         return Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),

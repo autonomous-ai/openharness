@@ -2321,7 +2321,12 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// clipboard than this one — see `MachineState.isLocalMachine`. Native Windows
   /// also uses that path: an engine's image shortcut can differ (Claude uses
   /// Alt+V), and its process may not share the desktop's interactive clipboard.
-  Future<void> _paste() async {
+  ///
+  /// [app]: pasted in the message line, so the app puts it in the agent's box
+  /// for the message to go in with, not the person in the terminal: marked
+  /// where the computer reads marks (#6217). The tile's own paste keys and
+  /// Edit ▸ Paste stay the person's.
+  Future<void> _paste({bool app = false}) async {
     final target = widget.session;
     final streamId = target.streamId;
     bool stillOwnsPaste() =>
@@ -2378,7 +2383,7 @@ class _TerminalPanelState extends State<TerminalPanel>
         if (!stillOwnsPaste()) return false;
         _controller.clearSelection();
         if (guest || (machine?.terminalPasteRawAvailable ?? false)) {
-          unawaited(target.pasteText(value));
+          unawaited(app ? target.appPaste(value) : target.pasteText(value));
         } else {
           target.terminal.paste(value);
         }
@@ -2392,7 +2397,7 @@ class _TerminalPanelState extends State<TerminalPanel>
           return false;
         }
         if (value.length <= terminalLocalImagePasteMaxPayloadBytes) {
-          return _uploadPicture(target, value).then((pasted) {
+          return _uploadPicture(target, value, app: app).then((pasted) {
             stalled = !pasted && target.lastStalledUpload != null;
             return pasted;
           });
@@ -2411,7 +2416,13 @@ class _TerminalPanelState extends State<TerminalPanel>
         }
       }
       if (!stillOwnsPaste()) return false;
-      if (!guest) target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      if (guest) return true;
+      if (app) {
+        // Ctrl+V, as the terminal sends it.
+        target.appInput(const [0x16]);
+      } else {
+        target.terminal.keyInput(TerminalKey.keyV, ctrl: true);
+      }
       return true;
     }
 
@@ -2437,11 +2448,25 @@ class _TerminalPanelState extends State<TerminalPanel>
           say(clipboardUnread(lost: lost));
         }
       },
+      // Esc or Ctrl-C took it: not gone without a word. Before the read is through, what it held is not known.
+      dropped: (picture) {
+        if (stillShown()) {
+          say(
+            picture
+                ? 'Picture not sent. Paste it again.'
+                : 'Not pasted. Paste it again.',
+          );
+        }
+      },
     );
   }
 
-  Future<bool> _uploadPicture(TerminalSession target, Uint8List bytes) async {
-    final pasted = await target.pasteImage(bytes);
+  Future<bool> _uploadPicture(
+    TerminalSession target,
+    Uint8List bytes, {
+    required bool app,
+  }) async {
+    final pasted = await target.pasteImage(bytes, app: app);
     final stalled = target.lastStalledUpload;
     if (!pasted &&
         stalled != null &&
@@ -3246,7 +3271,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                   initialText: widget.firstTask ?? '',
                   onSubmitted: widget.onFirstTaskSubmitted,
                   inputEnabled: !widget.readOnly && !session.readOnly,
-                  onPasteNonText: _paste,
+                  onPasteNonText: () => _paste(app: true),
                   // The words over it need the room on a small pane.
                   maxLines: sentLine != null && paneHeight < 400 ? 2 : 6,
                 ),

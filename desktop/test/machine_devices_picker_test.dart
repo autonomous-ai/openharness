@@ -22,7 +22,8 @@ import 'package:harness/viewer/device_history.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/add_phone_dialog.dart' show AddPhoneDialog;
 import 'package:harness/widgets/machine_picker_extras.dart';
-import 'package:harness/widgets/new_device_notice.dart' show openMachines;
+import 'package:harness/widgets/device_list_review.dart'
+    show showDeviceListReview;
 
 import 'support/devices_app.dart';
 import 'support/resource_picker.dart';
@@ -345,24 +346,6 @@ void main() {
     expect(find.textContaining('Couldn’t sign Build box out'), findsOneWidget);
   });
 
-  testWidgets('a new phone offers It’s mine', (tester) async {
-    app.newDevices.add(
-      const NewDeviceNotice(pub: 'phone', label: 'Test iPhone', kind: 'viewer'),
-    );
-    await mount(tester);
-    await openPicker(tester);
-    final row = resourceSearch(tester).rows
-        .firstWhere((row) => row.devicePub == 'phone');
-    expect(row.detail, endsWith('New'));
-    await selectResource(tester, 'device:phone');
-    await tester.pumpAndSettle();
-    await tester.tap(pill('It’s mine'));
-    await tester.pumpAndSettle();
-    expect(app.dismissCalls, [('phone', false)]);
-    // Opening Machines was looking at the list: what was new is marked seen.
-    expect(app.seenPending, hasLength(1));
-  });
-
   testWidgets('History… opens the account’s device history', (tester) async {
     app.history = const DeviceLogHistory(rows: [], complete: true);
     await mount(tester);
@@ -595,23 +578,13 @@ void main() {
     },
   );
 
-  testWidgets('a deep link opens Machines on that device', (tester) async {
+  testWidgets('the review line opens Machines over any dialog', (tester) async {
     await mount(tester);
     final context = tester.element(find.byType(SwarmScreen));
-    openMachines(context, app, devicePub: 'phone');
+    showDeviceListReview(context, app);
     await tester.pumpAndSettle();
     expect(resourceScope('@'), findsOneWidget);
-    expect(resourceSearch(tester).selected?.devicePub, 'phone');
     expect(app.machinesRequest, isNull);
-  });
-
-  testWidgets('a deep link to a computer selects its machine row', (
-    tester,
-  ) async {
-    await mount(tester);
-    app.requestMachines(devicePub: 'remote');
-    await tester.pumpAndSettle();
-    expect(resourceSearch(tester).selected?.id, 'machine:$_remoteId');
   });
 
   testWidgets('Add Phone’s way in selects the first phone', (tester) async {
@@ -676,18 +649,6 @@ void main() {
     );
   });
 
-  test('a picker that opened on its own marks nothing seen', () async {
-    final devices = MachineDevices(app)..markSeen = false;
-    app.newDevices.add(
-      const NewDeviceNotice(pub: 'phone', label: 'Test iPhone', kind: 'viewer'),
-    );
-    devices.start();
-    await Future<void>.delayed(Duration.zero);
-    expect(devices.loaded, isTrue);
-    expect(app.seenPending, isEmpty);
-    devices.dispose();
-  });
-
   test('without a device list there are only machines', () async {
     app.loadError = StateError('daemon predates the list');
     final devices = MachineDevices(app)..start();
@@ -695,7 +656,6 @@ void main() {
     expect(devices.loaded, isTrue);
     expect(devices.devices, isNull);
     expect(devices.rows({_localId}), isEmpty);
-    expect(app.seenPending, isEmpty);
     devices.dispose();
   });
 }

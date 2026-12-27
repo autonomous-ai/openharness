@@ -3158,6 +3158,128 @@ void main() {
       },
     );
   });
+
+  // What the app puts in an agent's box itself is marked for a computer that reads the marks, so the app's message goes
+  // in with them and waits for anyone else's (#6217). A person's keys, paste and pictures stay unmarked.
+  group("the app's own puts", () {
+    /// A person's keys and paste and the app's puts, one after another, each gone before the next.
+    void putEach(FakeAsync async, {required bool marks}) {
+      controlledNow = DateTime(2026, 12, 26);
+      session.marksPutsAvailable = () => marks;
+      ready();
+      async.flushMicrotasks();
+      session.handleBinary(
+        output(0, utf8.encode(r'$ '), keyframe: true, cols: 80, rows: 24),
+      );
+      async.flushMicrotasks();
+      sent.clear();
+      binarySent.clear();
+
+      session.terminal.onOutput?.call('a');
+      elapse(async, const Duration(milliseconds: 4));
+      // A local pane's dropped picture: Ctrl+V, as the terminal sends it.
+      session.appInput(const [0x16]);
+      elapse(async, const Duration(milliseconds: 4));
+      session.terminal.onOutput?.call('b');
+      elapse(async, const Duration(milliseconds: 4));
+      session.appPaste(' ');
+      async.flushMicrotasks();
+      session.pasteText('c');
+      async.flushMicrotasks();
+      // Each upload refused once announced: only its announcement matters here.
+      void refuse() {
+        session.handleFrame('terminal_chunked_upload_begin_result', {
+          'streamId': streamId,
+          'accepted': false,
+        });
+        async.flushMicrotasks();
+      }
+
+      session.pasteImage(Uint8List(3), app: true);
+      async.flushMicrotasks();
+      refuse();
+      session.pasteImage(Uint8List(3));
+      async.flushMicrotasks();
+      refuse();
+      session.pasteFile('notes.md', Uint8List(2), app: true);
+      async.flushMicrotasks();
+      refuse();
+      session.sendComposerText('fix it');
+      async.flushMicrotasks();
+    }
+
+    /// What went up, by kind and bytes; frames of one kind in a row read as one, as the coalescer may part keys sent
+    /// together.
+    List<(TerminalBinaryKind, String)> went() {
+      final out = <(TerminalBinaryKind, String)>[];
+      for (final frame in binarySent) {
+        final text = utf8.decode(frame.bytes);
+        if (out.isNotEmpty && out.last.$1 == frame.kind) {
+          out.last = (frame.kind, out.last.$2 + text);
+        } else {
+          out.add((frame.kind, text));
+        }
+      }
+      return out;
+    }
+
+    /// The seqs of the frames in the line of keys, in the order they went.
+    List<int> keySeqs() => [
+      for (final frame in binarySent)
+        if (frame.kind == TerminalBinaryKind.input ||
+            frame.kind == TerminalBinaryKind.appInput)
+          frame.seq,
+    ];
+
+    List<Object?> puts() => [
+      for (final frame in sent)
+        if (frame.type == 'terminal_chunked_upload_begin')
+          frame.payload.containsKey('put') ? frame.payload['put'] : 'none',
+    ];
+
+    Map<String, dynamic> message() =>
+        sent.where((frame) => frame.type == 'message').single.payload;
+
+    test('a marking computer: appPaste and appInput, in seq with typing; marked uploads; the message carries marksPuts', () {
+      fakeAsync((async) {
+        putEach(async, marks: true);
+
+        expect(went(), [
+          (TerminalBinaryKind.input, 'a'),
+          (TerminalBinaryKind.appInput, '\x16'),
+          (TerminalBinaryKind.input, 'b'),
+          (TerminalBinaryKind.appPaste, ' '),
+          (TerminalBinaryKind.paste, 'c'),
+        ]);
+        expect(keySeqs(), [0, 1, 2]);
+        // A paste is no keystroke: the computer counts no seq for it.
+        expect(
+          binarySent
+              .where((f) => f.kind == TerminalBinaryKind.appPaste)
+              .single
+              .seq,
+          0,
+        );
+        expect(puts(), ['app', 'none', 'app']);
+        expect(message()['marksPuts'], isTrue);
+      });
+    });
+
+    test('an older computer: as today', () {
+      fakeAsync((async) {
+        putEach(async, marks: false);
+
+        expect(went(), [
+          (TerminalBinaryKind.input, 'a\x16b'),
+          (TerminalBinaryKind.paste, ' c'),
+        ]);
+        expect(keySeqs(), [0, 1, 2]);
+        expect(puts(), ['none', 'none', 'none']);
+        expect(message().containsKey('marksPuts'), isFalse);
+      });
+    });
+  });
+
   test('xterm learns the desktop it runs on', () {
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
     for (final (platform, expected) in [

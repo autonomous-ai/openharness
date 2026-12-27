@@ -48,34 +48,6 @@ void main() {
     );
   });
 
-  test('a listing carries its departed keys, from the daemon and from the viewer alike', () {
-    final fromDaemon = AccountDevices.fromDaemon({
-      'members': <Object>[],
-      'pending': <Object>[],
-      'departed': [
-        {
-          'pub': 'gone',
-          'label': 'Phone',
-          'kind': 'viewer',
-          'machineId': '',
-          'fingerprint': 'AAAA',
-          'addedAt': 1,
-          'removedAt': 2,
-          'removedBy': 'gone',
-          'removedByLabel': 'Phone',
-          'selfRemoved': true,
-        },
-      ],
-    })!;
-    expect(fromDaemon.departed, ['gone']);
-    expect(
-      AccountDevices.fromDaemon({'members': <Object>[], 'pending': <Object>[]})!
-          .departed,
-      isEmpty,
-    );
-    expect(fromDaemon.withLastSeen(const {}).departed, ['gone']);
-  });
-
   group('the list', () {
     final now = DateTime.now();
     late FakeDevicesApp app;
@@ -120,12 +92,10 @@ void main() {
               label: 'Test iPad',
               added: now.subtract(const Duration(hours: 3)),
               fingerprint: 'EEEE·0005·0005·0005',
+              pending: true,
             ),
           ],
         );
-      app.newDevices.add(
-        const NewDeviceNotice(pub: 'new', label: 'Test iPad', kind: 'viewer'),
-      );
       devices = MachineDevices(app);
     });
     tearDown(() {
@@ -138,12 +108,6 @@ void main() {
       devices.start();
       await _settle();
     }
-
-    test('opening the list takes the new-device banner down', () async {
-      await open();
-      expect(app.newDevices, isEmpty);
-      expect(app.seenPending, hasLength(1));
-    });
 
     test('rows: new first, then by activity; this device is a machine row, not a device row', () async {
       await open();
@@ -168,27 +132,25 @@ void main() {
       expect(devices.detail(devices.byPub('me')!), contains('This device'));
     });
 
-    test('a device the daemon kept as pending is New though no banner is up, and so is one that turns up later', () async {
-      app.newDevices.clear();
-      await open(
-        AccountDevices(
-          devices: [fakeDevice('me', self: true), fakeDevice('kept')],
-          pending: const ['kept'],
-        ),
-      );
-      expect(devices.isNew(devices.byPub('kept')!), isTrue);
-      app.devices = AccountDevices(
-        devices: [
-          fakeDevice('me', self: true),
-          fakeDevice('kept'),
-          fakeDevice('late'),
-        ],
-        pending: const ['kept', 'late'],
-      );
+    test('New is what the list says, over visits, until It’s mine', () async {
+      await open();
+      expect(devices.isNew(devices.byPub('new')!), isTrue);
+      final again = MachineDevices(app)..start();
+      addTearDown(again.dispose);
+      await _settle();
+      expect(again.isNew(again.byPub('new')!), isTrue);
+
+      final stamp = devices.stamp;
+      devices.mine(devices.byPub('new')!);
+      expect(app.dismissCalls, [('new', false)]);
+      expect(devices.isNew(devices.byPub('new')!), isFalse);
+      expect(devices.stamp, greaterThan(stamp));
+
+      // It was not saved: the list still says so.
       app.devicesRevision++;
       app.notifyListeners();
       await _settle();
-      expect(devices.isNew(devices.byPub('late')!), isTrue);
+      expect(devices.isNew(devices.byPub('new')!), isTrue);
     });
 
     test('a suspended device is marked Suspended instead of New', () async {
@@ -362,38 +324,6 @@ void main() {
       );
       await devices.trustAgain(_Confirm().call);
       expect(devices.error, isNull);
-    });
-
-    test(
-      'opening marks seen only the banner as it was when the list was read',
-      () async {
-        final gate = Completer<void>();
-        app.devices = AccountDevices(devices: [fakeDevice('me', self: true)]);
-        app.newDevices
-          ..clear()
-          ..add(const NewDeviceNotice(pub: 'new', label: 'N', kind: 'viewer'));
-        app.loadGate = gate;
-        app.bannerAtRead = () => ['new'];
-        devices.start();
-        await _settle();
-        app.newDevices.add(
-          const NewDeviceNotice(pub: 'late', label: 'L', kind: 'viewer'),
-        );
-        gate.complete();
-        await _settle();
-        expect(app.seenShown.single, ['new']);
-        expect(app.newDevices.map((d) => d.pub), ['late']);
-      },
-    );
-
-    test('the departed keys the listing read are handed over', () async {
-      await open(
-        AccountDevices(
-          devices: [fakeDevice('me', self: true)],
-          departed: const ['gone'],
-        ),
-      );
-      expect(app.seenDeparted.single, ['gone']);
     });
 
     test(
