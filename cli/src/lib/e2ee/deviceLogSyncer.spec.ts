@@ -2220,6 +2220,165 @@ describe('DeviceLogSyncer.remove asked again from its own drop', () => {
   })
 })
 
+describe('DeviceLogSyncer.remove with no answer from the backend', () => {
+  /** A device on the list, and the wait for the list's own read held until `late` is called. */
+  const joined = async (o: Parameters<typeof setup>[0] = {}) => {
+    let late = (): void => {}
+    const waits: number[] = []
+    const t = setup({ sleep: (ms) => { waits.push(ms); return new Promise((done) => { late = done }) }, ...o })
+    t.backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    const take = t.backend.append.getMockImplementation()!
+    return { ...t, take, waits, late: () => late(), removals: () => t.backend.entries.filter((e) => e.op === 'remove') }
+  }
+  const unconfirmed = { ok: false, error: 'UNCONFIRMED' }
+
+  it('is done when the list, read once more, no longer has the device', async () => {
+    const t = await joined()
+    t.backend.append.mockImplementationOnce(async (e) => { await t.take(e); return null })
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    // A second run finds it done, and signs nothing.
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    expect(t.removals()).toHaveLength(1)
+  })
+
+  it('reads the list anew when a read from before the removal is still on its way', async () => {
+    const t = await joined()
+    const read = t.backend.fetch.getMockImplementation()!
+    let answer = (): void => {}
+    t.backend.append.mockImplementationOnce(async (e) => {
+      // It asked before the backend took the removal, and is answered after.
+      const before = await read(t.store.read().state!.head.seq)
+      t.backend.fetch.mockImplementationOnce(() => new Promise((done) => { answer = () => done(before) }))
+      void t.syncer.refresh()
+      await t.take(e)
+      return null
+    })
+    const done = t.syncer.remove(phone.pub)
+    await vi.waitFor(() => expect(t.waits).toHaveLength(1))
+    answer()
+    expect(await done).toEqual({ ok: true })
+  })
+
+  it('is not confirmed while the device is still on the list, and a second run removes it once', async () => {
+    const t = await joined()
+    t.backend.append.mockImplementationOnce(async () => null)
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    expect(t.removals()).toHaveLength(1)
+  })
+
+  it('is not confirmed when the backend takes it only after the list was read, and a second run says it is done', async () => {
+    const t = await joined({ sleep: async () => {} })
+    let entry: DevLogEntry | null = null
+    t.backend.append.mockImplementationOnce(async (e) => { entry = e; return null })
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+    await t.take(entry!)
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    expect(t.removals()).toHaveLength(1)
+  })
+
+  it('is not confirmed when the list cannot be read, and a second run says it is done', async () => {
+    const t = await joined({ sleep: async () => {} })
+    t.backend.append.mockImplementationOnce(async (e) => { await t.take(e); t.backend.offline = true; return null })
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+    t.backend.offline = false
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    expect(t.removals()).toHaveLength(1)
+  })
+
+  it('waits for the list no longer than five seconds', async () => {
+    const t = await joined()
+    t.backend.append.mockImplementationOnce(async (e) => { await t.take(e); return null })
+    t.backend.fetch.mockImplementationOnce(() => new Promise(() => {}))
+    const done = t.syncer.remove(phone.pub)
+    await vi.waitFor(() => expect(t.waits).toEqual([5_000]))
+    t.late()
+    expect(await done).toEqual(unconfirmed)
+  })
+
+  it('is not confirmed by the list of another account', async () => {
+    let signIn = 'first'
+    const t = await joined({ signIn: () => signIn })
+    const other = FakeBackend.of('u_other')
+    t.backend.append.mockImplementationOnce(async () => { signIn = 'second'; t.backend.fetch.mockImplementation(other.fetch); return null })
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+    expect(t.store.read().state?.acct).toBe('u_other')
+  })
+
+  /** A frozen list takes a removal by its signature alone: not the checked list that says one is done. */
+  it.each<[string, DeviceLogAppendAnswer | null]>([
+    ['no answer', null], ['a stale list', { error: 'STALE_HEAD' }],
+  ])('is not confirmed by a frozen list, after %s', async (_name, answer) => {
+    const t = await joined({ sleep: () => new Promise((done) => setTimeout(done, 20)) })
+    const file = t.store.read()
+    t.store.write({ ...file, frozen: { reason: 'fork', at: 1, lastGoodHead: file.state!.head } })
+    t.backend.append.mockImplementation(async (e) => {
+      t.backend.fetch.mockImplementation(async () => ({ acct: ACCT, head: { seq: 99, hash: 'x' }, entries: [e] }))
+      return answer
+    })
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+    expect(t.store.read().state!.active[phone.pub]).toBeUndefined()
+    expect(t.backend.state.active[phone.pub]).toBeDefined()
+  })
+
+  it('is done, with nothing signed, when another device took it off the list first', async () => {
+    const t = await joined()
+    t.backend.removeBy(phone.pub, me)
+    await t.syncer.refresh()
+    const asked = t.backend.append.mock.calls.length
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    expect(t.backend.append.mock.calls.length).toBe(asked)
+    // A key the list never had is not one it removed.
+    expect(await t.syncer.remove(key(60).pub)).toEqual({ ok: false, error: 'NOT_IN_LOG' })
+  })
+
+  it('is not confirmed when only a frozen list says it is off', async () => {
+    const t = await joined()
+    const file = t.store.read()
+    t.store.write({ ...file, frozen: { reason: 'fork', at: 1, lastGoodHead: file.state!.head } })
+    t.backend.removeBy(phone.pub, me)
+    await t.syncer.refresh()
+    expect(t.store.read().state!.active[phone.pub]).toBeUndefined()
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+  })
+
+  it('is not confirmed by what a frozen list took, once the list checks out again without it', async () => {
+    const t = await joined({ sleep: () => new Promise((done) => setTimeout(done, 20)) })
+    const file = t.store.read()
+    t.store.write({ ...file, frozen: { reason: 'invalid', at: 1, lastGoodHead: file.state!.head } })
+    const real = t.backend.fetch.getMockImplementation()!
+    t.backend.append.mockImplementationOnce(async (e) => {
+      t.backend.fetch.mockImplementation(async () => ({ acct: ACCT, head: file.state!.head, entries: [e] }))
+      return null
+    })
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+    t.backend.fetch.mockImplementation(real)
+    t.backend.add(key(8), 'viewer', '', 'other')
+    await t.syncer.refresh()
+    expect(t.store.read()).toMatchObject({ frozen: null, state: { head: t.backend.state.head } })
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+  })
+
+  it('is not confirmed by the list of the sign-in before, not read again yet', async () => {
+    let signIn = 'first'
+    const t = await joined({ signIn: () => signIn })
+    expect(await t.syncer.remove(phone.pub)).toEqual({ ok: true })
+    signIn = 'second'
+    expect(await t.syncer.remove(phone.pub)).toEqual(unconfirmed)
+  })
+
+  it('a refusal says why, without reading the list again, and so does a second run', async () => {
+    const t = await joined()
+    t.backend.append.mockImplementation(async () => ({ error: 'TOO_MANY' }))
+    const reads = t.backend.fetch.mock.calls.length
+    const refused = { ok: false, error: 'REFUSED', detail: 'TOO_MANY' }
+    expect(await t.syncer.remove(phone.pub)).toEqual(refused)
+    expect(await t.syncer.remove(phone.pub)).toEqual(refused)
+    expect(t.backend.fetch.mock.calls.length).toBe(reads)
+  })
+})
+
 describe('DeviceLogSyncer — register refusals', () => {
   it('keeps why the backend refused this machine\'s key, until a register gets through', async () => {
     const t = setup()
@@ -2387,6 +2546,19 @@ describe('DeviceLogSyncer.sweepStale', () => {
     t.store.write({ ...t.store.read(), frozen: null })
     await t.syncer.sweepStale()
     expect(active(stale.pub)).toBe(false)
+  })
+
+  it('passes over a key another device took out meanwhile: not signed, not logged as its own', async () => {
+    const [first, second] = [key(50), key(51)]
+    t = setup({ now: () => clock, seen: async () => seen && { seen, since }, log: (l) => lines.push(l),
+      sleep: async () => { t.backend.removeBy(second.pub, larger); await t.syncer.refresh() } })
+    t.backend.add(first, 'viewer', '', 'a', 1_000)
+    t.backend.add(second, 'viewer', '', 'b', 1_000)
+    t.backend.add(larger, 'machine', MID2, 'old-box', 1_000)
+    await t.syncer.register()
+    await t.syncer.sweepStale()
+    expect([first, second].some((k) => active(k.pub))).toBe(false)
+    expect(lines.filter((l) => l.includes(fingerprint(b64d(second.pub))) && l.includes('removed unused'))).toEqual([])
   })
 
   it('at most 20 per sweep, and one sweep per 6 hours', async () => {
@@ -2903,7 +3075,7 @@ describe('DeviceLogSyncer: a removal another device told', () => {
   it('names the teller when it is signed later: the append failed, and the daemon started again', async () => {
     const first = await joined()
     first.backend.append.mockImplementationOnce(async () => null)
-    expect(await first.syncer.remove(phone.pub, evil.pub)).toEqual({ ok: false, error: 'UNAVAILABLE' })
+    expect(await first.syncer.remove(phone.pub, evil.pub)).toEqual({ ok: false, error: 'UNCONFIRMED' })
     expect(removals(first)).toEqual([])
     const t = setup({ store: first.store, backend: first.backend, tombstoned: [phone.pub], tellers: { [phone.pub]: evil.pub } })
     t.backend.add(key(8), 'viewer', '', 'other')

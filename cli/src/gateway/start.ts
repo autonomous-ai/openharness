@@ -580,7 +580,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       syncer.remove(pub)
       const r = await devlog.remove(pub)
       if (r.ok) return { status: 200, body: { ok: true } }
-      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : 409
+      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : r.error === 'UNCONFIRMED' ? 504 : 409
       return { status, body: { error: r.error, ...(r.detail ? { detail: r.detail } : {}) } }
     },
     devicesHistory: async () => ({ status: 200, body: { ...(await devlog.history()) } }),

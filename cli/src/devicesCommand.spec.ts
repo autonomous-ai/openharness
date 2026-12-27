@@ -324,6 +324,20 @@ describe('harness devices', () => {
     expect(daemon.removed).toEqual([])
   }, 30_000)
 
+  it('a removal nobody answered for is told as asked for and not confirmed, never as failed (#6322)', async () => {
+    const daemon = await fakeDaemon()
+    try {
+      // The gateway's own answer, and the core's when the gateway does not answer it in time.
+      for (const error of ['UNCONFIRMED', 'GATEWAY_UNAVAILABLE']) {
+        removeRefusal = { error }
+        const out = await run(daemon.port, ['remove', 'aaaa'])
+        expect(out.status).toBe(1)
+        expect(out.stdout).toBe('')
+        expect(out.stderr).toBe('\n  ⚠ Asked to remove old-box, not confirmed yet. Check the list: harness devices list\n\n')
+      }
+    } finally { removeRefusal = null }
+  }, 30_000)
+
   it('a key-code start of 4 or more characters still removes without --yes', async () => {
     const daemon = await fakeDaemon()
     const removed = await run(daemon.port, ['remove', 'aaaa'])
