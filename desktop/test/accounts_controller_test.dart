@@ -973,6 +973,31 @@ void main() {
       });
     });
 
+    test('and is back after its Harness had no accounts is read, as it may run another now (#6324)', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        void back() {
+          f.controller.machineGone('studio');
+          at(async, connectEvery);
+          f.controller.machineConnected('studio');
+        }
+
+        f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(_list([_default, _work]));
+        async.flushMicrotasks();
+        back();
+        f.asked.last.answer.complete(const {'error': 'UNSUPPORTED'});
+        async.flushMicrotasks();
+        expect(f.controller.statusOf('studio'), AccountsStatus.unsupported);
+        back();
+        expect(f.lists, hasLength(3));
+        f.asked.last.answer.complete(_list([_default]));
+        async.flushMicrotasks();
+        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+      });
+    });
+
     test(
       'and is back once the person signed out has no list until it is read',
       () {
