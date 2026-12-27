@@ -68,12 +68,14 @@ import 'package:harness/state/pending_question.dart';
 import 'package:harness/state/sent_message_words.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/state/account_devices.dart' show DeviceConflict;
 import 'package:harness/state/workspace_pane_account.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/usage/usage_account_key.dart';
+import 'package:harness/viewer/device_history.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/clone_pane_view.dart';
 import 'package:harness/widgets/close_children_dialog.dart';
@@ -84,7 +86,10 @@ import 'package:harness/widgets/desktop_prompt_surface.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/terminal_composer.dart';
+import 'package:harness/widgets/account_device_history.dart';
 import 'package:harness/widgets/device_app_band.dart';
+import 'package:harness/widgets/machine_picker_extras.dart'
+    show DeviceConflictLine;
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/pane_grid.dart';
@@ -100,6 +105,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/widgets/pane_header_text_button.dart';
 
 import 'support/device_app.dart';
+import 'support/devices_app.dart';
 import 'support/fake_browser_view.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -322,6 +328,49 @@ Future<Future<void> Function()> _show(
     await offer(DeviceAppOfferState.failed, DeviceAppInstallStep.open),
     await offer(DeviceAppOfferState.notRunning),
   ];
+  // Device history's rows: removed by a new device, left before anyone looked, both, and a plain one.
+  DevLogHistoryRow historyRow(
+    int seq,
+    String op,
+    String label, {
+    String? by,
+    bool left = false,
+  }) => DevLogHistoryRow(
+    seq: seq,
+    op: op,
+    pub: label,
+    kind: 'viewer',
+    machineId: '',
+    label: label,
+    fingerprint: 'AAAA·BBBB·CCCC·DDDD',
+    previousLabel: null,
+    by: by == null
+        ? null
+        : DevLogHistoryBy(
+            pub: by,
+            label: by,
+            fingerprint: 'E2FB·0DF5·5FD8·E6C7',
+          ),
+    at: DateTime(2026, 12, 26, 14, 5).millisecondsSinceEpoch,
+    thisDevice: false,
+    afterJoin: true,
+    pending: left,
+    active: false,
+    whileFrozen: false,
+  );
+  final historyRows = [
+    historyRow(8, 'removed', 'iPad', by: 'Pixel'),
+    historyRow(7, 'signedOut', 'Old phone', left: true),
+    historyRow(6, 'removed', 'Work Mac', by: 'Pixel', left: true),
+    historyRow(5, 'removed', 'Tablet', by: 'MacBook'),
+  ];
+  final deviceHistoryApp = FakeDevicesApp()
+    ..history = DeviceLogHistory(
+      complete: true,
+      rows: historyRows,
+      red: {historyRows[0], historyRows[2]},
+    );
+  addTearDown(deviceHistoryApp.dispose);
   // A long question of an agent with a long name, a dialog and an account at its
   // limit, then a failed result and a finished one, unread: the inbox's header
   // offers Mark read before its ×.
@@ -583,7 +632,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 20600);
+  tester.view.physicalSize = const Size(760, 21600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -596,6 +645,7 @@ Future<Future<void> Function()> _show(
           browserApp: browserApp,
           deviceAppBands: deviceAppBands,
           deviceAppRows: deviceAppRows,
+          deviceHistoryApp: deviceHistoryApp,
           paneApp: paneApp,
           wideApp: wideApp,
           inboxApp: inboxApp,
@@ -975,6 +1025,7 @@ class _Gallery extends StatelessWidget {
     required this.browserApp,
     required this.deviceAppBands,
     required this.deviceAppRows,
+    required this.deviceHistoryApp,
     required this.paneApp,
     required this.wideApp,
     required this.inboxApp,
@@ -999,6 +1050,9 @@ class _Gallery extends StatelessWidget {
 
   /// The offers its Devices rows draw: offered, installing, failed, not opened, not running.
   final List<DeviceAppOffer> deviceAppRows;
+
+  /// The account whose Device history has something to look at.
+  final AppNotifier deviceHistoryApp;
 
   /// Four harnesses in the quad layout, whose pane area overflows its box
   /// both ways.
@@ -1166,18 +1220,20 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'pane-model',
-            'A pane header\'s model (#6271): Claude Code and Codex with their effort, a local model by its name, and a narrow header without the effort',
+            'A pane header\'s model (#6271): Claude Code and Codex with their effort, a local model by its name, and a narrow header without the effort, then the family alone',
             [
               Wrap(
                 spacing: 16,
                 runSpacing: 8,
                 children: [
-                  for (final (text, short, width)
-                      in <(String, String?, double)>[
-                        ('Opus 5.6 · High', 'Opus 5.6', 200),
-                        ('GPT-6.2 Sol · High', 'GPT-6.2 Sol', 200),
-                        ('Qwen-35B', null, 200),
-                        ('Opus 5.6 · High', 'Opus 5.6', 90),
+                  for (final (text, shorter, width)
+                      in <(String, List<String>, double)>[
+                        ('Opus 5.6 · High', ['Opus 5.6', 'Opus'], 200),
+                        ('GPT-6.2 Sol · High', ['GPT-6.2 Sol', 'GPT-6.2'], 200),
+                        ('Qwen-35B', [], 200),
+                        ('Opus 5.6 · High', ['Opus 5.6', 'Opus'], 90),
+                        ('GPT-6.2 Sol · High', ['GPT-6.2 Sol', 'GPT-6.2'], 90),
+                        ('Opus 5.6 · High', ['Opus 5.6', 'Opus'], 64),
                       ])
                     // As tall as a pane header.
                     SizedBox(
@@ -1187,7 +1243,7 @@ class _Gallery extends StatelessWidget {
                         alignment: Alignment.centerLeft,
                         child: PaneHeaderTextButton(
                           text: text,
-                          shortText: short,
+                          shorter: shorter,
                           label: 'Model: $text',
                           onPressed: () {},
                         ),
@@ -1260,6 +1316,34 @@ class _Gallery extends StatelessWidget {
                       platform: TargetPlatform.linux,
                     ),
                   ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'device-history',
+            'Device history: removed by a new device, left before anyone looked, both, and a plain row',
+            [AccountDeviceHistory(app: deviceHistoryApp)],
+          ),
+          section(
+            'device-conflict',
+            'Machines, another key holds this computer\'s id: added after this computer joined, and before',
+            [
+              Column(
+                children: [
+                  for (final afterJoin in [true, false])
+                    SizedBox(
+                      width: 720,
+                      child: DeviceConflictLine(
+                        conflict: DeviceConflict(
+                          pub: 'holder',
+                          label: 'Old install',
+                          fingerprint: 'E2FB·0DF5·5FD8·E6C7',
+                          addedAt: DateTime(2026),
+                          afterJoin: afterJoin,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ],

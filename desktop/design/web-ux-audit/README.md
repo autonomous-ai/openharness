@@ -131,7 +131,6 @@ Desktop app. A few controls exist only at some widths, so their flows do too:
 | Footer dropdown (phone) | Tap the machine name at the bottom | `lib/web/footer/web_footer_bar.dart` (web) | `footer-menu` |
 | New tab page | + (or a first tab with no panes) | `lib/widgets/workspace_welcome.dart`, `lib/widgets/harness_start_page.dart` | `new-tab`, `empty-tab` |
 | Error banner with Retry | A launch or sign-in failure | `swarm_screen.dart` (~7990-8080) | `error-banner` |
-| New device band | Another device joined the account | `lib/widgets/new_device_notice.dart` | `new-device` |
 | Notifications | Bell | `showNotificationInbox` | `notifications` |
 | Open Harness (picker) | Search icon | `lib/widgets/swarm_switcher.dart`, `desktop_search_panel.dart` | `open-harness` |
 | Agent picker | Pane header, agent name | same picker, Agents | `agent-picker` |
@@ -394,15 +393,6 @@ Every finding is tagged **fixture**, because the live pass did not run.
   `WorkspaceChrome.menuOnEveryTab`; reuse `lib/web/tabs/web_tab_menu.dart` rows (web). S.
 - **Source:** widget code · fixture.
 
-#### S11 · The new-device band cuts off what it is asking about
-- **Screen, width:** band above the workspace · 360, 390.
-- **Screenshots:** [`screens/new-device/390-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/new-device/390-dark.png), [`screens/new-device/360-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/new-device/360-dark.png)
-- **What goes wrong:** "Jamie's iPhone signed in to y…" is cut to one line beside **It's mine** and
-  **Review**. The person must confirm a device without reading the sentence.
-- **Fix:** below 720 px, let the text wrap above the two buttons.
-- **Files, size:** `lib/widgets/new_device_notice.dart` (shared). S.
-- **Source:** widget code · fixture.
-
 #### S12 · Super Tab: an error and an endless "Loading" at once
 - **Screen, width:** Super Tab with the backend unreachable · all widths.
 - **Screenshots:** [`screens/super-tab-offline/1440-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/super-tab-offline/1440-dark.png), [`screens/super-tab-offline/390-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/super-tab-offline/390-dark.png)
@@ -571,7 +561,7 @@ not drawn; clipping was judged from the screenshots.
 | Hover (1440) | **Pass.** All ten controls tried (New Tab, Open Harness, Close Pane, agent label, footer Harnesses, a tab, a menu row, Continue with Google, Download app, a Settings row) change on hover and show a pointer cursor. Tooltips stay up after a click until the mouse moves ([`screens/store/1440-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/store/1440-dark.png), [`screens/harness-monitor/1440-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/harness-monitor/1440-dark.png)). |
 | Focus | **Weak → P8.** No visible focus ring on sign-in or the first-computer page after Tab; a faint fill in Settings. |
 | Contrast (`tool/contrast.py`) | The standing checks pass in both themes. **Fail → P1** for `textFaint` (2.87–4.18:1), and **P2** for the viewer page. |
-| Text clipping and overflow | **Fail → B1, S2, S11, S15, P4, P7.** |
+| Text clipping and overflow | **Fail → B1, S2, S15, P4, P7.** |
 | Panels covering the whole phone screen | **Pass.** Settings, Appearance, the picker, Machines, History and the Store take the whole phone screen with a visible Back or close. The Super Tab drawers leave a veil to tap (PR #1570). The app menu and footer dropdown are popovers. |
 | Features reachable only by keyboard | **Fail → B2** (New Swarm) and **S10** (renaming a tab by double-click only at computer widths). Zoom pane, move pane, layouts, reopening a closed tab and the shortcuts sheet are reachable by clicking only through Menu ▸ All commands. That counts as clickable, but it is a long way round. |
 | Empty, loading and error states | **Fail → S5, S6, S12, S13, S14, P5, P6.** The first-computer page, the error banner with Retry, Notifications (empty: its heading alone, 2026-11-11) and the History search are clear. |
@@ -616,7 +606,7 @@ faithfully, so they were not judged.
 | Viewer page with a running viewer | Needs a harness that serves one |
 | Super Tab inside the web workspace (tab row, store bar, footer around it), Group terminals opening, New project in the sidebar | The Super Tab fixture renders `SuperTabView` alone with stub callbacks; embedding it needs a `SuperTabClient` transport seam in `AppNotifier` |
 | Browser notification permission prompt | Needs a real browser prompt (Settings ▸ Notifications ▸ Desktop notifications) |
-| Device bands other than New device (removal, departed, conflict) and the shared-tab invite band | Not seeded in this pass (`lib/widgets/new_device_notice.dart`, `shared_tab_notice.dart`) |
+| The shared-tab invite band | Not seeded in this pass (`shared_tab_notice.dart`) |
 | Close confirmation for a working harness (Stop / Cancel) | Needs live activity from a machine |
 | Password link dialog after a refused trusted dial | The fake refuses at once, so the page shows "Couldn't connect" ([`screens/link-password/1440-dark.png`](https://github.com/autonomous-ai/openharness/blob/a521af922/desktop/design/web-ux-audit/screens/link-password/1440-dark.png)) |
 | Hub return (`/hub…`) | Needs the Hub's session handoff |
@@ -650,7 +640,7 @@ them at 360, 390, 768 and 1440.
 | 3. Pane header and states | S2, S3, S4, S1 (pane header hit size), S8 (Take control banner) | `lib/widgets/pane_grid.dart`, `lib/widgets/terminal_panel.dart` | Yes, behind `labelsPaneStatus` and `compactPaneHeader`: web only, Desktop unchanged | M |
 | 4. First computer and the offline workspace | S5, S6, S14, P3 "1 linked machines" | `lib/web/onboarding/web_first_machine.dart`, `web_your_computers.dart`, `_needsFirstConnection` in `lib/screens/swarm_screen.dart` | Yes: one condition in `swarm_screen.dart`, behind the existing `firstMachine` seam | S |
 | 5. Welcome pages, hints and download buttons | S7, S8 (form, shortcuts page), S9, S15, P1, P4, P7 | `lib/widgets/workspace_welcome.dart`, `harness_start_page.dart`, `new_harness_form.dart`, `lib/shortcuts/shortcuts_browser.dart`, `lib/widgets/web_download_button.dart`, `lib/screens/login_screen.dart`, `lib/widgets/login_fleet_map.dart` | Yes: all behind `showsKeyHints` or web-only branches | M |
-| 6. Error states, bands and copy | S11, S12, S13, P2, P3 (the remaining lines), P5, P6, P8 | `lib/widgets/new_device_notice.dart`, `lib/super_tabs/view.dart`, `lib/app_shell.dart` (viewer-link branch), `lib/viewer/viewer_page.dart`, `settings/sections/account_section.dart`, `tab_invites_section.dart`, `usage_section.dart`, `agent_messages/shared_tabs.dart`, `tab_activity.dart`, `widgets/workspace_subscription_usage.dart`, `lib/shared/theme/app_theme.dart` (focus ring, behind a web flag) | Yes: copy, empty states, focus; Desktop wording unchanged where it is right | M |
+| 6. Error states, bands and copy | S12, S13, P2, P3 (the remaining lines), P5, P6, P8 | `lib/super_tabs/view.dart`, `lib/app_shell.dart` (viewer-link branch), `lib/viewer/viewer_page.dart`, `settings/sections/account_section.dart`, `tab_invites_section.dart`, `usage_section.dart`, `agent_messages/shared_tabs.dart`, `tab_activity.dart`, `widgets/workspace_subscription_usage.dart`, `lib/shared/theme/app_theme.dart` (focus ring, behind a web flag) | Yes: copy, empty states, focus; Desktop wording unchanged where it is right | M |
 | 7. First load | S16, S17 | `web/index.html`, `scripts/build-web-release.sh` | Only if the Lucide dependency itself changes (`pubspec.yaml`) | S |
 
 Each P3 line goes to the group that owns its file: the Store line to group 2, "1 linked
@@ -693,7 +683,6 @@ by `swarm_screen.dart`, but only group 4 edits that file.
 6. **Error states, bands and copy**
    - `viewer-incomplete` renders a styled message with a working button.
    - `super-tab-offline` shows one error state, not "Loading" at the same time.
-   - The new-device band text is fully readable at 360.
    - After Tab on sign-in at 1440, the focused button shows a visible ring.
    - A grep of web-reachable copy finds no "this computer" outside places that mean a
      computer.

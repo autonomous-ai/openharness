@@ -738,15 +738,14 @@ confirm a device; instead every device shows you each one it did not know before
 `harness devices` is this machine's view, the same one Machines shows in the app (Computers, and
 Phones & apps).
 
-- **New.** A device added after this machine joined the account is flagged `new` (an OS notification
-  in the apps) and stays flagged across restarts until you confirm it on one of your trusted devices,
-  or review it on each. Confirming is "It's mine" in the apps, or `harness devices dismiss <#|fp>`
+- **New.** A device added after this machine joined the account is flagged `new`
+  and stays flagged across restarts until you confirm it on one of your trusted devices,
+  or review it here. Confirming is "It's mine" in the apps, or `harness devices dismiss <#|fp>`
   here: it marks that device seen here and tells your other devices, which stop flagging it and show
   where it was confirmed (`harness devices show`: `confirmed on <device>`). Each device checks that
   confirmation itself: it counts only when signed by a device that device already trusts — not one
   that is itself new, suspended or removed there — and it never lifts a suspension. Reviewing
-  (`harness devices dismiss` with no device, or opening Your devices on the Desktop) marks every one seen
-  on that device only.
+  (`harness devices dismiss` with no device) marks every one seen on this machine only.
 - **Already on your account.** The first time a device reads the log it announces nothing; the apps
   show the devices that were already there once, until you press Got it.
 - **Joined and left before you looked.** A new device that was removed before you saw it stays listed,

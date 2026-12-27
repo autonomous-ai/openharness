@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,7 @@ import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/terminal_composer.dart';
 import 'package:harness/widgets/terminal_panel.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
 /// The app only ever lists machines whose authMode is `remote`, so that field cannot tell this
 /// computer apart from one across the network. `localOnly` — set when the machine's computerId is
@@ -42,14 +44,19 @@ AppNotifier _notifier({required bool local}) {
 }
 
 /// A session already past `terminal_ready`, so it accepts input.
+///
+/// [uploads]: each upload's announcement, which the computer refuses, as only the announcement matters there.
 Future<TerminalSession> _liveSession(
   List<String> outbound, {
   bool live = true,
   List<Map<String, dynamic>>? messages,
+  List<Map<String, dynamic>>? uploads,
+  List<TerminalBinaryFrame>? frames,
 }) async {
   const streamId = '00112233-4455-6677-8899-aabbccddeeff';
   Object? openRequestId;
-  final session = TerminalSession(
+  late final TerminalSession session;
+  session = TerminalSession(
     machineId: 'm1',
     agentId: 'a1',
     agentName: 'a1',
@@ -63,9 +70,21 @@ Future<TerminalSession> _liveSession(
         outbound.add(payload['content'] as String);
         messages?.add(Map.of(payload));
       }
+      if (type == 'terminal_chunked_upload_begin' && uploads != null) {
+        uploads.add(Map.of(payload));
+        scheduleMicrotask(
+          () => session.handleFrame('terminal_chunked_upload_begin_result', {
+            'streamId': payload['streamId'],
+            'accepted': false,
+          }),
+        );
+      }
       return true;
     },
-    sendBinary: (_) async => true,
+    sendBinary: (frame) async {
+      frames?.add(frame);
+      return true;
+    },
   );
   await session.open(initialCols: 80, initialRows: 24);
   await session.handleFrame('terminal_ready', {
@@ -865,6 +884,170 @@ void main() {
       app.dispose();
     },
   );
+
+  // A picture pasted in the message line is put in the agent's box by the app, for the message to go in with it; one
+  // pasted in the terminal is the person's own, like their keys (#6217). Windows: only there does the message line hand
+  // a paste with no text to the pane, and the tile's paste is Ctrl+V.
+  // On a computer that reads no marks it goes as today, with no `put`.
+  for (final marks in [true, false]) {
+    testWidgets(
+      marks
+          ? "a picture pasted in the message line is the app's put; Cmd-V in the tile stays the person's"
+          : 'a picture pasted in the message line of a computer that reads no marks goes as today',
+      (tester) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const clipboardImage = MethodChannel('harness/clipboard_image');
+        // A screenshot: pixels on the clipboard, and no text beside them.
+        messenger.setMockMethodCallHandler(
+          clipboardImage,
+          (call) async => switch (call.method) {
+            'readImagePng' => Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+            _ => null,
+          },
+        );
+        messenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => switch (call.method) {
+            'Clipboard.hasStrings' => {'value': false},
+            _ => null,
+          },
+        );
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(clipboardImage, null);
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+        final app = _notifier(local: false);
+        app.machineStates['m1']!
+          ..terminalImagePasteAvailable = true
+          ..marksPutsAvailable = marks;
+        final uploads = <Map<String, dynamic>>[];
+        final session = await _liveSession([], uploads: uploads);
+        app.adoptSessionForTest(session);
+        await tester.pumpWidget(_host(app, session));
+        await tester.pump();
+        Future<void> paste() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+        }
+
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).focusNode?.hasFocus,
+          isTrue,
+        );
+        await paste();
+        expect(uploads.map((begin) => begin['put']), [marks ? 'app' : null]);
+
+        await tester.tap(find.byType(TerminalView));
+        await tester.pump();
+        await paste();
+        expect(uploads.map((begin) => begin['put']), [
+          marks ? 'app' : null,
+          null,
+        ]);
+        expect(
+          uploads.where((begin) => begin.containsKey('put')),
+          hasLength(marks ? 1 : 0),
+        );
+        expect(uploads.map((begin) => begin['uploadKind']), ['image', 'image']);
+        // The tile's tap waits this long for a second one.
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpWidget(const SizedBox());
+        // The app has the session now, and ends it with itself.
+        app.dispose();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
+
+  // What the message line hands the pane with no picture is the app's put too: its Ctrl+V for a file copied in Explorer,
+  // and text that reached the clipboard after the box looked (#6217). The tile's own Ctrl+V stays the person's key.
+  // On a computer that reads no marks they go as today: typing's Ctrl+V and a paste.
+  for (final marks in [true, false]) {
+    testWidgets(
+      marks
+          ? "the message line's Ctrl+V and late text are the app's put; the tile's Ctrl+V stays the person's"
+          : "the message line's Ctrl+V and late text on a computer that reads no marks go as today",
+      (tester) async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const clipboardImage = MethodChannel('harness/clipboard_image');
+        String? text;
+        // No picture, and no text when the box looks: [text] is what a read finds after.
+        messenger.setMockMethodCallHandler(
+          clipboardImage,
+          (call) async => null,
+        );
+        messenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async => switch (call.method) {
+            'Clipboard.hasStrings' => {'value': false},
+            'Clipboard.getData' => text == null ? null : {'text': text},
+            _ => null,
+          },
+        );
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(clipboardImage, null);
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+        final app = _notifier(local: false);
+        app.machineStates['m1']!
+          ..terminalImagePasteAvailable = true
+          ..terminalPasteRawAvailable = true
+          ..marksPutsAvailable = marks;
+        final frames = <TerminalBinaryFrame>[];
+        final session = await _liveSession([], frames: frames);
+        app.adoptSessionForTest(session);
+        await tester.pumpWidget(_host(app, session));
+        await tester.pump();
+        Future<void> paste() async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+        }
+
+        List<(TerminalBinaryKind, String)> sent() => [
+          for (final frame in frames)
+            if (frame.kind != TerminalBinaryKind.sync)
+              (frame.kind, utf8.decode(frame.bytes)),
+        ];
+
+        await paste();
+        final key = marks
+            ? TerminalBinaryKind.appInput
+            : TerminalBinaryKind.input;
+        expect(sent(), [(key, '\x16')]);
+
+        text = 'late words';
+        await paste();
+        expect(sent().last, (
+          marks ? TerminalBinaryKind.appPaste : TerminalBinaryKind.paste,
+          'late words',
+        ));
+
+        text = null;
+        await tester.tap(find.byType(TerminalView));
+        await tester.pump();
+        await paste();
+        expect(sent().last, (TerminalBinaryKind.input, '\x16'));
+        expect(
+          sent().where((put) => put.$1 == TerminalBinaryKind.appInput),
+          hasLength(marks ? 1 : 0),
+        );
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  }
 
   testWidgets('a local pane still lands in the terminal', (tester) async {
     final app = _notifier(local: true);

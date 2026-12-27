@@ -8,11 +8,9 @@ import 'package:harness/auth/cli_login.dart';
 import 'package:harness/auth/sign_in_provider.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
-import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
-import 'package:harness/viewer/device_log_sync.dart' show DeviceLogDeparted;
 import 'package:harness/ws/local_cli_discovery.dart';
 
 import 'swarm_state_test.dart' show MemoryStore;
@@ -337,36 +335,13 @@ void main() {
       final app = _Desktop(MemoryStore(), _Login());
       addTearDown(app.dispose);
       await app.arrange();
-      app.newDevices.add(
-        const NewDeviceNotice(pub: 'p', label: 'iPad', kind: 'viewer'),
-      );
-      app.departedDevices.add(
-        const DeviceLogDeparted(
-          pub: 'g',
-          label: 'Phone',
-          kind: 'viewer',
-          machineId: '',
-          fingerprint: 'AAAA',
-          addedAt: 1,
-          removedAt: 2,
-          removedBy: 'x',
-          removedByLabel: 'Mac',
-          selfRemoved: false,
-        ),
-      );
-      app.deviceConflict = DeviceConflict(
-        pub: 'h',
-        label: 'H',
-        fingerprint: 'AAAA',
-        addedAt: DateTime.fromMillisecondsSinceEpoch(1),
-        afterJoin: true,
-      );
+      app
+        ..deviceListTooManyForTest = true
+        ..deviceListNeedsReviewForTest = true;
       app.expireSessionForTest('Session expired.');
       await _settle();
-      expect(app.newDevices, isEmpty);
-      expect(app.departedDevices, isEmpty);
-      expect(app.deviceConflict, isNull);
-      expect(app.deviceRemovals, isEmpty);
+      expect(app.deviceListTooMany, isFalse);
+      expect(app.deviceListNeedsReview, isFalse);
     },
   );
 

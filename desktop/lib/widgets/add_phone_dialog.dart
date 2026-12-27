@@ -14,7 +14,7 @@ import '../core/phone_app_links.dart';
 import '../shared/theme/app_icons.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
-import '../state/account_devices.dart' show NewDeviceNotice;
+import '../state/account_devices.dart' show DeviceJoin;
 import '../state/app_state.dart';
 import '../measurement/product_measurement.dart' show AddPhoneOpening;
 import '../ws/ws_conn.dart' show WsRequestFailure, WsRequestTimeout;
@@ -337,7 +337,7 @@ class AddPhoneDialog extends StatefulWidget {
   /// (owner, 2026-10-12). Not "devices": the tab row's Devices is the Harness
   /// hardware. The dialog closes; the caller opens Machines after.
   final VoidCallback? onManageDevices;
-  final ValueChanged<NewDeviceNotice>? onPhoneJoined;
+  final ValueChanged<DeviceJoin>? onPhoneJoined;
 
   @override
   State<AddPhoneDialog> createState() => _AddPhoneDialogState();
@@ -413,7 +413,7 @@ class _AddPhoneDialogState extends State<AddPhoneDialog> {
   /// The stores' code is up in the Harness code's place ([_stores]).
   bool _showingStores = false;
 
-  StreamSubscription<NewDeviceNotice>? _joins;
+  StreamSubscription<DeviceJoin>? _joins;
 
   /// No pairing to be had from this daemon — asking stopped for good.
   bool _stopped = false;
@@ -475,7 +475,7 @@ class _AddPhoneDialogState extends State<AddPhoneDialog> {
 
   /// A device joined the account while this was open. A computer is not the
   /// phone; anything else signed in with this account is.
-  void _deviceJoined(NewDeviceNotice device) {
+  void _deviceJoined(DeviceJoin device) {
     if (_closed || device.kind == 'machine' || _signedOut) return;
     widget.onPhoneJoined?.call(device);
     if (_ready != null) return;

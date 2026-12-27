@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -38,11 +39,55 @@ void drop(DropTarget target, DropItem file) {
   );
 }
 
+/// A dropped file's path as this computer writes one: a real file's name is read from its path by the system's separator,
+/// whatever name it is given, so '/work/one.txt' on Windows would be named by its whole path.
+String _onThisComputer(String name) =>
+    Platform.isWindows ? 'C:\\work\\$name' : '/work/$name';
+
 DropItemFile _file(String path) => DropItemFile.fromData(
   utf8.encode('longer than the head that is read'),
   name: path.split('/').last,
   path: path,
 );
+
+/// A session whose computer takes every file it is sent: its path is in the box then.
+class _TakesFiles extends TerminalSession {
+  _TakesFiles(this.binaries)
+    : super(
+        machineId: 'm',
+        agentId: 'a0',
+        agentName: 'Session a0',
+        engineId: 'claude',
+        send: (_, _) async => true,
+        sendBinary: (frame) async {
+          binaries.add(frame);
+          return true;
+        },
+      ) {
+    status = TerminalSessionStatus.controlling;
+    streamId = 'stream-a0';
+  }
+
+  final List<TerminalBinaryFrame> binaries;
+
+  @override
+  Future<bool> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
+    binaries.add(
+      TerminalBinaryFrame(
+        kind: TerminalBinaryKind.pasteFile,
+        streamId: 'stream-a0',
+        seq: 0,
+        bytes: Uint8List.fromList(utf8.encode(filename)),
+        compressed: false,
+      ),
+    );
+    return true;
+  }
+}
 
 /// A pane on this computer whose paste is still being read.
 class _LatePaste {
@@ -215,7 +260,7 @@ void main() {
     (
       'files go',
       ['/work/one.txt', '/work/two.txt'],
-      '/work/one.txt/work/two.txt',
+      '/work/one.txt /work/two.txt ',
     ),
     ('a picture goes', [null], '\x16'),
   ]) {
@@ -266,7 +311,7 @@ void main() {
       final pane = await _LatePaste.mounted(tester);
       pane.session.terminal.textInput('see');
       pane.session.terminal.textInput('\r');
-      pane.dropAll([for (final name in files) _file('/work/$name')]);
+      pane.dropAll([for (final name in files) _file(_onThisComputer(name))]);
       await tester.pump(const Duration(milliseconds: 20));
       pane.read.completeError(PlatformException(code: 'late'));
       await tester.pump(const Duration(milliseconds: 20));
@@ -276,6 +321,176 @@ void main() {
       await pane.close(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
+
+  // What is dropped on a pane is put there by the app, not typed by a person: on a computer that reads the marks, the
+  // app's message goes in with it (#6217). On one that doesn't, all goes as today: no mark, no `put`, no `marksPuts`.
+  for (final marks in [true, false]) {
+    testWidgets(
+      marks
+          ? 'a picture or file dropped on a pane is the app\'s put, local or remote'
+          : 'a picture or file dropped on a pane of a computer that reads no marks goes as today',
+      (tester) async {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          clipboard,
+          (_) async => true,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            clipboard,
+            null,
+          ),
+        );
+        final app = createApp(connected: true);
+        final machine = app.machineStates['m']!
+          ..marksPutsAvailable = marks
+          ..terminalImagePasteAvailable = true
+          ..terminalPasteFileAvailable = true;
+        final binaries = <TerminalBinaryFrame>[];
+        final begins = <Map<String, dynamic>>[];
+        final messages = <Map<String, dynamic>>[];
+        late final TerminalSession session;
+        session =
+            TerminalSession(
+                machineId: 'm',
+                agentId: 'a0',
+                agentName: 'Session a0',
+                engineId: 'codex',
+                send: (type, payload) async {
+                  if (type == 'message') messages.add(Map.of(payload));
+                  if (type == 'terminal_chunked_upload_begin') {
+                    begins.add(Map.of(payload));
+                    // Only the announcement matters here.
+                    scheduleMicrotask(
+                      () => session.handleFrame(
+                        'terminal_chunked_upload_begin_result',
+                        {'streamId': payload['streamId'], 'accepted': false},
+                      ),
+                    );
+                  }
+                  return true;
+                },
+                sendBinary: (frame) async {
+                  binaries.add(frame);
+                  return true;
+                },
+              )
+              ..status = TerminalSessionStatus.controlling
+              ..streamId = 'stream-a0';
+        final pane = app.adoptSessionForTest(session);
+        await mount(tester, app);
+        DropTarget target() => tester.widget<DropTarget>(
+          find.byKey(ValueKey('pane-file-drop-${pane.id}')),
+        );
+        Future<void> dropped(DropItem item) async {
+          drop(target(), item);
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        final picture = DropItemFile.fromData(_png, name: 'fixture.png');
+        final file = DropItemFile.fromData(
+          // Longer than the 16 bytes read to tell a picture.
+          utf8.encode('notes for the release'),
+          name: 'notes.md',
+          path: '/work/notes.md',
+        );
+
+        machine.localOnly = true;
+        await dropped(picture);
+        await dropped(file);
+        expect(
+          [for (final f in binaries) (f.kind, utf8.decode(f.bytes))],
+          [
+            // Ctrl+V, for the engine to read the picture off this computer's clipboard.
+            (
+              marks ? TerminalBinaryKind.appInput : TerminalBinaryKind.input,
+              '\x16',
+            ),
+            (
+              marks ? TerminalBinaryKind.appPaste : TerminalBinaryKind.paste,
+              '/work/notes.md',
+            ),
+            (
+              marks ? TerminalBinaryKind.appPaste : TerminalBinaryKind.paste,
+              ' ',
+            ),
+          ],
+        );
+
+        machine.localOnly = false;
+        await dropped(picture);
+        await dropped(file);
+        expect(
+          [for (final begin in begins) (begin['uploadKind'], begin['put'])],
+          [('image', marks ? 'app' : null), ('file', marks ? 'app' : null)],
+        );
+        expect(
+          begins.where((begin) => begin.containsKey('put')),
+          hasLength(marks ? 2 : 0),
+        );
+        // The file the computer refused has no path in the box to stand apart from.
+        expect(
+          binaries.where((f) => f.kind == TerminalBinaryKind.appPaste),
+          hasLength(marks ? 2 : 0),
+        );
+        await session.sendComposerText('look at this');
+        await tester.pump();
+        expect(messages.single.containsKey('marksPuts'), marks);
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      },
+    );
+  }
+
+  // A dropped file's path stands apart from what comes after it, as New Agent's files do: else the agent reads the
+  // message's first word as part of the path ('list.txtlook at this').
+  testWidgets("a dropped file's path is followed by a space, local or remote", (
+    tester,
+  ) async {
+    final app = createApp(connected: true);
+    final machine = app.machineStates['m']!
+      ..marksPutsAvailable = true
+      ..terminalPasteFileAvailable = true;
+    final binaries = <TerminalBinaryFrame>[];
+    final pane = app.adoptSessionForTest(_TakesFiles(binaries));
+    await mount(tester, app);
+    Future<void> dropped(List<DropItem> items) async {
+      tester
+          .widget<DropTarget>(find.byKey(ValueKey('pane-file-drop-${pane.id}')))
+          .onDragDone!(
+        DropDoneDetails(
+          files: items,
+          localPosition: const Offset(20, 20),
+          globalPosition: const Offset(20, 20),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    List<(TerminalBinaryKind, String)> puts() => [
+      for (final f in binaries) (f.kind, utf8.decode(f.bytes)),
+    ];
+
+    machine.localOnly = true;
+    await dropped([_file('/work/one.txt'), _file('/work/two.txt')]);
+    expect(puts(), [
+      (TerminalBinaryKind.appPaste, '/work/one.txt'),
+      (TerminalBinaryKind.appPaste, ' '),
+      (TerminalBinaryKind.appPaste, '/work/two.txt'),
+      (TerminalBinaryKind.appPaste, ' '),
+    ]);
+
+    binaries.clear();
+    machine.localOnly = false;
+    await dropped([_file('/work/list.txt')]);
+    expect(puts(), [
+      (TerminalBinaryKind.pasteFile, 'list.txt'),
+      (TerminalBinaryKind.appPaste, ' '),
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
 
   testWidgets('zoomed-out panes do not register drop handlers', (tester) async {
     final app = createApp(connected: true);

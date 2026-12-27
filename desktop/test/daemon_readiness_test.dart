@@ -155,6 +155,7 @@ class _PendingDevicesApi extends ApiClient {
         },
       ],
       'pending': ['a'],
+      'registerError': 'TOO_MANY',
     };
   }
 }
@@ -1155,7 +1156,7 @@ void main() {
     }
 
     expect(api.reads, greaterThanOrEqualTo(1));
-    expect(notifier.newDevices.map((d) => d.pub), ['a']);
+    expect(notifier.deviceListTooMany, isTrue);
   });
 
   test(
@@ -1183,7 +1184,7 @@ void main() {
       api.ready = true;
       await tick();
       expect(api.reads, 3);
-      expect(notifier.newDevices.map((d) => d.pub), ['a']);
+      expect(notifier.deviceListTooMany, isTrue);
 
       // It has been read: the log's own changes and the daemon's frames say when to read again.
       await tick();
@@ -1211,6 +1212,5 @@ void main() {
     await tick();
     await tick();
     expect(api.reads, 1, reason: 'it answered; it has nothing more to say');
-    expect(notifier.newDevices, isEmpty);
   });
 }

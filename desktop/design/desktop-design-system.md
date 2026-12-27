@@ -644,6 +644,17 @@ is the cause nothing is said about the others.
   link took as it was sent stays in the field, `Not sent` at its right end in
   the same color, and is never sent by itself; an edit makes it a new message
   and takes the mark away. Gallery `keys-not-sent`.
+- **A paste a key drops** (#6256). On a Mac a paste waits while the app that
+  owns the clipboard is late, or for up to 5 s while its picture is on its
+  way, and what is typed meanwhile waits behind it. Esc and Ctrl-C never wait:
+  they go at once and drop all that waits, and the pane says so once, however
+  many pastes waited: `Not pasted. Paste it again.` while what it held is not
+  known yet, `Picture not sent. Paste it again.` once a picture was among
+  them. What was typed behind it goes up to the first Enter, so no half line
+  is sent; from that Enter on, none of it goes. Past 5 s a picture holds back
+  only Enter, which says `Not sent: the picture is still on its way.`, so by
+  then the words have gone. Nothing waiting, nothing said; the upload's own
+  Cancel is the person's choice and says nothing either.
 
 ## Phone
 
@@ -1388,6 +1399,17 @@ footer shows "Removed." or the CLI's own reason in the danger color, with
 Close and Retry. Cancelled or failed, the next launch asks again.
 `test/old_team_account_test.dart` clicks through it.
 
+**The account's devices raise nothing** (`widgets/machine_picker_extras.dart`,
+`widgets/account_device_history.dart`; gallery `device-history`,
+`device-conflict`) — no band, no system notice and no dot,
+whatever joins, leaves or is removed. Machines and its History say it, each
+until it is answered: `New` on a device's row until It's mine or Remove; in the
+History `Removed by a new device` in red with Review and Got it, and `Left
+before you looked` with Got it; a list that froze, or another key in this
+computer's place, as a line in Machines. What could not be read or saved is one
+line there too, and what was on the page stays.
+`test/device_pages_test.dart` clicks through each.
+
 **Harness still open** (`update/legacy_app_wait.dart`) — while a Harness.app
 from before the rename is open on the same Mac, Tim fills the window with one
 centred line, "Quit Harness to finish moving to Tim.", and one action, Quit
@@ -1402,7 +1424,7 @@ as before. `test/legacy_app_wait_test.dart` clicks through both.
 `devices/device_app_row.dart`; gallery `device-app`) — shown on macOS 13 or
 later, Windows and Linux while a dial is plugged in to this computer and
 Harness Device is not installed; the web and macOS 12 show nothing. The
-band is a window band, last of the device bands, drawn as the others: a 10%
+band is a window band, drawn as the others: a 10%
 amber (`AppPalette.warn`) tint over the window, a 28% bottom rule, a 16-point
 `AppIcons.arrowDownToLine` (`triangleAlert` on a failure), body text of at most
 two lines, then the quiet `Not now` first and `Install` last. Both are off
@@ -1682,7 +1704,8 @@ and project; the pane is created only after submission. Clicking the model focus
 pane and opens the Models picker for it (Models' accounts, below). The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
 harness; a closed or replaced pane cannot receive a stale selection. Long model
 names truncate and retain their full-name tooltip. The model names its version and effort, "Opus 5.6 · High" or
-"GPT-6.2 Sol · High" (#6271; gallery `pane-model`): short of room, the effort goes first and then the name is cut, and the
+"GPT-6.2 Sol · High" (#6271; gallery `pane-model`): short of room, the effort goes first, then the name to its
+family ("Opus", "GPT-6.2"), and only that is cut, and the
 tooltip keeps the whole label. A local model shows its name alone. Keep the icon targets clear at narrow widths. Tab-strip close behavior is
 separate and remains hover-revealed.
 

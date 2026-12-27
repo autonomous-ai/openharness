@@ -21,7 +21,7 @@ import 'link_another_machine_dialog.dart'
         kLinkServerLoginCommand,
         kLinkServerStartCommand,
         kLinkServerWindowsNote;
-import 'new_device_notice.dart' show DeviceListReviewLine;
+import 'device_list_review.dart' show DeviceListReviewLine;
 import 'terminal_text_action.dart';
 
 enum MachinePickerFormKind { connect, rename, password, delete, app, cli }

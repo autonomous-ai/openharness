@@ -748,19 +748,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
       if (!mounted) return;
       // A notice of the removed Swarm names no agent: the window came forward, and that is all.
       if (SystemNotifications.swarmNoticeMachines.contains(machineId)) return;
-      // A device notice puts its marker where an agent's machine goes and the device's key where the
-      // agent goes: the click opens that device.
-      if (machineId == SystemNotifications.deviceNoticeMachine) {
-        unawaited(
-          showAccountDeviceDetail(
-            context,
-            app,
-            pub: agentId,
-            isNew: app.newDevices.any((d) => d.pub == agentId),
-          ),
-        );
-        return;
-      }
       try {
         await app.revealAgentFromAlert(machineId, agentId);
       } catch (_) {
@@ -3659,15 +3646,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
 
   /// Machines: the account's computers, and its phones and apps.
   ///
-  /// [devicePub] selects that device once the account's list has been read, [phones] the first
-  /// phone or app. [review] false is the picker opening on its own (a machine asking to be linked):
-  /// nobody chose to look at the list, so it marks no new device seen. [toggle] false keeps a
-  /// Machines picker that is already open rather than closing it, as a deep link wants.
+  /// [phones] selects the first phone or app, once the account's list has been read. [toggle] false
+  /// keeps a Machines picker that is already open rather than closing it, as a deep link wants.
   Future<void> _openMachines({
     String? initialMachineId,
-    String? devicePub,
     bool phones = false,
-    bool review = true,
     bool toggle = true,
   }) async {
     _browserMachineSetupHandled = true;
@@ -3675,33 +3658,24 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (toggle || _search?.isMachineMode != true) _openResourcePicker('@');
     final search = _search;
     if (search == null || !search.isMachineMode) return;
-    if (!review) search.machineDevices?.markSeen = false;
     if (initialMachineId != null) {
       final index = search.rows.indexWhere(
         (row) => row.machineId == initialMachineId,
       );
       if (index >= 0) search.move(index - search.cursor);
     }
-    if (devicePub != null || phones) {
-      _selectDeviceWhenListed(search, pub: devicePub, phones: phones);
-    }
+    if (phones) _selectPhoneWhenListed(search);
   }
 
-  /// Selects a device in Machines as soon as the account's list has it: the list is read when
-  /// the picker opens, so a deep link usually arrives before its row does.
-  void _selectDeviceWhenListed(
-    SwarmSearchController search, {
-    String? pub,
-    bool phones = false,
-  }) {
+  /// Selects the first phone or app in Machines as soon as the account's list has one: the list is read
+  /// when the picker opens, so a deep link usually arrives before its row does.
+  void _selectPhoneWhenListed(SwarmSearchController search) {
     var done = false, selecting = false;
     bool attempt() {
       // Selecting notifies this same listener: the second call is that, not news.
       selecting = true;
       try {
-        return pub != null
-            ? search.selectDevice(pub)
-            : search.selectFirstPhone();
+        return search.selectFirstPhone();
       } finally {
         selecting = false;
       }
@@ -3725,7 +3699,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     search.addListener(listener);
   }
 
-  /// A way in from outside the workspace (a device band, a review line under a password prompt)
+  /// A way in from outside the workspace (Add Phone, a review line under a password prompt)
   /// asked for Machines ([AppNotifier.requestMachines]): opened once nothing else holds the window.
   void _maybeOpenMachinesRequest() {
     _openHeldTaskLater();
@@ -3763,42 +3737,33 @@ class _SwarmScreenState extends State<SwarmScreen> {
     final request = app.takeMachinesRequest()!;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      unawaited(
-        _openMachines(
-          devicePub: request.devicePub,
-          phones: request.phones,
-          toggle: false,
-        ),
-      );
+      unawaited(_openMachines(phones: request.phones, toggle: false));
     });
+  }
+
+  /// Shows [dialog] while the Machines picker steps aside, then goes back to it.
+  Future<T> _overPicker<T>(Future<T> Function() dialog) async {
+    _pickerModalChanged(true);
+    try {
+      return await dialog();
+    } finally {
+      _pickerModalChanged(false);
+      if (mounted && _search != null) _focusSearch();
+    }
   }
 
   /// What the Machines picker needs from the workspace for its dialogs and Add Phone.
   MachinePickerHooks get _machinePickerHooks => MachinePickerHooks(
-    confirm: (title, detail, action) async {
-      _pickerModalChanged(true);
-      try {
-        return await confirmDeviceAction(
-          context,
-          title,
-          detail,
-          action,
-          destructive: true,
-        );
-      } finally {
-        _pickerModalChanged(false);
-        if (mounted && _search != null) _focusSearch();
-      }
-    },
-    onHistory: () async {
-      _pickerModalChanged(true);
-      try {
-        await showAccountDeviceHistory(context, app);
-      } finally {
-        _pickerModalChanged(false);
-        if (mounted && _search != null) _focusSearch();
-      }
-    },
+    confirm: (title, detail, action) => _overPicker(
+      () => confirmDeviceAction(
+        context,
+        title,
+        detail,
+        action,
+        destructive: true,
+      ),
+    ),
+    onHistory: () => _overPicker(() => showAccountDeviceHistory(context, app)),
     onAddPhone: kIsWeb
         ? null
         : () {
@@ -7328,10 +7293,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
         app.acknowledgeMachineLinkRequest(machine.machine.machineId);
-        await _openMachines(
-          initialMachineId: machine.machine.machineId,
-          review: false,
-        );
+        await _openMachines(initialMachineId: machine.machine.machineId);
       }
       // Keep the prompt's identity until the picker closes. Otherwise Escape
       // would immediately reopen it on the next workspace update.
@@ -7475,7 +7437,6 @@ class _SwarmScreenState extends State<SwarmScreen> {
           initialMachineId: selected?.needsLink == true
               ? selected!.machine.machineId
               : null,
-          review: false,
         ),
       );
     });

@@ -27,6 +27,9 @@ final _lost = find.text(
 );
 final _notPasted = find.text('Nothing was pasted. Try Paste again.');
 final _kept = find.text('Not sent: the picture is still on its way.');
+// A paste a key dropped: not known yet what it held, or known to be a picture.
+final _dropped = find.text('Not pasted. Paste it again.');
+final _pictureDropped = find.text('Picture not sent. Paste it again.');
 
 const _pictures = MethodChannel('harness/clipboard_image');
 
@@ -198,6 +201,16 @@ void main() {
     await wait(tester);
   }
 
+  /// [words] are on the screen, and no other drop's words come behind them once that snackbar is gone: a second one
+  /// queues out of sight while the first is shown.
+  Future<void> saidOnce(WidgetTester tester, Finder words) async {
+    expect(words, findsOneWidget);
+    ScaffoldMessenger.of(tester.element(words)).removeCurrentSnackBar();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.textContaining('Paste it again.'), findsNothing);
+  }
+
   Future<void> giveUp(WidgetTester tester) async {
     reads.last.completeError(PlatformException(code: NativeClipboard.timedOut));
     await wait(tester);
@@ -310,8 +323,41 @@ void main() {
             : await giveUp(tester);
         expect(sent, ['keys word${data}new\r']);
         expect(_unread, findsNothing);
+        // Told once, the moment the key dropped it, and not as a picture: what it held was not known.
+        expect(_pictureDropped, findsNothing);
+        await saidOnce(tester, _dropped);
       });
     }
+
+    pane('$name drops a ⌘V pressed again while it is read, and says so once', (
+      tester,
+    ) async {
+      await paste(tester);
+      await paste(tester);
+      await paste(tester);
+      await press(tester);
+      await wait(tester);
+      expect(sent, ['keys $data']);
+      await saidOnce(tester, _dropped);
+    });
+
+    pane('$name with no paste waiting says nothing', (tester) async {
+      session.terminal.textInput('word');
+      await press(tester);
+      await wait(tester);
+      expect(sent, ['keys word$data']);
+      expect(_dropped, findsNothing);
+      expect(_pictureDropped, findsNothing);
+    });
+
+    pane('$name after a paste went says nothing', (tester) async {
+      await paste(tester);
+      await answer(tester, 'text');
+      await press(tester);
+      await wait(tester);
+      expect(sent, ['paste text', 'keys $data']);
+      expect(_dropped, findsNothing);
+    });
   }
 
   pane('after Esc the next paste is its own', (tester) async {
@@ -669,7 +715,91 @@ void main() {
       expect(controls.last, 'terminal_chunked_upload_cancel');
       expect(_kept, findsNothing);
       expect(_notPasted, findsNothing);
+      // A key's drop is told; the overlay's own Cancel is the person's choice and says nothing.
+      expect(_dropped, findsNothing);
+      data.isEmpty
+          ? expect(_pictureDropped, findsNothing)
+          : await saidOnce(tester, _pictureDropped);
     });
+  }
+
+  for (final (name, press, data) in [
+    (
+      'Ctrl-C',
+      (WidgetTester tester) => key(tester, LogicalKeyboardKey.keyC, ctrl: true),
+      '\x03',
+    ),
+    (
+      'Esc',
+      (WidgetTester tester) => key(tester, LogicalKeyboardKey.escape),
+      '\x1b',
+    ),
+  ]) {
+    picturePane('$name drops a picture on its way, and says so once', (
+      tester,
+    ) async {
+      wire = null;
+      await paste(tester);
+      await picture(tester, 3);
+      await wait(tester, 100);
+      await press(tester);
+      await wait(tester);
+      expect(sent, ['keys $data']);
+      expect(controls.last, 'terminal_chunked_upload_cancel');
+      expect(_dropped, findsNothing);
+      await saidOnce(tester, _pictureDropped);
+    });
+
+    picturePane('$name before the clipboard is read says Not pasted', (
+      tester,
+    ) async {
+      await paste(tester);
+      await press(tester);
+      await wait(tester);
+      await picture(tester, 3);
+      await settle(tester, 5);
+      expect(sent, ['keys $data']);
+      expect(_pictureDropped, findsNothing);
+      await saidOnce(tester, _dropped);
+    });
+
+    picturePane('$name after a held ⌘V of a picture that went says nothing', (
+      tester,
+    ) async {
+      await paste(tester);
+      await picture(tester, 3);
+      // Held: the same ⌘V again while the picture is on its way, its clipboard read once that is through.
+      await paste(tester);
+      await settle(tester, 5);
+      expect(sent, ['picture 3']);
+      await press(tester);
+      await wait(tester);
+      expect(sent, ['picture 3', 'keys $data']);
+      expect(find.textContaining('Paste it again.'), findsNothing);
+      await picture(tester, 3);
+      await settle(tester, 5);
+      expect(sent, ['picture 3', 'keys $data']);
+    });
+
+    picturePane(
+      '$name drops a slow picture and a paste behind it, and says so once',
+      (tester) async {
+        await slowPicture(tester);
+        await paste(tester);
+        await press(tester);
+        await wait(tester);
+        expect(sent, ['keys $data']);
+        expect(controls.last, 'terminal_chunked_upload_cancel');
+        // A picture went: that is what is said, once for both.
+        expect(_dropped, findsNothing);
+        await saidOnce(tester, _pictureDropped);
+        // The paste behind it is answered late, and goes nowhere.
+        await picture(tester, 3, mark: 2);
+        await settle(tester, 5);
+        expect(sent, ['keys $data']);
+        expect(find.textContaining('Paste it again.'), findsNothing);
+      },
+    );
   }
 
   picturePane('a slow upload that fails says so, and Enter goes again', (

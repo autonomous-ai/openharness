@@ -1,6 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/e2ee/bytes.dart';
-import 'package:harness/e2ee/keys.dart' as keys;
 import 'package:harness/state/account_devices.dart';
 
 /// The Devices list's model (`lib/state/account_devices.dart`): what a daemon answers, and which apps
@@ -86,6 +84,7 @@ void main() {
     DateTime? added,
     DateTime? seen,
     String fp = 'E2FB·0DF5·5FD8·E6C7',
+    bool pending = false,
   }) => AccountDevice(
     pub: pub,
     label: label ?? pub,
@@ -95,27 +94,33 @@ void main() {
     fingerprint: fp,
     self: self,
     lastSeen: seen,
+    pending: pending,
   );
 
   test('lists this device apart, then the new ones newest first, then the rest by last activity', () {
-    final devices = AccountDevices(
+    AccountDevices list({required bool pending}) => AccountDevices(
       devices: [
         device('old-a', added: DateTime(2026, 2, 1)),
         device('me', self: true, seen: now),
-        device('new-1', added: DateTime(2026, 9, 28)),
+        device('new-1', added: DateTime(2026, 9, 28), pending: pending),
         device(
           'busy',
           added: DateTime(2025, 1, 1),
           seen: DateTime(2026, 9, 30),
         ),
-        device('new-2', added: DateTime(2026, 9, 30)),
+        device('new-2', added: DateTime(2026, 9, 30), pending: pending),
         device('old-b', added: DateTime(2026, 2, 1)),
-        // In the new set but added long ago: new devices sort by when they were added, not by activity.
-        device('new-old', added: DateTime(2025, 6, 1), seen: now),
+        // New but added long ago: new devices sort by when they were added, not by activity.
+        device(
+          'new-old',
+          added: DateTime(2025, 6, 1),
+          seen: now,
+          pending: pending,
+        ),
       ],
     );
-    expect(devices.self?.pub, 'me');
-    expect(devices.listed({'new-1', 'new-2', 'new-old'}).map((d) => d.pub), [
+    expect(list(pending: true).self?.pub, 'me');
+    expect(list(pending: true).listed().map((d) => d.pub), [
       'new-2',
       'new-1',
       'new-old',
@@ -124,7 +129,7 @@ void main() {
       'old-b',
     ]);
     // Nothing new: activity alone; equal times keep the log's order, whatever the sort does.
-    expect(devices.listed({}).map((d) => d.pub), [
+    expect(list(pending: false).listed().map((d) => d.pub), [
       'new-old',
       'busy',
       'new-2',
@@ -181,43 +186,6 @@ void main() {
       expect(line, isNot(contains('0DF5')));
       expect(line, isNot(matches(RegExp(r'\d{4}-\d{2}-\d{2}'))));
     }
-  });
-
-  test('a notice shows the key code the frame carried, else the one its key works out to', () {
-    final pub = b64e(List<int>.generate(32, (i) => i * 7 % 256));
-    expect(
-      const NewDeviceNotice(
-        pub: 'x',
-        label: 'iPad',
-        kind: 'viewer',
-        frameFingerprint: 'AAAA·BBBB·CCCC·DDDD',
-      ).fingerprint,
-      'AAAA·BBBB·CCCC·DDDD',
-    );
-    final computed = NewDeviceNotice(
-      pub: pub,
-      label: 'iPad',
-      kind: 'viewer',
-    ).fingerprint;
-    expect(computed, keys.fingerprint(b64d(pub)));
-    expect(computed, matches(RegExp(r'^[0-9A-F]{4}(·[0-9A-F]{4}){3}$')));
-    expect(
-      NewDeviceNotice(
-        pub: pub,
-        label: 'iPad',
-        kind: 'viewer',
-        frameFingerprint: '',
-      ).fingerprint,
-      computed,
-    );
-    expect(
-      const NewDeviceNotice(
-        pub: '%%not base64%%',
-        label: '',
-        kind: 'viewer',
-      ).fingerprint,
-      '',
-    );
   });
 
   test('a daemon listing with pending reads the joined point, baseline, conflict and per-device flags', () {

@@ -219,7 +219,7 @@ void main() {
     // The review is in Machines now, where the account's devices are listed.
     await tester.tap(find.byKey(const Key('device-list-review')));
     await tester.pump();
-    expect(app.machinesRequest, (devicePub: null, phones: false));
+    expect(app.machinesRequest, (phones: false));
     await finish(tester);
   });
 
