@@ -163,15 +163,24 @@ class _Api extends ApiClient {
     return const {};
   }
 
+  /// How many times the account's devices were read.
+  int deviceReads = 0;
+
   @override
-  Future<Map<String, dynamic>?> daemonDevices() async =>
-      throw StateError('a viewer build has no daemon');
+  Future<Map<String, dynamic>?> daemonDevices() async {
+    deviceReads++;
+    throw StateError('a viewer build has no daemon');
+  }
+
+  /// The sign-in has ended: the backend refuses it.
+  bool ended = false;
 
   /// Who `/api/auth/me` says is signed in (null: no profile).
   String? user;
 
   @override
   Future<Map<String, dynamic>?> me() async {
+    if (ended) throw ApiException('Unauthorized', status: 401);
     final id = user;
     return id == null
         ? null
@@ -203,6 +212,7 @@ class _SignedIn extends CliLogin {
 void main() {
   late _Backend backend;
   late ViewerKeyStore keys;
+  late MemoryStore stored;
   late E2eeIdentity box2, phone, intruder;
 
   AppNotifier start() {
@@ -240,7 +250,7 @@ void main() {
   setUp(() async {
     backend = _Backend();
     // Whatever this app persists — its key, the log's copy — lives here, across "restarts".
-    keys = ViewerKeyStore(storage: MemoryStore());
+    keys = ViewerKeyStore(storage: stored = MemoryStore());
     box2 = await E2eeIdentity.fromSeed(List.filled(32, 2));
     phone = await E2eeIdentity.fromSeed(List.filled(32, 3));
     intruder = await E2eeIdentity.fromSeed(List.filled(32, 4));
@@ -290,19 +300,24 @@ void main() {
     _Backend on,
     String user, {
     bool byHand = false,
+    bool sharesOnly = false,
+    bool ended = false,
   }) async {
     final app = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(storage: MemoryStore()),
       configStore: null,
       cliLogin: _SignedIn(),
+      sharesOnly: sharesOnly,
       viewer: ViewerServices(
         config: AppConfig.dev,
         session: AuthSession(storage: MemoryStore()),
         keys: keys,
       ),
     );
-    app.api = _Api(on)..user = user;
+    app.api = _Api(on)
+      ..user = user
+      ..ended = ended;
     // A sign-in by hand is what the boot reads as fresh; a restored session never is.
     if (byHand) {
       await app.viewer!.auth.signIn(const IssuedTokens(token: 'token'));
@@ -312,6 +327,45 @@ void main() {
     await settle();
     return app;
   }
+
+  for (final byHand in [false, true]) {
+    test('a build for shared links knows who is signed in and nothing else of the account '
+        '(${byHand ? 'signed in by hand' : 'already signed in'})', () async {
+      await backend.add(box2, 'machine', 'b' * 32, 'box2');
+      final app = await openAs(
+        backend,
+        'alice',
+        byHand: byHand,
+        sharesOnly: true,
+      );
+      final api = app.api as _Api;
+      Future<void> untouched(String when) async {
+        await settle();
+        expect(app.status, AppStatus.authenticated, reason: when);
+        expect(app.currentUser?.email, 'alice@example.com', reason: when);
+        expect(backend.entries, hasLength(1), reason: when);
+        expect(api.selves, isEmpty, reason: when);
+        expect(api.machineReads, 0, reason: when);
+        expect(api.deviceReads, 0, reason: when);
+        expect(stored.values, isEmpty, reason: when);
+      }
+
+      await untouched('open');
+      app.appLifecycleChanged(AppLifecycleState.hidden);
+      app.appLifecycleChanged(AppLifecycleState.resumed);
+      await untouched('away and back');
+      await app.refreshMachines();
+      await app.retryMachines();
+      await untouched('a refresh asked for');
+      expect(app.panes, isEmpty);
+    });
+  }
+
+  test('a build for shared links whose sign-in has ended is signed out, so a link offers the sign-in again', () async {
+    final app = await openAs(backend, 'alice', sharesOnly: true, ended: true);
+    expect(app.status, AppStatus.unauthenticated);
+    expect(app.currentUser, isNull);
+  });
 
   test('every read of the log names this app\'s key; too many devices is said until a register lands', () async {
     await backend.add(box2, 'machine', 'b' * 32, 'box2');

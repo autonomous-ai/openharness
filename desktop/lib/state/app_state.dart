@@ -4543,6 +4543,7 @@ class AppNotifier extends ChangeNotifier {
     ViewerServices? viewer,
     PaneLayoutStore? paneLayoutStore,
     this.workspaceEnabled,
+    this.sharesOnly = false,
     this.turnActivityTimeout = const Duration(seconds: 12),
     AlertSounds? alerts,
     AgentAlerts? agentAlerts,
@@ -4924,6 +4925,10 @@ class AppNotifier extends ChangeNotifier {
   /// A viewer companion uses auth and machine connections without restoring, claiming or
   /// writing workspace panes. Read after OAuth has restored the browser destination.
   final bool Function()? workspaceEnabled;
+
+  /// The browser build: it opens shared links and nothing else. Signed in, it knows who is reading; it makes no
+  /// key, joins no account's devices and reads no computers or saved tabs.
+  final bool sharesOnly;
 
   /// The dial on this desk, for the rail's device row. Fed by `dial_status`
   /// frames from the local daemon; its own notifier, so the row rebuilds
@@ -6969,6 +6974,14 @@ class AppNotifier extends ChangeNotifier {
       _deviceLog?.beginSignIn(
         fresh: viewer?.auth.consumeFreshSignIn() ?? false,
       );
+    if (sharesOnly) {
+      await _identifyBeforeLayout(revision);
+      if (!_authWorkCurrent(revision)) return;
+      status = AppStatus.authenticated;
+      notifyListeners();
+      if (!_profileConfirmed) unawaited(_loadProfile());
+      return;
+    }
     // Stays on the pre-navigation `bootstrapping` screen (main.dart) until the daemon is
     // confirmed reachable — flipping to `authenticated` any earlier is what let the home UI
     // race `harness start`'s own backend handshake and surface a bogus 30s "Could not load
@@ -7375,8 +7388,14 @@ class AppNotifier extends ChangeNotifier {
         currentUser = CurrentUserProfile.fromMe(me);
         _profileConfirmed = true;
       }
-    } catch (_) {
-      /* Unknown: the profile load after boot tries again. */
+    } catch (error) {
+      // Unknown: the profile load after boot tries again. A build for shared links learns only here that its
+      // sign-in has ended: it reads no computers.
+      if (sharesOnly &&
+          isUnauthorizedError(error) &&
+          _authWorkCurrent(revision)) {
+        _signedOutAtRuntime('Your sign-in expired. Sign in again.');
+      }
     }
   }
 
@@ -10174,7 +10193,7 @@ class AppNotifier extends ChangeNotifier {
   // cannot dismiss an error or reload panes for a superseded request.
   Future<int?> _refreshMachineInventory() async {
     final revision = _authRevision;
-    if (!_authWorkCurrent(revision)) return null;
+    if (sharesOnly || !_authWorkCurrent(revision)) return null;
     final request = ++_machineInventoryRevision;
     // From the first read on, answered or not: a list that failed is looked for again too.
     if (viewer != null) _deafMachineListWatch.start();
@@ -11507,7 +11526,7 @@ class AppNotifier extends ChangeNotifier {
 
   void _initDeviceLog() {
     final services = viewer;
-    if (services == null) return;
+    if (services == null || sharesOnly) return;
     final log = _deviceLog = ViewerDeviceLog(
       keys: services.keys,
       // This app's own key rides each read, so the backend counts it as used (not as abandoned).
@@ -11604,6 +11623,7 @@ class AppNotifier extends ChangeNotifier {
   /// Reads [deviceListNeedsReview] and [deviceListTooMany] from the copy of the log this end keeps: this
   /// app's (viewer) or the daemon's (desktop).
   Future<void> _syncDeviceListState() async {
+    if (sharesOnly) return;
     // Reads can overlap: only the latest one started may write.
     final generation = ++_deviceListReads;
     try {
@@ -24632,6 +24652,7 @@ final appStateProvider = Provider<AppNotifier>((ref) {
     paneLayoutStore: PaneLayoutStore(),
     workspaceEnabled: () =>
         !kIsWeb || ViewerLocation.workspaceAllowed(Uri.base),
+    sharesOnly: kIsWeb,
   );
   app.bootstrap();
   return app;
