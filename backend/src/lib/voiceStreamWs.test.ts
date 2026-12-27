@@ -417,6 +417,34 @@ describe('the relay', () => {
     expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
     expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), voiceIncrements('dial', 0, 1000, 0))
   })
+
+  it('words that come after a short finalize are heard, in the done and paid once (#6305)', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 12_000)
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: 'open a', isFinal: true, fromFinalize: true, start: 0, duration: 10.5 })
+    await fake.until(() => fake.texts().length === 2)
+    fake.results({ text: 'pull request', isFinal: true, start: 10.5, duration: 1.5 })
+    expect(await daemon.frame('done')).toEqual({ type: 'done', text: 'open a pull request', ms: expect.any(Number) })
+    expect(await daemon.ended()).toBe(1000)
+    expect(daemon.frames.filter((f) => f.type === 'partial').map((f) => [f.text, f.end])).toEqual([['open a', 10.5], ['pull request', 12]])
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0 })]))
+    expect(committedMs()).toBe(12_000)
+  })
+
+  it('a short finalize whose rest never comes is a partial done, paid up to its last word (#6305)', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 12_000)
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: 'open a', isFinal: true, fromFinalize: true, start: 0, duration: 10.5 })
+    await fake.until(() => fake.texts().length === 2)
+    fake.peer!.close()
+    expect(await daemon.frame('done')).toEqual({ type: 'done', text: 'open a', ms: expect.any(Number), partial: true })
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'partial' })]))
+    expect(committedMs()).toBe(10_500)
+  })
 })
 
 describe('metering', () => {
@@ -716,7 +744,7 @@ describe('12 minutes open', () => {
     }
     daemon.text({ type: 'finalize' })
     await fake.until(() => fake.texts().length === 1)
-    fake.results({ text: WORDS, isFinal: true, fromFinalize: true })
+    fake.results({ text: WORDS, isFinal: true, fromFinalize: true, duration: STREAM_MAX_AUDIO_MS / 1000 })
     expect(await daemon.frame('done')).toEqual({ type: 'done', text: WORDS, ms: expect.any(Number) })
     await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0 })]))
     expect(committedMs()).toBe(615_000)

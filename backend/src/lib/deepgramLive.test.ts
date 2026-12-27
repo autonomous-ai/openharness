@@ -331,6 +331,116 @@ describe('Deepgram live', () => {
     })
   })
 
+  describe('a finalize answered before the end of the audio (#6305)', () => {
+    /** [ms] of audio sent and heard as far as [heardMs], then finalized with a short answer. */
+    async function behind({ sr = 16_000, ms = 10_000, heardMs = 8_800, extra = 0 } = {}) {
+      const { rec, live } = await opened('en', sr)
+      live.send(Buffer.alloc((ms * sr * 2) / 1000))
+      if (extra) live.send(Buffer.alloc(extra))
+      await fake.until(() => fake.frames.length === (extra ? 2 : 1))
+      fake.results({ text: 'open a', isFinal: true, start: 0, duration: 5 })
+      await rec.until('result')
+      live.finalize()
+      await fake.until(() => fake.texts().length === 1)
+      fake.results({ text: 'pull request', isFinal: true, fromFinalize: true, start: 5, duration: heardMs / 1000 - 5 })
+      await rec.until('result', 2)
+      return { rec, live }
+    }
+
+    it('is not the end: Deepgram is told to close, and the words it sends then are in the done', async () => {
+      const { rec } = await behind()
+      await fake.until(() => fake.texts().length === 2)
+      expect(fake.texts()).toEqual([{ type: 'Finalize' }, { type: 'CloseStream' }])
+      expect(rec.of('done')).toEqual([])
+      fake.results({ text: 'for the', start: 8.8, duration: 0.8 })
+      await rec.until('result', 3)
+      expect(rec.of('done')).toEqual([])
+      fake.results({ text: 'for the login page', isFinal: true, start: 8.8, duration: 1.2 })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request for the login page', ms: expect.any(Number), partial: false })
+      await fake.until(() => fake.closed)
+      expect(fake.texts()).toHaveLength(2)
+      expect(rec.of('failed')).toEqual([])
+      expect(rec.of('done')).toHaveLength(1)
+    })
+
+    it('ends partial 2 s after the finalize, not later, when the rest never comes', async () => {
+      const { rec, live } = await opened()
+      live.send(Buffer.alloc(320_000))
+      live.finalize()
+      await fake.until(() => fake.texts().length === 1)
+      vi.advanceTimersByTime(1_500)
+      fake.results({ text: 'open a', isFinal: true, fromFinalize: true, start: 0, duration: 8 })
+      await fake.until(() => fake.texts().length === 2)
+      vi.advanceTimersByTime(FINALIZE_TIMEOUT_MS - 1_500 - 1)
+      expect(rec.of('done')).toEqual([])
+      vi.advanceTimersByTime(1)
+      expect((await rec.until('done')).done).toEqual({ text: 'open a', ms: expect.any(Number), partial: true })
+      expect(rec.of('failed')).toEqual([])
+    })
+
+    it('ends partial, never failed and never whole, when Deepgram closes or drops before the rest', async () => {
+      for (const end of ['close', 'terminate'] as const) {
+        const { rec } = await behind()
+        await fake.until(() => fake.texts().length === 2)
+        fake.peer![end]()
+        expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: true })
+        expect(rec.of('failed')).toEqual([])
+        await fake.close()
+        fake = await FakeDeepgram.start()
+      }
+    })
+
+    it('a quiet end needs no words: an empty answer that reaches the end is enough', async () => {
+      const { rec } = await behind()
+      await fake.until(() => fake.texts().length === 2)
+      fake.results({ text: '', isFinal: true, start: 8.8, duration: 1.2 })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: false })
+      expect(rec.of('result')).toHaveLength(2)
+    })
+
+    it('a late answer that repeats a confirmed segment adds no word', async () => {
+      const { rec } = await behind()
+      await fake.until(() => fake.texts().length === 2)
+      fake.results({ text: 'pull request', isFinal: true, start: 5, duration: 3.8 })
+      fake.results({ text: 'now', isFinal: true, start: 8.8, duration: 1.2 })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request now', ms: expect.any(Number), partial: false })
+      expect(rec.of('result').map((r) => r.result.text)).toEqual(['open a', 'pull request', 'now'])
+    })
+
+    it('a late answer that begins inside a confirmed segment ends partial, without its words', async () => {
+      const { rec } = await behind()
+      await fake.until(() => fake.texts().length === 2)
+      fake.results({ text: 'request now', isFinal: true, start: 7, duration: 3 })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: true })
+      expect(rec.of('result')).toHaveLength(2)
+    })
+
+    // The end of the audio is what was sent, at its own rate, a last odd or tiny chunk included.
+    for (const sr of [8_000, 16_000]) {
+      for (const extra of [0, 1, 7]) {
+        it(`at ${sr} Hz with a last chunk of ${extra} bytes, 100 ms short is the end and 150 ms is not`, async () => {
+          const whole = await behind({ sr, extra, heardMs: 9_901 })
+          expect((await whole.rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: false })
+          await fake.close()
+          fake = await FakeDeepgram.start()
+          const short = await behind({ sr, extra, heardMs: 9_850 })
+          await fake.until(() => fake.texts().length === 2)
+          expect(short.rec.of('done')).toEqual([])
+          short.live.close()
+        })
+      }
+    }
+
+    it('close() while the rest is awaited calls nothing after, with no timer left', async () => {
+      const { rec, live } = await behind()
+      await fake.until(() => fake.texts().length === 2)
+      live.close()
+      await fake.until(() => fake.closed)
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(0))
+      expect(rec.calls.map((c) => c.kind)).toEqual(['open', 'result', 'result'])
+    })
+  })
+
   it('cuts a result past 4 KB on a character boundary', async () => {
     const { rec, live } = await opened('vi')
     // 3-byte characters: 4096 is not a multiple of 3, so a byte cut would split one.
