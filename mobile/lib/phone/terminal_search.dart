@@ -526,15 +526,18 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
                               else if (widget.voice case final voice?)
                                 ListenableBuilder(
                                   listenable: voice,
-                                  builder: (context, _) => TtyFieldMic(
-                                    live:
-                                        voice.status ==
-                                            VoiceInputStatus.listening ||
-                                        voice.status ==
-                                            VoiceInputStatus.starting,
-                                    retry: voice.kept != null,
-                                    onTap: () => _talk(voice),
-                                  ),
+                                  // Nothing it could do with words said to an agent is right.
+                                  builder: (context, _) => voice.holdsAgentWords
+                                      ? const SizedBox.shrink()
+                                      : TtyFieldMic(
+                                          live:
+                                              voice.status ==
+                                                  VoiceInputStatus.listening ||
+                                              voice.status ==
+                                                  VoiceInputStatus.starting,
+                                          retry: voice.kept != null,
+                                          onTap: () => _talk(voice),
+                                        ),
                                 ),
                             ],
                           ),
@@ -636,7 +639,7 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
       unawaited(voice.submit(_searchFor));
       return;
     }
-    // A take kept on the page: the tap sends it here, as in the new-agent field. A new take would drop it.
+    // A take said here and kept: the tap sends it into the search. A new take would drop it.
     if (voice.kept != null) {
       unawaited(voice.retryKept(_searchFor));
       return;

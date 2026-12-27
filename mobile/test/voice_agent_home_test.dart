@@ -26,13 +26,13 @@ class _HandshakenConn extends PagerConn {
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
 
-  /// Find reads the agents again: still on its way, so those listed stay.
+  /// Find reads the computer again: still on its way, so what is known of it stays.
   @override
   Future<Map<String, dynamic>> request(
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
-  }) => type == 'agents_list'
+  }) => const {'agents_list', 'terminal_capabilities'}.contains(type)
       ? Completer<Map<String, dynamic>>().future
       : super.request(type, payload: payload, timeout: timeout);
 }
@@ -224,6 +224,7 @@ void main() {
     );
     tester.view.resetViewInsets();
     await settle(tester);
+    await live(tester, 'b');
     expect(tester.widget<TerminalPage>(find.byType(TerminalPage)).agentId, 'b');
     await tester.pump(allTries);
     await settle(tester);

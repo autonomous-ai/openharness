@@ -230,6 +230,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// How words reach the agent once its page went ([leavePage]); null for a send tapped since.
   Future<bool> Function(String text)? _away;
 
+  /// Something said to an agent is in hand: no other field may take it.
+  bool get holdsAgentWords => forAgent && (!isIdle || _kept != null);
+
   /// Its audio is in memory: a take kept, or with the backend.
   bool get holdsAudio =>
       _kept != null || _status == VoiceInputStatus.transcribing;
@@ -295,6 +298,11 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// and one still recorded is dropped. A kept take and words held stay.
   void setAside() {
     if (_status == VoiceInputStatus.transcribing) _upload?.cancel(_setAside);
+    dropRecording();
+  }
+
+  /// Ends a take still recorded, and nothing else.
+  void dropRecording() {
     if (_recording) _dropTake();
   }
 

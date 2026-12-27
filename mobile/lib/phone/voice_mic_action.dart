@@ -53,6 +53,7 @@ Future<bool> Function(String text) _deliver(
 ) {
   final deliver = session.voiceDeliver ?? session.sendComposerText;
   final engine = _meantFor(voice, session);
+  voice.forAgent = true;
   return (text) => deliver(text, engine: engine);
 }
 

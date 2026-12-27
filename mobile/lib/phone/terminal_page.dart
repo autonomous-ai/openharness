@@ -3598,7 +3598,13 @@ class _TerminalPageState extends State<TerminalPage>
         widget.isActive &&
         !_chatMicInSight &&
         !(_keyboardDismissing && _messageBoxLetGo)) {
-      widget.voice.setAside();
+      // Find's or a dialog's keyboard stops nothing said to the agent: Find is the way to another one meanwhile.
+      if (widget.voice.forAgent &&
+          (_find != null || _heldForSearch || _heldForCover)) {
+        widget.voice.dropRecording();
+      } else {
+        widget.voice.setAside();
+      }
     }
     // Search's keyboard has finished leaving: the terminal may read the
     // keyboard as its own again. See [_heldForSearch].
