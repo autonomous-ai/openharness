@@ -6,6 +6,7 @@
 // reaches Apple; every id, code and sign-in below is made up. Each case's files go into a new
 // temporary folder.
 import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
@@ -1264,6 +1265,44 @@ test('the key: a file open to group or others is refused before the store is ask
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at key/);
   assert.equal(res.reqs.length, 0);
+});
+
+// A pipe at path, with a writer of its own that sends text and closes: a script that opens it reads
+// that text and ends, where a pipe with no writer would hold the whole run (and the cases) forever.
+function fed(t: TestContext, file: string, text: string): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  execFileSync('mkfifo', ['-m', '600', file]);
+  const writer = spawn('/bin/sh', ['-c', 'printf "%s" "$1" > "$2"', 'sh', text, file], { stdio: 'ignore' });
+  // A script that never opens the pipe leaves the writer waiting: it is ended with the case.
+  t.after(() => { if (writer.exitCode === null && writer.signalCode === null) writer.kill(); });
+}
+
+test('the key file and the release .env that are no plain file, or past 8 KB, are refused before they are read', async (t) => {
+  const r = await rig(t);
+  const pipeKey = path.join(r.work, `pipe-AuthKey_${KEY_ID}.p8`);
+  fed(t, pipeKey, 'not a key');
+  const bigKey = path.join(r.work, `big-AuthKey_${KEY_ID}.p8`);
+  sized(bigKey, Buffer.from('not a key'), 8 * 2 ** 10 + 1);
+  chmodSync(bigKey, 0o600);
+  const pipeHome = path.join(r.work, 'home-pipe');
+  fed(t, path.join(pipeHome, '.appstoreconnect', 'harness-release.env'), '# fed\n');
+  const bigHome = path.join(r.work, 'home-big');
+  writeFolder(path.join(bigHome, '.appstoreconnect'), {
+    'harness-release.env': `ASC_KEY_ID=${KEY_ID}\nASC_ISSUER_ID=${ISSUER_ID}\n`.padEnd(8 * 2 ** 10 + 1, '#'),
+  });
+  const env = /~\/\.appstoreconnect\/harness-release\.env/.source;
+  const cases: [string, string, RegExp][] = [
+    [pipeKey, r.home, /stopped at key: the key file is not a plain file; not read/],
+    [bigKey, r.home, /stopped at key: the key file is 8193 bytes, more than 8 KB; not read/],
+    [r.keyPath, pipeHome, new RegExp(`stopped at key: ${env} is not a plain file; not read`)],
+    [r.keyPath, bigHome, new RegExp(`stopped at key: ${env} is 8193 bytes, more than 8 KB; not read`)],
+  ];
+  for (const [key, home, why] of cases) {
+    const res = await go({ ...r, home }, [...args(r).map((a) => (a === r.keyPath ? key : a)), '--dry-run']);
+    assert.equal(res.code, 1, `${path.basename(key)} ${path.basename(home)}:\n${res.out}`);
+    assert.match(res.out, why);
+    assert.equal(res.reqs.length, 0);
+  }
 });
 
 test('the token is made anew when it runs out during a run', async (t) => {
