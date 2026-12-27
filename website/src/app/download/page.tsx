@@ -1,13 +1,10 @@
 "use client";
 
-// The web app at the root is a separate Flutter app; workspace links need a full document navigation.
-
 import { useEffect, useRef, useState } from "react";
 import styles from "./page.module.css";
 import { buildsFor } from "@/lib/desktopPlatform";
 import { INSTALL_COMMAND } from "@/lib/installCommand";
 import { useVisitorPlatform } from "@/lib/useVisitorPlatform";
-import { webAppPath } from "@/lib/webApp";
 
 const commands = [
   { id: "install", label: "1. Install", value: INSTALL_COMMAND },
@@ -17,7 +14,7 @@ const commands = [
 
 type CommandId = (typeof commands)[number]["id"];
 
-/** Public /download page. The root serves the web app (the shared Flutter workspace). */
+/** Public /download page. */
 export default function Page() {
   const [copied, setCopied] = useState<CommandId | null>(null);
   const [copyError, setCopyError] = useState(false);
@@ -46,10 +43,9 @@ export default function Page() {
     <div className={styles.page}>
       <header className={styles.bar}>
         <nav className={styles.navigation} aria-label="Harness">
-          <a className={styles.brand} href={webAppPath}>Harness</a>
+          <span className={styles.brand}>Harness</span>
           <span className={styles.activeTab} aria-current="page">Downloads</span>
         </nav>
-        <a className={styles.textAction} href={webAppPath}>[ Open web app ]</a>
       </header>
 
       <main className={styles.main}>
