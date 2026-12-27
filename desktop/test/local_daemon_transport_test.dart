@@ -24,6 +24,11 @@ final Object _portCredentialSkip = Platform.isWindows
     ? 'macOS and Linux only: Windows reaches the daemon over its pipe and never sends the credential to a port'
     : false;
 
+/// A test of the daemon's own socket needs a system that has one.
+final Object _noSocket = Platform.isWindows
+    ? 'Windows has no daemon socket: the app takes the pipe there'
+    : false;
+
 /// A stand-in daemon: `/api/status`, `/api/auth/me` and the local WebSocket,
 /// on whatever [HttpServer] it is given, counting what reached it.
 class _Daemon {
@@ -115,6 +120,7 @@ Future<(ServerSocket, Future<String>)> _rawListener(
   final server = await ServerSocket.bind(address, 0);
   final line = Completer<String>();
   server.listen((socket) {
+    addTearDown(socket.destroy);
     var heard = '';
     socket.listen((data) {
       heard += latin1.decode(data);
@@ -668,7 +674,7 @@ void main() {
       expect(asked, 2);
       expect(tcp.hits, isEmpty);
       expect(transport.socketPath, isNull);
-    });
+    }, skip: _noSocket);
 
     test('never sends a request for another address down the socket', () async {
       final tcp = await start(_Daemon.tcp());
@@ -773,7 +779,7 @@ void main() {
         await (await request.close()).drain<void>();
       });
       expect(await line, 'GET /api/status HTTP/1.1');
-    });
+    }, skip: _noSocket);
 
     test('REST over the port goes to the daemon, not the proxy', () async {
       final tcp = await start(_Daemon.tcp());
