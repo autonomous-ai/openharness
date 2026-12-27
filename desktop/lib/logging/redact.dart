@@ -155,14 +155,14 @@ final List<_Redaction> _textRedactions = [
     ),
     replace: (m) => '${m[1]}<redacted>',
   ),
-  // A `?…token=…` or `?…key=…` inside a logged URL. It starts only where a run
-  // of name characters does, and looks for a name only in one that ends in `=`
-  // and a value: tried from each `?` and each `key`, a long line of them took
-  // time by its cube.
+  // A `?…token=…` or `?…key=…` inside a logged URL. It starts once in each name,
+  // at its first `?` or `&`, and only where a value follows, as the CLI's does:
+  // tried from each `?` and each `key`, a long line of them took time by its
+  // cube.
   (
     pattern: RegExp(
-      r'((?<![^=\s&])(?:(?<=&)|[^=\s&?]*\?)(?=[^=\s&]*=[^\s&])'
-      r'[^=\s&]*(?:token|key|secret|sig|signature)[^=\s&]*=)[^\s&]+',
+      r'((?:&|(?<![?&][^=\s&?]*)\?)(?=[^=\s&]*=[^\s&])'
+      r'[^=\s&]*?(?:token|key|secret|sig|signature)[^=\s&]*=)[^\s&]+',
       caseSensitive: false,
     ),
     replace: (m) => '${m[1]}<redacted>',
