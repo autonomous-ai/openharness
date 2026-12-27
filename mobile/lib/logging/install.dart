@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../core/crash_log.dart';
 import 'app_log.dart';
 import 'debug_surface.dart';
+import 'log_export.dart';
 import 'log_file.dart';
 import 'log_stream.dart';
 import 'log_stream_sinks.dart';
@@ -53,6 +54,9 @@ void installFileLogs() {
         marker: File('${errors.parent.path}/old-logs-masked'),
       ),
     );
+    // What a killed app left of a log export, and Android's copy of a shared
+    // one: right after the share, the app that took it may still be reading it.
+    unawaited(const PhoneLogExport().clear(pluginCopy: Platform.isAndroid));
   });
   // The typing trace — nothing unless the build asked for it (`typing_trace.dart`).
   installTypingTrace();
