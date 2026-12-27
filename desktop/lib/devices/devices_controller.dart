@@ -9,24 +9,15 @@ import 'device_hosts.dart';
 
 enum HarnessDeviceModel {
   harness('Harness'),
-  pro('Harness Pro'),
-  max('Harness Max');
+  pro('Harness Pro');
 
   const HarnessDeviceModel(this.label);
   final String label;
-
-  /// A new device's model: its status's board ('max', 'pro'); anything else
-  /// is Harness.
-  static HarnessDeviceModel ofBoard(String? board) => switch (board) {
-    'max' => max,
-    'pro' => pro,
-    _ => harness,
-  };
 }
 
 /// A saved identity and the latest state of that particular piece of hardware.
-/// A new device takes its model from its board (pro, max); a model someone
-/// saved is kept. A touch-controller name (`hw`) never implies one.
+/// Retail models are labels chosen during setup: production USB firmware does
+/// not report a retail SKU, so a touch-controller name must not imply Pro.
 class HarnessDevice {
   const HarnessDevice({
     required this.key,
@@ -51,10 +42,6 @@ class HarnessDevice {
   bool get hasSquareDisplay => status.settings?.round != null
       ? !status.settings!.round
       : status.hw == 'harness-pro';
-
-  /// A Max's 8.8" bar screen; the board chooses its picture, as the shape
-  /// chooses the others', never the model label.
-  bool get hasBarDisplay => status.isMax;
 
   bool get canEdit =>
       hostOnline &&
@@ -132,9 +119,9 @@ class HarnessDevice {
           : 'This computer',
       hostOnline: false,
       local: raw['machineId'] == null || raw['machineId'] == 'local',
-      model:
-          HarnessDeviceModel.values.asNameMap()[raw['model']] ??
-          HarnessDeviceModel.harness,
+      model: raw['model'] == 'pro'
+          ? HarnessDeviceModel.pro
+          : HarnessDeviceModel.harness,
       status: DialStatus.fromJson({
         ...Map<String, dynamic>.from(raw['status'] as Map),
         'attached': false,
@@ -313,7 +300,7 @@ class DevicesController extends ChangeNotifier {
             HarnessDevice(
               key: key,
               name: number == 1 ? 'My Harness' : 'Harness $number',
-              model: HarnessDeviceModel.ofBoard(observed.board),
+              model: HarnessDeviceModel.harness,
               status: observed,
               machineId: host.id,
               machineName: host.name,

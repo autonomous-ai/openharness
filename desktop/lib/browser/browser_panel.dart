@@ -11,7 +11,6 @@ import '../shared/theme/app_pane_icon.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/workspace_bar_style.dart';
 import '../shared/widgets/app_icon_button.dart';
-import '../shared/widgets/command_row.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart' show AppColors;
 import '../widgets/agent_drag.dart'
@@ -81,7 +80,7 @@ class BrowserButton extends StatelessWidget {
   );
 }
 
-/// What a failed browser says (`browser.error`), in the agent frame's words, when [_fix] has no fix for it.
+/// What a failed browser says (`browser.error`), in the agent frame's words.
 const _failed = {
   'needs_setup': 'Browser isn\'t set up',
   'podman_install_failed': 'Podman didn\'t install',
@@ -97,108 +96,6 @@ const _failed = {
   'browser_limit': 'Too many browsers on this machine',
   'device_failed': 'Device settings didn\'t apply',
 };
-
-/// A failed browser's fix, for its person: the line, and the commands that do it, the same the agent's CLI prints.
-typedef _Fix = ({String line, List<String> commands});
-
-/// Linux's install, which the person runs in their own terminal: nothing here asks for a password. Ubuntu 22.04's and
-/// Debian 12's package managers give a Podman older than 4.6, so every line that gives these says where a newer one is.
-const _linuxInstall = ['sudo apt install podman', 'sudo dnf install podman'];
-const _newerPodman = 'If it gives no 4.6 or newer, get one from podman.io.';
-
-/// The fix for [browser] on its own computer, which [computer] names, or null with none: a state only the person's
-/// Retry answers, or a frame with no platform (an older daemon), whose commands the panel can't pick.
-_Fix? _fix(AgentBrowser browser, String computer) {
-  final mac = switch (browser.platform) {
-    'darwin' => true,
-    'linux' => false,
-    _ => null,
-  };
-  if (mac == null) return null;
-  // Every machine command names the machine the browser runs on, so the person's other machine is never changed.
-  final m = switch (browser.machine) {
-    final machine? => ' $machine',
-    null => '',
-  };
-  return switch ((browser.error, browser.cause)) {
-    ('podman_memory', _) when mac => (
-      line:
-          'Podman needs 3 GB of memory, 4 GB advised. Stopping its machine '
-          'stops what runs in it.',
-      commands: [
-        'podman machine stop$m && podman machine set --memory 4096$m && '
-            'podman machine start$m',
-      ],
-    ),
-    ('podman_memory', _) => (
-      line:
-          '$computer has less than 3 GB for Podman; the browser can\'t run on '
-          'it.',
-      commands: const [],
-    ),
-    ('needs_setup', 'no_podman') when mac => (
-      line: 'Podman isn\'t installed',
-      commands: const [
-        'brew install podman && podman machine init --memory 4096 && podman '
-            'machine start',
-      ],
-    ),
-    ('needs_setup', 'no_podman') => (
-      line:
-          'Podman isn\'t installed. Install it with your package manager. '
-          '$_newerPodman',
-      commands: _linuxInstall,
-    ),
-    // A machine is macOS's alone: Linux runs Podman on the computer itself.
-    ('needs_setup', 'no_machine') when mac => (
-      line: 'Podman has no machine',
-      commands: [
-        'podman machine init --memory 4096$m && podman machine start$m',
-      ],
-    ),
-    ('needs_setup', 'wont_start') when mac => (
-      line: 'Podman\'s machine won\'t start',
-      commands: ['podman machine start$m'],
-    ),
-    ('podman_manual' || 'podman_install_failed', _) when mac => (
-      line: 'Install Podman yourself',
-      commands: const ['brew install podman'],
-    ),
-    ('podman_manual' || 'podman_install_failed', _) => (
-      line: 'Install Podman yourself with your package manager. $_newerPodman',
-      commands: _linuxInstall,
-    ),
-    // Homebrew upgrades only its own: Podman's pkg installer puts it in /opt/podman.
-    ('podman_old', _) when mac => (
-      line:
-          'Podman is older than 4.6. Upgrade it with Homebrew, or if Homebrew '
-          'didn\'t install it, install the newer one from podman.io.',
-      commands: const ['brew upgrade podman'],
-    ),
-    ('podman_old', _) => (
-      line:
-          'Podman is older than 4.6. Update it with your package manager. '
-          '$_newerPodman',
-      commands: _linuxInstall,
-    ),
-    // A machine that runs while its Podman fails: `machine start` on it fails ("VM already running or starting").
-    ('podman_down', _) when mac => (
-      line:
-          'Podman\'s machine runs but isn\'t answering. Restarting it stops what '
-          'runs on it.',
-      commands: ['podman machine stop$m && podman machine start$m'],
-    ),
-    ('podman_down', _) => (
-      line: 'Podman isn\'t answering',
-      commands: const ['podman info'],
-    ),
-    ('browser_limit', _) => (
-      line: 'Too many browsers on $computer. Stop one, then retry.',
-      commands: const [],
-    ),
-    _ => null,
-  };
-}
 
 /// The setup steps, in order, and the line each one has.
 const _steps = ['installing', 'starting_podman', 'building'];
@@ -269,11 +166,6 @@ class _BrowserPanelState extends State<BrowserPanel> {
   int _routeLosses = 0;
   bool _settings = false;
 
-  /// Its person pressed Start, and the machine has not yet said the browser is on: the panel says Starting at once,
-  /// not off for the seconds until the frame carries it. A Start taken with no frame by [_startEnds] goes back to off.
-  bool _starting = false;
-  Timer? _startEnds;
-
   /// Its person pressed Stop, and the machine has not yet said the browser is off: its stream closing and any state
   /// it says meanwhile are the stop's, never a start. A machine that took the Stop and still says on when [_stopEnds]
   /// fires is shown as it says.
@@ -282,13 +174,6 @@ class _BrowserPanelState extends State<BrowserPanel> {
 
   /// A request the machine did not take, in one line.
   String? _refused;
-
-  /// The last frame said the browser is on: a browser that comes on ends what a refused request said.
-  bool _on = false;
-
-  /// The fix command just copied, whose row shows a check until [_copiedEnds].
-  String? _copied;
-  Timer? _copiedEnds;
 
   /// The screen area's size, in logical pixels, rounded; the last one Chrome's window was asked to take; and the wait
   /// for the size to hold still.
@@ -299,16 +184,10 @@ class _BrowserPanelState extends State<BrowserPanel> {
   MachineState? get _machine => _app.stateOf(widget.machineId);
   String get _machineName => _machine?.machine.displayName ?? widget.machineId;
 
-  Agent? get _agent =>
-      _machine?.agents.where((a) => a.id == widget.agentId).firstOrNull;
-
-  /// The agent as the app shows it: an automatic name (`harness-3`) gives way to its title; with none, `Agent`.
-  String get _agentName => switch (_agent?.displayName) {
-    final name? when name != kUntitledPane => name,
-    _ => 'Agent',
-  };
-
-  AgentBrowser? get _browser => _agent?.browser;
+  AgentBrowser? get _browser => _machine?.agents
+      .where((a) => a.id == widget.agentId)
+      .firstOrNull
+      ?.browser;
 
   bool get _online {
     final machine = _machine;
@@ -337,9 +216,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
   void dispose() {
     _app.removeListener(_sync);
     _waitEnds?.cancel();
-    _startEnds?.cancel();
     _stopEnds?.cancel();
-    _copiedEnds?.cancel();
     _end();
     super.dispose();
   }
@@ -354,14 +231,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
       _routeLosses = 0;
       _stopping = false;
       _stopEnds?.cancel();
-    } else {
-      // The machine said the browser is on: from here the panel shows what it says.
-      _starting = false;
-      _startEnds?.cancel();
-      // A refused Start's line is stale once the browser is on, whoever started it (the agent, with harness browser).
-      if (!_on) _refused = null;
     }
-    _on = browser != null;
     if (_waiting != null && browser != _waiting) _waiting = null;
     if (_waiting == null) _waitEnds?.cancel();
     final wanted =
@@ -529,11 +399,6 @@ class _BrowserPanelState extends State<BrowserPanel> {
       setState(
         () => _refused = switch (error) {
           StateError(:final message) => message,
-          WsRequestFailure(code: 'NOT_RUNNING') => '$_agentName isn\'t running',
-          WsRequestFailure(code: 'SERVICE_UNAVAILABLE') =>
-            'Browser didn\'t answer. Try again.',
-          WsRequestFailure(code: 'NOT_ALLOWED') =>
-            'Browser isn\'t available for this agent',
           WsRequestFailure(code: 'UNSUPPORTED') =>
             'Update Harness on $_machineName first',
           WsRequestFailure(code: 'NOT_ON_WINDOWS') =>
@@ -547,28 +412,8 @@ class _BrowserPanelState extends State<BrowserPanel> {
     }
   }
 
-  Future<void> _start() async {
-    _startEnds?.cancel();
-    _starting = true;
-    _sync();
-    final taken = await _ask(
-      () => _app.agentBrowserStart(widget.machineId, widget.agentId),
-    );
-    // The machine said on already.
-    if (!mounted || !_starting) return;
-    if (!taken) {
-      // Refused, the browser is still off.
-      _starting = false;
-      return _sync();
-    }
-    // Taken, the mark holds until the machine says on, for as long as Stopping waits for off.
-    _startEnds = Timer(BrowserStream.openTimeout, () {
-      if (!mounted || !_starting) return;
-      appLog.warn('browser', 'browser on ${widget.machineId} did not start');
-      _starting = false;
-      _sync();
-    });
-  }
+  void _start() =>
+      _ask(() => _app.agentBrowserStart(widget.machineId, widget.agentId));
 
   Future<void> _stop() async {
     // An earlier Stop's wait must not end the Stopping this one still waits on the machine for.
@@ -603,17 +448,6 @@ class _BrowserPanelState extends State<BrowserPanel> {
       ownMachine: availability.ownMachine,
     );
     if (install) await _ask(() => _app.agentBrowserSetup(widget.machineId));
-  }
-
-  /// Puts a fix's [command] on the clipboard, and marks its row copied for a moment.
-  Future<void> _copy(String command) async {
-    await Clipboard.setData(ClipboardData(text: command));
-    if (!mounted) return;
-    _copiedEnds?.cancel();
-    setState(() => _copied = command);
-    _copiedEnds = Timer(const Duration(milliseconds: 1400), () {
-      if (mounted) setState(() => _copied = null);
-    });
   }
 
   Future<void> _paste() async {
@@ -721,9 +555,6 @@ class _BrowserPanelState extends State<BrowserPanel> {
       );
     }
     final browser = _browser;
-    if (_starting && browser == null) {
-      return _progressLine('Starting browser…');
-    }
     if (browser == null) {
       return _line(
         'A sandboxed Chrome the agent drives',
@@ -734,7 +565,7 @@ class _BrowserPanelState extends State<BrowserPanel> {
     final view = _view;
     return switch (browser.state) {
       'setup' => _progress(browser.step),
-      'failed' => _failedLine(browser),
+      'failed' => _failedLine(browser.error),
       // Setup and its failures are words; only the screen needs a webview.
       'ready' when !WebPanePanel.webviewAvailable => _line(
         'This computer can\'t show the browser',
@@ -771,39 +602,30 @@ class _BrowserPanelState extends State<BrowserPanel> {
     };
   }
 
-  /// A failed browser: its fix when it has one, then the button that answers it.
-  Widget _failedLine(AgentBrowser browser) {
-    final error = browser.error;
-    final fix = _fix(browser, _machineName);
+  Widget _failedLine(String? error) {
     final retry = (
       'Retry',
       () =>
           _ask(() => _app.agentBrowserRetry(widget.machineId, widget.agentId)),
     );
-    // With no fix to show, a computer that is not this one says where its setup runs, as there is no Install here.
-    if (fix == null && error == 'needs_setup' && !widget.thisComputer) {
-      return _line('Set up Browser on $_machineName first');
-    }
-    return _line(
+    return switch (error) {
+      'needs_setup' when !widget.thisComputer => _line(
+        'Set up Browser on $_machineName first',
+      ),
+      'needs_setup' => _line(_failed[error]!, action: ('Install', _install)),
+      'podman_install_failed' => _line(
+        _failed[error]!,
+        action: widget.thisComputer
+            ? (
+                'Retry',
+                () => _ask(() => _app.agentBrowserSetup(widget.machineId)),
+              )
+            : null,
+      ),
+      'state_unreadable' => _line(_failed[error]!),
       // A failure this build has no words for reads as the browser stopping, which Retry answers too.
-      fix?.line ?? _failed[error] ?? _failed['browser_stopped']!,
-      commands: fix?.commands ?? const [],
-      // Pasted on the wrong computer, a fix changes that one's Podman: commands for another say whose they are.
-      commandsFor: widget.thisComputer ? null : _machineName,
-      action: switch (error) {
-        // Setup runs only on the computer it sets up.
-        'needs_setup' => widget.thisComputer ? ('Install', _install) : null,
-        'podman_install_failed' =>
-          widget.thisComputer
-              ? (
-                  'Retry',
-                  () => _ask(() => _app.agentBrowserSetup(widget.machineId)),
-                )
-              : null,
-        'state_unreadable' => null,
-        _ => retry,
-      },
-    );
+      _ => _line(_failed[error] ?? _failed['browser_stopped']!, action: retry),
+    };
   }
 
   /// A browser on its way up or down: a small spinner over [line].
@@ -822,55 +644,31 @@ class _BrowserPanelState extends State<BrowserPanel> {
     ),
   );
 
-  /// One centred line, with the [commands] that fix what it says (under `On <computer>` when they are for
-  /// [commandsFor], another computer) and an action under it. A tile too short for them scrolls.
-  Widget _line(
-    String line, {
-    List<String> commands = const [],
-    String? commandsFor,
-    (String, VoidCallback)? action,
-    Key? actionKey,
-  }) => Center(
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: DesktopChrome.controlGap,
-        children: [
-          Text(
-            line,
-            textAlign: TextAlign.center,
-            style: DesktopChrome.control(),
+  /// One centred line, with an action under it.
+  Widget _line(String line, {(String, VoidCallback)? action, Key? actionKey}) =>
+      Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: DesktopChrome.controlGap,
+            children: [
+              Text(
+                line,
+                textAlign: TextAlign.center,
+                style: DesktopChrome.control(),
+              ),
+              if (action case (final label, final onPressed))
+                FilledButton(
+                  key: actionKey,
+                  onPressed: onPressed,
+                  child: Text(label),
+                ),
+              if (_refused case final refused?) _refusedLine(refused),
+            ],
           ),
-          if (commands.isNotEmpty && commandsFor != null)
-            Text(
-              'On $commandsFor',
-              textAlign: TextAlign.center,
-              style: DesktopChrome.metadata(),
-            ),
-          for (final (i, command) in commands.indexed) ...[
-            if (i > 0) Text('or', style: DesktopChrome.metadata()),
-            CommandRow(
-              command: command,
-              copied: _copied == command,
-              onCopy: () => unawaited(_copy(command)),
-            ),
-          ],
-          // An agent can't give sudo a password, so a fix that needs one is the person's alone.
-          if (commands.isNotEmpty &&
-              !commands.any((command) => command.startsWith('sudo ')))
-            Text('or ask the agent to do it', style: DesktopChrome.metadata()),
-          if (action case (final label, final onPressed))
-            FilledButton(
-              key: actionKey,
-              onPressed: onPressed,
-              child: Text(label),
-            ),
-          if (_refused case final refused?) _refusedLine(refused),
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 
   /// A request the machine did not take, in one 12 grey line.
   Widget _refusedLine(String refused) => Text(

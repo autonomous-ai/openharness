@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/foundation.dart';
 
 import '../core/local_key_value_store.dart';
@@ -160,112 +158,6 @@ class DialCompanion {
   }
 }
 
-/// What the Harness Eye's lens was last seen as. [unknown] until its first look or Aim: the camera is
-/// unpowered at rest.
-enum EyeLens { clear, covered, unknown }
-
-enum EyeKind { look, listen }
-
-/// One ask of the Eye: who, from which lab, when, and how it ended. Never what it saw or heard.
-class EyeActivity {
-  const EyeActivity({
-    required this.at,
-    required this.agent,
-    required this.lab,
-    required this.kind,
-    this.secs,
-    required this.outcome,
-  });
-
-  final DateTime at;
-  final String agent, lab;
-  final EyeKind kind;
-
-  /// How long a listen ran for. Null on a look.
-  final int? secs;
-
-  /// The devices process's key: `sent`, `timeout`, `fail-dark` and the rest. A key this window does not
-  /// know is kept, and shown without words.
-  final String outcome;
-
-  static EyeActivity? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final at = value['at'], agent = value['agent'], lab = value['lab'];
-    final outcome = value['outcome'], secs = value['secs'];
-    final kind = switch (value['kind']) {
-      'look' => EyeKind.look,
-      'listen' => EyeKind.listen,
-      _ => null,
-    };
-    if (at is! int ||
-        agent is! String ||
-        lab is! String ||
-        outcome is! String ||
-        kind == null) {
-      return null;
-    }
-    return EyeActivity(
-      at: DateTime.fromMillisecondsSinceEpoch(at),
-      agent: agent,
-      lab: lab,
-      kind: kind,
-      secs: kind == EyeKind.listen && secs is int ? secs : null,
-      outcome: outcome,
-    );
-  }
-}
-
-/// The Harness Eye on this computer, from `dial_status.eye` (docs/plans/2026-12-11-eye-host-design.md): its state
-/// and who asked it to look or listen. Only this computer's windows get it, and it never carries a picture, a sound
-/// or a file's path; whatever else the frame holds is not read.
-class HarnessEye {
-  const HarnessEye({
-    required this.id,
-    required this.plugged,
-    required this.on,
-    required this.lens,
-    required this.aimed,
-    this.activity = const [],
-  });
-
-  /// The devices process keeps the last 20; a window keeps no more whatever it is sent.
-  static const activityMax = 20;
-
-  final String id;
-  final bool plugged, on, aimed;
-  final EyeLens lens;
-
-  /// Oldest first, at most [activityMax].
-  final List<EyeActivity> activity;
-
-  static HarnessEye? fromJson(Object? value) {
-    if (value is! Map) return null;
-    final id = value['id'], state = value['state'], rows = value['activity'];
-    if (id is! String || id.isEmpty || state is! Map) return null;
-    final plugged = state['plugged'], on = state['on'], aimed = state['aimed'];
-    if (plugged is! bool || on is! bool || aimed is! bool) return null;
-    // The devices process sends at most 20: reading twice that, from the newest, leaves room for rows this window
-    // cannot read without reading a list of any length.
-    final sent = rows is List ? rows : const [];
-    final read = [
-      for (final row in sent.skip(math.max(0, sent.length - activityMax * 2)))
-        ?EyeActivity.fromJson(row),
-    ];
-    return HarnessEye(
-      id: id,
-      plugged: plugged,
-      on: on,
-      aimed: aimed,
-      lens: switch (state['lens']) {
-        'clear' => EyeLens.clear,
-        'covered' => EyeLens.covered,
-        _ => EyeLens.unknown,
-      },
-      activity: read.sublist(math.max(0, read.length - activityMax)),
-    );
-  }
-}
-
 class DialStatus {
   const DialStatus({
     required this.attached,
@@ -278,7 +170,6 @@ class DialStatus {
     this.board,
     this.updating,
     this.problem,
-    this.eye,
   });
 
   static const none = DialStatus(attached: false);
@@ -309,18 +200,12 @@ class DialStatus {
   /// does not choose it, support reads it.
   final String? hw;
 
-  /// `hello.board` — `pro` for the square Harness Pro, `max` for the Harness Max. Null (a round dial) from older daemons.
+  /// `hello.board` — `pro` for the square Harness Pro. Null (a round dial) from older daemons.
   final String? board;
 
   /// The Harness Pro: only brightness, sound and voice language are its to change. The old Player-1
   /// build says `hw: harness-pro` without a board.
   bool get isPro => board == 'pro' || hw == 'harness-pro';
-
-  /// Harness Max: the Pro's chip and firmware on an 8.8" bar.
-  bool get isMax => board == 'max';
-
-  /// The ESP32-P4 boards: none has the round dial's artwork rows, faces or scrolling.
-  bool get isP4 => isPro || isMax;
 
   /// The version on its way over the cable, or null. The one state that deserves its own word in the
   /// window, because it is the minute in which people unplug the thing.
@@ -329,10 +214,6 @@ class DialStatus {
   /// Something the person has to do about this device, in the daemon's words, shown as they are: a Harness
   /// Pro that stayed silent after a reset over its cable is asked to be unplugged and plugged back in.
   final String? problem;
-
-  /// The Harness Eye on this computer. Null until the devices process has seen one, and in every frame but this
-  /// computer's own.
-  final HarnessEye? eye;
 
   /// What to call this robot on screen.
   ///
@@ -373,7 +254,6 @@ class DialStatus {
     problem: json['problem'] is String && (json['problem'] as String).isNotEmpty
         ? json['problem'] as String
         : null,
-    eye: HarnessEye.fromJson(json['eye']),
   );
 }
 

@@ -3,19 +3,16 @@
 import argparse
 from collections import defaultdict
 import json
+import math
 from pathlib import Path
-
-
-def nearest_rank(values, percent):
-    """The nearest-rank percentile of an ascending list, in integer arithmetic so no float rounds a rank."""
-    return values[-(-percent * len(values) // 100) - 1]
 
 
 def distribution(values):
     values = sorted(values)
     return {
         "samples": len(values),
-        **{f"p{percent}Ms": nearest_rank(values, percent) for percent in (50, 95, 99)},
+        **{name: values[math.ceil(len(values) * q) - 1]
+           for name, q in (("p50Ms", .5), ("p95Ms", .95), ("p99Ms", .99))},
         "maxMs": values[-1],
     }
 

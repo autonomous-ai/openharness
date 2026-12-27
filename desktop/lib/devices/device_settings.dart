@@ -137,8 +137,8 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
         ),
         const SizedBox(height: 10),
-        // A P4 board has no companion artwork, so nothing here for it to still or follow.
-        if (!device.status.isP4 &&
+        // A Pro has no companion artwork, so nothing here for it to still or follow.
+        if (!device.status.isPro &&
             kDeviceCompanionSkins &&
             widget.showCompanion &&
             settings.followCompanion != null) ...[
@@ -158,7 +158,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        if (!device.status.isP4) ...[
+        if (!device.status.isPro) ...[
           SettingRow(
             title: 'Still companion',
             detail: 'Stops the artwork animating. Nothing else changes.',
@@ -171,21 +171,18 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
           ),
           const SizedBox(height: 10),
         ],
-        // A Max has no chime until M3.
-        if (!device.status.isMax) ...[
-          SettingRow(
-            title: 'Sound',
-            detail: 'A quiet chime when your attention is needed.',
-            controlSemanticLabel: 'Device sound',
-            control: Switch(
-              key: ValueKey('devices-sound-${device.key}'),
-              value: !settings.muted,
-              onChanged: enabled ? (value) => change({'muted': !value}) : null,
-            ),
+        SettingRow(
+          title: 'Sound',
+          detail: 'A quiet chime when your attention is needed.',
+          controlSemanticLabel: 'Device sound',
+          control: Switch(
+            key: ValueKey('devices-sound-${device.key}'),
+            value: !settings.muted,
+            onChanged: enabled ? (value) => change({'muted': !value}) : null,
           ),
-          const SizedBox(height: 10),
-        ],
-        if (!device.status.isP4) ...[
+        ),
+        const SizedBox(height: 10),
+        if (!device.status.isPro) ...[
           SettingRow(
             title: 'Reverse scrolling',
             detail: 'Change the direction of a vertical swipe.',
@@ -227,7 +224,7 @@ class _DeviceSettingsPanelState extends State<DeviceSettingsPanel> {
                   ),
           ),
         ),
-        if (!device.status.isP4) ...[
+        if (!device.status.isPro) ...[
           SizedBox(height: 10 + widget.petGap),
           KeyedSubtree(
             key: widget.petKey,

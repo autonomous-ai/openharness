@@ -78,7 +78,7 @@ void main() {
           });
         }
         expect(tester.takeException(), isNull);
-        final choices = PanePreset.paletteFor(count);
+        final choices = PanePreset.forCount(count);
         Rect card(PanePreset preset) => tester.getRect(
           find.ancestor(
             of: find.text(preset.label),

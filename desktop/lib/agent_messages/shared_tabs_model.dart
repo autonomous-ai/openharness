@@ -98,6 +98,7 @@ class SharedTab {
     required this.ownerAccountId,
     required this.ownerEmail,
     required this.ownerMachineId,
+    required this.leader,
     required this.members,
     required this.harnesses,
     required this.invites,
@@ -111,6 +112,7 @@ class SharedTab {
   final String name;
   final int version;
   final String ownerAccountId, ownerEmail, ownerMachineId;
+  final ({String machineId, String agentId})? leader;
   final List<SharedTabMember> members;
   final List<SharedTabHarness> harnesses;
   final List<({String email, String expiresAt})> invites;
@@ -141,6 +143,11 @@ class SharedTab {
     final harnesses = json['harnesses'], members = json['members'];
     if (ownerAccount == null || harnesses is! List) return null;
     final invites = json['invites'];
+    final leaderJson = json['leader'];
+    final leaderMachine = leaderJson is Map
+        ? _str(leaderJson['machineId'])
+        : null;
+    final leaderAgent = leaderJson is Map ? _str(leaderJson['agentId']) : null;
     final name = json['name'],
         version = json['version'],
         ownerEmail = owner['email'];
@@ -169,6 +176,9 @@ class SharedTab {
       ownerAccountId: ownerAccount,
       ownerEmail: ownerEmail is String ? ownerEmail : '',
       ownerMachineId: _str(owner['machineId']) ?? '',
+      leader: leaderMachine != null && leaderAgent != null
+          ? (machineId: leaderMachine, agentId: leaderAgent)
+          : null,
       members: members is List
           ? members
                 .map(SharedTabMember.fromJson)

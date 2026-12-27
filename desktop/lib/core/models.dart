@@ -75,16 +75,11 @@ class SharedHarness {
     this.engine,
     required this.expiresAt,
     this.ownerPublicKey,
-    this.permission = 'read',
   });
   final String id, agentId, name;
   final String? engine;
   final DateTime expiresAt;
   final String? ownerPublicKey;
-
-  /// `'write'` when the owner let this account control the harness, else
-  /// `'read'` (#5035).
-  final String permission;
   factory SharedHarness.fromJson(Map<String, dynamic> j) => SharedHarness(
     id: j['id'] as String,
     agentId: j['agentId'] as String,
@@ -92,8 +87,6 @@ class SharedHarness {
     engine: j['engine'] as String?,
     expiresAt: DateTime.parse(j['expiresAt'] as String),
     ownerPublicKey: j['ownerPublicKey'] as String?,
-    // Anything but an explicit write is read: an older backend names none.
-    permission: j['permission'] == 'write' ? 'write' : 'read',
   );
 }
 
@@ -305,16 +298,9 @@ class ForkedFrom {
 }
 
 /// The agent's own Chrome, as its daemon reports it (cli agentFrame.ts `browser`). Only values this build has words for are
-/// kept: a newer daemon's step, error, cause or platform is dropped rather than shown as a code.
+/// kept: a newer daemon's step or error is dropped rather than shown as a code.
 class AgentBrowser {
-  const AgentBrowser({
-    required this.state,
-    this.step,
-    this.error,
-    this.cause,
-    this.machine,
-    this.platform,
-  });
+  const AgentBrowser({required this.state, this.step, this.error});
 
   /// `setup`, `starting`, `ready` or `failed`.
   final String state;
@@ -324,20 +310,6 @@ class AgentBrowser {
 
   /// During `failed`: one of [errors].
   final String? error;
-
-  /// During `failed` with `needs_setup`: one of [causes], which picks the fix.
-  final String? cause;
-
-  /// During `failed`: the Podman machine the browser runs on. The panel prints it in a command a person may paste into
-  /// a shell, so only a plain name is kept ([_plainMachine], the daemon's own rule).
-  final String? machine;
-
-  /// During `failed`: the browser's computer, one of [platforms]; the panel picks its commands by it.
-  final String? platform;
-
-  static const causes = {'no_podman', 'no_machine', 'wont_start'};
-  static const platforms = {'darwin', 'linux'};
-  static final _plainMachine = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$');
 
   static const steps = {'installing', 'starting_podman', 'building'};
   static const errors = {
@@ -364,22 +336,11 @@ class AgentBrowser {
       return null;
     }
     final step = raw['step'], error = raw['error'];
-    final cause = raw['cause'], machine = raw['machine'];
-    final platform = raw['platform'];
-    final failed = state == 'failed';
-    final known = failed && errors.contains(error) ? error as String : null;
     return AgentBrowser(
       state: state,
       step: state == 'setup' && steps.contains(step) ? step as String : null,
-      error: known,
-      cause: known == 'needs_setup' && causes.contains(cause)
-          ? cause as String
-          : null,
-      machine: failed && machine is String && _plainMachine.hasMatch(machine)
-          ? machine
-          : null,
-      platform: failed && platforms.contains(platform)
-          ? platform as String
+      error: state == 'failed' && errors.contains(error)
+          ? error as String
           : null,
     );
   }
@@ -389,12 +350,9 @@ class AgentBrowser {
       other is AgentBrowser &&
       state == other.state &&
       step == other.step &&
-      error == other.error &&
-      cause == other.cause &&
-      machine == other.machine &&
-      platform == other.platform;
+      error == other.error;
   @override
-  int get hashCode => Object.hash(state, step, error, cause, machine, platform);
+  int get hashCode => Object.hash(state, step, error);
 }
 
 /// Display-only fallbacks; never send these to a CLI as a user rename.

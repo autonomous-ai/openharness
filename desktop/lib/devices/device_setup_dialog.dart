@@ -27,9 +27,7 @@ class _DeviceSetup extends StatefulWidget {
 class _DeviceSetupState extends State<_DeviceSetup> {
   late final _name = TextEditingController(text: widget.editing?.name ?? '');
   late final Set<String> _initial;
-  // The person's pick; until they make one, Model follows the picked device's
-  // own model, so a Max set up stays a Max.
-  late HarnessDeviceModel? _model = widget.editing?.model;
+  late var _model = widget.editing?.model ?? HarnessDeviceModel.harness;
   String? _selected, _validation;
 
   @override
@@ -50,7 +48,7 @@ class _DeviceSetupState extends State<_DeviceSetup> {
       setState(() => _validation = 'Use 60 characters or fewer.');
       return;
     }
-    widget.controller.rename(device.key, name, _model ?? device.model);
+    widget.controller.rename(device.key, name, _model);
     Navigator.of(context).pop(device.key);
   }
 
@@ -118,10 +116,7 @@ class _DeviceSetupState extends State<_DeviceSetup> {
                       const SizedBox(height: 6),
                       AppSelectField<HarnessDeviceModel>(
                         semanticLabel: 'Device model',
-                        value:
-                            _model ??
-                            selected?.model ??
-                            HarnessDeviceModel.harness,
+                        value: _model,
                         options: [
                           for (final model in HarnessDeviceModel.values)
                             SelectOption(value: model, label: model.label),

@@ -11,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/state/app_state.dart';
-import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/pane_grid.dart';
@@ -137,25 +136,16 @@ void main() {
     },
   );
 
-  for (final count in [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 32, 64]) {
+  for (final count in [2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 32, 64]) {
     for (final preset in PanePreset.forCount(count)) {
       testWidgets('$count tiles · ${preset.id} is laid out as it is drawn', (
         tester,
       ) async {
         final notifier = _withPanes(count);
         notifier.setPreset(count, preset);
-        // Tall enough that a main pane beside ten rows (20 tiles) fits: a tile
-        // taller than the area is drawn area-tall and follows the scroll
-        // (#4864), so its drawn box is not its slot on the canvas.
-        const size = Size(1600, 3000);
-        final legacy = await _layout(tester, notifier, size: size);
+        final legacy = await _layout(tester, notifier);
         _expectShape(legacy, preset.tilesFor(count));
-        final swarm = await _layout(
-          tester,
-          notifier,
-          swarmMode: true,
-          size: size,
-        );
+        final swarm = await _layout(tester, notifier, swarmMode: true);
         _expectShape(swarm, preset.tilesFor(count));
         for (var i = 0; i < count; i++) {
           expect(
@@ -178,7 +168,7 @@ void main() {
     // decides. The window decides how many columns FIT; it does not decide how
     // many someone wants.
     expect(PanePreset.forCount(1), isEmpty);
-    for (var n = 2; n <= deskMaxPanes; n++) {
+    for (var n = 2; n <= 9; n++) {
       expect(PanePreset.forCount(n).length, greaterThan(1), reason: '$n tiles');
     }
   });
@@ -217,7 +207,7 @@ void main() {
 
   test('a big grid offers concrete balanced arrangements', () {
     expect(PanePreset.forCount(5).first, PanePreset.middleMain);
-    for (var count = 5; count <= deskMaxPanes; count++) {
+    for (var count = 5; count <= 9; count++) {
       for (final preset in PanePreset.forCount(count)) {
         final columns = preset.statedColumns;
         // A shape that is not a lattice carries its own rectangles instead —
@@ -231,21 +221,6 @@ void main() {
         expect(columns <= count, isTrue, reason: '$columns cols, $count tiles');
       }
     }
-  });
-
-  test("main + grid shapes are offered up to the desk's 20 and no further", () {
-    // A desk tab holds [deskMaxPanes] panes, so every count it can hold offers
-    // the shapes that keep one pane large; past it no tab of the desk exists.
-    for (var count = 10; count <= deskMaxPanes; count++) {
-      expect(
-        PanePreset.forCount(count),
-        containsAll([PanePreset.mainAndGrid, PanePreset.mainOverGrid]),
-        reason: '$count tiles',
-      );
-    }
-    final past = PanePreset.forCount(deskMaxPanes + 1);
-    expect(past, isNot(contains(PanePreset.mainAndGrid)));
-    expect(past, isNot(contains(PanePreset.mainOverGrid)));
   });
 
   test(
@@ -268,7 +243,7 @@ void main() {
   });
 
   test('every offered preset describes exactly that many tiles', () {
-    for (var count = 2; count <= deskMaxPanes; count++) {
+    for (var count = 2; count <= 9; count++) {
       for (final preset in PanePreset.forCount(count)) {
         expect(preset.tilesFor(count).length, count, reason: preset.id);
       }

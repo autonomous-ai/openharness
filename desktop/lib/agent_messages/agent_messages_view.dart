@@ -284,8 +284,6 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
         ),
       );
     } else {
-      // Every tab's name at once, for all the rows.
-      final tabNames = controller.tabNames();
       // Reversed, so the newest sits at the bottom and the list opens there.
       body = LaidOutListView.builder(
         reverse: true,
@@ -298,7 +296,6 @@ class _AgentMessagesViewState extends State<AgentMessagesView> {
             message: message,
             focusNode: index == 0 ? _newest : null,
             nameOf: controller.nameOfParty,
-            otherTabs: controller.otherTabsLabel(message, tabNames),
             onOpen: () => widget.onOpen(message.to.first),
           );
         },
@@ -460,19 +457,11 @@ String agentMessageTime(DateTime at, {DateTime? now}) {
 }
 
 /// The row's state: one word when every recipient is in it, else each
-/// recipient's. Failed ones say why on a line of their own, which has room for
-/// a refusal of a sentence. A key command reads `sent` or `not sent`.
+/// recipient's. Failed ones say why.
 ({String text, bool failed, String? reasons}) agentMessageStateLabel(
   AgentMessage message,
   String Function(AgentMessageParty) nameOf,
 ) {
-  String word(AgentMessageState state) => !message.isKeys
-      ? state.name
-      : switch (state) {
-          AgentMessageState.delivered => 'sent',
-          AgentMessageState.failed => 'not sent',
-          AgentMessageState.queued => state.name,
-        };
   final states = [for (final r in message.to) message.stateOf(r)];
   final reasons = [
     for (final r in message.to)
@@ -484,10 +473,10 @@ String agentMessageTime(DateTime at, {DateTime? now}) {
   ].join(' · ');
   final failed = states.contains(AgentMessageState.failed);
   final text = states.toSet().length == 1
-      ? word(states.first)
+      ? states.first.name
       : [
           for (var i = 0; i < message.to.length; i++)
-            '${nameOf(message.to[i])} ${word(states[i])}',
+            '${nameOf(message.to[i])} ${states[i].name}',
         ].join(' · ');
   return (
     text: text,
@@ -502,15 +491,11 @@ class _MessageRow extends StatelessWidget {
     required this.message,
     required this.nameOf,
     required this.onOpen,
-    this.otherTabs,
     this.focusNode,
   });
 
   final AgentMessage message;
   final String Function(AgentMessageParty) nameOf;
-
-  /// `from app`: where a message between tabs came from or went to.
-  final String? otherTabs;
   final VoidCallback onOpen;
   final FocusNode? focusNode;
 
@@ -522,13 +507,9 @@ class _MessageRow extends StatelessWidget {
     final state = agentMessageStateLabel(message, nameOf);
     final error = Theme.of(context).colorScheme.error;
     final time = agentMessageTime(message.at);
-    final file = message.file;
     return Semantics(
       label:
-          '$time, $route, ${otherTabs == null ? '' : '$otherTabs, '}'
-          '${message.firstLine}, '
-          '${file == null ? '' : '${agentMessageFileText(file)}, '}'
-          '${state.text}'
+          '$time, $route, ${message.firstLine}, ${state.text}'
           '${state.reasons == null ? '' : ', ${state.reasons}'}',
       excludeSemantics: true,
       button: true,
@@ -586,28 +567,11 @@ class _MessageRow extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        // One paragraph, so the route and the tab mark share
-                        // the line as they need it: cut only when both do not
-                        // fit, and whole on hover.
-                        child: Tooltip(
-                          message: otherTabs == null
-                              ? route
-                              : '$route · $otherTabs',
-                          child: Text.rich(
-                            TextSpan(
-                              text: route,
-                              style: DesktopChrome.control(medium: true),
-                              children: [
-                                if (otherTabs case final otherTabs?)
-                                  TextSpan(
-                                    text: ' · $otherTabs',
-                                    style: DesktopChrome.metadata(),
-                                  ),
-                              ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                        child: Text(
+                          route,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesktopChrome.control(medium: true),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -637,31 +601,6 @@ class _MessageRow extends StatelessWidget {
                       color: DesktopChrome.muted,
                     ),
                   ),
-                  if (file != null) ...[
-                    const SizedBox(height: 2),
-                    // The name and the size are two paragraphs: a long name
-                    // is cut, never the size, and a name of right-to-left
-                    // letters cannot pull the size's digits into its run
-                    // (`דוח · 18.4 MB` drawn as `18.4 · דוח MB`).
-                    Row(
-                      key: const ValueKey('agent-message-file'),
-                      children: [
-                        Flexible(
-                          child: Text(
-                            file.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopChrome.metadata(),
-                          ),
-                        ),
-                        Text(
-                          ' · ${agentMessageFileSize(file)}',
-                          maxLines: 1,
-                          style: DesktopChrome.metadata(),
-                        ),
-                      ],
-                    ),
-                  ],
                   if (state.reasons case final reasons?) ...[
                     const SizedBox(height: 2),
                     Text(
