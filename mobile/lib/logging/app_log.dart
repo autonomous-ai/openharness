@@ -1,5 +1,6 @@
 import 'error_burst_filter.dart';
 import 'log_file.dart';
+import 'redact.dart';
 
 /// Severity of an [AppLog] event, in ascending order.
 enum AppLogLevel { debug, info, warn, error }
@@ -111,19 +112,27 @@ class FileAppLog implements FlushableAppLog {
     if (error != null) body.write('  err=$error');
 
     if (level != AppLogLevel.error) {
-      _file.append('[${logStamp(_clock())}] $body');
+      _file.append('[${logStamp(_clock())}] ${_oneLine('$body')}');
       _appendStack(stackTrace);
       return;
     }
     final admitted = _burst.admit(body.toString());
     if (admitted == null) return;
-    _file.append('[${logStamp(_clock())}] $admitted');
+    _file.append('[${logStamp(_clock())}] ${_oneLine(admitted)}');
     _appendStack(stackTrace);
     // On disk now, with every line held for a batch before it: an error is what
     // the log is opened for, and the lines before it are why it happened — they
     // must not wait on a timer an app about to go down may never see fire.
     _file.flush(durable: true);
   }
+
+  /// [text] with ` ⏎ ` for each line break: a line below a record is its stack, so none may come from an error's words.
+  /// Masked a line at a time, or an open bracket would mask the lines after its own too.
+  static String _oneLine(String text) => text.contains(_lineBreak)
+      ? text.split(_lineBreak).map(maskLogText).join(' ⏎ ')
+      : text;
+
+  static final _lineBreak = RegExp('\r\n|[\n\r\v\f\x85\u2028\u2029]');
 
   void _appendStack(StackTrace? stackTrace) {
     if (stackTrace == null) return;

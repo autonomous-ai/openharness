@@ -35,7 +35,8 @@ class LogExportFilter {
   /// Timed lines of an unknown tag, or that the filter failed on.
   int unknownLines = 0;
 
-  /// Lines with no time that were left out: the rest of an error's words, or of a value with a line break.
+  /// Lines with no time that were left out: a frame of code we do not know, or, on a day from before a record was one
+  /// line, the rest of an error's words or of a value.
   int errorTextLines = 0;
 
   /// Only an error is written with its stack, so frames under any other line are somebody's text.
@@ -50,7 +51,7 @@ class LogExportFilter {
       final head = _timed.matchAsPrefix(line);
       if (head == null) {
         if (_underError && _stackFrame.hasMatch(line)) return _masked(line);
-        // dio prints what it wraps there: the `SocketException`, with its errno.
+        // A day from before a record was one line: what dio wraps, the `SocketException` with its errno, is there.
         if (underDio && line.startsWith('Error: ')) {
           return _masked('Error: ${errorForExport(line.substring(7))}');
         }
@@ -88,10 +89,15 @@ final _timed = RegExp(
   r'\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] (DEBUG|INFO |WARN |ERROR) ',
 );
 final _copies = RegExp(r'  \[\+\d{1,9} identical since the last copy\]$');
+
+/// Whose frames say where a fault of ours is. Any other package's name can be somebody's text.
+const _ownCode =
+    'harness_mobile|flutter|dio|web_socket_channel|xterm|flutter_riverpod|flutter_webrtc|record';
 final _stackFrame = RegExp(
   r'^    (?:<asynchronous suspension>|#\d{1,5} +(?:(?:new|get|set) )?'
   r'(?:<anonymous closure>|[\w$.=+*/%&|^~\[\]<>-]){1,200} '
-  r'\((?:package|dart):[a-z][\w-]*(?:/[\w./+-]{1,200})?(?::\d{1,7}){0,2}\))$',
+  '\\((?:dart:[a-z][\\w-]*|package:(?:$_ownCode)(?=/))'
+  r'(?:/[\w./+-]{1,200})?(?::\d{1,7}){0,2}\))$',
 );
 
 String _masked(String text) => maskLogText(redactSecretsInText(text));
@@ -104,7 +110,7 @@ String _message(String tag, String message) {
     if (rule.tag != tag) continue;
     final from = rule.before.matchAsPrefix(message)?.end;
     if (from == null) continue;
-    // The line's own words after the text, where they end the line. None: it was cut at a line break.
+    // The line's own words after the text, where they end the line. None: an older day's, cut at a line break.
     final to = rule.after?.allMatches(message, from).firstOrNull?.start;
     return message.substring(0, from) +
         rule.keep(message.substring(from, to ?? message.length)) +
