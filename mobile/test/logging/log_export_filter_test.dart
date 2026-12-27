@@ -368,6 +368,11 @@ void main() {
       ),
       (StateError('zorblat'), ['Bad state: <…>']),
       (StateError('No element'), ['Bad state: No element']),
+      for (final text in [
+        'E2EE session is not ready for agents_list',
+        'WS transport is not connected',
+      ])
+        (StateError(text), ['Bad state: $text']),
       ('Request failed (502)', ['Request failed (502)']),
       ('The wizard of zorblat said no', ['<…>']),
       ('unknown', ['unknown']),
