@@ -11,10 +11,17 @@ import 'app_log.dart';
 import 'log_stream.dart';
 
 /// Writes one event to each of [sinks], in order.
-class FanoutAppLog implements AppLog {
+class FanoutAppLog implements FlushableAppLog {
   const FanoutAppLog(this.sinks);
 
   final List<AppLog> sinks;
+
+  @override
+  void flush({bool durable = false}) {
+    for (final sink in sinks) {
+      if (sink is FlushableAppLog) sink.flush(durable: durable);
+    }
+  }
 
   @override
   void record(

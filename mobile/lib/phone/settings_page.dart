@@ -6,11 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'package:harness_mobile/core/app_version.dart';
 import 'package:harness_mobile/demo/sample_mode.dart'
     show SampleExit, SampleMode, SampleSession, openSampleMode;
 import 'package:harness_mobile/core/device_name.dart';
+import 'package:harness_mobile/logging/app_log.dart';
+import 'package:harness_mobile/logging/log_export.dart';
 import 'package:harness_mobile/measurement/product_measurement.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
@@ -81,9 +84,13 @@ class SettingsPage extends StatelessWidget {
     required this.notifier,
     this.large = true,
     this.appearance,
+    this.logExport = const PhoneLogExport(),
   });
 
   final AppNotifier notifier;
+
+  /// What About ▸ Export logs shares; a test hands in its own folders and share sheet.
+  final PhoneLogExport logExport;
 
   /// What Appearance changes: [appearancePrefsStore] unless a test hands in its own, so a tap there
   /// never writes to the developer's own state file.
@@ -102,6 +109,7 @@ class SettingsPage extends StatelessWidget {
       final body = _Body(
         notifier: notifier,
         appearance: appearance ?? appearancePrefsStore,
+        logExport: logExport,
       );
       return Scaffold(
         backgroundColor: tty.ground,
@@ -157,10 +165,15 @@ class SettingsPage extends StatelessWidget {
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.notifier, required this.appearance});
+  const _Body({
+    required this.notifier,
+    required this.appearance,
+    required this.logExport,
+  });
 
   final AppNotifier notifier;
   final AppearancePrefsStore appearance;
+  final PhoneLogExport logExport;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -245,6 +258,7 @@ class _Body extends StatelessWidget {
         children: [
           const _VersionRow(),
           const _BuildRow(),
+          _ExportLogsRow(logExport),
           // The stores want the policy reachable from inside the app — see [kPrivacyPolicyUrl].
           SettingsRow(
             title: 'Privacy Policy',
@@ -993,5 +1007,57 @@ class _BuildRow extends StatelessWidget {
       final build = info?.buildNumber ?? '';
       return SettingsRow(title: 'Build', value: build);
     },
+  );
+}
+
+/// One zip of the phone's own logs, to its share sheet (#6301). Nothing is sent by itself.
+class _ExportLogsRow extends StatelessWidget {
+  const _ExportLogsRow(this.export);
+
+  final PhoneLogExport export;
+
+  /// For the process, not for the row: every export writes to the same folder, so one from a second
+  /// Settings page would clear the zip the first one's sheet is sharing.
+  static bool _busy = false;
+
+  Future<void> _share(BuildContext context) async {
+    if (_busy) return;
+    // All read at the tap: the list drops a row scrolled far out of sight, and [context] with it.
+    final page = ModalRoute.of(context)!;
+    final messenger = ScaffoldMessenger.of(context);
+    final box = context.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero) & box.size;
+    // Never over another page: the person has left Settings.
+    void say(String words) {
+      if (page.isCurrent) {
+        messenger.showSnackBar(SnackBar(content: Text(words)));
+      }
+    }
+
+    // Only now: what throws above would leave it set until the app restarts.
+    _busy = true;
+    try {
+      final zip = await export.write();
+      if (zip == null) {
+        say('No logs yet');
+      } else if (page.isCurrent) {
+        await export.share(
+          ShareParams(files: [XFile(zip.path)], sharePositionOrigin: origin),
+        );
+      }
+    } catch (error) {
+      // The type alone: a file system error names its path.
+      appLog.warn('logs', 'export failed · ${error.runtimeType}');
+      say("Couldn't export logs");
+    } finally {
+      await export.clear();
+      _busy = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsRow(
+    title: 'Export logs',
+    onTap: () => unawaited(_share(context)),
   );
 }

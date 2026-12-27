@@ -332,13 +332,13 @@ class _NewAgentPageState extends State<NewAgentPage> {
         ));
     if (widget.voice == null) setState(() {});
     if (voice.status == VoiceInputStatus.listening) {
-      unawaited(voice.submit(_addToTask));
+      unawaited(voice.submit(_addToTask, forAgent: false));
       return;
     }
     // A take kept here or on a terminal page (the pager's controller): the tap sends it into the
     // task, as the terminal's mic sends it to its agent. A new take would drop it.
     if (voice.kept != null) {
-      unawaited(voice.retryKept(_addToTask));
+      unawaited(voice.retryKept(_addToTask, forAgent: false));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {

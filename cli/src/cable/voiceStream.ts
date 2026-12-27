@@ -20,6 +20,8 @@ export const STREAM_FINAL_MS = 2_500
  *  would ask Deepgram, which the stream already did, so the clip is not sent again. */
 export const AGAIN_MAX_SECONDS = 305
 export const AGAIN_MAX_BYTES = AGAIN_MAX_SECONDS * 16_000 * 2
+/** How long the second ask for an empty rest may take: the person's confirmed words wait for it (#6306). */
+const REST_AGAIN_MS = 15_000
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
 const LAGS_MAX = 2_048
 /** The confirmed words a turn may hold, in characters: over 100 a second for all of its 615 s, where fast speech is about
@@ -46,7 +48,8 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
  * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
- * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A rest that holds
+ * speech and comes back with no words is asked for once more, as a whole such turn is (again()). A day's quota
  * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
@@ -56,6 +59,7 @@ export class VoiceStream implements VoiceRecording {
   private readonly dial: VoiceStreamDial
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
+  private readonly againByMs: number
   private readonly now: () => number
   private readonly log: (line: string) => void
   /** The recording as it came: what a takeover and again() send. Bounded by the session's VOICE_MAX_BYTES. */
@@ -102,7 +106,8 @@ export class VoiceStream implements VoiceRecording {
   private reported = false
 
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
-    timer: SegmentTimer; now?: () => number; log(line: string): void }) {
+    timer: SegmentTimer; /** From voice.end, how long a second ask may run until. */ againByMs: number;
+    now?: () => number; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
@@ -110,6 +115,7 @@ export class VoiceStream implements VoiceRecording {
     this.dial = options.dial
     this.transcribe = options.transcribe
     this.timer = options.timer
+    this.againByMs = options.againByMs
     this.now = options.now ?? (() => performance.now())
     this.log = options.log
     this.startedAt = this.now()
@@ -334,9 +340,21 @@ export class VoiceStream implements VoiceRecording {
   }
 
   private finishBatch(): void {
-    this.batch!.finish().then(
+    const batch = this.batch!
+    batch.finish().then(text => text || !this.confirmed ? text : this.restAgain(batch)).then(
       text => this.settle([this.confirmed, text].map(part => part.trim()).filter(Boolean).join(this.joiner)),
       error => this.fail(error))
+  }
+
+  /** The words of a rest that came back with none though the gate heard speech in it: the confirmed ones would otherwise
+   *  go without it, and nothing would say so. '' when there are still none. */
+  private async restAgain(batch: VoiceSegments): Promise<string> {
+    const ms = Math.min(REST_AGAIN_MS, this.againByMs - (this.now() - this.endAt))
+    const again = batch.level().heard ? await batch.again(ms) : undefined
+    if (!again) return ''
+    this.log(`cable: voice rest again · ${again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
+    this.end = 'again'
+    return again.text
   }
 
   private refuse(line: DeviceLine, kind: string): void {
