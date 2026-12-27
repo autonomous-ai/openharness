@@ -229,6 +229,21 @@ class RunTest(unittest.TestCase):
         self.assertIn("new failure: test/a_test.dart::works", text)
         self.assertIn("thrown late", text)
 
+    def test_a_skipped_test_that_fails_afterwards_is_red(self):
+        code, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "skipped")], texts={1: "thrown late"})
+        self.assertEqual(code, 1)
+        self.assertIn("new failure: test/a_test.dart::works", "\n".join(said))
+
+    def test_a_test_that_fails_and_passes_when_tried_again_has_passed(self):
+        log = Path(run_log(self.dir.name, [("test/a_test.dart", "works", "success")]))
+        start, done = '"type": "testStart"', '"type": "testDone"'
+        lines = log.read_text(encoding="utf-8").split("\n")
+        at = next(index for index, line in enumerate(lines) if done in line)
+        self.assertIn(start, lines[at - 1])
+        lines.insert(at, json.dumps({"type": "error", "testID": 0, "error": "the first try", "stackTrace": ""}))
+        log.write_text("\n".join(lines), encoding="utf-8")
+        self.assertEqual(baseline.read_runs([str(log)]), (set(), {"test/a_test.dart::works"}, True))
+
     def test_many_failures_are_bounded_together(self):
         many = [("test/a_test.dart", f"t{index}", "error") for index in range(3000)]
         _, said = self.suite(many, texts={index: "x\n" * 30 for index in range(3000)})
