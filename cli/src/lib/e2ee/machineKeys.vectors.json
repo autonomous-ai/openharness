@@ -20,5 +20,19 @@
     {"name": "a new computer the log names, 256 kept", "pinned": {}, "former": {}, "gone": {"held": 256, "letGo": 0}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "log", "taken": false},
     {"name": "a new computer, 255 let go and one linked again", "pinned": {"b": "k2"}, "former": {"b": {"key": "k2", "letGo": false}}, "gone": {"held": 0, "letGo": 255}, "roster": {"k2": "b"}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": false},
     {"name": "a new computer the log names, 255 kept and one linked again", "pinned": {"b": "k2"}, "former": {"b": {"key": "k2", "letGo": false}}, "gone": {"held": 255, "letGo": 0}, "roster": {"k2": "b"}, "says": {"key": "k1", "id": "a"}, "from": "log", "taken": false}
+  ],
+  "others": [
+    {"name": "a key not known here", "pinned": {"b": "k2"}, "former": {"c": {"key": "k3", "letGo": false}}, "key": "k1", "id": "a", "others": false},
+    {"name": "a linked computer’s, under its id", "pinned": {"a": "k1"}, "former": {}, "key": "k1", "id": "a", "others": false},
+    {"name": "a linked computer’s, under another id", "pinned": {"a": "k1"}, "former": {}, "key": "k1", "id": "b", "others": true},
+    {"name": "linked under two ids, the first", "pinned": {"a": "k1", "b": "k1"}, "former": {}, "key": "k1", "id": "a", "others": false},
+    {"name": "linked under two ids, the second", "pinned": {"a": "k1", "b": "k1"}, "former": {}, "key": "k1", "id": "b", "others": false},
+    {"name": "linked under two ids, a third", "pinned": {"a": "k1", "b": "k1"}, "former": {}, "key": "k1", "id": "c", "others": true},
+    {"name": "one it had, under its id", "pinned": {}, "former": {"a": {"key": "k1", "letGo": false}}, "key": "k1", "id": "a", "others": false},
+    {"name": "one it had, under another id", "pinned": {}, "former": {"a": {"key": "k1", "letGo": false}}, "key": "k1", "id": "b", "others": true},
+    {"name": "one let go, under another id", "pinned": {}, "former": {"a": {"key": "k1", "letGo": true}}, "key": "k1", "id": "b", "others": true},
+    {"name": "one it had before the one it has, under its id", "pinned": {"a": "k2"}, "former": {"a": {"key": "k1", "letGo": false}}, "key": "k1", "id": "a", "others": false},
+    {"name": "one it had, linked under another id now, under the one before", "pinned": {"b": "k1"}, "former": {"a": {"key": "k1", "letGo": false}}, "key": "k1", "id": "a", "others": false},
+    {"name": "one it had, under the id of a computer with another key", "pinned": {"b": "k2"}, "former": {"a": {"key": "k1", "letGo": false}}, "key": "k1", "id": "b", "others": true}
   ]
 }

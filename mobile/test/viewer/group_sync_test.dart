@@ -431,6 +431,45 @@ void main() {
       expect(socket.closedByPhone, isTrue);
     });
 
+    for (final (said, taken) in [(_b, true), (_c, false)]) {
+      test(
+        'a linked computer the list does not hold is taken by its id alone: $taken',
+        () async {
+          final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+          final machine = await E2eeIdentity.generate();
+          final pub = await _pub();
+          await keys.pin(ms.machineId, machine.pub);
+          await keys.pin(_b, b64d(pub));
+          await syncTrustGroup(
+            machineId: ms.machineId,
+            keys: keys,
+            accessToken: 't',
+            wsBaseUrl: 'wss://relay.test',
+            autonomousEnv: 'prod',
+            label: 'p',
+            socket: rosterSwapSocket(
+              machine,
+              (_) => {
+                'members': [_machine(pub, said, 50).toJson()],
+              },
+            ).factory,
+            // Its own entry stays off the list.
+            suspended: () async => {pub},
+          );
+          expect(
+            [
+              for (final m in GroupRoster.parse(
+                await keys.groupRoster(),
+              ).members)
+                if (m.pub == pub) m.machineId,
+            ],
+            [if (taken) said],
+          );
+          expect(await keys.peer(_c), isNull);
+        },
+      );
+    }
+
     test(
       'a suspended key is neither pinned nor seeded into the roster',
       () async {

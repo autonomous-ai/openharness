@@ -1779,4 +1779,10 @@ describe('shared vectors: the devices on the list', () => {
     }
     for (const n of f.nodes) n.syncer.stop()
   })
+
+  it.each(vectors.others)('another computer’s key: $name', (c) => {
+    const had = new MachineKeys(new Map(Object.entries(c.pinned)),
+      new Map(Object.entries(c.former).map(([id, was]) => [id, { pub: was.key, letGo: was.letGo }])))
+    expect(had.isOthers(c.key, c.id)).toBe(c.others)
+  })
 })

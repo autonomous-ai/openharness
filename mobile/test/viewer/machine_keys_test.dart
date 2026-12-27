@@ -98,4 +98,18 @@ void main() {
       }
     });
   }
+
+  for (final c in (vectors['others'] as List).cast<Map<String, dynamic>>()) {
+    test('another computer\'s key: ${c['name']}', () {
+      final had = MachineKeys((c['pinned'] as Map).cast<String, String>(), {
+        for (final MapEntry(key: id, value: was)
+            in (c['former'] as Map).entries)
+          id as String: (
+            pub: (was as Map)['key'] as String,
+            letGo: was['letGo'] as bool,
+          ),
+      });
+      expect(had.isOthers(c['key'] as String, c['id'] as String), c['others']);
+    });
+  }
 }
