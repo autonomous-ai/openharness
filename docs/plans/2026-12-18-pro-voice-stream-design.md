@@ -233,12 +233,12 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 
 **Messages and keep-alive:**
 - `{"type":"KeepAlive"}` every 5 s while no audio has arrived. Deepgram closes after about 10 s without audio. The Pro streams silence too, so this matters only before the first chunk.
-- On the daemon's finalize: `{"type":"Finalize"}`. The backend waits for the `Results` with `from_finalize: true`, then sends `done` and `{"type":"CloseStream"}`.
+- On the daemon's finalize: `{"type":"Finalize"}`. The backend waits for the `Results` with `from_finalize: true`, then sends `done` and `{"type":"CloseStream"}`. An answer that ends over 100 ms before the audio sent is not the last (#6305): the backend sends `CloseStream`, and `done` once an answer reaches the end.
 
 **Timeouts:**
 - Deepgram open: 3 s, else `UPSTREAM_FAILED`.
-- Finalize answer: **2 s**, else `done` with what it has, marked `"partial":true`. That is shorter than the daemon's 2.5 s, so the daemon always hears a `done` before it gives up.
-- A partial `done` is never charged. The daemon treats a missing or partial final as a stream failure (§5.4).
+- Finalize answer, to the end of the audio: **2 s**, else `done` with what it has, marked `"partial":true`. That is shorter than the daemon's 2.5 s, so the daemon always hears a `done` before it gives up.
+- A partial `done` pays only up to its last confirmed word (§5.5). The daemon treats a missing or partial final as a stream failure (§5.4).
 
 ### 5.3 The daemon's `VoiceStream` (new, `cli/src/cable/voiceStream.ts`)
 
@@ -431,7 +431,7 @@ cable: voice stream open=<ms> first=<ms> lag=<p50 ms> partials=<n> final=<ms> en
 **Backend, one line per stream:**
 
 ```
-voice-stream {user, model, lang, audioMs, openMs, firstPartialMs, partials, finalizeMs, chars, outcome, code?}
+voice-stream {user, model, lang, audioMs, openMs, firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, flushed?, code?}
 ```
 
 `user` is the same internal id `voice-stt` logs today. No text.

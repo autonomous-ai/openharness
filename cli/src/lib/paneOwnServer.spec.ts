@@ -19,6 +19,8 @@ import { killServer } from '../testing/spawnedRuns.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { CloseAgentService } from './closeAgentService.js'
 import { createAndRegisterPane } from './createAgentPane.js'
+// One that ended and that tmux has not collected yet is over, as it is to a stop (#6307).
+import { processAlive as runs } from './daemonState.js'
 import { checkSessionRuntime, lookupPaneEngineProcess } from './paneEngineProcess.js'
 import { onPaneServer, paneServers } from './paneServers.js'
 import { processRows } from './processTable.js'
@@ -109,7 +111,6 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
   const pidIn = async (pane: string) => Number(await tmux.run('display-message', '-p', '-t', pane, '#{pane_pid}'))
   /** A read of the process list that was under way when [pid] started does not have it. */
   const processOf = (pid: number) => vi.waitFor(async () => processIdentityOf((await processRows())!.find((row) => row.pid === pid)!))
-  const runs = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 
   /** An agent whose pane runs its engine, confirmed; a plain terminal has none. */
   async function agent(engine: AgentEngine = 'claude'): Promise<RegisteredSession> {
