@@ -47,9 +47,9 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  *
  * The audio is kept as it came, so when the stream cannot give a final it trusts (it would not open, dropped, said an
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
- * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. A rest that holds speech and
- * comes back with no words is asked for once more, as a whole such turn is (again()). So does a quiet recording a
- * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota
+ * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
+ * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A rest that holds
+ * speech and comes back with no words is asked for once more, as a whole such turn is (again()). A day's quota
  * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
@@ -351,9 +351,9 @@ export class VoiceStream implements VoiceRecording {
   private async restAgain(batch: VoiceSegments): Promise<string> {
     const ms = Math.min(REST_AGAIN_MS, this.againByMs - (this.now() - this.endAt))
     const again = batch.level().heard ? await batch.again(ms) : undefined
-    if (!again || this.aborted) return ''
-    this.end = 'again'
+    if (!again) return ''
     this.log(`cable: voice rest again · ${again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
+    this.end = 'again'
     return again.text
   }
 
