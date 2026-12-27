@@ -116,6 +116,13 @@ List<JoinedEngine> joinAccounts(
   ];
 }
 
+/// The states in which this computer can't tell what an account has used: another computer it is signed in on can.
+const _unreadHere = {
+  AccountState.signedOut,
+  AccountState.missing,
+  AccountState.unknown,
+};
+
 List<List<JoinedAccount>> _join(
   AccountEngine engine,
   List<ComputerLists> lists,
@@ -166,10 +173,11 @@ List<List<JoinedAccount>> _join(
         .where((each) => !each.account.isDefault)
         .firstOrNull
         ?.account;
-    // Signed out here, but in on another of the person's computers: its figure is from there. Not the one new agents use
-    // here, which they can't run on while it is signed out here, whatever it has used elsewhere.
+    // Signed out here, its folder gone here or its sign-in not checked, but in on another of the person's computers: its
+    // figure is from there. Not the one new agents use here, which they can't run on while it is so here, whatever it has
+    // used elsewhere.
     final there =
-        isHere && !account.inUse && account.state == AccountState.signedOut
+        isHere && !account.inUse && _unreadHere.contains(account.state)
         ? same
               .where(
                 (each) =>
