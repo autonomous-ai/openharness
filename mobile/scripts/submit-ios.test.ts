@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -1546,6 +1546,49 @@ test("a text file that is empty, longer than Apple takes or not UTF-8 is refused
   const res = await go(r, [...args(r).map((a) => (a === r.texts ? full : a)), '--dry-run']);
   assert.equal(res.code, 0, res.out);
   assert.match(res.out, /keywords, 100 of 100 bytes/);
+});
+
+// A file is made to its size without its bytes written: what is past the head reads as zeros.
+function sized(file: string, head: Buffer, size: number): void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, head);
+  truncateSync(file, size);
+}
+
+test('a picture or a text file larger than its bound is refused by its size before it is read, naming it, in a dry run too', async (t) => {
+  const r = await rig(t);
+  const pictures = path.join(r.work, 'pictures-big');
+  // A PNG of the right size and no transparency, bytes past its head and all: only its length is wrong.
+  sized(path.join(pictures, 'APP_IPHONE_67', '01-home.png'), P67_HOME, 30 * 2 ** 20 + 1);
+  for (const extra of [['--dry-run'], []]) {
+    const res = await go(r, [...args(r).map((a) => (a === r.pictures ? pictures : a)), ...extra]);
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, /stopped at 9 pictures: APP_IPHONE_67\/01-home\.png is over 30 MB; not read/);
+    assert.equal(res.reqs.length, 0);
+  }
+  // Eight bytes for each unit of a text's limit: past that no file holds a text Apple takes.
+  const cases: [string, number, RegExp][] = [
+    ['keywords.txt', 801, /keywords\.txt is 801 bytes on disk, more than a text of at most 100 bytes can be; not read/],
+    ['notes.txt', 32_001, /notes\.txt is 32001 bytes on disk, more than a text of at most 4000 bytes can be; not read/],
+    ['description.txt', 32_001, /description\.txt is 32001 bytes on disk, more than a text of at most 4000 characters can be; not read/],
+  ];
+  for (const [i, [file, size, why]] of cases.entries()) {
+    const texts = path.join(r.work, `texts-big-${i}`);
+    sized(path.join(texts, file), Buffer.from('words'), size);
+    for (const extra of [['--dry-run'], []]) {
+      const res = await go(r, [...args(r).map((a) => (a === r.texts ? texts : a)), ...extra]);
+      assert.equal(res.code, 1, `${file} ${extra}:\n${res.out}`);
+      assert.match(res.out, /stopped at 8 texts: /);
+      assert.match(res.out, why);
+      assert.equal(res.reqs.length, 0);
+    }
+  }
+  // A file at the bound goes on to be read: its CRLF line ends and blank space at its end are dropped.
+  const blank = writeFolder(path.join(r.work, 'texts-blank'), { 'keywords.txt': `terminal,agent${'\r\n'.repeat(393)}` });
+  assert.equal(statSync(path.join(blank, 'keywords.txt')).size, 800);
+  const res = await go(r, [...args(r).map((a) => (a === r.texts ? blank : a)), '--dry-run']);
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /keywords, 14 of 100 bytes/);
 });
 
 test('a file in the texts folder whose name the script does not know is refused before the store is asked, naming the names it knows', async (t) => {
