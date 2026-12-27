@@ -104,6 +104,8 @@ typedef struct {
 #define POD_TOKEN_MAX   64
 #define POD_UNREAD_TTL_MS    (6u * 3600u * 1000u)   // an entry lives 6 h from receipt (the device's monotonic ms, uint32-wrap safe)
 #define POD_CHAT_WAIT_MS 20000u  // quiet time to start a question after each answer
+#define POD_ALLOWANCES_MAX 384
+#define POD_ALLOWANCE_STEP 56
 #define POD_BEEP_COALESCE_MS 30000                  // at most one beep per this long
 typedef enum { POD_UNREAD_FINISHED, POD_UNREAD_FAILED } pod_unread_kind_t;
 typedef struct {
@@ -152,9 +154,11 @@ typedef struct {
             int count, watched, finished, group;
         } focus;
         bool today, reading;
+        int account_first;
         struct pod_live {
             struct pod_pool {
                 int total, ready, limited, low;
+                int8_t left[POD_ALLOWANCES_MAX];
                 char reset[24];
             } claude_pool, codex_pool;
             int claude_left, codex_left, merged, failing, pending;

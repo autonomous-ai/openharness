@@ -100,6 +100,7 @@ void audio_silence(void) {}
 bool audio_speaking(void) { return false; }
 unsigned audio_speech_level(void) { return 0; }
 bool pro_cable_chief(const char *op, uint32_t id) { (void)op; (void)id; return true; }
+bool pro_cable_chief_question(const char *row) { (void)row; return true; }
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "vi"); }

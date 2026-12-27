@@ -369,7 +369,8 @@ if voices:
     last=[m for m in sim.sent if m["t"]=="voice.begin"][-1]
     sim.rx(12700,[dict(t="voice.transcript",agentId="",uploadId=last["uploadId"]),dict(t="chief.answer",id=516,text="Second answer.",target="")])
     sim.cmd({"at":13000})
-    sim.rx(13100,[dict(t="sleep")])
+    sim.cmd({"at":13700,"touch":[[1,360,220,13010],[1,360,220,13600],[0,360,220,13700]]})
+    sim.rx(13800,[dict(t="sleep")])
     sim.rx(14300,[dict(t="wake"),dict(t="needs",total=0,items=[])])
     sim.cmd({"at":14500})
     check(quiet_home() and "Second answer." not in texts(sim.screen()),"unlock returns to Chief with the last reply cleared")
@@ -413,9 +414,10 @@ if voices:
     swipe_up(sim,16600)
     check([m.get("id") for m in sim.sent if m.get("op")=="later"]==[24],"snooze the next decision after cancelling a reply")
     sim.rx(17000,[dict(t="chief.focus",id=24,kind="",name="",line="",row="",draft=False,count=0,watched=1,finished=10)])
-    sim.cmd({"at":17400})
+    sim.cmd({"at":17040})
     capture("07")
     check(quiet_home(),"snooze clears the alert without a message")
+    sim.cmd({"at":17730,"touch":[[1,360,220,17060],[1,360,220,17700],[0,360,220,17730]]})
     press(17800,360,260)
     check(on_light(),"one tap starts a hands-free conversation")
     before=[m for m in sim.sent if m["t"]=="voice.begin"]
@@ -791,7 +793,7 @@ check("All" in texts(sim.screen()) and "Payments" in texts(sim.screen()) and "Te
 capture("30")
 def tiles():
     return [tuple(h[k] for k in ("x","y","w","h")) for h in sim.screen()["hits"] if h["action"]=="follow"]
-check(tiles()==[(24,84,216,198),(252,84,216,198)],"two agents keep their regular grid size")
+check(tiles()==[(24,84,330,303),(366,84,330,303)],"two agents start in a two by two grid")
 slide(4550,False)
 check(quiet_home(),"one swipe returns from a small team too")
 sim.p.stdin.close()
@@ -904,16 +906,21 @@ for i, key in enumerate(["w9","w4"]):
     sim.tap(base,h)
     sim.cmd({"at":base+200})
     begun=[m for m in sim.sent if m["t"]=="voice.begin"]
-    check(begun and begun[-1]["agentId"]==key and keys()==order and "Listening" in texts(sim.screen()),
+    check(begun and begun[-1]["agentId"]==key and keys()==order and "↑" in texts(sim.screen()),
           "a single tap addresses just that agent without changing screens")
     if not begun: break
     capture("21")
-    check("migration 03" in texts(sim.screen()) and "Cancel" not in texts(sim.screen()),
-          "the mic stays on its key, leaving the bottom row visible")
+    path=os.path.join(out,"voice-note.png")
+    sim.cmd({"png":path})
+    with Image.open(path) as still:
+        r,g,b=still.convert("RGB").getpixel((h["x"]+19,h["y"]+h["h"]//2))
+    check(b>120 and r>60 and b>g+55,"the recording tile lights up across its entire surface")
+    check("migration 03" in texts(sim.screen()) and not {"Cancel","Listening","×"}.intersection(texts(sim.screen()))
+          and texts(sim.screen()).count("↑")==1,"one send arrow replaces all recording labels")
     check(not any(h["action"]=="chief" and h["y"]==0 for h in sim.screen()["hits"]),"no inactive back button while recording")
     for t in range(base+210,base+900,10): sample(t,2700)
     for t in range(base+900,base+2120,10): sample(t,0)
-    check(sum(m["t"]=="voice.end" for m in sim.sent)==i and "Listening" in texts(sim.screen()),"Live never sends at a pause")
+    check(sum(m["t"]=="voice.end" for m in sim.sent)==i and "↑" in texts(sim.screen()),"Live never sends at a pause")
     if i: press(base+2130,h["x"]+h["w"]-35,h["y"]+35)
     else: sim.tap(base+2130,h)
     sim.cmd({"at":base+2300})
@@ -939,7 +946,7 @@ if sim.hit("follow","w4"):
     check(sum(m["t"]=="voice.end" for m in sim.sent)==2,"tapping a different agent cannot send or redirect a note")
     swipe_up(sim,8150)
     sim.cmd({"at":8450})
-    check(any(m["t"]=="voice.abort" for m in sim.sent) and "Listening" not in texts(sim.screen()),"cancel direct voice in place")
+    check(any(m["t"]=="voice.abort" for m in sim.sent) and "↑" not in texts(sim.screen()),"cancel direct voice in place")
     sim.tap(8700,sim.hit("follow","w4"))
     sim.cmd({"at":8990})
     h=sim.hit("follow","w4")
@@ -1032,6 +1039,7 @@ groups=[dict(FIXTURE[1]["items"][0],id=f"desk-{k+1}",name=name,agents=3,agentIds
 sim.rx(2930,[dict(FIXTURE[1],items=groups)])
 sim.cmd({"at":3090})
 capture("39")
+pinned_layout=sim.hit("layout")
 full_grid=tiles()
 sim.rx(3100,[dict(FIXTURE[1],selected="",items=[])])
 sim.cmd({"at":3150})
@@ -1044,6 +1052,8 @@ def filters(t):
     sim.cmd({"at":t+240})
 filters(3200)
 capture("40")
+check(pinned_layout and sim.hit("layout")==pinned_layout and all(h["x"]>=84 for h in sim.screen()["hits"] if h["action"]=="open_tab"),
+      "the layout switch stays fixed while All and the teams slide")
 check(not any(h["action"]=="open_tab" and h["arg"]<0 for h in sim.screen()["hits"]),"All scrolls off with the first team")
 check(not sim.hit("open_tab","desk-1") and sim.hit("open_tab","desk-6") and keys()==before_team,
       "sliding the strip reveals later teams without moving the grid")
@@ -1052,8 +1062,9 @@ if team:
     sim.tap(3650,team)
     sim.cmd({"at":3820})
     capture("41")
+    check(sim.hit("layout")==pinned_layout,"the layout switch stays in place inside the selected tab")
     check(set(keys())=={"a15","a16","a17"},"one tap filters to this team")
-    check(tiles()==full_grid[:3],"switching tabs leaves the three column grid in place")
+    check(tiles()==[(24,84,330,303),(366,84,330,303),(24,399,330,303)],"three agents automatically use two columns")
     sim.cmd({"at":4000,"touch":[[1,100,45,3850],[1,390,45,3910],[1,660,45,3970],[0,660,45,4000]]})
     press(4060,131,45)
     check(keys()==before_team,"scroll back to All to restore the previous position")
@@ -1137,7 +1148,7 @@ if chat:
     sim.cmd({"at":1900})
     capture("50")
     check(keys()==["thread"] and sim.hit("pick_app","claude") and len(sim.screen()["stack"])==1,"ChatGPT opens directly in the grid")
-    check(tiles()==full_grid[:1],"one ChatGPT thread stays the same size as in All")
+    check(tiles()==[(24,84,672,618)],"one ChatGPT thread fills Live once it arrives")
     press(2050,131,41)
     check(keys()==["thread"] and sim.hit("pick_app","codex"),"All clears an app filter without navigating away")
     sim.tap(2330,sim.hit("pick_app","codex"))
@@ -1172,28 +1183,33 @@ sim.cmd({"at":1900})
 capture("53")
 check("Claude hit its limit" in texts(sim.screen()) and not any("0 PRs" in s for s in texts(sim.screen())),
       "an exhausted allowance replaces the activity headline")
-accounts=dict(report,claudeLeft=0,claudePool=dict(total=5,ready=4,limited=1,low=0,reset="Tue 22:00"),
-              codexPool=dict(total=10,ready=10,limited=0,low=0,reset=""))
+accounts=dict(report,claudeLeft=0,claudePool=dict(total=5,ready=4,limited=1,low=0,reset="Tue 22:00",left=[0,83,95,38,76]),
+              codexPool=dict(total=10,ready=10,limited=0,low=0,reset="",left=[81,82,83,84,85,86,87,88,89,90]))
 sim.rx(2200,[accounts])
 sim.cmd({"at":2400})
 capture("55")
-check({"4 of 5 available","10 of 10 available"}.issubset(texts(sim.screen())) and
-      not {"Claude hit its limit","0% left","42% left"}.intersection(texts(sim.screen())) and
-      not any(r["w"]==216 and r["h"]==216 for r in sim.screen()["runs"]),
-      "several accounts show real availability rather than one quota or a gauge")
+check({"Claude 1","Claude 5","0% left","83% left","76% left","Codex 1","81% left"}.issubset(texts(sim.screen()))
+      and not any("available" in t for t in texts(sim.screen())),"each account has a separate remaining percentage")
+vertical(2410,True)
+vertical(2750,True)
+capture("61")
+check({"Codex 10","90% left"}.issubset(texts(sim.screen())) and "Claude 1" not in texts(sim.screen()),
+      "vertical scrolling reaches the last account")
 decisions=[dict(id="pay",agentId=RING[0]["id"],ageS=9,kind="card",act="v",name="Atlas",text="Ship checkout?",take=True),
            dict(id="beta",agentId=RING[1]["id"],ageS=6,kind="card",act="v",name="Beta",text="Start review?",take=True)]
-sim.rx(2580,[dict(t="needs",total=2,items=decisions)])
-sim.cmd({"at":2750})
+sim.rx(3050,[dict(t="needs",total=2,items=decisions)])
+sim.cmd({"at":3200})
 capture("56")
-check({"2 decisions waiting","Review","Ship checkout?"}.issubset(texts(sim.screen())),"Today previews the first decision and names its action")
-press(2800,565,164)
-sim.cmd({"at":3100})
+check({"2 decisions waiting","Listen","Ship checkout?"}.issubset(texts(sim.screen())) and "Review" not in texts(sim.screen()),
+      "Today offers the first waiting decision by voice")
+press(3350,565,164)
+sim.cmd({"at":3600})
 capture("57")
-check(sim.hit("need_reply","pay") and not any(m.get("op")=="brief" or m["t"]=="voice.begin" for m in sim.sent),
-      "the decision opens that exact card without talking or sending")
-slide(3250,False)
-check("Today" in texts(sim.screen()),"closing a decision returns to Today")
+check(on_light() and not texts(sim.screen()) and any(m.get("op")=="news" and m.get("id")=="pay" for m in sim.sent),
+      "Today asks Chief for that exact decision without opening a card")
+sim.rx(3800,[dict(t="chief.answer",id=970,text="Atlas asks, Ship checkout?",target="",remaining=2)])
+hear(3950,970)
+check(sim.screen()["mic"] and on_light() and not texts(sim.screen()),"the spoken decision opens the reply window")
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5)==0,"Today exits cleanly")
 
@@ -1217,11 +1233,13 @@ two=tiles()
 press(1600,235,44)
 check(tiles()==two[:3],"two by two applies in a smaller tab")
 press(1830,130,44)
+check(len(keys())==9,"All chooses its own size after a manual override in a prior view")
 vertical_start=keys()[0]
-resize(2110,1)
+resize(1990,2)
+resize(2190,1)
 capture("59")
 check(keys()[0]==vertical_start,"the same agent remains visible")
-sim.cmd({"at":2600,"touch":[[1,330,550,2350],[1,330,322,2430],[0,330,180,2600]]})
+sim.cmd({"at":2600,"touch":[[1,330,550,2380],[1,330,322,2460],[0,330,180,2600]]})
 sim.cmd({"at":2750})
 check(keys()==["a1"],"one by one advances one agent per swipe")
 resize(2910,3)

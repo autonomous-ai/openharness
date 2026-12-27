@@ -23,7 +23,9 @@ Chief lives on the light. Blue is ready, amber means something needs you, and si
 
 Try “What's holding up the release?” and “Tell Delta to find the first failing test.” Review the name and message, then tap **Send**. Chief follows the result. Say “Let me know when Atlas finishes” to follow a turn without sending anything.
 
-Tap a replyable question on Home to dictate an answer for the person on screen. Their name and question stay visible. Ask “What would you do?” for a suggestion. Review the words and tap **Send**. Tapping the light starts a general conversation with Chief. Double-tap the light for the original cards. Swipe up from the bottom to put it aside for ten minutes. An answer on another computer retires the reminder.
+Ask “What’s happening across my projects?” for an overview. For one project, say its tab or agent name. “How’s Desk OS going?” can be followed by “What’s holding it up?” Ask “What are we working on here?” for the selected Harness tab. Chief uses existing updates and checks for missing reports on demand. A report alone cannot verify a release.
+
+Double-tap amber or tap a waiting decision in Today. Chief speaks the question and listens for your reply. While muted, double-tap to read.
 
 ### After a meeting
 
@@ -39,10 +41,10 @@ Chief watches the next turn and asks for review only if the worker reports at le
 
 ### Today
 
-- **Review** opens the first waiting decision or the highlighted issue. When there is no decision, **Listen** plays a brief. The next line summarizes work or linked pull requests.
+- Tap **Listen** on a decision to hear it and answer Chief. When muted, tap **Read** for the question. With no decision waiting, **Listen** plays a brief.
 - “My priority is checkout.” “Remember I prefer short updates.” “Forget my preferences.”
 - “Warn me at 100,000 tokens a day.” A warning appears at 80% of the target. Reported commits and tests describe local work.
-- With one account, Today shows capacity remaining. With several, it shows how many are available, limited or unknown and the next reported reset. Ask “What merged today?” for details on linked checks.
+- Scroll through Claude and Codex accounts. Each row shows the lower remaining allowance across its current windows. A missing reading stays unknown. Ask “What merged today?” for linked checks.
 - Say “Watch CI” to hear when pending or failing checks change. It stops after 30 minutes, on lock or disconnect, or when you say “Stop watching CI.”
 - Say “Let me focus for 25 minutes” for quiet and a catch-up when you return. Putting two requests aside within two minutes quiets speech for 15 minutes.
 
@@ -50,9 +52,9 @@ Chief watches the next turn and asks for review only if the worker reports at le
 
 ## Live
 
-Swipe left from Chief. A tap on a worker records one message. The highlighted tile and full name identify the recipient. Pause to send. **Sent** appears on that tile and the grid stays put. Swipe up or tap the cross to cancel. The message goes to that worker as text. Only Chief speaks.
+Swipe left from Chief. Tap a worker to start a voice note. The tile turns violet and the microphone changes to a send arrow. Pause as long as you need within the ten-minute recording limit. Tap the same tile to send the transcript or swipe up to discard. Only Chief speaks.
 
-- **All** shows the roster. Tap a tab or app name to filter in place. The grid icon before All cycles through 3×3, 2×2 and 1×1. It moves with the tab names. The size stays the same across filters. Scroll the agents vertically. Swipe right on the grid for Chief.
+- **All** shows the roster. Tap a team or app name to filter. One agent fills the view, two to four use 2×2, and five or more use 3×3. The pinned grid icon cycles through those sizes until you switch filters. Scroll the agents vertically. Swipe right for Chief.
 - The latest matched prompt comes first, typed on the paired Mac or delivered through Pro. Opening a chat and automated work do not count. At the top, new prompts update the order. Scrolling, a touch or a recording holds the grid still.
 - Hold a tile to inspect the agent. A tile showing a question opens the original request. **Reply** keeps it visible while you dictate. **Send** confirms and **Cancel** returns to the question.
 

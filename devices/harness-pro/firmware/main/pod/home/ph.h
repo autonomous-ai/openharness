@@ -63,7 +63,7 @@ bool ph_has_recap(const pod_agent_t *);
 // Text on one line, vertically centred on cy (the lowercase band), cut with an ellipsis at w px.
 enum { CHIEF_TALK, CHIEF_SEND, CHIEF_BRIEF, CHIEF_TEAM, CHIEF_HOME, CHIEF_QUIET,
        CHIEF_DISMISS, CHIEF_CONFIRM, CHIEF_CANCEL, CHIEF_STOP, CHIEF_LATER, CHIEF_REVIEW, CHIEF_REPLY,
-       CHIEF_TODAY, CHIEF_BACK, CHIEF_CANCEL_REVIEW };
+       CHIEF_TODAY, CHIEF_BACK, CHIEF_CANCEL_REVIEW, CHIEF_NEWS };
 void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned rgb, const char *);
 // The runs a frame has used so far (the budget tests).
 int ph_runs(const pod_out_frame_t *);

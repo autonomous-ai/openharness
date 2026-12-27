@@ -38,6 +38,7 @@ bool pro_cable_ask(const char *agent_id, const char *ask);
 // (NULL, "" or CABLE_APP_ID_MAX bytes or more): a cut id would name another app.
 bool pro_cable_send_app_pick(const char *app);
 bool pro_cable_chief(const char *op, uint32_t id);
+bool pro_cable_chief_question(const char *row);
 // notif.read: this notification was read on the Pro. The daemon ignores one without a valid token, so a bad one is not sent (false).
 bool pro_cable_send_notif_read(const char *agent_id, const char *read_token);
 typedef enum { PRO_SCROLL_DOWN = 0, PRO_SCROLL_MOVE = 1, PRO_SCROLL_UP = 2 } pro_scroll_phase_t;   // the wire order

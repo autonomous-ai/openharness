@@ -224,39 +224,37 @@ static void day_progress(const struct pod_chief *c, bool led_with_ci, char *line
 
 // One row per provider. Counts refer to configured accounts on reporting machines.
 // A percentage only describes a single account. Missing readings stay unknown.
-static void allowance(ht_scene_t *s, int y, const char *name, const struct pod_pool *pool,
-                      const char *window, const char *reset, int left)
+static void accounts(ht_scene_t *s, const struct pod_chief *c)
 {
-    char value[64], detail[96]={0};
-    const int unknown=pool->total-pool->ready-pool->limited;
-    const bool several=pool->total>1;
-    const bool warning=several ? pool->ready==0 && pool->limited>0 : left>=0 && left<=10;
-    if (several) {
-        snprintf(value,sizeof value,"%d of %d available",pool->ready,pool->total);
-        if (pool->limited) snprintf(detail,sizeof detail,"%d at limit",pool->limited);
-        if (pool->low) {
-            const size_t n=strlen(detail);
-            snprintf(detail+n,sizeof detail-n,"%s%d low",n ? " · " : "",pool->low);
+    const struct pod_live *r = &c->report;
+    const int claude = r->claude_pool.total ? r->claude_pool.total : r->claude_left >= 0;
+    const int codex = r->codex_pool.total ? r->codex_pool.total : r->codex_left >= 0;
+    const int count = claude + codex, visible = c->day.armed ? 4 : 6;
+    const int start = count<=visible ? 0 : c->account_first>count-visible ? count-visible : c->account_first;
+    ht_pro_rect(s,50,334,620,1,0,ht_rgb(0x223141));
+    for (int i=start; i<count && i<start+visible; i++) {
+        const bool first = i < claude;
+        const int index = first ? i : i-claude;
+        const struct pod_pool *pool = first ? &r->claude_pool : &r->codex_pool;
+        const int left = pool->total ? pool->left[index] : first ? r->claude_left : r->codex_left;
+        const int y = 369 + (i-start)*POD_ALLOWANCE_STEP;
+        char name[32], value[32];
+        const char *provider = first ? "Claude" : "Codex";
+        if (pool->total>1) snprintf(name,sizeof name,"%s %d",provider,index+1);
+        else snprintf(name,sizeof name,"%s",provider);
+        if (left>=0) snprintf(value,sizeof value,"%d%% left",left);
+        else snprintf(value,sizeof value,"No reading");
+        ph_text(s,50,y,250,&ph_sb_26,INK,name);
+        const int w = ht_pro_width(&ph_sb_26,value);
+        ph_text(s,670-w,y,w+2,&ph_sb_26,left<0 ? STEEL : left<=10 ? WARM : SKY,value);
+        if (pool->total<=1) {
+            const char *reset = first ? r->claude_reset : r->codex_reset;
+            if (*reset) {
+                char detail[48];
+                snprintf(detail,sizeof detail,"Resets %s",reset);
+                ph_text(s,253,y,257,&ph_sb_22,STEEL,detail);
+            }
         }
-        if (unknown) {
-            const size_t n=strlen(detail);
-            snprintf(detail+n,sizeof detail-n,"%s%d unknown",n ? " · " : "",unknown);
-        }
-        if (pool->reset[0]) {
-            const size_t n=strlen(detail);
-            snprintf(detail+n,sizeof detail-n,"%sNext reset %s",n ? " · " : "",pool->reset);
-        }
-    } else if (left>=0) {
-        snprintf(value,sizeof value,"%d%% left",left);
-        if (reset[0]) snprintf(detail,sizeof detail,"Resets %s",reset);
-        if (window[0]) ph_text(s,50,y+43,267,&ph_sb_22,STEEL,window);
-    } else snprintf(value,sizeof value,"No reading");
-    ph_text(s,50,y,230,&ph_sb_34,INK,name);
-    const int w=ht_pro_width(&ph_sb_34,value);
-    ph_text(s,670-w,y,w+2,&ph_sb_34,warning ? WARM : left<0 && !several ? STEEL : SKY,value);
-    if (detail[0]) {
-        const int width=ht_pro_width(&ph_sb_22,detail);
-        ph_text(s,670-width,y+43,width+2,&ph_sb_22,STEEL,detail);
     }
 }
 
@@ -283,7 +281,7 @@ static void today(pod_out_frame_t *f, const pod_model_t *m)
     else led_with_ci=day_lead(m,line,sizeof line);
     const ht_pro_font_t *heading=ht_pro_width(&ph_sb_48,line)>478 ? &ph_sb_34 : &ph_sb_48;
     ph_text(s,48,157,486,heading,INK,line);
-    centered(s,609,157,&ph_sb_26,review ? WARM : SKY,review ? "Review" : "Listen");
+    centered(s,609,157,&ph_sb_26,review ? WARM : SKY,m->chief.quiet ? "Read" : "Listen");
     if (question) {
         // A newly arriving decision cannot steal a tap on the visible preview.
         pod_hit_add_id(f,18,101,684,174,POD_A_NEED,first,question->id);
@@ -298,10 +296,7 @@ static void today(pod_out_frame_t *f, const pod_model_t *m)
         ph_fit(copy,sizeof copy,line,&ph_sb_26,620);
         ph_text(s,50,*preview ? 297 : 223,625,&ph_sb_26,STEEL,copy);
     }
-    const int y=d->armed ? 379 : 408;
-    if (claude || codex) ht_pro_rect(s,50,y-50,620,1,0,ht_rgb(0x223141));
-    if (claude) allowance(s,y,"Claude",&r->claude_pool,r->claude,r->claude_reset,r->claude_left);
-    if (codex) allowance(s,y+(claude ? (d->armed ? 108 : 132) : 0),"Codex",&r->codex_pool,r->codex,r->codex_reset,r->codex_left);
+    if (claude || codex) accounts(s,&m->chief);
     if (d->armed) {
         ph_fit(line,sizeof line,d->review,&ph_sb_26,448);
         ph_text(s,50,639,453,&ph_sb_26,STEEL,line);

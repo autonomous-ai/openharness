@@ -1136,6 +1136,12 @@ export class CableSession {
   private connectChief(mac: string, fullWalk: boolean) {
     return configuredChief(mac, {
       observe: this.host.chiefRead,
+      projects: {
+        tabs: () => this.host.listSwarms().swarms,
+        selected: () => this.host.listSwarms().selected,
+        reports: async id => (await this.host.recentSummaries(id)).slice(0, 2).map(r => r.recap).filter(Boolean),
+        update: async id => (await this.host.activitySnapshot?.(id))?.action,
+      },
       name: id => this.host.describe(id)?.name,
       recap: async id => (await this.host.recentSummaries(id))[0]?.recap,
       agents: async () => (await this.host.playerLibrary!()).map(a => ({
@@ -4973,6 +4979,7 @@ export class CableSession {
   }
   /** The agent's reply as it streams: its latest paragraph as `action`, for a `steps-v1` device's working screen. Nobody else is told. */
   async turnReply(agentId: string, action: string): Promise<void> {
+    this.chief?.progress(agentId, action)
     if (!this.stepsActivity || !action) return
     await this.send({ t: 'turn.activity', agentId, text: '', action: clipUtf8(action, ACTION_MAX_BYTES) })
   }

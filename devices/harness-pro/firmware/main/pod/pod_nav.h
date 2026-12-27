@@ -46,7 +46,7 @@ typedef struct {
     char sent_agent[ID_MAX];
     char selected_key[ID_MAX];   // the chat opened on the computer, outlined without moving the board
     int live_y, filters_x, members_y;   // returning to All restores the previous row
-    uint8_t live_cols;                  // local to this display, zero starts at three
+    uint8_t live_cols;                  // zero fits the current tab, a tap overrides it for this view
     char team_id[SWARM_ID_MAX];       // empty for All, stable across tab reordering
     bool team_app;                   // app IDs and Harness tab IDs are separate namespaces
     uint8_t work_page;     // Home's Working card: the page of agent keys, retained while visiting a room

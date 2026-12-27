@@ -790,12 +790,12 @@ static bool live_drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *
     if (!u->dragging && (iabs(travel) <= POD_TAP_SLOP || iabs(travel) <= iabs(other))) return false;
     u->dragging = true;
     u->hit_valid = u->talk_armed = false;
-    const int limit = strip ? u->frame.filters_max :
-        pod_live_max(&u->nav,u->nav.team_id[0] ? pod_members(&u->nav,&u->model,NULL) : pod_home_keys(&u->model));
+    const int count = strip ? 0 : u->nav.team_id[0] ? pod_members(&u->nav,&u->model,NULL) : pod_home_keys(&u->model);
+    const int limit = strip ? u->frame.filters_max : pod_live_max(&u->nav,count);
     int offset = u->scroll_px + travel;
     if (!down) {
         if (!strip) {
-            const int step = pod_live_step(&u->nav);
+            const int step = pod_live_step(pod_live_cols(&u->nav,count));
             offset = (offset + step / 2) / step * step;
             if (offset == u->scroll_px && iabs(travel) >= 55)
                 offset += travel > 0 ? step : -step;
@@ -826,6 +826,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
     case CHIEF_TODAY:
         if (!c->thinking && !c->recording && !c->proposal) {
             c->today = true;
+            c->account_first = 0;
             c->text[0] = c->target[0] = 0;
             u->chief_op = "live";
         }
@@ -843,6 +844,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         u->nav.team_id[0] = 0;
         u->nav.team_app = false;
         u->nav.filters_x = u->nav.live_y = 0;
+        u->nav.live_cols = 0;
         u->nav.work_page = 0;
         c->today = false;
         c->team = true;
@@ -867,6 +869,11 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         if (!c->focus.kind[0] || !c->focus.id || c->focus.id != u->down_focus ||
             c->thinking || c->recording || c->proposal) break;
         if (action == CHIEF_REVIEW) {
+            if (!c->quiet) {
+                (void)chief_press(u,CHIEF_NEWS,now);
+                u->chief_id = c->focus.id;
+                break;
+            }
             c->reading = true;
             c->today = false;
             c->started = now;
@@ -916,13 +923,14 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         c->started = now;
         break;
     case CHIEF_BRIEF:
+    case CHIEF_NEWS:
         if (c->thinking || c->recording || c->proposal) break;
-        c->chat = !c->today && !c->quiet;
+        c->chat = action == CHIEF_NEWS && !c->quiet;
         c->today = false;
         c->text[0] = c->target[0] = 0;
         c->thinking = true;
         c->started = now;
-        u->chief_op = c->chat ? "news" : "brief";
+        u->chief_op = action == CHIEF_NEWS ? "news" : "brief";
         break;
     case CHIEF_DISMISS:
         c->today = false;
@@ -978,7 +986,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->start_x = x;
         u->start_y = y;
         u->anchor_y = y;
-        u->scroll_px = live_grid(u) ? *roster_offset(u) : 0;
+        u->scroll_px = live_grid(u) ? *roster_offset(u) : u->model.chief.today ? u->model.chief.account_first : 0;
         // There is no transport line: a contact from anywhere may swipe sideways, or up (Home),
         // decided on the lift by which direction dominates.
         u->sw_ok = !u->hands_free && swipes(u);
@@ -1057,6 +1065,21 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     if (u->down && !u->cancelled && !u->sw_on && !u->ban_touch && !u->band_touch &&
         live_grid(u) && live_drag(u, down, x, y, now_ms, changed)) return none;
+    if (u->down && !u->cancelled && chief_home(u) && u->model.chief.today && u->start_y >= 286 &&
+        (u->dragging || (iabs(y-u->start_y)>POD_TAP_SLOP && wide(y-u->start_y,x-u->start_x)))) {
+        struct pod_chief *c = &u->model.chief;
+        const int max = c->report.claude_pool.total+c->report.codex_pool.total-(c->day.armed ? 4 : 6);
+        const int dy = u->start_y-y;
+        int row = u->scroll_px + (dy + (dy<0 ? -1 : 1)*POD_ALLOWANCE_STEP/2)/POD_ALLOWANCE_STEP;
+        if (row > max) row = max;
+        if (row < 0) row = 0;
+        u->dragging = true;
+        u->hit_valid = false;
+        *changed = c->account_first != row;
+        c->account_first = row;
+        if (!down) { u->down=false; u->last_touch_ms=now_ms; }
+        return none;
+    }
     if (u->down && !u->cancelled && u->hit_valid && u->hit.action == POD_A_PAGES && !u->model.chief.recording) {
         // Keep the whole stroke on the markers so the finger can slide down to see the destination.
         const int pages = (pod_home_keys(&u->model) + POD_WORK_KEYS - 1) / POD_WORK_KEYS;
@@ -1166,7 +1189,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         }
         if (tap && chief_home(u) && c->today && u->hit.action == POD_A_NEED) {
             *changed = true;
-            card_open(u,u->hit.id,now_ms);
+            if (c->quiet) card_open(u,u->hit.id,now_ms);
+            else {
+                (void)chief_press(u,CHIEF_NEWS,now_ms);
+                u->chief_op = "question";
+            }
             return none;
         }
         if (tap && u->hit.action == POD_A_CHIEF) {
@@ -1180,7 +1207,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
                 if (u->second_tap) {
                     if (first<0 && !priority) return none;
                     pod_out_t stop = listening ? chief_press(u,CHIEF_CANCEL,now_ms) : none;
-                    if (!c->quiet) (void)chief_press(u,CHIEF_BRIEF,now_ms);
+                    if (!c->quiet) (void)chief_press(u,CHIEF_NEWS,now_ms);
                     else if (first>=0) card_open(u,u->model.needs.row[first].id,now_ms);
                     else {
                         u->model.chief.reading = true;
@@ -1322,6 +1349,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     if (arg == -1 && u->hit.id[0]) { *changed = true; return none; }   // what it named is gone: redraw, open nothing
     if ((u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_PICK_APP) && live_grid(u)) {
         // Load the app's sessions into Live without entering the legacy single-agent room.
+        if (!u->nav.team_id[0] && u->nav.live_cols) {
+            const int first = u->nav.live_y / pod_live_step(u->nav.live_cols) * u->nav.live_cols;
+            u->nav.live_y = first / 3 * pod_live_step(3);
+        }
+        u->nav.live_cols = 0;
         u->nav.team_app = u->hit.action == POD_A_PICK_APP;
         pod_copy_str(u->nav.team_id,sizeof u->nav.team_id,u->hit.id);
         u->nav.members_y = 0;

@@ -56,7 +56,7 @@ export async function readTeam(agents: PlayerSession[], signal: AbortSignal, sou
     }
     async function accounts() {
       const reply = await get('accounts_list', { labels: true })
-      if (reply.labels === true) out.accounts.push(reply)
+      if (reply.labels === true) out.accounts[index] = reply
       else out.partial = true
     }
     async function checks() {
@@ -133,12 +133,14 @@ export async function readTeam(agents: PlayerSession[], signal: AbortSignal, sou
     }
   }))
   signal.throwIfAborted()
+  out.accounts = out.accounts.filter(Boolean)
   return out
 }
 
 type Window = { left: number; reset: number; workers: number; span: 'Weekly' | '5-hour' }
 function allowanceFor(data: TeamRead, provider: string, at: number) {
   const windows: Window[] = []
+  const left: number[] = []
   let total = 0
   // Count configured accounts per computer. Even unrelated logins can share a label.
   const rank = (a: Window, b: Window) => a.left - b.left || b.reset - a.reset
@@ -148,6 +150,7 @@ function allowanceFor(data: TeamRead, provider: string, at: number) {
     for (const a of list(engine?.accounts, 32)) {
       if (a.paused || !(a.state === 'ready' || a.state === 'limited')) continue
       total++
+      left.push(-1)
       const candidates: Window[] = []
       const workers =
         (Array.isArray(a.agents) ? a.agents.length : 0) +
@@ -157,6 +160,7 @@ function allowanceFor(data: TeamRead, provider: string, at: number) {
         typeof v === 'number' && Number.isSafeInteger(v) && v > at && v < at + 10 * 24 * HOUR
       if (a.state === 'limited' && future(blocked.until) && (blocked.by === 'week' || blocked.by === '5h')) {
         windows.push({ left: 0, span: blocked.by === 'week' ? 'Weekly' : '5-hour', reset: blocked.until, workers })
+        left[total - 1] = 0
         continue
       }
       if (
@@ -178,7 +182,11 @@ function allowanceFor(data: TeamRead, provider: string, at: number) {
           workers,
         })
       }
-      if (candidates.length) windows.push(candidates.sort(rank)[0])
+      if (candidates.length) {
+        const tightest = candidates.sort(rank)[0]
+        windows.push(tightest)
+        left[total - 1] = tightest.left
+      }
     }
   }
   // Preserve the most constrained active account for alerts. Today describes the whole pool.
@@ -188,7 +196,7 @@ function allowanceFor(data: TeamRead, provider: string, at: number) {
   const low = windows.filter((w) => w.left > 0 && w.left <= 10).length
   const resets = windows.filter((w) => (limited ? !w.left : w.left <= 10)).map((w) => w.reset)
   const reset = resets.length ? localTime(Math.min(...resets)) : ''
-  const pool = total ? { total, ready, low, limited, reset } : undefined
+  const pool = total ? { total, ready, low, limited, reset, left } : undefined
   return { active, pool, expires: Math.min(...windows.map((w) => w.reset)) }
 }
 function localTime(t: number) {

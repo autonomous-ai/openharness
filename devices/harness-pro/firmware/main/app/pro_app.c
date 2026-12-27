@@ -1314,6 +1314,8 @@ bool pro_app_touch(bool down, int x, int y)
     const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
     const char *chief_op = s_pod.chief_op;
     const uint32_t chief_id = s_pod.chief_id;
+    char question[ID_MAX] = {0};
+    if (chief_op && !strcmp(chief_op,"question")) copy_cut(question,sizeof question,s_pod.hit.id);
     s_pod.chief_op = NULL;
     noticed();   // after the touch: a DOWN on the rest screen is the clock's (pod_glue.h), never the screen's under it
     if (redraw) change();
@@ -1322,7 +1324,7 @@ bool pro_app_touch(bool down, int x, int y)
     leave();
     // Leaving the conversation stops any speech before Today requests fresh readings.
     if (chief_op && !strcmp(chief_op, "live")) pro_cable_chief("cancel", 0);
-    if (chief_op && !pro_cable_chief(chief_op, chief_id)) {
+    if (chief_op && !(question[0] ? pro_cable_chief_question(question) : pro_cable_chief(chief_op,chief_id))) {
         pro_app_lock();
         s_pod.model.chief.thinking = false;
         copy_cut(s_pod.model.chief.text, sizeof s_pod.model.chief.text, "Connection lost. Check the team.");

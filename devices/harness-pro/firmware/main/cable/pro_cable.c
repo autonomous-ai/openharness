@@ -197,6 +197,14 @@ bool pro_cable_chief(const char *op, uint32_t id)
     return send_json(root);
 }
 
+bool pro_cable_chief_question(const char *row)
+{
+    cJSON *root = msg("chief.control");
+    msg_string(&root, "op", "news");
+    msg_string(&root, "id", row);
+    return send_json(root);
+}
+
 const char *pro_cable_fw_version(void)
 {
     // Read from the running image, so the daemon's version comparison cannot be lied to.
@@ -826,12 +834,24 @@ static bool account_pool(const cJSON *frame, const char *key, struct pod_pool *p
 {
     const cJSON *p = cJSON_GetObjectItemCaseSensitive(frame,key);
     if (!p) return true;
-    if (!cJSON_IsObject(p) || !stat_of(p,"total",384,&pool->total) || pool->total<=0 ||
+    if (!cJSON_IsObject(p) || !stat_of(p,"total",POD_ALLOWANCES_MAX,&pool->total) || pool->total<=0 ||
         !stat_of(p,"ready",pool->total,&pool->ready) || pool->ready<0 ||
         !stat_of(p,"limited",pool->total-pool->ready,&pool->limited) || pool->limited<0 ||
         !stat_of(p,"low",pool->ready,&pool->low) || pool->low<0) return false;
     const char *reset=str_of(p,"reset");
     if (reset) copy_cut(pool->reset,sizeof pool->reset,reset);
+    memset(pool->left,-1,sizeof pool->left);
+    const cJSON *left=cJSON_GetObjectItemCaseSensitive(p,"left");
+    if (left) {
+        if (!cJSON_IsArray(left) || cJSON_GetArraySize(left)!=pool->total) return false;
+        const cJSON *value;
+        int i=0;
+        cJSON_ArrayForEach(value,left) {
+            if (!cJSON_IsNumber(value) || value->valueint!=value->valuedouble || value->valueint < -1 ||
+                value->valueint > 100) return false;
+            pool->left[i++]=(int8_t)value->valueint;
+        }
+    }
     return true;
 }
 

@@ -73,6 +73,8 @@ describe('live team evidence', () => {
       codexPool: { total: 10, ready: 10, low: 0, limited: 0 },
     })
     expect(r.quota).toMatch(/3 of 5 Claude.*10 of 10 Codex/)
+    expect(r.frame.claudePool?.left).toEqual([0, 3, 49, 49, -1])
+    expect(r.frame.codexPool?.left).toEqual(Array(10).fill(49))
     expect(JSON.stringify(r)).not.toMatch(/private|label|worker|readAt/)
   })
   it('keeps entries with no reading separate and never combines two computers by account label', () => {

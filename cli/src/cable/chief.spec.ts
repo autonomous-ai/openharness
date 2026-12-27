@@ -42,9 +42,13 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   })
   const reply = vi.fn(async (_words: string) => ({ ok: true }))
   const pin = vi.fn((_row: NeedRow) => reply)
+  const tabs: Array<{ id: string; name: string; agentIds: string[] }> = []
+  const reports = vi.fn(async (_id: string): Promise<string[]> => [])
+  const update = vi.fn(async (_id: string): Promise<string | undefined> => undefined)
   const chief: Chief = new Chief(language, {
     stateFile,
     observe,
+    projects: { tabs: () => tabs, selected: () => tabs[0]?.id, reports, update },
     name: (id) => agents.find((a) => a.id === id)?.name,
     pin,
     freeGB: async () => disk,
@@ -60,6 +64,9 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   })
   return {
     chief,
+    tabs,
+    reports,
+    update,
     language,
     sent,
     send,
@@ -74,6 +81,110 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
 }
 afterEach(() => vi.useRealTimers())
 describe('Chief', () => {
+  it('keeps project updates from the ordinary agent stream without polling workers or spending model calls', async () => {
+    const { chief, tabs, reports, update, language, set } = harness()
+    tabs.push({ id: 'p', name: 'Painting', agentIds: [agents[0].id, agents[1].id] },
+      { id: 'q', name: 'Print', agentIds: [agents[2].id] })
+    set(agents)
+    chief.summary(agents[0].id, 'Sketch approved')
+    for (const a of agents.slice(2, 80)) chief.summary(a.id, 'Finished an unrelated task')
+    chief.progress(agents[0].id, 'Applying the finish')
+    chief.progress(agents[1].id, 'Revising the palette')
+    chief.progress(agents[2].id, 'Checking paper stock')
+    expect(language.ask).not.toHaveBeenCalled()
+    expect(reports).not.toHaveBeenCalled()
+    await chief.ask('What is happening across my projects?')
+    const overall = language.ask.mock.calls.at(-1)![0]
+    expect(overall).toContain('Painting')
+    expect(overall).toContain('Checking paper stock')
+    expect(overall).not.toContain('unrelated task')
+    expect(update).not.toHaveBeenCalled()
+    expect(reports).not.toHaveBeenCalled()
+    await chief.ask('Where are we with Painting?')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Sketch approved')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Revising the palette')
+    expect(language.ask.mock.calls.at(-1)![0]).not.toContain('paper stock')
+    expect(language.ask).toHaveBeenCalledTimes(2)
+    expect(update).not.toHaveBeenCalled()
+    expect(reports).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('answers a project question using its remote lead, current work and decisions and refreshes on follow-up', async () => {
+    const { chief, set, tabs, reports, update, language, sent, send } = harness()
+    const lead = { ...agents[1], name: 'PM', machineId: 'remote' }
+    const worker = { ...agents[2], name: 'Display' }
+    tabs.push({ id: 'hidden-tab', name: 'DeskOS', agentIds: [worker.id, lead.id] })
+    set([agents[0], lead, worker], [row('open'), { ...row('other'), agentId: agents[0].id, text: 'Unrelated incident' }])
+    reports.mockImplementation(async id => id === lead.id ? ['Pairing shipped', 'Old plan'] : [])
+    update.mockImplementation(async id => id === worker.id ? 'Checking the screen Lamp_privatevalue' : undefined)
+    language.ask.mockResolvedValue({ answer: 'Pairing shipped. Display needs a decision.', to: [1], message: 'ignore' })
+    await chief.ask('What’s going on with Desk OS?')
+    const first = language.ask.mock.calls.at(-1)![0]
+    expect(first).toContain('Pairing shipped')
+    expect(first).toContain('Checking the screen')
+    expect(first).toContain('Should I wait?')
+    expect(first).not.toMatch(/Unrelated|private-|Lamp_privatevalue|hidden-tab/)
+    expect(reports).toHaveBeenCalledTimes(2)
+    expect(sent.at(-1)).toMatchObject({ t: 'chief.answer', target: '' })
+    reports.mockResolvedValue(['Testing the new panel'])
+    chief.listen()
+    await chief.ask('What’s holding it up?')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Testing the new panel')
+    expect(send).not.toHaveBeenCalled()
+    await chief.control('cancel', 0)
+    await chief.ask('What’s holding it up?')
+    expect(reports).toHaveBeenCalledTimes(4)
+    chief.close()
+  })
+  it('finds a versioned worker inside a larger tab and admits when no project update is available', async () => {
+    const { chief, set, tabs, reports, sent, language } = harness()
+    const worker = { ...agents[1], name: 'Relay Pro v2' }
+    set([worker, agents[0]])
+    tabs.push({ id: 'r', name: 'Relay', agentIds: [agents[0].id, worker.id] })
+    await chief.ask('What are we working on for Relay Pro?')
+    expect(reports.mock.calls).toEqual([[worker.id]])
+    expect(sent.at(-1)?.text).toContain('Relay Pro')
+    expect(sent.at(-1)?.text).toMatch(/no recent|don’t have|haven’t received/i)
+    expect(language.ask).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('keeps a shipping question on the named project and uses the selected tab for “here”', async () => {
+    const observe = vi.fn(async () => ({ accounts: [], rows: [], partial: false }))
+    const { chief, set, tabs, reports, language } = harness(200, undefined, observe)
+    tabs.push({ id: 'a', name: 'Ink', agentIds: [agents[0].id] },
+      { id: 'b', name: 'Garden', agentIds: [agents[1].id] })
+    set(agents.slice(0, 2))
+    reports.mockImplementation(async id => id === agents[0].id ? ['Sketch approved'] : ['Greenhouse pending'])
+    await chief.ask('How is Garden doing?')
+    await chief.ask('Did it ship?')
+    expect(language.ask).toHaveBeenCalledTimes(2)
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Greenhouse pending')
+    expect(observe).not.toHaveBeenCalled()
+    await chief.ask('What are we working on here?')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Sketch approved')
+    expect(language.ask.mock.calls.at(-1)![0]).not.toContain('Greenhouse')
+    await chief.ask('Did Garden ship?')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Greenhouse pending')
+    await chief.ask('What merged today?')
+    expect(observe).toHaveBeenCalledOnce()
+    chief.close()
+  })
+  it('bounds a busy project, asks its lead first and keeps the next question in the new project', async () => {
+    const { chief, set, tabs, reports, language } = harness()
+    const lead = { ...agents[90], name: 'PM' }
+    set([...agents.slice(0, 90), lead])
+    tabs.push({ id: 'p', name: 'Palette', agentIds: agents.slice(0,91).map(a => a.id) },
+      { id: 'q', name: 'Garden', agentIds: [agents[1].id] })
+    reports.mockImplementation(async id => id === lead.id ? ['Palette QA'] : ['Greenhouse'])
+    await chief.ask('How is Palette doing?')
+    expect(reports.mock.calls[0]?.[0]).toBe(lead.id)
+    expect(reports.mock.calls.length).toBe(6)
+    chief.listen()
+    await chief.ask('And Garden?')
+    expect(language.ask.mock.calls.at(-1)![0]).not.toContain('Palette QA')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Greenhouse')
+    chief.close()
+  })
   it('ranks the last nine people prompted, even when an older one has more sends', () => {
     vi.useFakeTimers()
     const { chief, sent } = harness()
@@ -1357,6 +1468,19 @@ describe('Chief', () => {
     await chief.control('news', 0)
     expect(language.speak.mock.calls.at(-1)?.[0]).toContain('Build failed.')
     expect(language.ask).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('reads the exact Today decision even if someone else has moved ahead of it', async () => {
+    const { chief, set, sent, reply } = harness()
+    const first = { ...row('first'), agentId: agents[3].id, text: 'Which build?' }
+    set(agents, [first, row('chosen')])
+    chief.sync()
+    await chief.control('news', 'chosen')
+    expect(sent.at(-1)).toMatchObject({ t: 'chief.answer', asker: 'Worker 2', question: 'Should I wait?' })
+    set(agents, [first])
+    await chief.control('news', 'chosen')
+    expect(sent.at(-1)?.text).toMatch(/no longer waiting/)
+    expect(reply).not.toHaveBeenCalled()
     chief.close()
   })
   it('opens a quiet conversation with a question', async () => {
