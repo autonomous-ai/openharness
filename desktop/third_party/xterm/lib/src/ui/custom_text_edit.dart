@@ -14,6 +14,7 @@ class CustomTextEdit extends StatefulWidget {
     required this.onComposing,
     required this.onAction,
     required this.onKeyEvent,
+    this.onArrived,
     required this.focusNode,
     this.autofocus = false,
     this.readOnly = false,
@@ -36,6 +37,10 @@ class CustomTextEdit extends StatefulWidget {
   final void Function(TextInputAction) onAction;
 
   final KeyEventResult Function(FocusNode, KeyEvent) onKeyEvent;
+
+  /// Called once the platform's input for a key it was left ([onKeyEvent] not handling it) has
+  /// been applied: an editing value, or a native delete.
+  final VoidCallback? onArrived;
 
   final FocusNode focusNode;
 
@@ -463,6 +468,11 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    _updateEditingValue(value);
+    widget.onArrived?.call();
+  }
+
+  void _updateEditingValue(TextEditingValue value) {
     final typedOn = _typedOn(value);
     if (_consumeActionEcho(value)) return;
     if (typedOn != null) return _applyTypedOn(typedOn, value);
@@ -601,10 +611,13 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     final count = _pendingDeleteSelectors;
     _pendingDeleteSelectors = 0;
 
-    if (count == 0 || !_currentEditingState.composing.isCollapsed) return;
-
+    if (count > 0 && _currentEditingState.composing.isCollapsed) {
+      for (var index = 0; index < count; index++) {
+        _applyNativeBackspace();
+      }
+    }
     for (var index = 0; index < count; index++) {
-      _applyNativeBackspace();
+      widget.onArrived?.call();
     }
   }
 
@@ -637,6 +650,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void _cancelPendingDeletes() {
+    // Not an arrival: it runs in the middle of an edit, and an input method's own deletes are
+    // cancelled here too. The value that cancels them is the arrival.
     _pendingDeleteSelectors = 0;
     _deleteSelectorTimer?.cancel();
     _deleteSelectorTimer = null;

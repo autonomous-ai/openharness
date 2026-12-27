@@ -247,7 +247,25 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     bool alt = false,
     bool ctrl = false,
   }) {
-    final output = inputHandler?.call(
+    final output = keyOutput(key, shift: shift, alt: alt, ctrl: ctrl);
+
+    if (output != null) {
+      onOutput?.call(output);
+      return true;
+    }
+
+    return false;
+  }
+
+  /// What [keyInput] would send for [key] in the terminal's state now, without sending it; null
+  /// when the terminal has no answer to it.
+  String? keyOutput(
+    TerminalKey key, {
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
+    return inputHandler?.call(
       TerminalKeyboardEvent(
         key: key,
         shift: shift,
@@ -258,13 +276,6 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
         platform: platform,
       ),
     );
-
-    if (output != null) {
-      onOutput?.call(output);
-      return true;
-    }
-
-    return false;
   }
 
   /// Similary to [keyInput], but takes a character as input instead of a
