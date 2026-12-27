@@ -641,6 +641,52 @@ void main() {
       });
     }
 
+    test('as the type of a large frame or a late one', () async {
+      Future<String> large(String type) => _message(
+        (log) => log.info(
+          'ws',
+          'large frame · 70KB $type · decoded off-thread in 12ms, handled in 15ms · 0f8fad5b',
+        ),
+      );
+      Future<String> late(String type, String numbers) => _message(
+        (log) => log.info(
+          'p2p',
+          'late relay frame · stream=0f8fad5b ${jsonEncode(type)} $numbers · kept on p2p · machine=0f8fad5b',
+        ),
+      );
+
+      expect(
+        await large('agents_list_result'),
+        'large frame · 70KB agents_list_result · decoded off-thread in 12ms, handled in 15ms · 0f8fad5b',
+      );
+      expect(
+        await late('terminal_ready', 'n=4 < 9'),
+        'late relay frame · stream=0f8fad5b "terminal_ready" n=4 < 9 · kept on p2p · machine=0f8fad5b',
+      );
+      for (final type in [
+        // The first is one word, as a type is.
+        ..._planted.skip(1),
+        'Zorblat',
+        'zorblat-q4',
+        '?',
+        '',
+        'zorblat · decoded off-thread in 1ms, handled in 1ms · 0f8fad5b',
+        'zorblat" n=1 · kept on p2p · machine=0f8fad5b',
+        'zorblat${'a' * 64}',
+      ]) {
+        expect(
+          await large(type),
+          'large frame · 70KB <…> · decoded off-thread in 12ms, handled in 15ms · 0f8fad5b',
+          reason: type,
+        );
+        expect(
+          await late(type, 'n=null'),
+          'late relay frame · stream=0f8fad5b <…> n=null · kept on p2p · machine=0f8fad5b',
+          reason: type,
+        );
+      }
+    });
+
     test('in a path', () async {
       Future<String> api(String line) =>
           _message((log) => log.warn('api', line));
@@ -730,6 +776,10 @@ void main() {
       log.warn('pair', 'pairing by code failed: CONNECTION_CLOSED:1006');
       log.info('ws', 'machine_select refused for $_id: NOT_YOUR_MACHINE');
       log.info('ws', 'refused 0f8fad5b: NO_PEER_LINK');
+      log.info(
+        'p2p',
+        'late relay frame · stream=0f8fad5b seq=4 < 9 · kept on p2p · machine=0f8fad5b',
+      );
     });
     expect(_filtered(lines), lines);
   });
@@ -955,8 +1005,9 @@ void main() {
         ('ERROR flutter uncaught  err=', ' '),
         ('WARN  chat    an answer is shown plain: ', 'A'),
         ('INFO  p2p     gave up · reason=', 'a'),
-        // A line passed whole, which `redactSecretsInText` goes back over.
-        ('INFO  ws      large frame · 70KB ', '?key'),
+        ('INFO  ws      woken ', '?key'),
+        ('INFO  ws      large frame · 70KB ', ' · decoded off-thread in 1'),
+        ('INFO  p2p     late relay frame · stream=0f8fad5b "', '" n=1'),
       ])
         '$_at $start${unit * (size ~/ unit.length)}',
       '    #0      ${'<anonymous closure>' * (size ~/ 19)}',
