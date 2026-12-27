@@ -272,9 +272,13 @@ String _frame(String message) {
     final next = field.end < rest.length ? rest[field.end] : '';
     // A map: its own fields come next.
     if (value.isEmpty && next == '{') continue;
+    final kept = field[1]!.toLowerCase().endsWith('id')
+        ? _madeId.hasMatch(value) ||
+              _id.hasMatch(value) && value.contains(RegExp('[^0-9]'))
+        : _known(value);
     final whole = next == ',' || next == '}';
     fields.add(
-      '${field[1]}: ${whole && (_known(value) || value == '<redacted>') ? value : blanked}',
+      '${field[1]}: ${whole && (kept || value == '<redacted>') ? value : blanked}',
     );
   }
   return '${message[0]} ${line[1]} {${fields.join(', ')}}';
@@ -289,6 +293,11 @@ bool _known(String value) =>
 
 final _id = RegExp(
   r'^(?:(?:dsk_)?[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{8})$',
+);
+
+/// None, or an id the computer makes of a word and hex digits: a question's, a dialog's, a cloud agent's.
+final _madeId = RegExp(
+  r'^(?:null|(?:q|qu|d)_[0-9a-f]{8}|cloud_(?:[0-9a-f]{16}|q_[0-9a-f]{12}))$',
 );
 final _codeOrNumber = RegExp(
   r'^(?:[A-Z][A-Z0-9]{0,40}_[A-Z0-9_]{1,60}(?::\d{1,5})?|-?\d{1,15}(?:\.\d{1,9})?)$',
