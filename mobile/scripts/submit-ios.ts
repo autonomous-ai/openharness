@@ -1036,6 +1036,8 @@ async function removePicture(ctx: Ctx, type: string, setId: string, shot: Resour
 // The store's file server gives and takes the pictures' bytes: it gets the headers it asked for, never
 // the token.
 async function fileServer(what: string, url: string, init: RequestInit = {}): Promise<Buffer> {
+  // Plain http would show a picture's bytes, and the headers the store asked for, to the network.
+  if (!String(url).startsWith('https://')) stop(`${what}: the store gave an address that is not https; not fetched`);
   let res: Response;
   let body: Buffer;
   try {
