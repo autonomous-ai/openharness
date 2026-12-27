@@ -358,6 +358,28 @@ describe('a place is given back when its connection closes', () => {
         agent.destroy()
       })
 
+      it.each([
+        ['answered', () => { head({ 'content-length': '2' }); body('no'); up({ t: 'app_res_body', end: true }) }],
+        ['aborted by the app', () => up({ t: 'app_abort' })],
+      ])('%s before its upload is read: the rest is read, and the next on its connection is served', async (_how, answer) => {
+        const size = 500_000
+        const client = raw(name, `POST / HTTP/1.1\r\nHost: ${sub}.apps.test\r\nContent-Length: ${size}\r\n\r\n`)
+        await seen(() => expect(types()).toEqual(['app_req']))
+        const { gate, release } = held()
+        m.gate = gate
+        client.write(Buffer.alloc(size))
+        await seen(() => expect(m.down.map((f) => f.t)).toContain('app_body'))
+        const answered = once(client, 'data')
+        answer()
+        await answered
+        m.gate = Promise.resolve()
+        client.write(get())
+        await seen(() => expect(types().filter((t) => t === 'app_req')).toHaveLength(2))
+        release()
+        client.destroy()
+        await isBack(name)
+      })
+
       it.each([['ends', 'destroy'], ['resets', 'resetAndDestroy']] as const)('whose client %s during its lookup', async (_how, end) => {
         const { gate, release } = held()
         m.lookup.mockImplementation(async (query) => { await gate; return found(query) })
