@@ -98,6 +98,9 @@ class _Daemon extends WsConn {
   String? refuse;
   Completer<void>? hold;
 
+  /// Holds each list on its way until it completes.
+  Completer<void>? holdList;
+
   /// Its Move all, as `moving` says it (#5820).
   _Json? moving;
 
@@ -117,6 +120,7 @@ class _Daemon extends WsConn {
     asked.add({'type': type, ...payload});
     final code = claude == null ? 'UNSUPPORTED' : refuse;
     if (type == 'accounts_update') await hold?.future;
+    if (type == 'accounts_list') await holdList?.future;
     if (code != null && (claude == null || type == 'accounts_update')) {
       throw WsRequestFailure(responseType: '${type}_result', code: code);
     }
@@ -1686,6 +1690,72 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      'one signed out here and in on another computer has its figure from there; signed in on none, it says sign in',
+      (tester) async {
+        final here = studio()
+          ..claude = [
+            _account('default', inUse: true, usage: [_read(73)]),
+            _account('work', number: 1, name: 'Work', state: 'out'),
+          ];
+        final there = book();
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(tooltips(f), [
+          alone[0],
+          'Work · 9% used · resets in 3h 11m\nOn: book',
+          ...alone.skip(2),
+        ]);
+
+        there.claude = [
+          for (final each in there.claude!)
+            each['id'] == 'bw'
+                ? {...each, 'state': 'out', 'email': null}
+                : each,
+        ];
+        await f.app.accounts.refresh('book');
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · — · 20% · 55%');
+        expect(tooltips(f)[1], 'Work · Sign in to see usage');
+      },
+    );
+
+    testWidgets(
+      'a computer back again keeps its accounts while its list is read',
+      (tester) async {
+        final there = book();
+        final f = _Fixture(tester, [studio(), there]);
+        await f.show();
+        f.app.accounts.machineConnected('book');
+        await tester.pumpAndSettle();
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.disconnected;
+        f.app.accounts.machineGone('book');
+        f.app.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+
+        // Back after its minute: its list is read at once, and held on its way.
+        await tester.pump(AccountsController.connectEvery);
+        final held = there.holdList = Completer<void>();
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.connected;
+        f.app.accounts.machineConnected('book');
+        f.app.notifyListeners();
+        await tester.pump();
+        expect(there.asked.last, containsPair('type', 'accounts_list'));
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(f.figures('codex'), '12%');
+
+        there.holdList = null;
+        held.complete();
+        await tester.pumpAndSettle();
+        expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+        expect(f.figures('codex'), '12%');
+      },
+    );
 
     testWidgets('a computer renamed is named so in On:', (tester) async {
       final f = _Fixture(tester, [studio(), book()]);
