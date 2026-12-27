@@ -149,7 +149,7 @@ void main() {
     fetchAcks: acks ? backend.fetchAcks : null,
     postAck: acks ? backend.postAck : null,
     label: () => 'my-phone',
-    onAnnounce: announced.add,
+    onAnnounce: (m, {required back}) => announced.add(m),
     onChanged: () => changed++,
     now: () => 5000,
     sleep: (_) async {},

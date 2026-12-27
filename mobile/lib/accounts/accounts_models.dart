@@ -325,6 +325,9 @@ class AccountUsage {
 
   final List<AccountWindow> _windows;
 
+  /// Its last reading of each window, the account's two limits and each model's week, for an account's sheet.
+  Iterable<AccountWindow> get windows => _windows;
+
   static AccountUsage? _listFrom(Object? value, DateTime now) => newest([
     AccountUsage._([
       for (final each in _list(value)) ?AccountWindow._from(each, now),

@@ -63,8 +63,13 @@ Future<void> sendFileToTerminal({
   }
   final name = picked.name;
   final sent = await onTerminal(
+    // Picked here, so the app's own put (#6217).
     (taken) async => stillOwnsSend(taken)
-        ? await taken.pasteFile(name.isEmpty ? 'file' : name, bytes) ==
+        ? await taken.pasteFile(
+                name.isEmpty ? 'file' : name,
+                bytes,
+                app: true,
+              ) ==
               UploadEnd.pasted
         : null,
   );

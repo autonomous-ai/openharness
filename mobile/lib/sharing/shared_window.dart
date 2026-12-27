@@ -204,6 +204,11 @@ class SharedWindow {
     unawaited(open());
   }
 
+  /// [machineId] carries this window no more, if it did.
+  void computerGone(String machineId) {
+    if (!_over && machineId == _carrier) _passOver('taken out');
+  }
+
   /// A terminal's open went unanswered: the carrying connection is dialled again, a fresh session to
   /// the same computer (Desktop `shared_harness_panel.dart`). False, and nothing done, unless live.
   Future<bool> forceReconnect() async {

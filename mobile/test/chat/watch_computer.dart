@@ -10,14 +10,14 @@ import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../phone_edge/edge_fixture.dart';
 
-/// A computer whose CLI lets a chat watch its terminal (`chatWatches`, #6210), and records what the phone sends it.
+/// A computer whose CLI lets a chat watch its terminal (`watchingChat`, #6210), and records what the phone sends it.
 ///
 /// It answers every `terminal_open` as `cli/src/lib/terminalStreamManager.ts` does: a stream, read only for an open
 /// that asks to watch (`watch: true`), then its first screen at [cols] × [rows]. Nobody else holds the terminal, so an
 /// open that does not ask to watch is handed it.
 class WatchComputer extends EdgeConn {
   WatchComputer({
-    bool chatWatches = true,
+    bool watchingChat = true,
     this.cols = 120,
     this.rows = 40,
     this.screen = 'prompt> ',
@@ -26,7 +26,7 @@ class WatchComputer extends EdgeConn {
   }) : super(answers, respond) {
     handshaken = true;
     capabilities['features'] = {
-      if (chatWatches) 'chatWatches': true,
+      if (watchingChat) 'watchingChat': true,
       'watchOnly': true,
       'noTakeover': true,
       'messageOutcome': true,

@@ -41,7 +41,10 @@ Future<UploadEnd> pasteAttached(
   if (what == Attached.file) {
     final bytes = await readFileToSend(file, report);
     if (bytes == null) return UploadEnd.notSent;
-    return await onTerminal((session) => session.pasteFile(name, bytes)) ??
+    // Picked in the message box, so the app's own put: its message goes in with it (#6217).
+    return await onTerminal(
+          (session) => session.pasteFile(name, bytes, app: true),
+        ) ??
         UploadEnd.notSent;
   }
   final Uint8List bytes;
@@ -53,6 +56,6 @@ Future<UploadEnd> pasteAttached(
   }
   final png = await pngToSend(bytes, report);
   if (png == null) return UploadEnd.notSent;
-  return await onTerminal((session) => session.pasteImage(png)) ??
+  return await onTerminal((session) => session.pasteImage(png, app: true)) ??
       UploadEnd.notSent;
 }

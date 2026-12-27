@@ -20,12 +20,12 @@ void main() {
   /// The phone of agent `a` on a [WatchComputer].
   ChatPhone phoneOn(
     WidgetTester tester, {
-    bool chatWatches = true,
+    bool watchingChat = true,
     MemoryKeyValueStore? storage,
   }) => ChatPhone(
     tester,
     line: (answers, respond) => WatchComputer(
-      chatWatches: chatWatches,
+      watchingChat: watchingChat,
       answers: answers,
       respond: respond,
     ),
@@ -112,14 +112,59 @@ void main() {
   );
 
   testWidgets(
-    'on a computer without chatWatches the chat takes the terminal as today',
+    'on a computer without watchingChat the chat takes the terminal as today',
     (tester) async {
-      final phone = phoneOn(tester, chatWatches: false);
+      final phone = phoneOn(tester, watchingChat: false);
       await phone.openWatched();
       final computer = computerOf(phone);
 
       expect(computer.opened.first.containsKey('watch'), isFalse);
-      expect(phone.app.stateOf('m')!.chatWatchesAvailable, isFalse);
+      expect(phone.app.stateOf('m')!.watchingChatAvailable, isFalse);
+      expect(phone.session.acceptsInput, isTrue, reason: 'it holds it');
+      await phone.close();
+    },
+  );
+
+  testWidgets('the next phone watches on a computer that says watchingChat', (
+    tester,
+  ) async {
+    final phone = phoneOn(tester);
+    await phone.openWatched();
+    final computer = computerOf(phone);
+
+    expect(
+      computer.capabilities['features'],
+      containsPair('watchingChat', true),
+    );
+    expect(phone.app.stateOf('m')!.watchingChatAvailable, isTrue);
+    expect(phone.app.watchingChat('m', 'a'), isTrue);
+    expect(computer.opened.single['watch'], isTrue);
+    computer.expectLeftAlone();
+    await phone.close();
+  });
+
+  // Phone 106 reads only `chatWatches`, which L's computer no longer says, so 106 takes the terminal there as it always
+  // did. 106's code is not in this tree: its reading is modelled as its one line, and the next phone is shown to read
+  // the old key as nothing.
+  testWidgets(
+    "phone 106's list of features against L's computer: it takes the terminal",
+    (tester) async {
+      final lComputer = WatchComputer();
+      final lFeatures = lComputer.capabilities['features'] as Map;
+      expect(lFeatures.containsKey('chatWatches'), isFalse);
+      // 106's reading (app_state.dart on build 106): `features['chatWatches'] == true`.
+      expect(lFeatures['chatWatches'] == true, isFalse);
+
+      // The old key alone: the next phone takes the terminal.
+      final phone = phoneOn(tester, watchingChat: false);
+      (phone.conn as WatchComputer).capabilities['features']['chatWatches'] =
+          true;
+      await phone.openWatched();
+      final computer = computerOf(phone);
+
+      expect(phone.app.stateOf('m')!.watchingChatAvailable, isFalse);
+      expect(phone.app.watchingChat('m', 'a'), isFalse);
+      expect(computer.opened.first.containsKey('watch'), isFalse);
       expect(phone.session.acceptsInput, isTrue, reason: 'it holds it');
       await phone.close();
     },
@@ -131,12 +176,12 @@ void main() {
       final phone = phoneOn(tester);
       final computer = await phone.readsComputer();
       final machine = phone.app.stateOf('m')!;
-      expect(machine.chatWatchesAvailable, isTrue);
+      expect(machine.watchingChatAvailable, isTrue);
 
       computer.capabilitiesUnanswered = true;
       await phone.readsComputer();
-      expect(machine.chatWatchesAvailable, isFalse);
-      expect(phone.app.chatWatches('m', 'a'), isFalse);
+      expect(machine.watchingChatAvailable, isFalse);
+      expect(phone.app.watchingChat('m', 'a'), isFalse);
 
       // The terminal as `edgeApp` knows it before any answer.
       machine.terminalCapabilityAvailable = true;
@@ -156,11 +201,11 @@ void main() {
   // open, an automatic one, is as before #6210, and a message waits for a stream that takes keys.
   for (final (why, stops) in <(String, Future<void> Function(ChatPhone))>[
     (
-      'its computer stops saying chatWatches',
+      'its computer stops saying watchingChat',
       (phone) async {
         // An older CLI put back on the computer.
         (computerOf(phone).capabilities['features'] as Map).remove(
-          'chatWatches',
+          'watchingChat',
         );
         await phone.readsComputer();
       },
@@ -181,7 +226,7 @@ void main() {
       await phone.show(isActive: false);
 
       await stops(phone);
-      expect(phone.app.chatWatches('m', 'a'), isFalse);
+      expect(phone.app.watchingChat('m', 'a'), isFalse);
       await computer.lapses();
       await tester.pump(const Duration(seconds: 2));
       await frames(tester);

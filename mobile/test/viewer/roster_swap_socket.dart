@@ -1,6 +1,8 @@
 import 'dart:convert';
 
+import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
+import 'package:harness_mobile/viewer/group_sync.dart';
 
 import '../e2ee/machine_session.dart' as ms;
 import 'fake_relay_socket.dart';
@@ -35,3 +37,14 @@ FakeRelaySocket rosterSwapSocket(
   );
   return socket;
 }
+
+/// An account's list with all the devices it holds.
+GroupRoster fullRoster() => GroupRoster([
+  for (var i = 0; i < 256; i++)
+    GroupMember(
+      pub: b64e([200, i, ...List.filled(30, 7)]),
+      kind: 'viewer',
+      label: 'device $i',
+      at: 100 + i,
+    ),
+], const []);

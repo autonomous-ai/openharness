@@ -1,15 +1,9 @@
 import 'dart:async';
 
 import 'package:fake_async/fake_async.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness_mobile/auth/auth_session.dart';
-import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/models.dart';
-import 'package:harness_mobile/phone/usage_page.dart';
-import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
-import 'package:harness_mobile/usage/usage_accounts.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 
@@ -323,45 +317,6 @@ void main() {
       },
     );
   });
-
-  group('the pages', () {
-    testWidgets(
-      'usage: paused — no request for 3 minutes; resumed — one read',
-      (tester) async {
-        final app = _UsageApp();
-        addTearDown(app.dispose);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(brightness: Brightness.dark),
-            home: UsagePage(notifier: app, now: tester.binding.clock.now),
-          ),
-        );
-        await tester.pump();
-        final before = app.reads;
-        expect(before, 1, reason: 'the open read');
-
-        _toBackground(tester);
-        await tester.pump(const Duration(seconds: 60) * 3);
-        expect(app.reads, before, reason: 'nothing asked from a pocket');
-
-        _toFront(tester);
-        await tester.pump();
-        expect(app.reads, before + 1, reason: 'one read at once');
-
-        // The app switcher, and back: not a time away.
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.inactive,
-        );
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        await tester.pump();
-        expect(app.reads, before + 1);
-
-        await tester.pumpWidget(const SizedBox());
-      },
-    );
-  });
 }
 
 /// The account's REST API, counting the device key log's reads and never reaching a backend.
@@ -419,46 +374,3 @@ void _ageList(AppNotifier app, String machineId) =>
     app.stateOf(machineId)!.agentsListedAt = DateTime.now().subtract(
       AppNotifier.agentSyncInterval * 4,
     );
-
-/// Into a pocket, the way the OS says it: `inactive`, `hidden`, `paused`.
-void _toBackground(WidgetTester tester) {
-  for (final state in const [
-    AppLifecycleState.inactive,
-    AppLifecycleState.hidden,
-    AppLifecycleState.paused,
-  ]) {
-    tester.binding.handleAppLifecycleStateChanged(state);
-  }
-}
-
-/// Back in front: `hidden`, `inactive`, `resumed`.
-void _toFront(WidgetTester tester) {
-  for (final state in const [
-    AppLifecycleState.hidden,
-    AppLifecycleState.inactive,
-    AppLifecycleState.resumed,
-  ]) {
-    tester.binding.handleAppLifecycleStateChanged(state);
-  }
-}
-
-/// A phone whose one linked machine, `m`, is asked what its accounts spent, counted.
-class _UsageApp extends AppNotifier {
-  _UsageApp()
-    : super(
-        config: AppConfig.dev,
-        authSession: AuthSession(),
-        configStore: null,
-      );
-
-  int reads = 0;
-
-  @override
-  Iterable<String> get usageMachineIds => const ['m'];
-
-  @override
-  Future<MachineUsage?> readMachineUsage(String machineId) async {
-    reads++;
-    return null;
-  }
-}

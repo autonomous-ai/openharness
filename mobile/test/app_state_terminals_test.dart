@@ -59,6 +59,30 @@ void main() {
       expect(rig.app.focusedPane?.agentId, 'a');
     });
 
+    // The computer's word on the app's marks (#6217) is read at each put: it can come after the terminal opened.
+    test(
+      "its messages say marksPuts once its machine reads the app's marks",
+      () async {
+        final rig = await signedInWith({
+          'm': ['a'],
+        });
+        addTearDown(rig.app.dispose);
+        final session = await openAgent(rig, 'm', 'a');
+
+        await session.sendComposerText('one');
+        rig.app.stateOf('m')!.marksPutsAvailable = true;
+        await session.sendComposerText('two');
+
+        expect(
+          [
+            for (final (type, payload) in rig.conn('m').frames)
+              if (type == 'message') payload['marksPuts'],
+          ],
+          [null, true],
+        );
+      },
+    );
+
     test('an agent already live is only focused, not opened again', () async {
       final rig = await signedInWith({
         'm': ['a', 'b'],

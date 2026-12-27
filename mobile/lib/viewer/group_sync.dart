@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:web_socket_channel/web_socket_channel.dart';
 
@@ -18,14 +19,17 @@ import 'viewer_key_store.dart';
 /// and the machine learns the phone and every machine the phone linked, and passes them on.
 ///
 /// By product decision this favours ease over strictness: the members an authenticated peer sends are
-/// taken as-is. Its removals are not: those come from the device log, signed by the device that made
-/// them (device_log_sync.dart), whose entries ride this same swap. The relay still cannot add anyone,
-/// since rosters only cross sealed sessions.
+/// taken as-is; a computer keeps the key it has here ([ViewerKeyStore.adopt]). Its removals are not:
+/// those come from the device log, signed by the device that made them (device_log_sync.dart), whose
+/// entries ride this same swap. The relay still cannot add anyone, since rosters only cross sealed
+/// sessions.
 
 /// A device's entry for ITSELF is stamped older than anything, so any removal beats it — see
 /// groupSyncer.ts `SELF_STAMP`.
 const int groupSelfStamp = 1;
-const int _maxMembers = 256;
+
+/// The most devices a roster holds.
+const int groupMaxMembers = 256;
 const int _maxTombstones = 256;
 const Duration _maxClockSkew = Duration(hours: 24);
 final RegExp _machineIdPattern = RegExp(r'^[a-f0-9]{32}$');
@@ -111,7 +115,7 @@ class GroupRoster {
     return GroupRoster(
       members is List
           ? members
-                .take(_maxMembers)
+                .take(groupMaxMembers)
                 .map((m) => GroupMember.tryParse(m, now: now))
                 .whereType<GroupMember>()
                 .toList()
@@ -139,7 +143,8 @@ class GroupMerge {
 }
 
 /// trustGroup.ts `mergeRoster`: the newest entry for a key wins, a tombstone beats every entry it is
-/// not older than, and a device never takes itself in.
+/// not older than, and a device never takes itself in. The list holds [groupMaxMembers]: the ones
+/// there first, then the newest.
 GroupMerge mergeGroupRoster(
   GroupRoster local,
   GroupRoster incoming,
@@ -165,9 +170,13 @@ GroupMerge mergeGroupRoster(
   final removed = [
     for (final e in tombs.entries) GroupTombstone(e.key, e.value),
   ]..sort((a, b) => b.at.compareTo(a.at));
-  final kept = members.values.toList()..sort((a, b) => b.at.compareTo(a.at));
+  int newest(GroupMember a, GroupMember b) => b.at.compareTo(a.at);
+  final there = members.values.where((m) => before.containsKey(m.pub)).toList();
+  final more = members.values.where((m) => !before.containsKey(m.pub)).toList()
+    ..sort(newest);
   final roster = GroupRoster(
-    kept.take(_maxMembers).toList(),
+    [...there, ...more.take(max(0, groupMaxMembers - there.length))]
+      ..sort(newest),
     removed.take(_maxTombstones).toList(),
   );
   final upserted = [
@@ -175,6 +184,52 @@ GroupMerge mergeGroupRoster(
       if (before[m.pub] == null || !before[m.pub]!.sameAs(m)) m,
   ];
   return GroupMerge(roster, upserted);
+}
+
+/// [roster] with room for [named], the devices the account's log names: at the limit, the oldest ones
+/// that are neither named nor [linked] by the person go for them.
+GroupRoster roomForNamed(
+  GroupRoster roster,
+  Set<String> named,
+  Set<String> linked,
+) => _roomFor(named, roster, [
+  (m) => !named.contains(m.pub) && !linked.contains(m.pub),
+]);
+
+/// [roster] with room for [linked], the computers the person linked with this phone: at the limit, the
+/// oldest of the others go for them, those the log does not name ([named]) first.
+GroupRoster roomForLinked(
+  GroupRoster roster,
+  Set<String> linked,
+  Set<String> named,
+) => _roomFor(linked, roster, [
+  (m) => !linked.contains(m.pub) && !named.contains(m.pub),
+  (m) => !linked.contains(m.pub) && named.contains(m.pub),
+]);
+
+/// [roster] without as many as it takes to have [coming] on it: the oldest of the first of [go], then
+/// of the next.
+GroupRoster _roomFor(
+  Set<String> coming,
+  GroupRoster roster,
+  List<bool Function(GroupMember)> go,
+) {
+  final there = {for (final m in roster.members) m.pub};
+  final over =
+      there.length +
+      coming.where((pub) => !there.contains(pub)).length -
+      groupMaxMembers;
+  if (over <= 0) return roster;
+  final others = [
+    for (final may in go)
+      ...roster.members.where(may).toList()
+        ..sort((a, b) => a.at.compareTo(b.at)),
+  ];
+  final gone = {for (final m in others.take(over)) m.pub};
+  return GroupRoster([
+    for (final m in roster.members)
+      if (!gone.contains(m.pub)) m,
+  ], roster.removed);
 }
 
 /// One roster swap with a machine, as the app calls it — `DirectLink.syncGroup`.
@@ -214,6 +269,9 @@ Future<GroupSyncOutcome> syncTrustGroup({
   /// Keys the device log has taken out: in no roster of this phone's, whatever a peer's still says.
   /// Asked again as [suspended] is.
   Future<Set<String>> Function()? removed,
+
+  /// The keys the device log names, this phone's own aside.
+  Future<Set<String>> Function()? named,
 }) async {
   WebSocketChannel? channel;
   try {
@@ -226,6 +284,7 @@ Future<GroupSyncOutcome> syncTrustGroup({
       selfPub,
       await suspended?.call() ?? const {},
       await removed?.call() ?? const {},
+      await named?.call() ?? const {},
     );
     final self = GroupMember(
       pub: selfPub,
@@ -260,10 +319,18 @@ Future<GroupSyncOutcome> syncTrustGroup({
     final incoming = GroupRoster.parse(reply);
     final theirs = GroupMember.tryParse(reply['self']);
     final gone = await removed?.call() ?? const <String>{};
+    final known = await keys.machineKeys();
+    final phones = {
+      for (final m in local.members)
+        if (!m.isMachine) m.pub,
+    };
     // The machine may describe only itself, as the key this phone dialed and verified.
     final members = [
       for (final m in incoming.members)
-        if (!gone.contains(m.pub)) m,
+        if (!gone.contains(m.pub) &&
+            _known(m, known) &&
+            !(m.isMachine && phones.contains(m.pub)))
+          m,
       if (theirs != null &&
           !gone.contains(theirs.pub) &&
           theirs.machineId == machineId &&
@@ -273,7 +340,13 @@ Future<GroupSyncOutcome> syncTrustGroup({
     // As the roster is now: the log just heard can have taken a key out of it.
     final suspendedNow = await suspended?.call() ?? const <String>{};
     final merged = mergeGroupRoster(
-      await _seeded(keys, selfPub, suspendedNow, gone),
+      await _seeded(
+        keys,
+        selfPub,
+        suspendedNow,
+        gone,
+        await named?.call() ?? const {},
+      ),
       GroupRoster(members, const []),
       selfPub,
     );
@@ -286,6 +359,12 @@ Future<GroupSyncOutcome> syncTrustGroup({
   }
 }
 
+/// Whether [m] is under the key this phone has for it, or new here.
+bool _known(GroupMember m, MachineKeys known) => switch (m.machineId) {
+  null => !known.isComputers(m.pub),
+  final id => known.takes(id, m.pub),
+};
+
 /// This phone's roster, with every machine it has pinned folded in — how a machine this phone linked
 /// by password reaches the rest of the group, and how links made before the group existed join it.
 Future<GroupRoster> _seeded(
@@ -293,11 +372,13 @@ Future<GroupRoster> _seeded(
   String selfPub,
   Set<String> suspended,
   Set<String> removed,
+  Set<String> named,
 ) async {
+  final machines = await keys.machineKeys();
   final read = GroupRoster.parse(await keys.groupRoster());
   final stored = GroupRoster([
     for (final m in read.members)
-      if (!removed.contains(m.pub)) m,
+      if (!removed.contains(m.pub) && _known(m, machines)) m,
   ], read.removed);
   // Only pins the roster does not name yet: a pin's `linkedAt` is when THIS device pinned it (the
   // group's own pins included), and folding that in again would restamp the member as new on every
@@ -305,16 +386,27 @@ Future<GroupRoster> _seeded(
   final known = {for (final m in stored.members) m.pub};
   final pins = [
     for (final p in await keys.peers())
-      if (!{...known, ...suspended, ...removed}.contains(b64e(p.pub)))
-        ?GroupMember.tryParse({
-          'pub': b64e(p.pub),
-          'machineId': p.machineId,
-          'kind': 'machine',
-          'label': p.label.isEmpty ? p.machineId : p.label,
-          'at': p.linkedAt.millisecondsSinceEpoch,
-        }),
+      if (!{...known, ...suspended, ...removed}.contains(b64e(p.pub))) p,
   ];
-  return mergeGroupRoster(stored, GroupRoster(pins, const []), selfPub).roster;
+  GroupRoster of(Iterable<MachinePeer> pins) => GroupRoster([
+    for (final p in pins)
+      ?GroupMember.tryParse({
+        'pub': b64e(p.pub),
+        'machineId': p.machineId,
+        'kind': 'machine',
+        'label': p.label.isEmpty ? p.machineId : p.label,
+        'at': p.linkedAt.millisecondsSinceEpoch,
+      }),
+  ], const []);
+  // The person's own first: they always have a place.
+  final own = of(pins.where((p) => p.byPerson));
+  final roomy = roomForLinked(stored, {
+    for (final p in await keys.peers())
+      if (p.byPerson && known.contains(b64e(p.pub))) b64e(p.pub),
+    for (final m in own.members) m.pub,
+  }, named);
+  final seeded = mergeGroupRoster(roomy, own, selfPub).roster;
+  return mergeGroupRoster(seeded, of(pins), selfPub).roster;
 }
 
 Future<GroupSyncOutcome> _apply(
@@ -328,8 +420,7 @@ Future<GroupSyncOutcome> _apply(
     if (!m.isMachine || id == null || suspended.contains(m.pub)) continue;
     final current = await keys.peer(id);
     if (current != null && b64e(current.pub) == m.pub) continue;
-    await keys.pin(id, b64d(m.pub), label: m.label);
-    pinned.add(id);
+    if (await keys.adopt(id, b64d(m.pub), label: m.label)) pinned.add(id);
   }
   return GroupSyncOutcome(pinned: pinned);
 }

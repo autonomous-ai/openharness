@@ -1400,14 +1400,18 @@ class _AgentHomeState extends State<AgentHome>
     if (_neighboursFor == null || showing == null) return;
     if (_entryFor(entries, showing) != null) return;
     final machine = widget.notifier.stateOf(showing.machineId);
+    // Its computer taken out of the account is its agents gone too: nothing brings them back here.
+    final removed = machine != null && machine.needsLink && machine.takenOut;
     if (machine == null ||
-        phoneMachineStatusOf(machine) != PhoneMachineStatus.ready ||
-        machine.agentLoadStatus != AgentLoadStatus.loaded ||
-        // A STOPPED agent stays on its machine's list (a stop arrives as `agent_synced`, and is
-        // kept so it can be resumed) but there is nothing left on screen to show for it.
-        machine.agents.any(
-          (agent) => agent.id == showing.agentId && !agent.isStopped,
-        )) {
+        !removed &&
+            (phoneMachineStatusOf(machine) != PhoneMachineStatus.ready ||
+                machine.agentLoadStatus != AgentLoadStatus.loaded ||
+                // A STOPPED agent stays on its machine's list (a stop arrives as `agent_synced`,
+                // and is kept so it can be resumed) but there is nothing left on screen to show
+                // for it.
+                machine.agents.any(
+                  (agent) => agent.id == showing.agentId && !agent.isStopped,
+                ))) {
       return;
     }
     if (!entries.any((entry) => entry.agent.terminalAvailable)) return;

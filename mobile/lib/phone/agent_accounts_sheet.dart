@@ -64,8 +64,14 @@ Future<void> showAgentAccounts(
                 icon: LucideIcons.userRound300,
                 label: kAllAccounts,
                 chevron: true,
-                onTap: () => Navigator.of(context)
-                    .push(phoneRoute((_) => AccountsPage(notifier: notifier))),
+                onTap: () => Navigator.of(context).push(
+                  phoneRoute(
+                    (_) => AccountsPage(
+                      notifier: notifier,
+                      opensOn: (machineId: machineId, accountId: from?.id),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
