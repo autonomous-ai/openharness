@@ -44,3 +44,31 @@ describe('the secrets in a link', () => {
     expect(redact(`${one}=abc&a=1`)).toBe(`${one}=<redacted>&a=1`)
   }, 30_000)
 })
+
+describe('the secrets after a name', () => {
+  it.each([
+    ['a quoted JSON key', '{"session_token": "abcdef123", "a": 1}', '{"session_token": "<redacted>", "a": 1}'],
+    ['a name with spaces around the sign', 'api-key = abcdef123 b', 'api-key = <redacted> b'],
+    ['a name against the sign', 'password=abcdef123', 'password=<redacted>'],
+    ['a name with the word in its middle', 'MY_SECRET_ID: abcdef123', 'MY_SECRET_ID: <redacted>'],
+    ['two of the words in one name', 'token_password=abcdef123', 'token_password=<redacted>'],
+    ['a value of six characters', "credential='abcdef'", "credential='<redacted>'"],
+  ])('hides %s', (_name, text, hidden) => { expect(redactSecretsInText(text)).toBe(hidden) })
+
+  it.each([
+    ['a value under six characters', 'password=abcde'],
+    ['a name with no value', 'token= '],
+    ['a name with no sign', 'my_secret'],
+    ['a name with another word before the sign', 'token count = abcdef123'],
+    ['a name with none of the words', 'name=abcdef123'],
+  ])('leaves %s', (_name, text) => { expect(redactSecretsInText(text)).toBe(text) })
+
+  it('answers for a long text', () => {
+    // Held to a limit as the links' long text above is.
+    const redact = (text: string): unknown =>
+      runInNewContext('redact(text)', { redact: redactSecretsInText, text }, { timeout: 5_000 })
+    const name = 'token'.repeat(100_000)
+    expect(redact(name)).toBe(name)
+    expect(redact(`${name}=abcdef123 a`)).toBe(`${name}=<redacted> a`)
+  }, 30_000)
+})
