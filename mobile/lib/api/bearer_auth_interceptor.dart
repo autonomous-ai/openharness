@@ -54,7 +54,7 @@ class BearerAuthInterceptor extends Interceptor {
       handler.resolve(await _dio.fetch<dynamic>(options));
     } catch (error) {
       options.extra[retryErrorKey] = error;
-      // The refresh itself failed, so the 401 is the honest answer to hand back.
+      // The refresh failed, or the request sent again with the new token did: the 401 is handed back, with why.
       handler.next(response);
     }
   }

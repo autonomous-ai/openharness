@@ -499,8 +499,10 @@ class ApiClient {
 
   // -- voice (backend only: the viewer's own SSO session signs it) --
 
-  /// A take's upload with no byte moving for this long is given up.
-  static const uploadStall = Duration(seconds: 20);
+  /// A take's upload with no byte moving for this long is given up. The system takes up to about 1 MB ahead of the
+  /// network, so a slow upload that moves shows in jumps: at 200 kbit/s it was silent for up to 16 s, longer on a
+  /// slower link.
+  static const uploadStall = Duration(seconds: 60);
 
   /// The longest a take's upload may run while it moves: the backend ends a request at 5 minutes.
   static const uploadLimit = Duration(minutes: 4, seconds: 30);
@@ -557,8 +559,8 @@ class ApiClient {
         limit?.cancel();
         limit = null;
       }
-      // The last bytes are handed over before they have left, and nothing tells when they do: the
-      // answer's own wait is added then.
+      // The last bytes are handed over before they have left, and nothing tells when they do. Only
+      // this timer gets the answer's own wait then: the limit is on the upload, and has ended.
       final wait = sent < total ? uploadStall : uploadStall + answerWait;
       stall = Timer(wait, () => upload.cancel(_stalled));
     }

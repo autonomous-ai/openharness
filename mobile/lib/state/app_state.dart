@@ -2813,6 +2813,10 @@ class AppNotifier extends ChangeNotifier {
   /// Everything a sign-out does, whoever asked for it. [reason] is what the welcome screen says
   /// ([signedOutReason]): null when the person chose it.
   Future<void> _endSession({String? reason}) async {
+    // First, before anything is waited for: what this person said is not sent once they sign out, and its audio goes with
+    // the session (#5723, design §1).
+    agentVoices.clear();
+    VoiceInputController.forgetKeptTakes();
     // Chosen by the person, the sign-out is itself a step's end ("Not you? Sign out"): end the steps
     // it abandons, then send what is queued while the session can still send it — the queue goes
     // with the account.
@@ -2838,9 +2842,6 @@ class AppNotifier extends ChangeNotifier {
     // sign-in code: held for the sign-in it asked for, not the one after this.
     pendingPairing = null;
     pendingComputerSignIn = null;
-    // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
-    agentVoices.clear();
-    VoiceInputController.forgetKeptTakes();
     // The Settings row's usage figure was this account's — see [lastUsageRead]. Here, before the
     // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
     lastUsageRead.value = null;

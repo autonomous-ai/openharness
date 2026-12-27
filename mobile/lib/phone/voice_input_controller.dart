@@ -291,10 +291,11 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _dropKept();
   }
 
-  /// The keyboard comes up while the take is tried again: one input at a time, so the tries end
-  /// and the take is kept, for a tap on the mic.
+  /// The keyboard comes up: one input at a time. A take with the backend stops there and is kept, for a tap on the mic,
+  /// and one still recorded is dropped. A kept take and words held stay.
   void setAside() {
-    if (tryingAgain) _upload?.cancel(_setAside);
+    if (_status == VoiceInputStatus.transcribing) _upload?.cancel(_setAside);
+    if (_recording) _dropTake();
   }
 
   /// The microphone is open for a take, or opening.
@@ -632,22 +633,24 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Nothing while a send is on its way: those words are already the message,
   /// and handing them to the keyboard too would put them in the prompt twice.
   ///
-  /// The keyboard does not wait out the tries of an upload that failed, and a take tried again or
-  /// kept stays kept.
-  Future<String> takeTranscript() async {
+  /// The keyboard does not wait out the tries of an upload that failed, and a take with the backend
+  /// or kept stays kept. Words that cannot be typed now, as [canType] says once they are here, stay
+  /// held for the mic.
+  Future<String> takeTranscript({bool Function()? canType}) async {
     if (_isSending) return '';
     if (_status == VoiceInputStatus.listening) {
       _keyboardWaits = true;
-      await _transcribeTake();
-      _keyboardWaits = false;
+      try {
+        await _transcribeTake();
+      } finally {
+        _keyboardWaits = false;
+      }
     }
+    if (_status == VoiceInputStatus.transcribing) setAside();
     final text = transcript;
+    if (text.isNotEmpty && canType?.call() == false) return '';
     _heard = '';
-    if (tryingAgain) {
-      setAside();
-    } else if (_kept == null) {
-      clear();
-    }
+    if (_kept == null && _status != VoiceInputStatus.transcribing) clear();
     return text;
   }
 
@@ -672,6 +675,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final language = _language.value;
     _takeLimit?.cancel();
     _takeClock?.stop();
+    // Before anything is waited for: the keyboard, or a take called off, stops it wherever it is.
+    final cancel = _upload = CancelToken();
     _setStatus(VoiceInputStatus.transcribing);
     final stream = _stream;
     _stall?.cancel();
@@ -713,7 +718,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         );
         return _Take.failed;
       }
-      final cancel = _upload = CancelToken();
+      if (cancel.cancelError case final error?) throw error;
       final heard = await _hear(recording, stream, language, cancel, take);
       _report(stream, heard.end, recording.length);
       if (identical(_stream, stream)) _stream = null;
@@ -812,7 +817,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       final words = await _words(recording, null, language, cancel, take);
       return (words: words, end: 'batch', refusal: null);
     }
-    final end = await stream.finish();
+    final end = await Future.any([
+      stream.finish(),
+      cancel.whenCancel.then<VoiceStreamEnd>((error) => throw error),
+    ]);
     // Called off while the stream finished: nothing more goes up for it.
     if (take != _take) return (words: '', end: 'cancel', refusal: null);
     switch (end) {

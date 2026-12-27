@@ -3598,8 +3598,7 @@ class _TerminalPageState extends State<TerminalPage>
         widget.isActive &&
         !_chatMicInSight &&
         !(_keyboardDismissing && _messageBoxLetGo)) {
-      // A take being tried again is kept, not dropped.
-      widget.voice.tryingAgain ? widget.voice.setAside() : widget.voice.clear();
+      widget.voice.setAside();
     }
     // Search's keyboard has finished leaving: the terminal may read the
     // keyboard as its own again. See [_heldForSearch].
@@ -3745,9 +3744,11 @@ class _TerminalPageState extends State<TerminalPage>
     // once it is up — felt now, and said above the mic meanwhile ([_attaching]), so the wait is
     // not taken for a tap that missed.
     if (!session.acceptsInput) HapticFeedback.selectionClick();
-    final heard = await widget.voice.takeTranscript();
+    final heard = await widget.voice.takeTranscript(
+      canType: () => mounted && session.acceptsInput,
+    );
     if (!mounted) return;
-    if (heard.isNotEmpty && session.acceptsInput) {
+    if (heard.isNotEmpty) {
       // Said in the first session, where they replace its task: here too, and the one that
       // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
       if (_clearsFirstTask(session)) {

@@ -443,6 +443,16 @@ void main() {
     },
   );
 
+  test('words the terminal cannot take are held, not handed over', () async {
+    backend.replies.add('ship it');
+    await voice.startListening();
+    await voice.stopListening();
+
+    expect(await voice.takeTranscript(canType: () => false), isEmpty);
+    expect(voice.transcript, 'ship it');
+    expect(await voice.takeTranscript(canType: () => true), 'ship it');
+  });
+
   test('words already on their way are not handed to the keyboard', () async {
     backend.replies.add('ship it');
     await voice.startListening();

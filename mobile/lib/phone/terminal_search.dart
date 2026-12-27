@@ -532,6 +532,7 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
                                             VoiceInputStatus.listening ||
                                         voice.status ==
                                             VoiceInputStatus.starting,
+                                    retry: voice.kept != null,
                                     onTap: () => _talk(voice),
                                   ),
                                 ),
@@ -632,29 +633,34 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   /// The field's mic: talk, and what was said becomes the query.
   void _talk(VoiceInputController voice) {
     if (voice.status == VoiceInputStatus.listening) {
-      unawaited(
-        voice.submit((text) async {
-          if (!mounted) return false;
-          final query = text.trim().replaceAll(RegExp(r'[.!?]+$'), '');
-          // ⚠️ A search started by voice is a search, field tapped or not. The field no longer
-          // takes focus on opening, so without this a spoken query left [_searching] off: a row
-          // that then narrowed the search (a project, a machine) moved the query without the
-          // field following, and Back closed Find instead of stepping out of the narrowing.
-          if (!_searching) setState(() => _searching = true);
-          _controller.value = TextEditingValue(
-            text: query,
-            selection: TextSelection.collapsed(offset: query.length),
-          );
-          _search.setQuery(query);
-          return true;
-        }),
-      );
+      unawaited(voice.submit(_searchFor));
+      return;
+    }
+    // A take kept on the page: the tap sends it here, as in the new-agent field. A new take would drop it.
+    if (voice.kept != null) {
+      unawaited(voice.retryKept(_searchFor));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
       beginWords(voice);
       unawaited(voice.startListening());
     }
+  }
+
+  Future<bool> _searchFor(String text) async {
+    if (!mounted) return false;
+    final query = text.trim().replaceAll(RegExp(r'[.!?]+$'), '');
+    // ⚠️ A search started by voice is a search, field tapped or not. The field no longer
+    // takes focus on opening, so without this a spoken query left [_searching] off: a row
+    // that then narrowed the search (a project, a machine) moved the query without the
+    // field following, and Back closed Find instead of stepping out of the narrowing.
+    if (!_searching) setState(() => _searching = true);
+    _controller.value = TextEditingValue(
+      text: query,
+      selection: TextSelection.collapsed(offset: query.length),
+    );
+    _search.setQuery(query);
+    return true;
   }
 }
 
