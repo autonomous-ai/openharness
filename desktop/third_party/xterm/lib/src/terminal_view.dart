@@ -209,7 +209,13 @@ class TerminalViewState extends State<TerminalView> {
   late final _echoHold = ImeEchoHold(onExpired: _showPreview);
 
   /// Keys the terminal answers wait here for the letters typed before them (#6292).
-  final _keyOrder = KeyOrder();
+  late final _keyOrder = KeyOrder(
+    whenTyped: (typed) {
+      final editor = _customTextEditKey.currentState;
+      if (editor == null) return typed();
+      editor.whenTyped(typed);
+    },
+  );
 
   bool _disposed = false;
 
@@ -257,7 +263,7 @@ class TerminalViewState extends State<TerminalView> {
         final currentTerminal = widget.terminal;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !identical(widget.terminal, currentTerminal)) return;
-          _customTextEditKey.currentState?.resetEditingState();
+          _customTextEditKey.currentState?.resetEditingState(dropMarked: true);
         });
       }
     }
@@ -805,6 +811,7 @@ class TerminalViewState extends State<TerminalView> {
       return;
     }
     _keyOrder.leftToPlatform();
+    _customTextEditKey.currentState?.handedOn(event.character);
   }
 
   /// The terminal a key pressed now goes to when its turn comes: this view's, while it shows the

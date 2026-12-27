@@ -17,7 +17,7 @@ import 'package:harness/widgets/terminal_composer.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import 'keymap_host_test.dart' show key;
-import 'support/input_platform.dart';
+import 'support/engine_input.dart';
 import 'support/late_field_read.dart';
 import 'swarm_state_test.dart' show createApp;
 import 'terminal_clipboard_test.dart' show mount;
@@ -218,17 +218,14 @@ void main() {
   }
 
   group('keys held for a letter on its way (#6292)', () {
-    Future<InputPlatform> letterOnItsWay(WidgetTester tester) async {
+    // Keys that reach the app before their letter's text, as on Linux, with the Mac's chords.
+    Future<EngineInput> letterOnItsWay(WidgetTester tester) async {
       await tester.tap(find.byType(TerminalView));
       // Past the tap's wait for a second one.
       await tester.pump(const Duration(milliseconds: 400));
-      final platform = InputPlatform(tester);
+      final platform = EngineInput(tester, 'macos', oneKeyAtATime: false);
       expect(
-        await tester.sendKeyEvent(
-          LogicalKeyboardKey.keyA,
-          character: 'a',
-          platform: 'macos',
-        ),
+        await platform.press(LogicalKeyboardKey.keyA, character: 'a'),
         isFalse,
         reason: 'the input method types it',
       );
@@ -243,7 +240,7 @@ void main() {
       expect(sent, isEmpty, reason: 'held for the letter');
       await paste(tester);
       expect(sent, ['keys \r'], reason: 'a paste waits for nothing typed');
-      await platform.key('a');
+      await platform.run();
       await answer(tester, 'late');
       expect(sent, ['keys \r', 'paste late', 'keys a']);
     });
@@ -252,7 +249,7 @@ void main() {
       final platform = await letterOnItsWay(tester);
       await key(tester, LogicalKeyboardKey.backspace, cmd: true);
       expect(sent, isEmpty, reason: 'held for the letter');
-      await platform.key('a');
+      await platform.run();
       await wait(tester);
       expect(sent, ['keys a\x15']);
     });

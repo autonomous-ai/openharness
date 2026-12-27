@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm/xterm.dart';
 
+import 'support/engine_input.dart';
 import 'support/input_platform.dart';
 
 /// A letter goes to the app as a key first, which the app leaves to the input method, and comes
@@ -47,60 +48,6 @@ void main() {
     );
   }
 
-  for (final (os, variant) in [
-    ('linux', TargetPlatform.linux),
-    ('macos', TargetPlatform.macOS),
-    ('windows', TargetPlatform.windows),
-  ]) {
-    testWidgets('Return pressed while a letter is on its way goes after it', (
-      tester,
-    ) async {
-      await mount(tester);
-      await platform.type('fi');
-      await letterKey(tester, LogicalKeyboardKey.keyX, 'x', os);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: os);
-      await tester.pump();
-      await platform.key('x');
-      await tester.pump();
-      expect(typedLine(sent), 'fix\r');
-    }, variant: TargetPlatformVariant.only(variant));
-  }
-
-  testWidgets(
-    'Backspace pressed while a letter is on its way takes that letter',
-    (tester) async {
-      await mount(tester);
-      await platform.type('fi');
-      await letterKey(tester, LogicalKeyboardKey.keyX, 'x', 'linux');
-      await tester.sendKeyEvent(
-        LogicalKeyboardKey.backspace,
-        platform: 'linux',
-      );
-      await tester.pump();
-      await platform.key('x');
-      await tester.pump();
-      expect(typedLine(sent), 'fi');
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
-
-  testWidgets(
-    'a letter whose value never comes holds Return 100 ms at most, and still goes after it',
-    (tester) async {
-      await mount(tester);
-      await platform.type('fi');
-      await letterKey(tester, LogicalKeyboardKey.keyX, 'x', 'linux');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'linux');
-      await tester.pump(const Duration(milliseconds: 99));
-      expect(typedLine(sent), 'fi', reason: 'held for the letter');
-      await tester.pump(const Duration(milliseconds: 2));
-      expect(typedLine(sent), 'fi\r', reason: 'the longest wait ran out');
-      await platform.key('x');
-      expect(sent.join(), 'fi\rx', reason: 'nothing is dropped');
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.linux),
-  );
-
   group('a stop never waits', () {
     testWidgets('Esc goes at once while a letter is on its way', (
       tester,
@@ -141,47 +88,6 @@ void main() {
   });
 
   group('order and count', () {
-    testWidgets('a held-down Backspace behind letters on their way', (
-      tester,
-    ) async {
-      await mount(tester);
-      await platform.type('ls');
-      await letterKey(tester, LogicalKeyboardKey.keyA, 'a', 'linux');
-      await letterKey(tester, LogicalKeyboardKey.keyB, 'b', 'linux');
-      await tester.sendKeyDownEvent(
-        LogicalKeyboardKey.backspace,
-        platform: 'linux',
-      );
-      await tester.sendKeyRepeatEvent(
-        LogicalKeyboardKey.backspace,
-        platform: 'linux',
-      );
-      await tester.sendKeyRepeatEvent(
-        LogicalKeyboardKey.backspace,
-        platform: 'linux',
-      );
-      await tester.sendKeyUpEvent(
-        LogicalKeyboardKey.backspace,
-        platform: 'linux',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'linux');
-      await letterKey(tester, LogicalKeyboardKey.keyC, 'c', 'linux');
-      await platform.type('abc');
-      expect(sent.join(), 'lsab\x7f\x7f\x7f\rc');
-    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
-
-    testWidgets('a fast run of Return and letters', (tester) async {
-      await mount(tester);
-      await letterKey(tester, LogicalKeyboardKey.keyA, 'a', 'windows');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
-      await letterKey(tester, LogicalKeyboardKey.keyB, 'b', 'windows');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
-      await platform.key('a');
-      await platform.key('b');
-      expect(sent.join(), 'a\r\rb\r');
-    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
-
     testWidgets('Return behind a Backspace macOS deletes itself', (
       tester,
     ) async {
@@ -200,22 +106,6 @@ void main() {
       expect(sent.join(), 'fi\x7f\r');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
-
-  testWidgets('a letter typed after a held Return has its own 100 ms', (
-    tester,
-  ) async {
-    await mount(tester);
-    await letterKey(tester, LogicalKeyboardKey.keyA, 'a', 'windows');
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
-    await tester.pump(const Duration(milliseconds: 50));
-    await letterKey(tester, LogicalKeyboardKey.keyB, 'b', 'windows');
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'windows');
-    await tester.pump(const Duration(milliseconds: 30));
-    await platform.key('a');
-    await tester.pump(const Duration(milliseconds: 25));
-    await platform.key('b');
-    expect(sent.join(), 'a\rb\r');
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets(
     'a letter held down on macOS opens the accent menu: its repeats are not waited for',
@@ -319,56 +209,131 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
-  group('a value that cancels a delete still on its way', () {
-    Future<void> selectors(WidgetTester tester, List<String> names) {
-      final client =
-          tester.testTextInput.log
-                  .lastWhere((call) => call.method == 'TextInput.setClient')
-                  .arguments[0]
-              as int;
-      return tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        SystemChannels.textInput.name,
-        SystemChannels.textInput.codec.encodeMethodCall(
-          MethodCall('TextInputClient.performSelectors', [client, names]),
-        ),
-        (_) {},
-      );
+  group('in the engine\'s order', () {
+    late EngineInput engine;
+
+    Future<void> mountEngine(WidgetTester tester, String os) async {
+      await mount(tester);
+      engine = EngineInput(tester, os);
     }
 
-    testWidgets('Telex: Return held behind w goes once ư is in', (
+    Future<void> press(LogicalKeyboardKey key) => engine.press(key);
+
+    for (final (os, variant) in [
+      ('linux', TargetPlatform.linux),
+      ('macos', TargetPlatform.macOS),
+      ('windows', TargetPlatform.windows),
+    ]) {
+      testWidgets('Return pressed while a letter is on its way goes after it', (
+        tester,
+      ) async {
+        await mountEngine(tester, os);
+        await engine.letters('fi');
+        await engine.run();
+        await engine.letters('x');
+        await press(LogicalKeyboardKey.enter);
+        await engine.run();
+        expect(sent.join(), 'fix\r');
+      }, variant: TargetPlatformVariant.only(variant));
+    }
+
+    testWidgets(
+      'Backspace pressed while a letter is on its way takes that letter',
+      (tester) async {
+        await mountEngine(tester, 'linux');
+        await engine.letters('fi');
+        await engine.run();
+        await engine.letters('x');
+        await press(LogicalKeyboardKey.backspace);
+        await engine.run();
+        expect(typedLine(sent), 'fi');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets(
+      'a key that types nothing holds Return only until the platform has typed it',
+      (tester) async {
+        await mountEngine(tester, 'linux');
+        await engine.letters('fi');
+        await engine.run();
+        await engine.press(
+          LogicalKeyboardKey.keyX,
+          character: 'x',
+          types: (_) => null,
+        );
+        await press(LogicalKeyboardKey.enter);
+        await tester.pump(const Duration(seconds: 1));
+        expect(sent.join(), 'fi', reason: 'no clock lets Return go');
+        await engine.run();
+        expect(sent.join(), 'fi\r');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets('a held-down Backspace behind letters on their way', (
       tester,
     ) async {
-      await mount(tester);
-      await platform.type('tu');
-      await letterKey(tester, LogicalKeyboardKey.keyW, 'w', 'macos');
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+      await mountEngine(tester, 'linux');
+      await engine.letters('ls');
+      await engine.run();
+      await engine.letters('ab');
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.backspace,
+        platform: 'linux',
+      );
+      for (var repeat = 0; repeat < 2; repeat++) {
+        await tester.sendKeyRepeatEvent(
+          LogicalKeyboardKey.backspace,
+          platform: 'linux',
+        );
+      }
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.backspace,
+        platform: 'linux',
+      );
+      await press(LogicalKeyboardKey.enter);
+      await engine.letters('c');
+      await engine.run();
+      expect(sent.join(), 'lsab\x7f\x7f\x7f\rc');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a fast run of Return and letters', (tester) async {
+      await mountEngine(tester, 'linux');
+      await engine.letters('a');
+      await press(LogicalKeyboardKey.enter);
+      await press(LogicalKeyboardKey.enter);
+      await engine.letters('b');
+      await press(LogicalKeyboardKey.enter);
+      await engine.run();
+      expect(sent.join(), 'a\r\rb\r');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('Telex on macOS: Return behind w goes once ư is in', (
+      tester,
+    ) async {
+      await mountEngine(tester, 'macos');
+      await engine.letters('tu');
       // Telex takes the `u` back itself and puts `ư` in its place.
-      await selectors(tester, ['deleteBackward:']);
-      await platform.replace('tư');
-      expect(typedLine(sent), 'tư\r');
-      await tester.pump(const Duration(milliseconds: 200));
+      await engine.press(
+        LogicalKeyboardKey.keyW,
+        character: 'w',
+        types: (engine) => engine.reshape(1, 'ư'),
+      );
+      await press(LogicalKeyboardKey.enter);
       expect(typedLine(sent), 'tư\r');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     testWidgets('a busy Mac: the line is not typed again after Return', (
       tester,
     ) async {
-      await mount(tester);
-      await platform.type('fi');
-      await tester.sendKeyEvent(
-        LogicalKeyboardKey.backspace,
-        platform: 'macos',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
-      await letterKey(tester, LogicalKeyboardKey.keyX, 'x', 'macos');
-      await platform.key('x', hearFirst: false);
+      await mountEngine(tester, 'macos');
+      await engine.letters('fi');
+      await press(LogicalKeyboardKey.backspace);
+      await press(LogicalKeyboardKey.enter);
+      await engine.letters('x');
       await tester.pump(const Duration(milliseconds: 200));
-      expect(
-        '\r'.allMatches(sent.join()).length,
-        1,
-        reason: sent.join().replaceAll('\r', r'\r'),
-      );
-      expect(sent.join(), isNot(contains('\rfi')));
+      expect(sent.join(), 'fi\x7f\rx');
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 

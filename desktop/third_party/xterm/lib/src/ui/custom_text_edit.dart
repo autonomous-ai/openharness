@@ -38,8 +38,11 @@ class CustomTextEdit extends StatefulWidget {
 
   final KeyEventResult Function(FocusNode, KeyEvent) onKeyEvent;
 
-  /// Called once the platform's input for a key it was left ([onKeyEvent] not handling it) has
-  /// been applied: an editing value, or a native delete.
+  /// Called once the platform's text for a key it was left ([onKeyEvent] not handling it) has
+  /// been applied: a value that changes the text with nothing marked, or a native delete. A
+  /// marked value is not a key's text yet: a dead key gives one, and its letter the text. Nor is
+  /// one that only removes typed text: an input method that edits around the caret (Telex by
+  /// surrounding text) deletes first, then commits, both for one key.
   final VoidCallback? onArrived;
 
   final FocusNode focusNode;
@@ -91,6 +94,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   @override
   void dispose() {
     widget.focusNode.removeListener(_onFocusChange);
+    // The view going away sends what its keys hold itself (TerminalView.dispose).
+    _whenTyped.clear();
     _closeInputConnectionIfNeeded();
     _semanticEditingState.dispose();
     super.dispose();
@@ -187,69 +192,134 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
     _cancelPendingDeletes();
     _currentEditingState = next;
     _semanticEditingState.value = next;
-    _setPlatformState(next);
     _syncTerminalText(next.text);
+    _setPlatformState(next);
   }
 
   /// Clears the native input buffer after the terminal accepts a command.
   /// It intentionally stays intact between ordinary key presses: Vietnamese
   /// Telex needs the preceding `u` available to convert it into `ư`.
-  void resetEditingState() {
+  ///
+  /// While the platform may still type on its buffer, or a word is marked there, the emptying
+  /// waits until it can't: the line just sent is sealed meanwhile ([_sealed]).
+  ///
+  /// [dropMarked] is for a pane that turns to another agent: a word marked there was the old
+  /// agent's and must never reach the new one, so the emptying drops it (a platform drops what
+  /// it marked when the app sets a buffer with nothing marked) instead of waiting for it.
+  void resetEditingState({bool dropMarked = false}) {
     _cancelPendingDeletes();
-    _currentEditingState = _initEditingState.copyWith();
-    _semanticEditingState.value = _currentEditingState;
-    _terminalText = _currentEditingState.text;
-    widget.onComposing(null, 0);
-    _setPlatformState(_currentEditingState);
+    final marked = _currentEditingState.composing;
+    if (dropMarked && marked.isValid && !marked.isCollapsed) {
+      _currentEditingState = TextEditingValue(
+        text: _currentEditingState.text
+            .replaceRange(marked.start, marked.end, ''),
+        selection: TextSelection.collapsed(offset: marked.start),
+      );
+      _semanticEditingState.value = _currentEditingState;
+      widget.onComposing(null, 0);
+    }
+    final connection = _connection;
+    if (connection == null || !connection.attached || _quiet) {
+      _resetWaiting = false;
+      _setWaiting = false;
+      _sealed = 0;
+      _currentEditingState = _initEditingState.copyWith();
+      _semanticEditingState.value = _currentEditingState;
+      _terminalText = _currentEditingState.text;
+      widget.onComposing(null, 0);
+      if (connection != null && connection.attached) {
+        connection.setEditingState(_currentEditingState);
+      }
+      return;
+    }
+    _sealed = _terminalText.length;
+    _resetWaiting = true;
+    _setWaiting = false;
+    if (!_allTyped) _ask();
   }
 
-  /// Texts the platform's buffer may still hold, oldest first, while a value the app set is on
-  /// its way to it; the last is the newest the app set. Each carries the number of the app's set
-  /// that gave it (typing keeps the number of the buffer it was typed on). Empty when nothing is
-  /// on its way.
+  /// The app sets the platform's buffer after Return, for its own space on macOS, for a delete it
+  /// answered, for another agent's line. A key the platform still has to type when such a set
+  /// reaches it is typed on the buffer it had, and its value read on the new one sent the line
+  /// again or took letters back with the next key (#6291, #6321). So the app changes the buffer
+  /// only when nothing more can be typed on the one the platform has: every key it left to the
+  /// platform typed, and no word marked. Then every value is on the one buffer the app knows.
   ///
-  /// The app sets the buffer after Return, for its own space on macOS, for a delete it answered,
-  /// for another agent's line. The platform takes that value as a message, and a key it takes
-  /// first comes on the buffer it had: under load the line just sent arrived again, then went
-  /// with the next key, that letter with it ([_typedOn]).
-  final _platformTexts = <({String text, int set})>[];
+  /// On macOS and Windows that always holds between keys: their engines hand the app a key only
+  /// once the one before it is typed. Linux's hands keys on as they are pressed, so there the app
+  /// asks the platform a question after the keys it left to it ([whenTyped]).
+  static bool get _keysWaitForTheirText =>
+      kIsWeb || defaultTargetPlatform != TargetPlatform.linux;
 
-  /// Bounds [_platformTexts]: a platform that never answers cannot grow it.
-  static const _maxPlatformTexts = 8;
-
-  /// Asked of the platform after a set, it answers no platform: the answer, a refusal, still
-  /// comes after everything the platform sent before it took that set ([_heardAfter]).
+  /// Asked of the platform, it answers no platform: the answer, a refusal, comes after every key
+  /// the app answered before asking, since the platform takes the app's answers, sets and
+  /// questions in the order they were sent, and types a key when the answer to it comes up.
   static const _heardMethod = 'TextInput.harnessHeard';
 
-  /// The app's sets so far, numbering [_platformTexts].
-  int _sets = 0;
+  /// Keys left to the platform so far ([handedOn]), and how many of them it has surely typed.
+  int _handedOn = 0;
+  int _typed = 0;
 
-  /// The platform's buffer as last reported, when nothing the app set is on its way.
-  late String _platformText = _initEditingState.text;
+  /// Whether a [whenTyped] question has not been answered yet, and who waits for its answer.
+  bool _asking = false;
+  final _whenTyped = <({int upTo, VoidCallback typed})>[];
 
-  /// Sets the platform's buffer to [value], remembering what it held until it has taken it.
-  void _setPlatformState(TextEditingValue value) {
-    final connection = _connection;
-    if (connection == null || !connection.attached) return;
-    final before =
-        _platformTexts.isEmpty ? _platformText : _platformTexts.last.text;
-    connection.setEditingState(value);
-    if (value.text == before) return;
-    if (_platformTexts.isEmpty) _platformTexts.add((text: before, set: _sets));
-    final set = ++_sets;
-    _platformTexts.add((text: value.text, set: set));
-    if (_platformTexts.length > _maxPlatformTexts) _platformTexts.removeAt(0);
-    _heardAfter(connection, set);
+  /// A set of the buffer waiting until nothing more can be typed on the platform's: an emptying
+  /// after Return, or the app's own buffer.
+  bool _resetWaiting = false;
+  bool _setWaiting = false;
+
+  /// Where an emptying after Return waits: the length of [_terminalText] the terminal has already
+  /// taken as a sent line. No change before it reaches the terminal (#6321): an input method that
+  /// still sees the sent word may reshape it (Telex `viet`, Return, `j`).
+  int _sealed = 0;
+
+  /// The characters of keys left to the platform whose text has not come yet, oldest first, and
+  /// the one a value that just came answers: a value that only changes sealed text gives the
+  /// terminal its key's own character, so nothing typed is eaten.
+  final _keysOut = <String>[];
+  static const _maxKeysOut = 16;
+  String? _valueKey;
+
+  /// A key was left to the platform: its text is on its way, typed on the buffer it has now.
+  void handedOn(String? character) {
+    _handedOn++;
+    if (_keysOut.length >= _maxKeysOut) _keysOut.removeAt(0);
+    _keysOut.add(character ?? '');
   }
 
-  /// Once the platform answers a question asked after [set], it has taken that set: messages to
-  /// it arrive in order, and its answer after everything it sent first. From then on it types on
-  /// that buffer or a later one.
-  void _heardAfter(TextInputConnection connection, int set) {
+  /// Calls [typed] once the platform has typed every key left to it so far. Answers come in
+  /// order, so a later one also ends what an earlier one would have; closing the input drops
+  /// the question with the input, and whoever waits ends there (KeyOrder.flush).
+  void whenTyped(VoidCallback typed) {
+    _whenTyped.add((upTo: _handedOn, typed: typed));
+    _ask();
+  }
+
+  bool get _allTyped => _keysWaitForTheirText || _typed == _handedOn;
+
+  bool get _quiet =>
+      _allTyped &&
+      _currentEditingState.composing.isCollapsed &&
+      _pendingDeleteSelectors == 0;
+
+  void _ask() {
+    if (_asking) return;
+    final connection = _connection;
+    if (connection == null || !connection.attached) {
+      _typed = _handedOn;
+      _answered();
+      return;
+    }
+    _asking = true;
+    final upTo = _handedOn;
     void heard() {
       if (!identical(connection, _connection)) return;
-      _platformTexts.removeWhere((buffer) => buffer.set < set);
-      if (_platformTexts.length < 2) _platformTexts.clear();
+      _asking = false;
+      if (upTo > _typed) _typed = upTo;
+      // Every key is typed: none is still owed a value, whatever an input method sent for each.
+      if (_typed == _handedOn) _keysOut.clear();
+      _answered();
     }
 
     SystemChannels.textInput
@@ -257,51 +327,60 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
         .then((_) => heard(), onError: (Object _) => heard());
   }
 
-  /// The buffer the platform typed [value] on, when that is an older one than the app set last
-  /// and the platform may not have taken the newer one yet: the one it changes least, the newest
-  /// on a tie. Null when it is the newest one, and then nothing older is on its way any more.
-  ///
-  /// A platform reports a change, so a buffer [value] equals is not the one it typed on.
-  String? _typedOn(TextEditingValue value) {
-    final text = value.text;
-    _platformText = text;
-    if (_platformTexts.isEmpty) return null;
-    final newest = _platformTexts.length - 1;
-    var best = newest;
-    var bestCost = _TextEdit.between(_platformTexts[newest].text, text).size;
-    for (var index = newest - 1; index >= 0; index--) {
-      final base = _platformTexts[index].text;
-      if (base == text) continue;
-      final cost = _TextEdit.between(base, text).size;
-      if (cost < bestCost) {
-        best = index;
-        bestCost = cost;
-      }
+  void _answered() {
+    // Only who waits for keys the answer covers: a key left after the question was asked waits
+    // for the next one.
+    final done = [
+      for (final waiter in _whenTyped)
+        if (waiter.upTo <= _typed || _keysWaitForTheirText) waiter,
+    ];
+    _whenTyped.removeWhere(done.contains);
+    for (final waiter in done) {
+      waiter.typed();
     }
-    if (best == newest) {
-      _platformTexts.clear();
-      return null;
+    _setWhenQuiet();
+    if (_whenTyped.isNotEmpty ||
+        (!_allTyped && (_resetWaiting || _setWaiting))) {
+      _ask();
     }
-    final base = _platformTexts[best];
-    // The platform holds [value] now, and still takes what the app set after [base]. Marked text
-    // reaches the terminal only once committed, so until then [base] stands for it.
-    final held = value.composing.isCollapsed ? text : base.text;
-    _platformTexts.replaceRange(0, best + 1, [(text: held, set: base.set)]);
-    return base.text;
   }
 
-  /// A value the platform typed on [base], a buffer the app has since set over. What it changed
-  /// there is new typing and goes to the terminal; the platform takes the app's buffer next, so
-  /// the mirror stays on that one.
-  ///
-  /// Marked text there goes nowhere: what the input method commits of it comes on [base] too,
-  /// or on the app's buffer once the platform has taken it.
-  void _applyTypedOn(String base, TextEditingValue value) {
-    _cancelPendingDeletes();
-    if (!value.composing.isCollapsed) return;
-    final edit = _TextEdit.between(base, value.text);
-    if (edit.removed.isNotEmpty) widget.onDelete(edit.removed.runes.length);
-    if (edit.inserted.isNotEmpty) widget.onInsert(edit.inserted);
+  /// Sets the platform's buffer to [value], now or once nothing more can be typed on its own.
+  void _setPlatformState(TextEditingValue value) {
+    final connection = _connection;
+    if (connection == null || !connection.attached) return;
+    if (_quiet && !_resetWaiting) {
+      connection.setEditingState(value);
+      return;
+    }
+    _setWaiting = true;
+    _setWhenQuiet();
+    if (!_allTyped) _ask();
+  }
+
+  /// Sends what waits for the platform's buffer, once nothing more can be typed on it.
+  void _setWhenQuiet() {
+    if (!(_resetWaiting || _setWaiting) || !_quiet) return;
+    final connection = _connection;
+    final reset = _resetWaiting;
+    _resetWaiting = false;
+    _setWaiting = false;
+    if (reset) {
+      // What was typed after the seal stays, so an input method still reads the word it is in.
+      final text = _currentEditingState.text;
+      final live = _sealed < text.length ? text.substring(_sealed) : '';
+      _sealed = 0;
+      final init = _initEditingState.text;
+      _currentEditingState = TextEditingValue(
+        text: '$init$live',
+        selection: TextSelection.collapsed(offset: init.length + live.length),
+      );
+      _semanticEditingState.value = _currentEditingState;
+      _terminalText = _currentEditingState.text;
+    }
+    if (connection != null && connection.attached) {
+      connection.setEditingState(_currentEditingState);
+    }
   }
 
   void setEditableRect(Rect rect, Rect caretRect) {
@@ -322,6 +401,12 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   KeyEventResult _onKeyEvent(FocusNode focusNode, KeyEvent event) {
+    // A delete the platform asked for before this key goes to it before the app answers the key,
+    // so the key is typed on the buffer that delete left.
+    if (_deleteSelectorTimer case final timer?) {
+      timer.cancel();
+      _flushPendingDeleteSelectors();
+    }
     if (_currentEditingState.composing.isCollapsed) {
       return widget.onKeyEvent(focusNode, event);
     }
@@ -397,13 +482,18 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       // start on the same empty buffer: what changed this side while no connection was open (a
       // space typed as the pane took no keys) never reached the platform, and its next value
       // read against it deleted a letter nobody deleted.
-      _platformTexts.clear();
-      _platformText = _initEditingState.text;
+      _typed = _handedOn;
+      _asking = false;
+      _resetWaiting = false;
+      _setWaiting = false;
+      _sealed = 0;
       _cancelPendingDeletes();
       _currentEditingState = _initEditingState.copyWith();
       _semanticEditingState.value = _currentEditingState;
       _terminalText = _currentEditingState.text;
       _connection!.setEditingState(_initEditingState);
+      // The old client's answer is dropped: whoever waited on it ends here.
+      _answered();
     }
   }
 
@@ -412,7 +502,10 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       _connection!.close();
       _connection = null;
     }
-    _platformTexts.clear();
+    // Nothing more comes from the closed input: whoever waits for its keys to be typed ends.
+    _asking = false;
+    _typed = _handedOn;
+    _answered();
 
     // An IME can still have a pre-edit string while focus moves to another
     // terminal. That text belongs to the old native input connection and must
@@ -468,18 +561,29 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
 
   @override
   void updateEditingValue(TextEditingValue value) {
+    final before = _currentEditingState;
     _updateEditingValue(value);
-    widget.onArrived?.call();
+    if (_isKeyText(before, value)) widget.onArrived?.call();
+  }
+
+  /// Whether [value], coming on [before], is a key's text: it changes the text, with nothing
+  /// marked, and does not only remove typed text ([onArrived]).
+  static bool _isKeyText(TextEditingValue before, TextEditingValue value) {
+    if (!value.composing.isCollapsed || value.text == before.text) return false;
+    if (!before.composing.isCollapsed) return true;
+    return _TextEdit.between(before.text, value.text).inserted.isNotEmpty;
   }
 
   void _updateEditingValue(TextEditingValue value) {
-    final typedOn = _typedOn(value);
     if (_consumeActionEcho(value)) return;
-    if (typedOn != null) return _applyTypedOn(typedOn, value);
+    _valueKey = _isKeyText(_currentEditingState, value) && _keysOut.isNotEmpty
+        ? _keysOut.removeAt(0)
+        : null;
     _applyEditingValue(
       value,
       hasTextMutation: value.text != _currentEditingState.text,
     );
+    _setWhenQuiet();
   }
 
   /// Drops the newline described by [_pendingActionEcho] and puts the native
@@ -561,12 +665,37 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
   }
 
   void _syncTerminalText(String value) {
+    if (_sealed > 0) return _syncAfterSeal(value);
     final edit = _TextEdit.between(_terminalText, value);
     if (edit.removed.isNotEmpty) {
       widget.onDelete(edit.removed.runes.length);
     }
     if (edit.inserted.isNotEmpty) {
       widget.onInsert(edit.inserted);
+    }
+    _terminalText = value;
+  }
+
+  /// What the terminal is sent of [value] while the line before [_sealed] is sealed: changes
+  /// after it go as typed; a change to the sealed line goes nowhere, but the key that made it was
+  /// typed after Return, so its own character goes (Telex `viet`, Return, `j` gives `j`).
+  void _syncAfterSeal(String value) {
+    final key = _valueKey;
+    final sealed = _terminalText.substring(0, _sealed);
+    if (value.startsWith(sealed)) {
+      final edit = _TextEdit.between(
+        _terminalText.substring(_sealed),
+        value.substring(_sealed),
+      );
+      if (edit.removed.isNotEmpty) widget.onDelete(edit.removed.runes.length);
+      if (edit.inserted.isNotEmpty) widget.onInsert(edit.inserted);
+    } else {
+      final edit = _TextEdit.between(_terminalText, value);
+      // A part of the sent line deleted around the caret: the input method commits next, in the
+      // same key, and that value gives the key's letter.
+      if (edit.inserted.isEmpty) return;
+      if (key != null && key.isNotEmpty) widget.onInsert(key);
+      _sealed = value.length;
     }
     _terminalText = value;
   }
@@ -617,6 +746,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       }
     }
     for (var index = 0; index < count; index++) {
+      // A native delete is its key's input: it owes no value any more.
+      if (_keysOut.isNotEmpty) _keysOut.removeAt(0);
       widget.onArrived?.call();
     }
   }
@@ -639,8 +770,8 @@ class CustomTextEditState extends State<CustomTextEdit> with TextInputClient {
       );
       _currentEditingState = next;
       _semanticEditingState.value = next;
-      _setPlatformState(next);
       _syncTerminalText(next.text);
+      _setPlatformState(next);
       return;
     }
 
