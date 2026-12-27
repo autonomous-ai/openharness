@@ -9910,6 +9910,13 @@ class AppNotifier extends ChangeNotifier {
   void _onConnectionStatus(String machineId, ConnectionStatus nextStatus) {
     final machine = machineStates[machineId];
     if (machine == null) return;
+    // A daemon that says why a machine asks for its link looks at the link first: "off" is then of a linked one.
+    if (machine.linkAsk != null &&
+        nextStatus == ConnectionStatus.reconnecting &&
+        _connectionOf(machineId)?.isParked == true) {
+      machine.needsLink = false;
+      _stopLinkRetry(machineId);
+    }
     // A refusal being settled against the device log ([_settleTrust]) is still connecting.
     final settling =
         nextStatus == ConnectionStatus.disconnected &&
