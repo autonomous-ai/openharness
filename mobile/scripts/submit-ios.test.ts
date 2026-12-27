@@ -2043,29 +2043,47 @@ test("the store's text is printed without control characters, its spaces kept: A
   assert.doesNotMatch(dry.out, control);
 });
 
-test('a path the stop of a long list names is printed as the store was asked for it: an id holding ESC reaches the terminal encoded', async (t) => {
-  const control = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
-  const at = '/v2/appAvailabilities/availability-1%1B[2J/territoryAvailabilities';
-  const row = (i: number) => ({
-    type: 'territoryAvailabilities', id: `ta-${i}`, attributes: { available: true }, relationships: { territory: { data: { type: 'territories', id: `T${i}` } } },
-  });
-  const rows = await rig(t, (s) => { s.availability = { id: 'availability-1\u001b[2J', availableInNewTerritories: true }; });
-  rows.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities')
-    ? { status: 200, body: { data: Array.from({ length: 201 }, (_, i) => row(i)), links: { self: `${rows.srv.url}${e.path}` } } }
-    : null);
-  const wide = await go(rows, args(rows));
-  assert.equal(wide.code, 1, wide.out);
-  assert.ok(wide.out.includes(`stopped at 1 countries: more than 200 rows in a page at ${at}`), wide.out);
-  assert.doesNotMatch(wide.out, control);
+// Ids the store sends go into the paths and queries of later requests: one of another shape would
+// send a request somewhere else (DELETE /v1/appScreenshotSets/../appStoreVersions/ver-live is a
+// DELETE of the version).
+const BAD_IDS = ['../appStoreVersions/ver-live', '..', '.', '%2e%2e', 'app-1?filter=x', 'app-1#x', 'app-1&filter[app]=x', 'a\\b', 'app-1\u001b[2J', '', 'a'.repeat(129)];
 
-  const pages = await rig(t, (s) => { s.availability = { id: 'availability-1\u001b[2J', availableInNewTerritories: true }; });
-  pages.srv.failOn = (e) => (e.path.endsWith('/territoryAvailabilities')
-    ? { status: 200, body: { data: [row(0)], links: { self: `${pages.srv.url}${e.path}`, next: `${pages.srv.url}${e.path}?cursor=1` } } }
+test("an id of another shape in the store's answer stops the run at its step, named, before it is in any path or query, and is never printed", async (t) => {
+  const control = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
+  const refused = (res: Result, step: string, id: string) => {
+    assert.equal(res.code, 1, `${JSON.stringify(id)}:\n${res.out}`);
+    assert.ok(res.out.includes(`stopped at ${step}: the store sent an id of another shape; not used`), `${JSON.stringify(id)}:\n${res.out}`);
+    if (id) assert.ok(!res.out.includes(id), res.out);
+    assert.doesNotMatch(res.out, control);
+  };
+  // The app's id, the first the store sends: in a path, and in the queries of the builds and submissions.
+  for (const id of BAD_IDS) {
+    const r = await rig(t, (s) => { s.app.id = id; });
+    const res = await go(r, args(r));
+    refused(res, '1 countries', id);
+    assert.deepEqual(res.reqs.filter((q) => q.api).map((q) => `${q.method} ${q.path}`), ['GET /v1/apps']);
+  }
+  // A set's id, read and then deleted: never asked for, in a dry run too.
+  for (const extra of [['--dry-run'], []]) {
+    const r = await rig(t, (s) => {
+      const set = s.sets.find((x) => x.displayType === 'APP_IPHONE_65');
+      assert.ok(set);
+      set.id = BAD_IDS[0];
+    });
+    const res = await go(r, args(r, ...extra));
+    refused(res, '4 save', BAD_IDS[0]);
+    assert.equal(res.reqs.filter((q) => q.path.startsWith('/v1/appStoreVersions/ver-live')).length, 0);
+    assert.equal(res.writes.length, 0);
+  }
+  // A picture's id in the answer to its reservation, the next write's path.
+  const r = await rig(t);
+  r.srv.failOn = (e) => (e.method === 'POST' && e.path === '/v1/appScreenshots'
+    ? { status: 201, body: { data: { type: 'appScreenshots', id: BAD_IDS[0], attributes: { uploadOperations: [] } } } }
     : null);
-  const long = await go(pages, args(pages));
-  assert.equal(long.code, 1, long.out);
-  assert.ok(long.out.includes(`stopped at 1 countries: more than 40 pages at ${at}`), long.out);
-  assert.doesNotMatch(long.out, control);
+  const res = await go(r, args(r));
+  refused(res, '9 pictures', BAD_IDS[0]);
+  assert.deepEqual(res.writes.filter((q) => q.path.startsWith('/v1/appStoreVersions/ver-live')).map((q) => q.method), []);
+  assert.equal(count(res, 'DELETE', /./), 0);
 });
 
 test('a set with more pictures than Apple takes stops the save, named, before any picture is fetched, in a dry run too', async (t) => {
