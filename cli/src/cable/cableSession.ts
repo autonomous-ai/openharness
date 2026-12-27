@@ -2786,7 +2786,7 @@ export class CableSession {
             !('selectionId' in msg) && !('cmd' in msg)
           const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
           this.voiceSegments = dial
-            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line) })
+            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, againByMs: VOICE_RETRY_BY_MS, log: (line) => this.log(line) })
             : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })
         }
         return

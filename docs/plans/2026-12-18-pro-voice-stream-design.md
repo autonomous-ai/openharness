@@ -286,7 +286,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
   1. sends `close` and ignores any later frame from that socket;
   2. sends the Pro `voice.partial` with `state:"batch"`;
   3. feeds the audio from that offset into a fresh `VoiceSegments`, exactly today's path: segments, gain, retries, the fallback;
-  4. joins the confirmed text, then the batch text.
+  4. joins the confirmed text, then the batch text. A rest that holds speech and comes back empty is asked for once more (`again()`), for 15 s at most and never past 55 s from the stop; then the confirmed text goes alone (#6306).
 - With no confirmed segment, the whole clip goes.
 
 **Why from the offset and not the whole clip:**
@@ -347,7 +347,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - The backend charges the whole audio on a whole `done`, and otherwise only up to the last confirmed word (§5.5).
 - The backend's finalize deadline (2 s) is shorter than the daemon's (2.5 s), so a whole `done` always lands before the daemon gives up.
 - A daemon that gives up closes first and ignores what follows.
-- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once. A whole recording sent again after a `done` with no words (`again()`, or a quiet voice, #5804) is charged twice: by the stream and by the batch route.
+- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once, but for a rest asked again after an empty answer (#6306), charged a second time when the fallback answers. A whole recording sent again after a `done` with no words (`again()`, or a quiet voice, #5804) is charged twice: by the stream and by the batch route.
 
 ### 5.5 Metering (backend)
 
