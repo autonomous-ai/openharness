@@ -4,8 +4,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/logging/app_log.dart';
+import 'package:harness_mobile/logging/install.dart';
 import 'package:harness_mobile/logging/log_export.dart';
 import 'package:harness_mobile/logging/log_file.dart';
 import 'package:harness_mobile/logging/log_stream.dart';
@@ -203,7 +206,10 @@ void main() {
         readme,
         contains('names, folders, file names, messages and addresses'),
       );
-      expect(readme, contains('<…>'));
+      expect(
+        readme,
+        contains('shown as <…>, or left out with its field or line'),
+      );
       expect(readme, contains('2 lines of an unknown kind left out'));
       // The empty line counts; the end of each file does not.
       expect(readme, contains('3 lines of error text left out'));
@@ -331,4 +337,30 @@ void main() {
     expect(kept.existsSync(), isTrue);
     expect(temporary.listSync(followLinks: false), isEmpty);
   }, skip: Platform.isWindows ? 'a link needs rights on Windows' : false);
+
+  // Under the suite's throwaway home (`flutter_test_config.dart`), never the developer's.
+  testWidgets('the app\'s start clears what a killed app left', (tester) async {
+    const paths = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(paths, (_) async => temporary.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    ours.createSync();
+    File('${ours.path}/harness-phone-logs-20261226-0900.zip').createSync();
+    final plugin = Directory('${temporary.path}/share_plus')..createSync();
+
+    installFileLogs();
+    await tester.pumpWidget(const SizedBox());
+    // The real file system answers in the real clock, the start's own steps in the test's.
+    final waited = Stopwatch()..start();
+    while (ours.existsSync() && waited.elapsed.inSeconds < 10) {
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+    }
+
+    expect(ours.existsSync(), isFalse);
+    // Android's copy is cleared on Android alone.
+    expect(plugin.existsSync(), isTrue);
+    // The start's own lines wait on a timer.
+    flushAppLog();
+  });
 }
