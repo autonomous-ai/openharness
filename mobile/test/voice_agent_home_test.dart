@@ -1,0 +1,360 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/agent_home.dart';
+import 'package:harness_mobile/phone/phone_navigation.dart';
+import 'package:harness_mobile/phone/phone_shell_scope.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_input_scope.dart';
+import 'package:harness_mobile/phone/voice_mic_action.dart';
+import 'package:harness_mobile/phone/voice_notice.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/pending_question.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
+
+import 'agent_pager_fixture.dart';
+import 'desk_fixture.dart';
+import 'voice_fakes.dart';
+
+class _HandshakenConn extends PagerConn {
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+}
+
+/// A take outlives the page it was spoken on (#6297): people move with Find, which takes that page away.
+void main() {
+  late AppNotifier app;
+  late PagerConn conn;
+  late FakeTranscriber batch;
+  late List<(VoiceInputController, FakeVoiceRecorder)> made;
+
+  final offline = DioException(
+    requestOptions: RequestOptions(path: '/api/voice/stt'),
+    type: DioExceptionType.connectionError,
+  );
+  final mic = find.byKey(const ValueKey('voice-mic'));
+
+  VoiceInputController shown(WidgetTester tester) =>
+      tester.widget<TerminalPage>(find.byType(TerminalPage)).voice;
+
+  FakeVoiceRecorder recorderOf(VoiceInputController voice) =>
+      made.firstWhere((one) => one.$1 == voice).$2;
+
+  List<(Object?, Object?)> messages() => [
+    for (final (type, payload) in conn.frames)
+      if (type == 'message') (payload['agentId'], payload['content']),
+  ];
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 8; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// [id]'s terminal answers its open, and takes input.
+  Future<void> live(WidgetTester tester, String id) async {
+    final session = app.paneOfAgent('m', id)!.session!;
+    await goLive(session);
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream-$id'
+      ..notifyListeners();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  /// Find's own way to an agent.
+  Future<void> open(WidgetTester tester, String id) async {
+    openAgent(tester.element(find.byType(TerminalPage)), app, 'm', id);
+    await settle(tester);
+    expect(tester.widget<TerminalPage>(find.byType(TerminalPage)).agentId, id);
+    await live(tester, id);
+  }
+
+  Future<void> home(WidgetTester tester, {int agents = 4}) async {
+    conn = _HandshakenConn();
+    app = await deskApp(conn);
+    addTearDown(app.dispose);
+    final machine = app.stateOf('m')!..messageOutcomeAvailable = true;
+    machine.agents = [
+      for (var i = 0; i < agents; i++)
+        Agent(
+          id: String.fromCharCode(97 + i),
+          name: String.fromCharCode(97 + i),
+          engine: 'claude',
+          project: const AgentProject(name: 'work', cwd: '/work'),
+          terminalAvailable: true,
+        ),
+    ];
+    batch = FakeTranscriber();
+    made = [];
+    final language = ValueNotifier('vi');
+    addTearDown(language.dispose);
+    final request = ValueNotifier<({String machineId, String agentId})?>((
+      machineId: 'm',
+      agentId: 'a',
+    ));
+    addTearDown(request.dispose);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PhoneShellScope(
+          onMachineLinked: (_) {},
+          onOpenAgent: (machineId, agentId) =>
+              request.value = (machineId: machineId, agentId: agentId),
+          child: VoiceInputScope(
+            create: () {
+              final recorder = FakeVoiceRecorder();
+              final voice = VoiceInputController(
+                transcriber: batch.call,
+                recorder: recorder,
+                language: language,
+              );
+              made.add((voice, recorder));
+              return voice;
+            },
+            child: AgentHome(notifier: app, openAgent: request),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await open(tester, 'a');
+  }
+
+  Future<void> speak(WidgetTester tester) async {
+    await tester.tap(mic);
+    await tester.pump();
+    recorderOf(shown(tester)).speak(800);
+    await tester.tap(mic);
+    await settle(tester);
+  }
+
+  /// A take said to `a` whose first upload failed, with `b` opened since.
+  Future<void> tryingOnAWithBOpen(WidgetTester tester) async {
+    await home(tester);
+    batch.error = offline;
+    await speak(tester);
+    expect(shown(tester).tryingAgain, isTrue);
+    await open(tester, 'b');
+    batch
+      ..error = null
+      ..replies.add('chạy lại các test');
+  }
+
+  Future<void> end(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+  }
+
+  testWidgets('its upload fails, another agent is opened, and the try goes '
+      'through: its agent gets the words once, the other none, with its mic '
+      'free meanwhile', (tester) async {
+    await tryingOnAWithBOpen(tester);
+    final onB = shown(tester);
+    expect(onB.isIdle, isTrue);
+    expect(onB.notice, isNull);
+    await tester.tap(mic);
+    await tester.pump();
+    expect(onB.status, VoiceInputStatus.listening);
+
+    await tester.pump(allTries);
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
+    final sent = conn.frames.lastWhere((frame) => frame.$1 == 'message').$2;
+    expect(sent['engine'], 'claude');
+    expect(sent['messageId'], isNotNull);
+    expect(onB.status, VoiceInputStatus.listening);
+    expect(conn.opens.where((open) => open['agentId'] == 'a'), hasLength(1));
+    await end(tester);
+  });
+
+  testWidgets('back at its agent while it is tried again: that take shows '
+      'there, and goes once', (tester) async {
+    await tryingOnAWithBOpen(tester);
+    batch
+      ..replies.clear()
+      ..pending = Completer<String>();
+    await open(tester, 'a');
+    await tester.pump(const Duration(seconds: 2));
+    expect(shown(tester).tryingAgain, isTrue);
+
+    batch.pending!.complete('chạy lại các test');
+    await tester.pump(allTries);
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
+    expect(shown(tester).isIdle, isTrue);
+    await end(tester);
+  });
+
+  testWidgets('kept in the end, it is there when its agent is opened again, '
+      'and a tap sends it', (tester) async {
+    await tryingOnAWithBOpen(tester);
+    batch.error = offline;
+    await tester.pump(allTries);
+    expect(shown(tester).kept, isNull);
+
+    await open(tester, 'a');
+    expect(shown(tester).kept?.why, VoiceKeptWhy.offline);
+    expect(shown(tester).notice, VoiceNotice.offline);
+    batch.error = null;
+    await tester.tap(mic);
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
+    await end(tester);
+  });
+
+  for (final (what, arrange) in <(String, void Function())>[
+    (
+      'its agent asks a question',
+      () => app.stateOf('m')!.blockedAgents['a'] = PendingQuestion.fromPayload(
+        machineId: 'm',
+        agentId: 'a',
+        now: DateTime(2026),
+        payload: {
+          'agentId': 'a',
+          'requestId': 'q1',
+          'questions': [
+            {
+              'q': 'Proceed?',
+              'options': ['Yes', 'No'],
+            },
+          ],
+        },
+      )!,
+    ),
+    (
+      'its computer could not say a message was refused',
+      () => app.stateOf('m')!.messageOutcomeAvailable = false,
+    ),
+  ]) {
+    testWidgets('$what: the words are held for it, not sent', (tester) async {
+      await tryingOnAWithBOpen(tester);
+      arrange();
+      await tester.pump(allTries);
+      await settle(tester);
+      expect(messages(), isEmpty);
+      expect(shown(tester).transcript, isEmpty);
+
+      app.stateOf('m')!
+        ..blockedAgents.clear()
+        ..messageOutcomeAvailable = true;
+      await open(tester, 'a');
+      expect(shown(tester).transcript, 'chạy lại các test');
+      await tester.tap(mic);
+      await settle(tester);
+      expect(messages(), [('a', 'chạy lại các test')]);
+      await end(tester);
+    });
+  }
+
+  testWidgets("the first session's task still in its prompt: the words are "
+      'held, never joined to it', (tester) async {
+    await home(tester);
+    batch.error = offline;
+    await speak(tester);
+    app.paneOfAgent('m', 'a')!.session!.typedTask = 'say hello';
+    await open(tester, 'b');
+    batch
+      ..error = null
+      ..replies.add('chạy lại các test');
+    await tester.pump(allTries);
+    await settle(tester);
+    expect(messages(), isEmpty);
+    await open(tester, 'a');
+    expect(shown(tester).transcript, 'chạy lại các test');
+    await end(tester);
+  });
+
+  testWidgets('a take still recorded ends with its page, as before', (
+    tester,
+  ) async {
+    await home(tester);
+    final onA = shown(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    recorderOf(onA).speak(800);
+    await open(tester, 'b');
+    expect(recorderOf(onA).cancels, 1);
+    await tester.pump(allTries);
+    expect(batch.calls, isEmpty);
+    await open(tester, 'a');
+    expect(shown(tester), isNot(onA));
+    expect(shown(tester).isIdle, isTrue);
+    await end(tester);
+  });
+
+  testWidgets("words said into Find over its page are not the agent's", (
+    tester,
+  ) async {
+    await home(tester);
+    final onA = shown(tester);
+    beginWords(onA);
+    await onA.startListening();
+    recorderOf(onA).speak(800);
+    batch.pending = Completer<String>();
+    unawaited(onA.submit((_) async => true));
+    await settle(tester);
+    expect(onA.status, VoiceInputStatus.transcribing);
+    await open(tester, 'b');
+    expect(batch.calls.single.cancel.isCancelled, isTrue);
+    await tester.pump(allTries);
+    expect(messages(), isEmpty);
+    await end(tester);
+  });
+
+  testWidgets('its agent deleted: the take goes, and its upload', (
+    tester,
+  ) async {
+    await tryingOnAWithBOpen(tester);
+    batch.pending = Completer<String>();
+    await tester.pump(const Duration(seconds: 2));
+    expect(batch.calls, hasLength(2));
+    await app.handleEventForTest('m', {
+      'type': 'agent_deleted',
+      'agentId': 'a',
+      'payload': <String, dynamic>{'agentId': 'a'},
+    });
+    await settle(tester);
+    expect(batch.calls.last.cancel.isCancelled, isTrue);
+    await tester.pump(allTries);
+    expect(messages(), isEmpty);
+    expect(batch.calls, hasLength(2));
+    await end(tester);
+  });
+
+  testWidgets('signed out: the take of an agent not on screen goes', (
+    tester,
+  ) async {
+    await tryingOnAWithBOpen(tester);
+    unawaited(app.logout());
+    await tester.pump(allTries);
+    expect(batch.calls, hasLength(1));
+    expect(messages(), isEmpty);
+    await end(tester);
+  });
+
+  testWidgets('eight takes are kept for agents not on screen; over that the '
+      'oldest goes, and its mic says so', (tester) async {
+    await home(tester, agents: 10);
+    batch.error = offline;
+    for (var i = 0; i < 9; i++) {
+      final id = String.fromCharCode(97 + i);
+      if (i > 0) await open(tester, id);
+      await speak(tester);
+      await tester.pump(allTries);
+      expect(shown(tester).kept, isNotNull);
+    }
+    await open(tester, 'j');
+    await open(tester, 'a');
+    expect(shown(tester).kept, isNull);
+    expect(shown(tester).notice, VoiceNotice.lost);
+    await open(tester, 'b');
+    expect(shown(tester).kept, isNotNull);
+    await end(tester);
+  });
+}
