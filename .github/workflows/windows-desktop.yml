@@ -256,13 +256,18 @@ jobs:
           # flutter_tester.exe lives in the SDK, outside the app bundle.
           $env:HARNESS_DESKTOP_PIPE_IO_DLL = (Resolve-Path -LiteralPath "build\windows\${{ matrix.arch }}\runner\Release\harness_pipe_io.dll" -ErrorAction Stop).Path
           $results = Join-Path $env:RUNNER_TEMP 'flutter-test.json'
-          flutter test --no-pub --file-reporter "json:$results"
-          python tool/windows_test_baseline.py check --results $results --baseline test/windows_known_failures.txt
+          $output = Join-Path $env:RUNNER_TEMP 'flutter-test.txt'
+          # The suite's own output goes to a file, uploaded below; the log gets a line a minute, the failing tests and
+          # the counts. Written straight to the log, x64 lost its runner in the suite in five runs of six (#6304); why
+          # is not known. A runner that is lost leaves neither the log nor the files.
+          python tool/windows_test_baseline.py run --results $results --output $output --baseline test/windows_known_failures.txt -- flutter test --no-pub --file-reporter "json:$results"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: windows-desktop-tests-${{ matrix.arch }}
-          path: ${{ runner.temp }}/flutter-test.json
+          path: |
+            ${{ runner.temp }}/flutter-test.json
+            ${{ runner.temp }}/flutter-test.txt
           if-no-files-found: warn
       # C2.4: the app's kernel32 pipe client against the daemon's own pipe code
       # (cli/scripts/windows-pipe-test-server.ts), under a throwaway data folder and port.
