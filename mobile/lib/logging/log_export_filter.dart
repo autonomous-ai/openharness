@@ -380,6 +380,7 @@ final _facts = RegExp(
     r'\bE2EE session is not ready for [a-z][a-z0-9_]{0,63}\b',
     r'\bWS (?:closed|(?:transport )?is not connected)\b|\bWebSocket credential is missing\b|\brelay session is gone\b',
     r'\bCould not (?:reach Harness|renew your sign-in)\b|\bYour sign-in expired\b|\bNot signed in\b',
+    r'\bthe upload ran out of time\b',
   ].join('|'),
 );
 const _dartType =
