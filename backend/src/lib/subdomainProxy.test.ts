@@ -111,6 +111,10 @@ async function visits(name: string): Promise<void> {
   await vi.waitFor(() => expect(m.down.map((f) => f.t)).toContain('app_ws_close'))
 }
 
+it('keeps an idle connection of the public listener for 72 s, for a gateway that uses it again', () => {
+  expect(servers.public.keepAliveTimeout).toBe(72_000)
+})
+
 describe.each(['public', 'mesh'])('the %s listener', (name) => {
   it('keeps an error listener on every upgrade socket, and a stream only for a client still there', async () => {
     const socket = net.connect(portOf(name), '127.0.0.1', () => {
