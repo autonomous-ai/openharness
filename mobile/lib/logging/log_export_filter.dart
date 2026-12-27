@@ -186,8 +186,10 @@ final _plainAnswer = RegExp(
   '^(?:a part of it was not drawn|$_type at '
   r'(?:an unknown place|package:[a-z0-9_]{1,60}/[\w/.-]{1,200}\.dart))$',
 );
+
+/// The computer's own word may be the reason (`p2p_abort`): a code, or one of the three single words.
 final _linkEnd = RegExp(
-  r'^[a-z0-9_]{1,64}(?: streams=\d{1,9}| after=\d{1,9}ms — terminals stay on the ws relay)?$',
+  r'^(?:closed|superseded|unknown|[a-z0-9]{1,30}(?:_[a-z0-9]{1,30}){1,6})(?: streams=\d{1,9}| after=\d{1,9}ms — terminals stay on the ws relay)?$',
 );
 final _steps = {
   for (final step in SignInStep.values) step.name,
