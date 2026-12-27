@@ -3562,7 +3562,7 @@ describe('hook notify: a session outside a pane', () => {
   /** HINTS as this platform's hook sends them. */
   const SENT = HINTS.filter((name) => !MAC_ONLY.includes(name) || process.platform === 'darwin')
   /** The names a session outside a pane can set, as many as the hook sends: runHook sets no TMUX_PANE without a pane, in
-   *  a herdr pane the hook sends no hc address and none of cmux's ids, and a run as on Windows sends no REX_SESSION. */
+   *  a herdr pane the hook sends no hc address and none of cmux's and CTerm's ids, and a run as on Windows sends no REX_SESSION. */
   const panelessHints = SENT.filter((name) => !['TMUX_PANE', 'HC_TERMINAL_ID', 'REX_SESSION', ...TAB_IDS].includes(name)).slice(0, MAX_HINTS)
   /** A cmux terminal's surface and workspace. */
   const SURFACE = '0f7c1e52-3a8b-4d2e-9c61-5b2a7e4d9f10'
@@ -3687,7 +3687,7 @@ describe('hook notify: a session outside a pane', () => {
     expect(requests).toEqual([])
   })
 
-  // herdr's pane is the nearer host: the hc address and cmux's ids beside it are left out.
+  // herdr's pane is the nearer host: the hc address and cmux's and CTerm's ids beside it are left out.
   it('sends the first MAX_HINTS of the names set, in the list\'s order', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE').map((name, index) => [name, `hint-${index}`]))
@@ -4130,8 +4130,8 @@ describe('hook notify: a session outside a pane', () => {
   }, hookCase(4))
 
   // Left out before the cap counts it: a pane id never sent would cost the farthest hint its place, and so would the hc
-  // address and cmux's ids beside it.
-  it('a named herdr session\'s pane id, and the hc address and cmux\'s ids beside it, take none of the MAX_HINTS', async () => {
+  // address and cmux's and CTerm's ids beside it.
+  it('a named herdr session\'s pane id, and the hc address and cmux\'s and CTerm\'s ids beside it, take none of the MAX_HINTS', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE').map((name, index) => [name, `hint-${index}`]))
     await runHook({ port, env: { ...set, HERDR_SESSION: 'side' }, input: { hook_event_name: 'Stop', session_id: 'sess-1' } })
@@ -4190,7 +4190,7 @@ describe('hook notify: a session outside a pane', () => {
 
   // Left out before the cap counts it: an address never sent would cost the farthest hint its place, and so would cmux's
   // ids beside it. No herdr pane in either: a herdr pane leaves the address out of its own.
-  it.runIf(process.platform === 'darwin')('a named hc session\'s address, and cmux\'s ids beside it, take none of the MAX_HINTS', async () => {
+  it.runIf(process.platform === 'darwin')('a named hc session\'s address, and cmux\'s and CTerm\'s ids beside it, take none of the MAX_HINTS', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE' && name !== 'HERDR_PANE_ID').map((name, index) => [name, `hint-${index}`]))
     await runHook({ port, env: { ...set, HC_SESSION: 'side' }, input: { hook_event_name: 'Stop', session_id: 'sess-1' } })
@@ -4199,7 +4199,7 @@ describe('hook notify: a session outside a pane', () => {
       .toEqual(SENT.filter((name) => !['TMUX_PANE', 'HERDR_PANE_ID', 'HC_TERMINAL_ID', ...TAB_IDS].includes(name)).slice(0, MAX_HINTS))
   })
 
-  it.runIf(process.platform !== 'darwin')('off macOS HC_TERMINAL_ID and cmux\'s ids are left out, and take none of the MAX_HINTS', async () => {
+  it.runIf(process.platform !== 'darwin')('off macOS HC_TERMINAL_ID and cmux\'s and CTerm\'s ids are left out, and take none of the MAX_HINTS', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE' && name !== 'HERDR_PANE_ID').map((name, index) => [name, `hint-${index}`]))
     await runHook({ port, env: set, input: { hook_event_name: 'Stop', session_id: 'sess-1' } })

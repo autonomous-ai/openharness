@@ -21305,8 +21305,8 @@ describe('an agent in CTerm (#6259)', () => {
   const forward: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE], 10_000]
   const host = () => seen.dial as unknown as DaemonCableHost
   /** The devices with a dial on the cable and one hooked agent, in the terminal those hints name. */
-  const hooked = async (hostHints: Record<string, string>) => {
-    const { port } = start({ orca: onMac, tty: async () => undefined, faults: ['fleet'] })
+  const hooked = async (hostHints: Record<string, string>, apps: typeof onMac = onMac) => {
+    const { port } = start({ orca: apps, tty: async () => undefined, faults: ['fleet'] })
     port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'session-start', cwd: '/work/api', callerPid: 4242,
       transcriptPath: '/t/sess-1.jsonl', hostHints })
     seen.host.watching!(true)
@@ -21323,6 +21323,16 @@ describe('an agent in CTerm (#6259)', () => {
     expect(host().appOf(ID)).toBe('cterm')
     expect(await host().openAgent(ID)).toBeUndefined()
     expect(opens()).toEqual([link])
+  })
+
+  it('a tap whose link fails brings CTerm forward', async () => {
+    const failing = { ...onMac, run: async (file: string, args: string[], timeoutMs: number) => {
+      orcaRuns.push([file, args, timeoutMs])
+      return { code: args.length === 3 ? 1 : 0, stdout: '' }
+    } }
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION }, failing)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link, forward])
   })
 
   it('a rest shows its tab with CTerm in front, and nothing with another app in front', async () => {
