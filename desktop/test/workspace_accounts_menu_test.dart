@@ -725,7 +725,8 @@ void main() {
       expect(f.says('Folder not found'), findsOneWidget);
       await f.tap(f.says('Use System default on this machine'));
       expect(f.picks(studio).single['id'], 'default');
-      expect(f.figures('claude'), '73% · —');
+      // No longer in use, Work has its figure from the book, where it is signed in.
+      expect(f.figures('claude'), '73% · 4%');
     },
   );
 
@@ -1753,6 +1754,26 @@ void main() {
         );
       },
     );
+
+    for (final (state, on) in [
+      ('missing', 'book'),
+      ('unknown', 'studio, book'),
+    ]) {
+      testWidgets(
+        'one whose state here is $state and in on another computer has its figure from there',
+        (tester) async {
+          final here = studio()
+            ..claude = [
+              _account('default', inUse: true, usage: [_read(73)]),
+              _account('work', number: 1, name: 'Work', state: state),
+            ];
+          final f = _Fixture(tester, [here, book()]);
+          await f.show();
+          expect(f.figures('claude'), '73% · 9% · 20% · 55%');
+          expect(tooltips(f)[1], 'Work · 9% used · resets in 3h 11m\nOn: $on');
+        },
+      );
+    }
 
     testWidgets(
       'a computer back again keeps its accounts while its list is read',
