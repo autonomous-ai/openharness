@@ -147,6 +147,22 @@ void main() {
     });
   });
 
+  test('a spent day met by a stream opened again keeps the take: its words, '
+      'and the rest by the batch path', () {
+    fakeAsync((async) {
+      loseAndReopen(async);
+      backend.socket.say({
+        'type': 'error',
+        'code': 'DAILY_VOICE_LIMIT_REACHED',
+      });
+      batch.replies.add('ba bốn');
+      unawaited(voice.submit(deliver));
+      async.flushMicrotasks();
+      expect(batch.calls.single.bytes, 44 + (1500 - 250) * 32);
+      expect(delivered, ['một hai ba bốn']);
+    });
+  });
+
   test('signing out while a lost stream waits to open again dials nothing', () {
     fakeAsync((async) {
       loseAndReopen(async);

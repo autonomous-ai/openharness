@@ -640,7 +640,8 @@ void main() {
       ('a 429', false, () => backend.refusals.add(429)),
       ('a spent day', true, () => backend.neverReady = true),
     ]) {
-      test('$limit then is the final answer: not dialled again', () {
+      test('$limit then is not dialled again, and what is confirmed stays: the '
+          'batch path says whether the rest still fits', () {
         fakeAsync((async) {
           final stream = open();
           async.flushMicrotasks();
@@ -660,12 +661,25 @@ void main() {
           async.elapse(aMinute);
           expect(backend.sockets, hasLength(2));
           expect(async.pendingTimers, isEmpty);
-          final end = stop(async, stream);
-          expect(end, isA<VoiceStreamRefused>());
-          expect((end! as VoiceStreamRefused).daily, daily);
+          expectHeard(stop(async, stream), 'một', 500);
         });
       });
     }
+
+    test('a whole done without words then is not trusted: what is confirmed '
+        'stays, and the rest is looked at again', () {
+      fakeAsync((async) {
+        final stream = open();
+        async.flushMicrotasks();
+        backend.socket
+          ..partial('một', isFinal: true, end: 0.5)
+          ..drop();
+        async.elapse(aSecond);
+        stop(async, stream);
+        backend.socket.done('');
+        expectHeard(stop(async, stream), 'một', 500);
+      });
+    });
 
     test('a 401 then earns the one forced refresh of the take', () {
       fakeAsync((async) {
@@ -932,5 +946,27 @@ void main() {
         socket.close();
       });
     }
+
+    test(
+      'one given up on before its upgrade is closed once that comes',
+      () async {
+        final asked = Completer<HttpRequest>();
+        final slow = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => slow.close(force: true));
+        slow.listen(asked.complete);
+        final socket = ioVoiceSocket(
+          Uri.parse('ws://127.0.0.1:${slow.port}/api/voice-stream-ws'),
+          'token',
+        );
+        final request = await asked.future;
+        socket.close();
+        final upgraded = await WebSocketTransformer.upgrade(
+          request,
+          protocolSelector: (protocols) => protocols.first,
+        );
+        await upgraded.drain<void>();
+        expect(upgraded.readyState, isNot(WebSocket.open));
+      },
+    );
   });
 }
