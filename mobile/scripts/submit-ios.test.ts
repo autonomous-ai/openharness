@@ -230,6 +230,8 @@ type Entry = { method: string; host: string; path: string; api: boolean; auth: s
 type Reply = { status: number; body?: unknown; type?: string; unknown?: boolean; location?: string; chunked?: boolean };
 type StandIn = {
   url: string;
+  // Where the store's answers send a picture's bytes, and fetch them from: https, as Apple's.
+  files: string;
   store: Store;
   requests: Entry[];
   violations: string[];
@@ -258,7 +260,7 @@ type StandIn = {
 
 async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock: { t: number }): Promise<StandIn> {
   const srv: StandIn = {
-    url: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
+    url: '', files: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
     dropAnswer: null, keepDropping: false, replaceAnswer: null, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, alterText: null, beforeWrite: null, afterRequest: null,
     hadFinished: new Set(),
   };
@@ -270,6 +272,7 @@ async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   srv.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  srv.files = srv.url.replace(/^http:/, 'https:');
   t.after(() => new Promise<void>((resolve) => {
     server.closeAllConnections();
     server.close(() => resolve());
@@ -277,6 +280,13 @@ async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock
   check(srv, null);
   return srv;
 }
+
+// The stand-in speaks plain http only: an https address on it, as the file addresses are, is fetched
+// from its http one.
+const realFetch = globalThis.fetch;
+globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => (
+  realFetch(typeof input === 'string' ? input.replace(/^https:\/\/127\.0\.0\.1:/, 'http://127.0.0.1:') : input, init)
+)) as typeof fetch;
 
 async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const chunks: Buffer[] = [];
@@ -497,9 +507,9 @@ function route(srv: StandIn, s: Store, method: string, url: URL, body: any): Rep
     type: 'appScreenshots', id: x.id,
     attributes: {
       fileSize: x.fileSize, fileName: x.fileName, sourceFileChecksum: x.checksum,
-      imageAsset: x.width === null ? null : { templateUrl: `${b}/image/${x.id}/{w}x{h}bb.{f}`, width: x.width, height: x.height },
+      imageAsset: x.width === null ? null : { templateUrl: `${srv.files}/image/${x.id}/{w}x{h}bb.{f}`, width: x.width, height: x.height },
       assetToken: `asset-${x.id}`, assetType: 'SCREENSHOT',
-      uploadOperations: x.state === 'AWAITING_UPLOAD' ? operations(b, x) : null,
+      uploadOperations: x.state === 'AWAITING_UPLOAD' ? operations(srv.files, x) : null,
       assetDeliveryState: {
         errors: x.state === 'FAILED' ? [{ code: 'IMAGE_TOOL_FAILURE', description: 'The image could not be processed.' }] : [],
         warnings: [], state: x.state,
@@ -1896,6 +1906,27 @@ test('a list longer than its bound stops the run instead of reading on', async (
   assert.equal(res.code, 1, res.out);
   assert.match(res.out, /stopped at 1 countries: more than 40 pages/);
   assert.equal(count(res, 'GET', /\/territoryAvailabilities$/), 40);
+});
+
+test('a picture address the store gives that is not https is refused at its step before it is fetched, naming no address', async (t) => {
+  const download = await rig(t);
+  download.srv.files = download.srv.url;
+  const saved = await go(download, args(download, '--dry-run'));
+  assert.equal(saved.code, 1, saved.out);
+  assert.match(saved.out, /stopped at 4 save: fetching APP_IPHONE_67\/01-old-67-a\.png: the store gave an address that is not https; not fetched/);
+  assert.equal(count(saved, 'GET', /^\/image\//), 0);
+  assert.ok(!saved.out.includes(download.srv.url.slice('http://'.length)), saved.out);
+  const r = await rig(t);
+  // Only the upload addresses: the pictures saved first come from https ones.
+  r.srv.beforeWrite = (e) => {
+    if (e.method === 'POST' && e.path === '/v1/appScreenshots') r.srv.files = r.srv.url;
+  };
+  const res = await go(r, args(r));
+  assert.equal(res.code, 1, res.out);
+  assert.match(res.out, /stopped at 9 pictures: uploading APP_IPHONE_61\/01-home\.png: the store gave an address that is not https; not fetched/);
+  assert.equal(count(res, 'PUT', /./), 0);
+  assert.equal(count(res, 'DELETE', /./), 0);
+  assert.ok(!res.out.includes(r.srv.url.slice('http://'.length)), res.out);
 });
 
 test('an upload part the store refuses stops the run, the old pictures still there', async (t) => {
