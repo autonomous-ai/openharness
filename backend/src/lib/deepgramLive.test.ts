@@ -356,7 +356,7 @@ describe('Deepgram live', () => {
       await rec.until('result', 3)
       expect(rec.of('done')).toEqual([])
       fake.results({ text: 'for the login page', isFinal: true, start: 8.8, duration: 1.2 })
-      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request for the login page', ms: expect.any(Number), partial: false })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request for the login page', ms: expect.any(Number), partial: false, flushed: true })
       await fake.until(() => fake.closed)
       expect(fake.texts()).toHaveLength(2)
       expect(rec.of('failed')).toEqual([])
@@ -374,7 +374,7 @@ describe('Deepgram live', () => {
       vi.advanceTimersByTime(FINALIZE_TIMEOUT_MS - 1_500 - 1)
       expect(rec.of('done')).toEqual([])
       vi.advanceTimersByTime(1)
-      expect((await rec.until('done')).done).toEqual({ text: 'open a', ms: expect.any(Number), partial: true })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a', ms: expect.any(Number), partial: true, flushed: true })
       expect(rec.of('failed')).toEqual([])
     })
 
@@ -383,7 +383,7 @@ describe('Deepgram live', () => {
         const { rec } = await behind()
         await fake.until(() => fake.texts().length === 2)
         fake.peer![end]()
-        expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: true })
+        expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: true, flushed: true })
         expect(rec.of('failed')).toEqual([])
         await fake.close()
         fake = await FakeDeepgram.start()
@@ -394,7 +394,7 @@ describe('Deepgram live', () => {
       const { rec } = await behind()
       await fake.until(() => fake.texts().length === 2)
       fake.results({ text: '', isFinal: true, start: 8.8, duration: 1.2 })
-      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: false })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: false, flushed: true })
       expect(rec.of('result')).toHaveLength(2)
     })
 
@@ -403,7 +403,7 @@ describe('Deepgram live', () => {
       await fake.until(() => fake.texts().length === 2)
       fake.results({ text: 'pull request', isFinal: true, start: 5, duration: 3.8 })
       fake.results({ text: 'now', isFinal: true, start: 8.8, duration: 1.2 })
-      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request now', ms: expect.any(Number), partial: false })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request now', ms: expect.any(Number), partial: false, flushed: true })
       expect(rec.of('result').map((r) => r.result.text)).toEqual(['open a', 'pull request', 'now'])
     })
 
@@ -411,19 +411,89 @@ describe('Deepgram live', () => {
       const { rec } = await behind()
       await fake.until(() => fake.texts().length === 2)
       fake.results({ text: 'request now', isFinal: true, start: 7, duration: 3 })
-      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: true })
+      expect((await rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: true, flushed: true })
       expect(rec.of('result')).toHaveLength(2)
+    })
+
+    it('a repeat of a very short confirmed segment adds no word either', async () => {
+      const { rec, live } = await opened()
+      live.send(Buffer.alloc(320_000))
+      live.finalize()
+      await fake.until(() => fake.texts().length === 1)
+      fake.results({ text: 'open', isFinal: true, start: 0, duration: 8.72 })
+      fake.results({ text: 'go', isFinal: true, fromFinalize: true, start: 8.72, duration: 0.08 })
+      await fake.until(() => fake.texts().length === 2)
+      fake.results({ text: 'go', isFinal: true, start: 8.72, duration: 0.08 })
+      fake.results({ text: 'now', isFinal: true, start: 8.8, duration: 1.2 })
+      expect((await rec.until('done')).done.text).toBe('open go now')
+    })
+
+    it('words in a stretch first answered with none are new, not a repeat', async () => {
+      const { rec, live } = await opened()
+      live.send(Buffer.alloc(320_000))
+      live.finalize()
+      await fake.until(() => fake.texts().length === 1)
+      fake.results({ text: 'open a', isFinal: true, start: 0, duration: 5 })
+      fake.results({ text: '', isFinal: true, fromFinalize: true, start: 5, duration: 4 })
+      await fake.until(() => fake.texts().length === 2)
+      fake.results({ text: 'pull request', isFinal: true, start: 8, duration: 2 })
+      expect((await rec.until('done')).done).toMatchObject({ text: 'open a pull request', partial: false })
+    })
+
+    it('a stretch no answer covers ends partial, and nothing after it is taken', async () => {
+      const { rec } = await behind()
+      await fake.until(() => fake.texts().length === 2)
+      fake.results({ text: 'page', isFinal: true, start: 9.4, duration: 0.6 })
+      expect((await rec.until('done')).done).toMatchObject({ text: 'open a pull request', partial: true })
+      expect(rec.of('result')).toHaveLength(2)
+    })
+
+    // The finalize cuts the audio where it stands, inside a word too, which Deepgram then hears on both sides of the cut.
+    describe('a word on the cut', () => {
+      async function cut(last: { word: string; end: number }, next: { text: string; word: string; start: number }) {
+        const { rec, live } = await opened('vi')
+        live.send(Buffer.alloc(320_000))
+        live.finalize()
+        await fake.until(() => fake.texts().length === 1)
+        fake.results({ text: `tập ${last.word}`, isFinal: true, fromFinalize: true, start: 0, duration: 8.8,
+          words: [{ word: 'tập', start: 8, end: 8.3 }, { word: last.word, start: last.end - 0.16, end: last.end }] })
+        await fake.until(() => fake.texts().length === 2)
+        fake.results({ text: next.text, isFinal: true, start: 8.8, duration: 1.2,
+          words: [{ word: next.word, start: next.start, end: next.start + 0.08 }] })
+        const { done } = await rec.until('done')
+        expect(done.partial).toBe(false)
+        // The daemon joins the frames, so they say what the done says.
+        expect(rec.of('result').map((r) => r.result.text).join(' ')).toBe(done.text)
+        return done.text
+      }
+
+      it('heard on both sides is one word, whatever its case and marks', async () => {
+        expect(await cut({ word: 'Tin,', end: 8.73 }, { text: 'tin nào', word: 'tin', start: 8.8 })).toBe('tập Tin, nào')
+      })
+      it('that is all the late answer holds adds nothing', async () => {
+        expect(await cut({ word: 'tin', end: 8.73 }, { text: 'tin.', word: 'tin', start: 8.8 })).toBe('tập tin')
+      })
+      it('two different words both stay', async () => {
+        expect(await cut({ word: 'tin', end: 8.73 }, { text: 'nào vừa', word: 'nào', start: 8.8 })).toBe('tập tin nào vừa')
+      })
+      it('a word said again after a pause stays', async () => {
+        expect(await cut({ word: 'tin', end: 8.5 }, { text: 'tin nào', word: 'tin', start: 8.8 })).toBe('tập tin tin nào')
+        await fake.close()
+        fake = await FakeDeepgram.start()
+        expect(await cut({ word: 'tin', end: 8.73 }, { text: 'tin nào', word: 'tin', start: 9.2 })).toBe('tập tin tin nào')
+      })
     })
 
     // The end of the audio is what was sent, at its own rate, a last odd or tiny chunk included.
     for (const sr of [8_000, 16_000]) {
       for (const extra of [0, 1, 7]) {
-        it(`at ${sr} Hz with a last chunk of ${extra} bytes, 100 ms short is the end and 150 ms is not`, async () => {
+        it(`at ${sr} Hz with a last chunk of ${extra} bytes, an answer within 100 ms of the end is the last and one before that is not`, async () => {
           const whole = await behind({ sr, extra, heardMs: 9_901 })
           expect((await whole.rec.until('done')).done).toEqual({ text: 'open a pull request', ms: expect.any(Number), partial: false })
           await fake.close()
           fake = await FakeDeepgram.start()
-          const short = await behind({ sr, extra, heardMs: 9_850 })
+          // With a last chunk, only that chunk puts the end out of reach.
+          const short = await behind({ sr, extra, heardMs: extra ? 9_900 + (extra * 1000) / (sr * 2) / 2 : 9_850 })
           await fake.until(() => fake.texts().length === 2)
           expect(short.rec.of('done')).toEqual([])
           short.live.close()

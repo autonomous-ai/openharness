@@ -429,7 +429,7 @@ describe('the relay', () => {
     expect(await daemon.frame('done')).toEqual({ type: 'done', text: 'open a pull request', ms: expect.any(Number) })
     expect(await daemon.ended()).toBe(1000)
     expect(daemon.frames.filter((f) => f.type === 'partial').map((f) => [f.text, f.end])).toEqual([['open a', 10.5], ['pull request', 12]])
-    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0 })]))
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0, flushed: true })]))
     expect(committedMs()).toBe(12_000)
   })
 
@@ -442,8 +442,33 @@ describe('the relay', () => {
     await fake.until(() => fake.texts().length === 2)
     fake.peer!.close()
     expect(await daemon.frame('done')).toEqual({ type: 'done', text: 'open a', ms: expect.any(Number), partial: true })
-    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'partial' })]))
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'partial', flushed: true })]))
     expect(committedMs()).toBe(10_500)
+  })
+
+  it('a daemon that leaves while the rest is awaited pays up to the last word (#6305)', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 12_000)
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: 'open a', isFinal: true, fromFinalize: true, start: 0, duration: 10.5 })
+    await fake.until(() => fake.texts().length === 2)
+    daemon.text({ type: 'close' })
+    expect(await daemon.ended()).toBe(1000)
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'closed' })]))
+    expect(committedMs()).toBe(10_500)
+  })
+
+  it('a whole done pays all its audio, also what is past its last word', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 12_000)
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: 'open a', isFinal: true, fromFinalize: true, start: 0, duration: 11.95 })
+    expect(await daemon.frame('done')).toEqual({ type: 'done', text: 'open a', ms: expect.any(Number) })
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+    expect(streamLines()[0]).not.toHaveProperty('flushed')
+    expect(committedMs()).toBe(12_000)
   })
 })
 

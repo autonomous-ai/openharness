@@ -43,12 +43,13 @@ export class FakeDeepgram {
   /** Seconds of 16 kHz audio that reached it. */
   heard(): number { return this.frames.reduce((n, f) => n + (f.binary ? f.data.length : 0), 0) / 32_000 }
   /** A finalize's answer reaches the end of the audio, as a Deepgram that kept up gives it, unless a test says where. */
-  results(fields: { text: string; isFinal?: boolean; fromFinalize?: boolean; start?: number; duration?: number }): void {
+  results(fields: { text: string; isFinal?: boolean; fromFinalize?: boolean; start?: number; duration?: number;
+    words?: Array<{ word: string; start: number; end: number }> }): void {
     const start = fields.start ?? 0
     this.peer!.send(JSON.stringify({
       type: 'Results', start, duration: fields.duration ?? (fields.fromFinalize ? Math.max(0, this.heard() - start) : 1), is_final: fields.isFinal ?? false,
       speech_final: false, from_finalize: fields.fromFinalize ?? false,
-      channel: { alternatives: [{ transcript: fields.text, confidence: 0.9 }] },
+      channel: { alternatives: [{ transcript: fields.text, confidence: 0.9, words: fields.words }] },
     }))
   }
   async close(): Promise<void> {
