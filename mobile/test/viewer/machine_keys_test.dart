@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
+import 'package:harness_mobile/viewer/device_log.dart';
+import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/group_sync.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
 
@@ -110,6 +112,69 @@ void main() {
           ),
       });
       expect(had.isOthers(c['key'] as String, c['id'] as String), c['others']);
+    });
+  }
+
+  for (final c in (vectors['letGo'] as List).cast<Map<String, dynamic>>()) {
+    test('a removal that lets a key go: ${c['name']}', () {
+      String pub(String key) =>
+          b64e(List.filled(32, 20 + int.parse(key.substring(1))));
+      Set<String> all(String list) => {
+        for (final k in c[list] as List) pub(k as String),
+      };
+      final {
+        'by': String by,
+        'told': String? told,
+        'own': String own,
+        'under': String under,
+      } = c['entry'] as Map;
+      final letsGo = removalLetsGo(
+        DevLogRead.values.byName(c['read'] as String),
+        selfPub: pub('k0'),
+        marks: (
+          list: all('list'),
+          preLog: all('before'),
+          pending: all('pending'),
+          suspended: all('suspended'),
+        ),
+        removedHere: all('removedHere'),
+        linked: all('linked'),
+        machines: MachineKeys(
+          {
+            for (final MapEntry(key: id, value: key)
+                in (c['pinned'] as Map).entries)
+              id as String: pub(key as String),
+          },
+          {
+            for (final MapEntry(key: id, value: was)
+                in (c['former'] as Map).entries)
+              id as String: (
+                pub: pub((was as Map)['key'] as String),
+                letGo: was['letGo'] as bool,
+              ),
+          },
+        ),
+      );
+      final name = told ?? (own.startsWith('told:') ? own.substring(5) : null);
+      expect(
+        letsGo(
+          DevLogEntry(
+            v: 1,
+            acct: 'acct',
+            seq: 9,
+            prev: '',
+            op: 'remove',
+            pub: pub('k1'),
+            kind: 'machine',
+            machineId: under * 32,
+            label: name == null ? own : 'told:${name.isEmpty ? '' : pub(name)}',
+            at: 1,
+            signer: pub(by),
+            sig: '',
+          ),
+        ),
+        c['letGo'],
+      );
     });
   }
 }

@@ -486,6 +486,62 @@ enum DeviceLogRegistration { active, registered, frozen, missing }
 /// and has another key, it refuses this phone's, or the account's list has no room for it.
 enum LinkAsk { removed, setUpAgain, refused, noRoom }
 
+/// How the log's entries come in: for the first time ever, after others, or while the list waits for a
+/// review.
+enum DevLogRead { first, next, frozen }
+
+/// What the list holds, and says of those on it, as the next entries are read.
+typedef DevLogMarks = ({
+  Set<String> list,
+  Set<String> preLog,
+  Set<String> pending,
+  Set<String> suspended,
+});
+
+/// deviceLogSyncer.ts `settleKeys`, held to the same cases (machineKeys.vectors.json): which removals let
+/// their computer's key go, for the next one the log names. One the computer made itself does, and one
+/// that a device known here made and, where it was told, one known here told. So does any of a key that
+/// the first read brought in: this phone never knew that one. [removedHere] are not known, though the log
+/// may have them still; [linked] are the person's own links.
+bool Function(DevLogEntry e) removalLetsGo(
+  DevLogRead read, {
+  required String selfPub,
+  required DevLogMarks marks,
+  required Set<String> removedHere,
+  required Set<String> linked,
+  required MachineKeys machines,
+}) {
+  final first = read == DevLogRead.first;
+  // At the first read nobody was looked at yet: only what was trusted before counts.
+  bool known(String pub) =>
+      pub == selfPub ||
+      (marks.preLog.contains(pub) || !first && marks.list.contains(pub)) &&
+          !marks.pending.contains(pub) &&
+          !marks.suspended.contains(pub) &&
+          !removedHere.contains(pub);
+  // By the key, whatever id the removal gives it.
+  bool broughtIn(String pub) =>
+      first &&
+      !marks.preLog.contains(pub) &&
+      !linked.contains(pub) &&
+      !machines.former.values.any((was) => was.pub == pub);
+  return (e) {
+    // One suspended waits for the review, by its own word too.
+    final itself = !marks.suspended.contains(e.pub);
+    if (broughtIn(e.pub) || itself && e.signer == e.pub) return true;
+    if (!known(e.signer)) return false;
+    // Its name does not matter here: only whether the entry names a device, and which.
+    final told = toldByOf(
+      e,
+      ownName: '',
+      nameOf: (_) => null,
+      isNew: (_) => false,
+      frozen: read == DevLogRead.frozen,
+    );
+    return told == null || itself && told.pub == e.pub || known(told.pub);
+  };
+}
+
 class ViewerDeviceLog {
   ViewerDeviceLog({
     required this.keys,
@@ -992,21 +1048,6 @@ class ViewerDeviceLog {
       !went.selfRemoved &&
       (pending.contains(went.removedBy) || went.toldBy?.flagged == true);
 
-  /// Whether [went] lets its computer's key go: who signed it and who told of it are the computer itself
-  /// or [known], and none of them is [suspended].
-  static bool _letsGo(
-    DeviceLogDeparted went, {
-    required bool Function(String pub) known,
-    required Set<String> suspended,
-  }) {
-    bool counts(String pub) =>
-        !suspended.contains(pub) && (pub == went.pub || known(pub));
-    final told = went.toldBy;
-    return counts(went.removedBy) &&
-        (told == null ||
-            counts(told.pub) && (!told.flagged || told.pub == went.pub));
-  }
-
   /// [prev] plus [more] (a key once, at its newest), the oldest dropped past [_departedKept].
   List<DeviceLogDeparted> _withDeparted(
     List<DeviceLogDeparted> prev,
@@ -1031,11 +1072,16 @@ class ViewerDeviceLog {
   /// [base] that the reviewed list does not keep — and a key the list added and removed again at
   /// entries this app never verified (while it was frozen) — stays flagged as departed. And what a key
   /// that is new here took out at such an entry.
-  /// [walk]: every computer's key once those entries are read ([_walk]).
+  /// [walk]: every computer's key once those entries are read ([_walk]); it takes what is known here then.
   ({
     List<DeviceLogDeparted> left,
     List<DeviceLogDeparted> byNew,
-    MachineKeys Function(MachineKeys) walk,
+    MachineKeys Function(
+      MachineKeys machines, {
+      required Set<String> removedHere,
+      required Set<String> linked,
+    })
+    walk,
   })
   _reviewDeparted(
     _File base,
@@ -1047,7 +1093,13 @@ class ViewerDeviceLog {
     Set<String> pre,
   ) {
     final verified = base.state;
-    if (verified == null) return (left: [], byNew: [], walk: (keys) => keys);
+    if (verified == null) {
+      return (
+        left: [],
+        byNew: [],
+        walk: (machines, {required removedHere, required linked}) => machines,
+      );
+    }
     bool unread(DevLogEntry e) =>
         e.seq > verified.hashes.length ||
         verified.hashes[e.seq - 1] != devLogHash(e);
@@ -1057,10 +1109,9 @@ class ViewerDeviceLog {
       for (final m in news) m.pub,
     };
     final readLoose = {for (final e in base.looseRemoved) e.sig};
-    // As it is now: the review lifts them.
-    final suspended = base.suspended.toSet();
+    // As they are now: the review changes them.
+    final marks = _marksOf(base), joining = base.joining;
     final byNew = <DeviceLogDeparted>[];
-    final letGo = <DevLogEntry>{};
     final known = <String, ({String label, String kind})>{};
     final adds = <String, DevLogEntry>{};
     final out = <String, DeviceLogDeparted>{};
@@ -1095,12 +1146,6 @@ class ViewerDeviceLog {
       known.remove(e.pub);
       if (unread(e) && !readLoose.contains(e.sig) && _byNew(went, newHere))
         byNew.add(went);
-      if (_letsGo(
-        went,
-        known: (pub) => !newHere.contains(pub),
-        suspended: suspended,
-      ))
-        letGo.add(e);
       if (next.active[e.pub] == null &&
           !base.leftNew.contains(e.pub) &&
           _leftUnseen(e, newHere, selfPub))
@@ -1125,11 +1170,22 @@ class ViewerDeviceLog {
         selfRemoved: false,
       );
     }
-    MachineKeys walk(MachineKeys machines) => _walk(
+    MachineKeys walk(
+      MachineKeys machines, {
+      required Set<String> removedHere,
+      required Set<String> linked,
+    }) => _walk(
       // What a removal read while frozen did was settled then ([_looseRemovalsIn]).
       parsed.where((e) => unread(e) && !readLoose.contains(e.sig)),
       machines,
-      letGo,
+      removalLetsGo(
+        joining ? DevLogRead.first : DevLogRead.next,
+        selfPub: selfPub,
+        marks: marks,
+        removedHere: removedHere,
+        linked: linked,
+        machines: machines,
+      ),
     );
     return (left: [...out.values], byNew: byNew, walk: walk);
   }
@@ -1479,12 +1535,18 @@ class ViewerDeviceLog {
           m,
     ];
     final pendingNow = [...file.pending, for (final m in news) m.pub];
-    final suspended = file.suspended.toSet();
+    final letsGo = removalLetsGo(
+      joining ? DevLogRead.first : DevLogRead.next,
+      selfPub: selfPub,
+      marks: _marksOf(file),
+      removedHere: await _removedHere(machines),
+      linked: await _linkedByPerson(),
+      machines: machines,
+    );
     // Walk the entries in order: a removal is described by what the key was called when it was removed.
     final known = _knownOf(file.state!);
     final gone = {for (final m in applied.removed) m.pub: m};
     final departed = <DeviceLogDeparted>[], byNew = <DeviceLogDeparted>[];
-    final letGo = <DevLogEntry>{};
     for (final e in [...parsed]..sort((a, b) => a.seq.compareTo(b.seq))) {
       if (e.op == 'add') {
         known[e.pub] = (label: e.label, kind: e.kind);
@@ -1499,21 +1561,6 @@ class ViewerDeviceLog {
               (!joining || pendingNow.contains(e.signer))) {
             byNew.add(went);
           }
-          // At joining nobody is new yet: only who was trusted before is known. A key this first read
-          // brought in is let go.
-          final broughtIn =
-              joining &&
-              !pre.contains(e.pub) &&
-              machines.former[e.machineId]?.pub != e.pub;
-          if (broughtIn ||
-              _letsGo(
-                went,
-                known: (pub) => joining
-                    ? pub == selfPub || pre.contains(pub)
-                    : !pendingNow.contains(pub),
-                suspended: suspended,
-              ))
-            letGo.add(e);
         }
         known.remove(e.pub);
       }
@@ -1542,7 +1589,7 @@ class ViewerDeviceLog {
     file.confirmed = _keptConfirmed(file.confirmed, applied.state);
     await _carrySuspensionsIn(file);
     // Before the log is written: cut in between, the same entries are read again.
-    await _settle(machines, _walk(parsed, machines, letGo), applied.state);
+    await _settle(machines, _walk(parsed, machines, letsGo), applied.state);
     await _write(file);
     // The ones that went first: they make room.
     for (final m in applied.removed) {
@@ -1577,13 +1624,13 @@ class ViewerDeviceLog {
     };
   }
 
-  /// Every computer's key once [entries] are read one after another. A removal in [letGo] ([_letsGo])
-  /// lets its key go, and the next one named for it is its key; after any other removal only the
-  /// person's link gives it one.
+  /// Every computer's key once [entries] are read one after another. A removal that [letsGo]
+  /// ([removalLetsGo]) lets its key go, and the next one named for it is its key; after any other
+  /// removal only the person's link gives it one.
   MachineKeys _walk(
     Iterable<DevLogEntry> entries,
     MachineKeys machines,
-    Set<DevLogEntry> letGo,
+    bool Function(DevLogEntry e) letsGo,
   ) {
     final pinned = {...machines.pinned};
     final former = {...machines.former};
@@ -1600,7 +1647,7 @@ class ViewerDeviceLog {
           if (now.keyOf(id) == e.pub) id,
       }) {
         pinned.remove(machineId);
-        former[machineId] = (pub: e.pub, letGo: letGo.contains(e));
+        former[machineId] = (pub: e.pub, letGo: letsGo(e));
       }
     }
     return MachineKeys(pinned, former);
@@ -1704,6 +1751,26 @@ class ViewerDeviceLog {
       if (p.byPerson) b64e(p.pub),
   };
 
+  /// The keys removed here, whether or not the log has it yet. One pinned was linked again since.
+  Future<Set<String>> _removedHere(MachineKeys machines) async {
+    final roster = GroupRoster.parse(await keys.groupRoster());
+    final back = {
+      for (final m in roster.members) m.pub,
+      ...machines.pinned.values,
+    };
+    return {
+      for (final t in roster.removed)
+        if (!back.contains(t.pub)) t.pub,
+    };
+  }
+
+  static DevLogMarks _marksOf(_File file) => (
+    list: {...?file.state?.active.keys},
+    preLog: file.preLog.toSet(),
+    pending: file.pending.toSet(),
+    suspended: file.suspended.toSet(),
+  );
+
   /// Pin every machine the log adds, and put it in the trust group this app swaps with machines, so
   /// a machine that predates the log hears of it too. A removal made here first stands, and so does
   /// the key a computer is known by here.
@@ -1711,13 +1778,7 @@ class ViewerDeviceLog {
     final selfPub = await _selfPub();
     final machines = await keys.machineKeys();
     final stored = GroupRoster.parse(await keys.groupRoster());
-    final inRoster = {for (final m in stored.members) m.pub};
-    // One pinned was linked again after it was removed here.
-    final linked = {...machines.pinned.values};
-    final tombstoned = {
-      for (final t in stored.removed)
-        if (!inRoster.contains(t.pub) && !linked.contains(t.pub)) t.pub,
-    };
+    final tombstoned = await _removedHere(machines);
     final suspended = await suspendedPubs();
     final now = _now();
     var adopt = [
@@ -1843,6 +1904,7 @@ class ViewerDeviceLog {
       final went = _departedOf(target, e, known, file.pending, frozen: true);
       if (_leftUnseen(e, file.pending, selfPub)) departed.add(went);
       if (_byNew(went, file.pending)) byNew.add(went);
+      final marks = _marksOf(file);
       state.active.remove(e.pub);
       state.removed.add(e.pub);
       final machines = await keys.machineKeys();
@@ -1851,14 +1913,14 @@ class ViewerDeviceLog {
         _walk(
           [e],
           machines,
-          {
-            if (_letsGo(
-              went,
-              known: (pub) => !file.pending.contains(pub),
-              suspended: suspended,
-            ))
-              e,
-          },
+          removalLetsGo(
+            DevLogRead.frozen,
+            selfPub: selfPub,
+            marks: marks,
+            removedHere: await _removedHere(machines),
+            linked: const {},
+            machines: machines,
+          ),
         ),
         state,
       );
@@ -2092,7 +2154,15 @@ class ViewerDeviceLog {
         Future<void> takeOut() async {
           await _bringBack(back);
           machines = await keys.machineKeys();
-          await _settle(machines, departed.walk(machines), next);
+          await _settle(
+            machines,
+            departed.walk(
+              machines,
+              removedHere: await _removedHere(machines),
+              linked: await _linkedByPerson(),
+            ),
+            next,
+          );
           for (final m in removed) {
             await _drop(m);
           }

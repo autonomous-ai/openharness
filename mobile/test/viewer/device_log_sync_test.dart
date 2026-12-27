@@ -188,6 +188,7 @@ class _Backend {
     E2eeIdentity by, {
     int at = 2000,
     String? label,
+    String? machineId,
   }) async {
     final t = state.active[target]!;
     final e = await signDevLogEntry(
@@ -196,7 +197,7 @@ class _Backend {
         op: 'remove',
         pub: t.pub,
         kind: t.kind,
-        machineId: t.machineId,
+        machineId: machineId ?? t.machineId,
         label: label ?? t.label,
         signer: b64e(by.pub),
         at: at,
@@ -581,6 +582,38 @@ void main() {
       await log.refresh();
       expect((await log.list()).frozen, isNotNull);
       backend.lie = null;
+    }
+
+    for (final (how, told) in [
+      ('at once', false),
+      ('one by one', false),
+      ('in a review', false),
+      ('at once', true),
+    ]) {
+      test(
+        '${told ? 'told' : 'removed'} by a device taken out on this phone, the list not having that yet, read $how: a link is asked',
+        () async {
+          await backend.add(viewer, 'machine', 'e' * 32, 'box5');
+          await log.refresh();
+          await log.dismiss(pub: b64e(viewer.pub), confirm: true);
+          backend.refuse = 'UNAVAILABLE';
+          expect(await log.remove(b64e(viewer.pub)), 'UNAVAILABLE');
+          backend.refuse = null;
+          if (how == 'in a review') await freeze();
+          await backend.removeBy(
+            b64e(box2.pub),
+            told ? box3 : viewer,
+            label: told ? 'told:${b64e(viewer.pub)}' : null,
+          );
+          if (how == 'one by one') await log.refresh();
+          await backend.add(again, 'machine', _mid2, 'box2');
+          how == 'in a review'
+              ? await log.rebaseline(confirm: true)
+              : await log.refresh();
+          expect(await pinned(), isNull);
+          expect(await log.linkAsk(_mid2), LinkAsk.setUpAgain);
+        },
+      );
     }
 
     // The removal names the device it came from, after the one that signed it.
@@ -1040,6 +1073,31 @@ void main() {
         await log.register();
         expect(b64e((await keys.peer(_mid2))!.pub), b64e(again.pub));
         expect(await log.linkAsk(_mid2), isNull);
+      },
+    );
+  }
+
+  for (final (id, page) in [
+    (_mid2, 1),
+    (_mid2, 500),
+    (_mid3, 1),
+    (_mid3, 500),
+  ]) {
+    test(
+      'a computer unlinked before the list is first read, removed under ${id == _mid2 ? 'its' : 'another'} id, $page at a time: a link is asked',
+      () async {
+        final again = await E2eeIdentity.fromSeed(List.filled(32, 4));
+        await keys.pin(_mid2, box2.pub);
+        await keys.unlink(_mid2);
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await backend.removeBy(b64e(box2.pub), box3, machineId: id);
+        await backend.add(again, 'machine', _mid2, 'box2');
+        backend.page = page;
+        final log = makeLog();
+        await log.register();
+        expect(await keys.peer(_mid2), isNull);
+        expect(await log.linkAsk(_mid2), LinkAsk.setUpAgain);
       },
     );
   }
