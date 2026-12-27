@@ -414,11 +414,6 @@ abstract final class AppPalette {
   static Color get warn =>
       AppTheme.pick(const Color(0xFF9A4708), const Color(0xFFFFB020));
 
-  /// A quiet allowance limit, distinct from an app error — the desktop's own, so
-  /// one subscription reads the same colour on both (80% used or more).
-  static Color get usageLow =>
-      AppTheme.pick(const Color(0xFF87632A), const Color(0xFFC4A46C));
-
   /// A subscription's limit is nearly spent (95% used or more).
   static Color get usageCritical =>
       AppTheme.pick(const Color(0xFFB3261E), const Color(0xFFFF7068));

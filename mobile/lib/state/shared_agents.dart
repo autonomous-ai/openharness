@@ -104,6 +104,13 @@ class SharedAgents {
     }
   }
 
+  /// [machineId] is trusted here no more: a window it carries goes on to another computer.
+  void computerGone(String machineId) {
+    for (final window in _windows.values.toList()) {
+      window.computerGone(machineId);
+    }
+  }
+
   /// Every window closes: the account is leaving.
   Future<void> closeAll() async {
     _ended.clear();

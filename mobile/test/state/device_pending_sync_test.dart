@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -13,17 +16,25 @@ import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/device_detail_page.dart';
 import 'package:harness_mobile/phone/devices_page.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
+import 'package:harness_mobile/phone/phone_shell_scope.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/tty.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
+import 'package:harness_mobile/state/sent_message_words.dart' show Attached;
+import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
 import 'package:harness_mobile/viewer/direct_auth_api.dart';
 import 'package:harness_mobile/viewer/viewer_key_store.dart';
+import 'package:xterm/xterm.dart';
 
+import '../agent_pager_fixture.dart' show goLive;
 import '../viewer_app_fixture.dart';
-import '../voice_fakes.dart' show MemoryKeyValueStore;
+import '../voice_fakes.dart';
 
 /// What is new on the account is the log's persisted `pending`, not a list in memory: it is there after a
 /// restart, until It's mine or Remove. Against a real [ViewerDeviceLog] and an honest backend, and, on
@@ -174,6 +185,9 @@ class _Disk implements LocalKeyValueStore {
   /// Writes of the device log file fail while set.
   bool failDevLogWrites = false;
 
+  /// Reads of the device log file fail while set.
+  bool failDevLogReads = false;
+
   void holdDevLogRead({int skip = 0}) {
     _skip = skip;
     _hold = Completer<void>();
@@ -184,6 +198,9 @@ class _Disk implements LocalKeyValueStore {
 
   @override
   Future<String?> read(String key) async {
+    if (failDevLogReads && key == 'viewer_e2ee_devlog') {
+      throw StateError('unreadable');
+    }
     final value = values[key];
     if (key == 'viewer_e2ee_devlog' && _hold != null && !held!.isCompleted) {
       if (_skip > 0) {
@@ -220,6 +237,14 @@ class _Viewer extends FakeViewer {
   ViewerKeyStore get keys => _keys;
 }
 
+/// A computer's line, which counts how often the app ended it.
+class _Line extends ScriptedConn {
+  int ended = 0;
+
+  @override
+  Future<void> close() async => ended++;
+}
+
 /// The pane layout's disk read, parked: the boot waits on it while the app is still `bootstrapping`.
 class _GatedLayout extends PaneLayoutStore {
   _GatedLayout(this._gate) : super(storage: MemoryKeyValueStore());
@@ -238,6 +263,9 @@ void main() {
   late _Disk disk;
   late E2eeIdentity box2, box3;
   final apps = <AppNotifier>[];
+
+  /// Each computer's line, by its id.
+  final lines = <String, _Line>{};
   late Future<void> lastBoot;
 
   /// The phone opening, signed in, on [disk]: it registers with the log on its own.
@@ -259,7 +287,7 @@ void main() {
       cliLogin: FakeSignIn(),
       peerLinks: FakeLinks(),
       viewer: _Viewer(session, ViewerKeyStore(storage: disk)),
-      connectionForTest: (_) => ScriptedConn(),
+      connectionForTest: (id) => lines[id] ??= _Line(),
       paneLayoutStore: layoutGate == null ? null : _GatedLayout(layoutGate),
     );
     final api = _Api(backend);
@@ -300,6 +328,7 @@ void main() {
   setUp(() async {
     backend = _Backend();
     disk = _Disk();
+    chatViewStore.storageForTest = MemoryKeyValueStore();
     box2 = await E2eeIdentity.fromSeed(List.filled(32, 2));
     box3 = await E2eeIdentity.fromSeed(List.filled(32, 3));
   });
@@ -885,6 +914,169 @@ void main() {
       expect(app.deviceListNeedsReview, isFalse);
     });
 
+    /// box2 was taken out by a device still new here.
+    Future<void> takenOut(AppNotifier app) async {
+      final other = await E2eeIdentity.fromSeed(List.filled(32, 8));
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      await backend.add(other, 'viewer', '', 'other');
+      await backend.removeBy(b64e(box2.pub), other);
+    }
+
+    test(
+      'set up again: its page asks for a link at once, over a restart too',
+      () async {
+        final again = await E2eeIdentity.fromSeed(List.filled(32, 9));
+        var app = await withMachine();
+        await takenOut(app);
+        await backend.add(again, 'machine', _mid2, 'box2');
+        final redialled = <String>[];
+        for (var opened = 0; opened < 2; opened++) {
+          if (opened > 0) {
+            app.dispose();
+            apps.remove(app);
+            app = await withMachine();
+          }
+          app.onRedialForTest = redialled.add;
+          app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+          await until(() => app.stateOf(_mid2)!.linkAsk != null);
+          final machine = app.stateOf(_mid2)!;
+          expect(machine.linkAsk, LinkAsk.setUpAgain);
+          expect(machine.needsLink, isTrue);
+          expect(machine.awaitingKey, isFalse);
+          expect(redialled, isEmpty);
+          expect(await keysOf(app).peer(_mid2), isNull);
+        }
+        app.connectionStatusForTest(_mid2, ConnectionStatus.connected);
+        expect(app.stateOf(_mid2)!.linkAsk, isNull);
+      },
+    );
+
+    test('taken out, then set up again: its page says each in turn', () async {
+      final again = await E2eeIdentity.fromSeed(List.filled(32, 9));
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await takenOut(app);
+      await app.deviceLog!.refresh();
+      app.onRedialForTest = (id) => scheduleMicrotask(
+        () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+      );
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.linkAsk != null);
+      expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+      app.onRedialForTest = null;
+      await backend.add(again, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      await until(() => app.stateOf(_mid2)!.linkAsk == LinkAsk.setUpAgain);
+      expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.setUpAgain);
+      expect(app.stateOf(_mid2)!.awaitingKey, isFalse);
+    });
+
+    test('the list unreadable once while a refusal is settled: the link is asked all the same', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      app.onRedialForTest = (id) => scheduleMicrotask(
+        () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+      );
+      disk.failDevLogReads = true;
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.needsLink);
+      disk.failDevLogReads = false;
+      expect(app.stateOf(_mid2)!.needsLink, isTrue);
+    });
+
+    test(
+      'no room for it on the account: its page says so, till there is',
+      () async {
+        final app = await withMachine()
+          ..trustSettleRound = const Duration(milliseconds: 20);
+        // The account holds all the devices it can, and this computer is not among them.
+        Future<void> hold(int devices) async {
+          final file = Map<String, Object?>.from(
+            await keysOf(app).deviceLog() as Map,
+          );
+          final state = DevLogState.fromJson(file['state'])!;
+          state.active.removeWhere((_, m) => m.label.startsWith('device '));
+          for (var i = 0; state.active.length < devices; i++) {
+            final pub = b64e([200, i, ...List.filled(30, 7)]);
+            state.active[pub] = DevLogMember(
+              pub: pub,
+              kind: 'viewer',
+              machineId: '',
+              label: 'device $i',
+              addedAt: 1000,
+              seq: 1,
+            );
+          }
+          file['state'] = state.toJson();
+          await keysOf(app).writeDeviceLog(file);
+        }
+
+        await app.deviceLog!.refresh();
+        await hold(256);
+        app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+        await until(() => app.stateOf(_mid2)!.linkAsk != null);
+        expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.noRoom);
+        expect(app.stateOf(_mid2)!.awaitingKey, isFalse);
+
+        await hold(200);
+        await backend.add(box3, 'machine', _mid3, 'box3');
+        await app.deviceLog!.refresh();
+        await until(() => app.stateOf(_mid2)!.linkAsk == null);
+        expect(app.stateOf(_mid2)!.linkAsk, isNull);
+      },
+    );
+
+    test('every place taken by the person\'s own links: its page says so, till one is unlinked', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      await app.deviceLog!.refresh();
+      String idOf(int i) => i.toRadixString(16).padLeft(32, '0');
+      for (var i = 0; i < 256; i++) {
+        await keysOf(app).pin(idOf(i), [201, i, ...List.filled(30, 7)]);
+      }
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.linkAsk != null);
+      expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.noRoom);
+
+      // The fake link's own part of an unlink.
+      await keysOf(app).unlink(idOf(0));
+      expect(await app.unlinkMachine(idOf(0)), isNull);
+      await until(() => app.stateOf(_mid2)!.linkAsk == null);
+      expect(app.stateOf(_mid2)!.linkAsk, isNull);
+    });
+
+    test('no key held, refused as untrusted: nothing says it doesn\'t know this phone', () async {
+      final app = await withMachine()
+        ..trustSettleRound = const Duration(milliseconds: 20);
+      app.onRedialForTest = (id) => scheduleMicrotask(
+        () => app.localFailureForTest(id, 4404, 'NO_PEER_LINK'),
+      );
+      await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+      app.localFailureForTest(_mid2, 4404, 'NO_PEER_LINK');
+      await until(() => app.stateOf(_mid2)!.needsLink);
+      await settle();
+      expect(app.stateOf(_mid2)!.linkAsk, isNull);
+    });
+
+    for (final reason in ['E2E_DENIED', 'E2EE_WELCOME_INVALID']) {
+      test(
+        'refused with its key held ($reason): it doesn\'t know this phone',
+        () async {
+          final app = await withMachine()
+            ..trustSettleRound = const Duration(milliseconds: 20)
+            ..trustDeniedWait = const Duration(milliseconds: 10);
+          await keysOf(app).pin(_mid2, box2.pub, label: 'box2');
+          app.onRedialForTest = (id) => scheduleMicrotask(
+            () => app.localFailureForTest(id, 4404, reason),
+          );
+          app.localFailureForTest(_mid2, 4404, reason);
+          await until(() => app.stateOf(_mid2)!.linkAsk != null);
+          expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.refused);
+        },
+      );
+    }
+
     test('a frozen log settles nothing: the password at once, and the list asks for a review', () async {
       backend.refuseAppends =
           true; // this phone is not in it, and cannot get in while it is frozen
@@ -996,7 +1188,11 @@ void main() {
     }
 
     /// The app opened on this phone, anew when [from] is the one that was open.
-    Future<AppNotifier> open(WidgetTester tester, {AppNotifier? from}) async {
+    Future<AppNotifier> open(
+      WidgetTester tester, {
+      AppNotifier? from,
+      VoiceInputController Function()? voice,
+    }) async {
       await tester.pumpWidget(const SizedBox());
       final app = await during(tester, () async {
         if (from != null) {
@@ -1012,12 +1208,23 @@ void main() {
                 .copyWith(padding: const EdgeInsets.only(top: 50)),
             child: child!,
           ),
-          home: PhoneShell(notifier: app),
+          home: voice == null
+              ? PhoneShell(notifier: app)
+              : VoiceInputScope(
+                  create: voice,
+                  child: PhoneShell(notifier: app),
+                ),
         ),
       );
       await turn(tester);
       return app;
     }
+
+    /// The agent whose page is on screen.
+    String onScreen(WidgetTester tester) => tester
+        .widgetList<TerminalPage>(find.byType(TerminalPage))
+        .singleWhere((page) => page.isActive)
+        .agentId;
 
     /// The backend does [steps], and the app reads the list.
     Future<void> then(
@@ -1136,6 +1343,376 @@ void main() {
         expect((isNew(box2), isNew(box3)), (false, true));
       },
     );
+
+    /// What went to each agent's terminal.
+    final sent = <(String, String, Map<String, dynamic>)>[];
+
+    TerminalSession terminalOf(String machineId, String agentId) {
+      final session = TerminalSession(
+        machineId: machineId,
+        agentId: agentId,
+        agentName: agentId,
+        engineId: 'claude',
+        send: (type, payload) async {
+          sent.add((agentId, type, payload));
+          return true;
+        },
+        sendBinary: (_) async {
+          sent.add((agentId, 'bytes', const {}));
+          return true;
+        },
+      )..status = TerminalSessionStatus.controlling;
+      session.streamId = 's';
+      return session;
+    }
+
+    /// Two computers, each with an agent, and box2's open on the screen as [chat] or its terminal.
+    Future<(AppNotifier, Map<String, _Line>, TerminalSession)> withAgents(
+      WidgetTester tester, {
+      required bool chat,
+      VoiceInputController Function()? voice,
+    }) async {
+      const microphone = MethodChannel('com.llfbandit.record/messages');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(microphone, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
+      await during(tester, () async {
+        await backend.add(box2, 'machine', _mid2, 'box2');
+        await backend.add(box3, 'machine', _mid3, 'box3');
+      });
+      lines.clear();
+      sent.clear();
+      final app = await open(tester, voice: voice);
+      await chatViewStore.setShowsChat(_mid2, 'a2', chat);
+      final all = [
+        remoteMachine(_mid2, name: 'box2'),
+        remoteMachine(_mid3, name: 'box3'),
+      ];
+      (app.api as _Api).onMachines = () async => all;
+      app.machines = all;
+      late TerminalSession shown;
+      for (final (machine, agent) in [(all[0], 'a2'), (all[1], 'a3')]) {
+        app.machineStates[machine.machineId] = MachineState(machine)
+          ..nodeOnline = true
+          ..connectionStatus = ConnectionStatus.connected
+          ..agentLoadStatus = AgentLoadStatus.loaded
+          ..agents = [Agent.fromJson(agentJson(agent, sessionId: 's-$agent'))];
+        final session = terminalOf(machine.machineId, agent);
+        app.adoptSessionForTest(session);
+        if (agent == 'a2') shown = session;
+      }
+      app.notifyListeners();
+      tester
+          .widget<PhoneShellScope>(find.byType(PhoneShellScope))
+          .onOpenAgent(_mid2, 'a2');
+      await turn(tester);
+      expect(onScreen(tester), 'a2');
+      return (app, lines, shown);
+    }
+
+    const removed = 'box2 was removed from your account.';
+
+    for (final chat in [true, false]) {
+      final face = chat ? 'chat' : 'terminal';
+      for (final (how, by) in [
+        ('by a known device', () => box3),
+        ('by itself', () => box2),
+      ]) {
+        testWidgets(
+          'a computer removed $how: its open $face closes at once, and says so',
+          (tester) async {
+            final (app, lines, session) = await withAgents(tester, chat: chat);
+            await then(
+              tester,
+              app,
+              () => backend.removeBy(b64e(box2.pub), by()),
+            );
+            expect(lines[_mid2]!.ended, 1);
+            expect(lines[_mid3]!.ended, 0);
+            expect(session.acceptsInput, isFalse);
+            expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+            expect(onScreen(tester), 'a3');
+            expect(find.text(removed), findsOneWidget);
+            await tester.pumpWidget(const SizedBox());
+            await tester.pump(const Duration(seconds: 5));
+          },
+        );
+      }
+
+      for (final reached in [true, false]) {
+        testWidgets(
+          'a computer removed here${reached ? '' : ', the account out of reach'}: its open $face closes at once',
+          (tester) async {
+            final (app, lines, _) = await withAgents(tester, chat: chat);
+            backend
+              ..refuseAppends = !reached
+              ..refuseWith = 'UNAVAILABLE';
+            final error = await during(
+              tester,
+              () => app.removeDevice(b64e(box2.pub)),
+            );
+            await turn(tester);
+            expect(error, reached ? isNull : 'UNAVAILABLE');
+            expect(lines[_mid2]!.ended, 1);
+            expect(onScreen(tester), 'a3');
+            expect(find.text(removed), reached ? findsOneWidget : findsNothing);
+            expect(
+              app.stateOf(_mid2)!.linkAsk,
+              reached ? LinkAsk.removed : isNull,
+            );
+            await tester.pumpWidget(const SizedBox());
+            await tester.pump(const Duration(seconds: 5));
+          },
+        );
+      }
+    }
+
+    group('a computer removed as its agent is written to: the next agent gets none of it,', () {
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      );
+
+      /// box3's agent is on screen: no keyboard, nothing in its box, and nothing sent to it.
+      Future<void> expectNoneOfIt(WidgetTester tester, AppNotifier app) async {
+        await turn(tester);
+        await tester.pump(const Duration(seconds: 2));
+        expect(onScreen(tester), 'a3');
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(
+          FocusManager.instance.primaryFocus?.context?.widget,
+          isNot(isA<EditableText>()),
+        );
+        final words = box.hitTestable();
+        if (words.evaluate().isNotEmpty) {
+          expect(tester.widget<TextField>(words).controller!.text, isEmpty);
+        }
+        expect(app.sentMessages.attachments(_mid3, 'a3').items, isEmpty);
+        expect(find.textContaining('for box2'), findsNothing);
+        expect([
+          for (final (agent, type, _) in sent)
+            if (agent == 'a3' &&
+                (type == 'message' ||
+                    type == 'bytes' ||
+                    type.contains('input') ||
+                    type.contains('upload')))
+              type,
+        ], isEmpty);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 40));
+      }
+
+      Future<void> live(WidgetTester tester, TerminalSession session) async {
+        await during(tester, () => goLive(session));
+        session
+          ..status = TerminalSessionStatus.controlling
+          ..notifyListeners();
+        await turn(tester);
+      }
+
+      /// box2 is removed, and box3's agent, now in front, has a terminal that takes what is typed.
+      Future<void> remove(WidgetTester tester, AppNotifier app) async {
+        await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+        expect(onScreen(tester), 'a3');
+        expect(tester.testTextInput.isVisible, isFalse);
+        if (app.paneOfAgent(_mid3, 'a3') case final pane?) {
+          await during(tester, () => app.closePane(pane.id));
+        }
+        final next = terminalOf(_mid3, 'a3');
+        app.adoptSessionForTest(next);
+        await live(tester, next);
+        expect(app.paneOfAgent(_mid3, 'a3')?.session, same(next));
+        expect(next.acceptsMessages, isTrue);
+      }
+
+      testWidgets('words in the message box', (tester) async {
+        final (app, _, _) = await withAgents(tester, chat: true);
+        await tester.showKeyboard(box.hitTestable());
+        tester.testTextInput.enterText('for box2');
+        await turn(tester);
+        expect(tester.testTextInput.isVisible, isTrue);
+        expect(find.text('for box2'), findsOneWidget);
+        await remove(tester, app);
+        await expectNoneOfIt(tester, app);
+      });
+
+      testWidgets('keys in the terminal', (tester) async {
+        final (app, _, session) = await withAgents(tester, chat: false);
+        await live(tester, session);
+        // A tap on the prompt, at the foot of a page that is full.
+        session.terminal.write('${'\r\n' * 60}prompt> ');
+        await turn(tester);
+        await tester.tapAt(
+          tester.getBottomLeft(find.byType(TerminalView)) +
+              const Offset(100, -10),
+        );
+        await turn(tester);
+        expect(tester.testTextInput.isVisible, isTrue);
+        tester.testTextInput.enterText('for box2');
+        await turn(tester);
+        expect(
+          sent.where(
+            (s) => s.$1 == 'a2' && (s.$2 == 'bytes' || s.$2.contains('input')),
+          ),
+          isNotEmpty,
+        );
+        await remove(tester, app);
+        await expectNoneOfIt(tester, app);
+      });
+
+      testWidgets('a picture on its way, and the Send that waits for it', (
+        tester,
+      ) async {
+        final (app, _, _) = await withAgents(tester, chat: true);
+        final pasted = Completer<UploadEnd>();
+        app.sentMessages.attach(
+          _mid2,
+          'a2',
+          Attached.picture,
+          path: '/none/photo.png',
+          name: 'photo.png',
+          paste: () => pasted.future,
+        );
+        await tester.showKeyboard(box.hitTestable());
+        tester.testTextInput.enterText('for box2');
+        await turn(tester);
+        await tester.tap(find.byTooltip('Send').hitTestable());
+        await turn(tester);
+        await remove(tester, app);
+        pasted.complete(UploadEnd.pasted);
+        await turn(tester);
+        expect([
+          for (final s in sent)
+            if (s.$2 == 'message') s,
+        ], isEmpty);
+        await expectNoneOfIt(tester, app);
+      });
+
+      for (final heard in [false, true]) {
+        testWidgets(
+          heard
+              ? 'words spoken, and not heard yet'
+              : 'words still being spoken',
+          (tester) async {
+            final mic = FakeVoiceRecorder();
+            final stt = FakeTranscriber()..pending = Completer<String>();
+            final pending = stt.pending!;
+            final language = ValueNotifier('en');
+            addTearDown(language.dispose);
+            final (app, _, session) = await withAgents(
+              tester,
+              chat: false,
+              voice: () => VoiceInputController(
+                transcriber: stt.call,
+                recorder: mic,
+                language: language,
+              ),
+            );
+            await live(tester, session);
+            final button = find.byKey(const ValueKey('voice-mic'));
+            await tester.tap(button.hitTestable());
+            await turn(tester);
+            expect(mic.recording, isTrue);
+            mic.speak(800);
+            if (heard) {
+              await tester.tap(button.hitTestable());
+              await turn(tester);
+              expect(stt.calls, hasLength(1));
+            }
+            await remove(tester, app);
+            expect(mic.recording, isFalse);
+            if (heard) pending.complete('for box2');
+            await turn(tester);
+            expect(stt.calls, hasLength(heard ? 1 : 0));
+            expect([
+              for (final s in sent)
+                if (s.$2 == 'message') s,
+            ], isEmpty);
+            await expectNoneOfIt(tester, app);
+          },
+        );
+      }
+    });
+
+    testWidgets(
+      'a computer removed here, another device a moment before: it says so',
+      (tester) async {
+        final (app, lines, _) = await withAgents(tester, chat: false);
+        await during(tester, () => backend.removeBy(b64e(box2.pub), box3));
+        final error = await during(
+          tester,
+          () => app.removeDevice(b64e(box2.pub)),
+        );
+        await turn(tester);
+        expect(error, 'NOT_IN_LOG');
+        expect(lines[_mid2]!.ended, 1);
+        expect(onScreen(tester), 'a3');
+        expect(find.text(removed), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      },
+    );
+
+    testWidgets(
+      'a computer removed while the list waits for a review: its page closes too',
+      (tester) async {
+        final (app, lines, _) = await withAgents(tester, chat: false);
+        await during(tester, () async {
+          final keys = app.viewer.keys;
+          final file = Map<String, Object?>.from(await keys.deviceLog() as Map);
+          file['frozen'] = {
+            'reason': 'fork',
+            'at': 1,
+            'lastGoodHead': backend.state.head.toJson(),
+          };
+          await keys.writeDeviceLog(file);
+        });
+        await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+        expect(lines[_mid2]!.ended, 1);
+        expect(onScreen(tester), 'a3');
+        expect(find.text(removed), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      },
+    );
+
+    testWidgets('removed, then signed in again: it opens by itself, as new', (
+      tester,
+    ) async {
+      final again = await during(
+        tester,
+        () => E2eeIdentity.fromSeed(List.filled(32, 9)),
+      );
+      final (app, lines, _) = await withAgents(tester, chat: false);
+      await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+      await then(
+        tester,
+        app,
+        () => backend.add(again, 'machine', _mid2, 'box2'),
+      );
+      expect(app.stateOf(_mid2)!.needsLink, isFalse);
+      expect(pubs(app.newDevices), [b64e(again.pub)]);
+      expect(lines[_mid2]!.ended, 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('linked again by hand: the old key\'s removal closes nothing', (
+      tester,
+    ) async {
+      final again = await during(
+        tester,
+        () => E2eeIdentity.fromSeed(List.filled(32, 9)),
+      );
+      final (app, lines, _) = await withAgents(tester, chat: false);
+      await during(tester, () => app.viewer.keys.pin(_mid2, again.pub));
+      await then(tester, app, () => backend.removeBy(b64e(box2.pub), box3));
+      expect(lines[_mid2]!.ended, 0);
+      expect(onScreen(tester), 'a2');
+      expect(find.text(removed), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
 
     testWidgets('an It’s mine that cannot be saved: it is still New', (
       tester,

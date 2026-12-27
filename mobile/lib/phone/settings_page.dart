@@ -40,7 +40,6 @@ import 'welcome/focus_hints.dart';
 import 'welcome/your_computer.dart' show YourComputerPage;
 import 'tty_controls.dart';
 import 'tty.dart';
-import 'usage_entry.dart';
 import 'voice_language.dart';
 import 'voice_language_store.dart';
 import 'account_profile_dialog.dart';
@@ -56,11 +55,8 @@ import 'accounts_page.dart';
 ///  - **Keyboard shortcuts** is a list of ⌘ combinations for a keyboard that is not there.
 ///  - **Check for updates** belongs to the desktop updater; a phone build is updated by its store.
 ///
-/// **Usage** used to be on that list, for a reason that was true of the desktop reader and not of
-/// the setting: it counts by reading `~/.claude/projects`, `~/.codex` and OpenCode's SQLite file ON
-/// THIS DISK, and a phone has none of them. What a phone can do is ask the machine that does — so
-/// the section is kept, and its row comes from elsewhere: `usage_entry.dart` reads each linked
-/// machine's rate limits over `usage_read`.
+/// **Usage** has no row of its own either: what each account has used is said on Accounts, as each
+/// computer reads it (#6278).
 ///
 /// What a phone shows that the desktop splits across panes:
 ///
@@ -197,13 +193,11 @@ class _Body extends StatelessWidget {
       SettingsGroup(
         children: [
           _accountRow(context),
-          // ⚠️ Usage sits right under the account, above everything that is set once and left
-          // alone, and that is deliberate: it is the only row here anybody opens twice.
-          // No Stats row: counters this app keeps about itself are nobody's daily question.
-          buildUsageSettingsRow(context, notifier),
-          // Not in the sample, whose computer has none.
-          if (_sample(context) == null)
-            ?buildAccountsSettingsRow(context, notifier),
+          // ⚠️ Accounts sits right under the account, above everything that is set once and left
+          // alone, and that is deliberate: what is used of each is the one thing here anybody looks
+          // at twice (#6278). No Stats row: counters this app keeps about itself are nobody's daily
+          // question.
+          AccountsSettingsRow(notifier: notifier),
           ?_privacyRow(context),
           _computersRow(context),
           ?_profileRow(context),

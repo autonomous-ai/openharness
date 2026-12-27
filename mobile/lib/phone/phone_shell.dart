@@ -46,15 +46,11 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     // A page a harness's program opened while this phone was typing there (Claude Code's `/login`).
-    _browser = BrowserHandoff(
-      widget.notifier,
-      say: (text) =>
-          ScaffoldMessenger.maybeOf(context)
-              ?.showSnackBar(SnackBar(content: Text(text))),
-    );
+    _browser = BrowserHandoff(widget.notifier, say: _say);
     widget.notifier.onBrowserOpen = (machineId, _, url) =>
         unawaited(_browser.open(machineId, url));
     widget.notifier.onDeskWriteRefused = _sayDeskWriteRefused;
+    widget.notifier.onMachineRemoved = _say;
     // A computer's sign-in QR read before this phone was signed in: the sign-in was the way to
     // answer it, and this shell is the first thing up after it — see [_approveHeldComputerSignIn].
     if (widget.notifier.pendingComputerSignIn != null) {
@@ -72,6 +68,9 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     if (widget.notifier.onDeskWriteRefused == _sayDeskWriteRefused) {
       widget.notifier.onDeskWriteRefused = null;
     }
+    if (widget.notifier.onMachineRemoved == _say) {
+      widget.notifier.onMachineRemoved = null;
+    }
     unawaited(_browser.dispose());
     _linkedMachineId.dispose();
     _openAgentRequest.dispose();
@@ -79,11 +78,13 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void _say(String text) =>
+      ScaffoldMessenger.maybeOf(context)
+          ?.showSnackBar(SnackBar(content: Text(text)));
+
   /// The desk refused a tab change for good. One line and nothing to click: the tab already shows
   /// the desk's state again. Here, not on a page, so it shows over whichever page is up.
-  void _sayDeskWriteRefused() => ScaffoldMessenger.maybeOf(
-    context,
-  )?.showSnackBar(const SnackBar(content: Text('A tab change did not sync.')));
+  void _sayDeskWriteRefused() => _say('A tab change did not sync.');
 
   // ── Where the app lands ───────────────────────────────────────────────────────────────────────
   //

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { MachineKeys, type FormerKey } from './machineKeys.js'
+import vectors from './machineKeys.vectors.json' with { type: 'json' }
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ed25519 } from '@noble/curves/ed25519'
@@ -3513,5 +3514,24 @@ describe('DeviceLogSyncer: a machine set up again', () => {
     t.backend.add(next, 'machine', MID2, 'box2')
     await t.syncer.rebaseline(true)
     expect(t.pins.get(MID2)).toBe(taken ? next.pub : undefined)
+  })
+})
+
+// The phone's machine_keys_test.dart is held to the same file.
+describe('shared vectors: which removals let a computer’s key go', () => {
+  it.each(vectors.letGo)('$name', (c) => {
+    const pub = (short: string): string => short === 'k0' ? me.pub : key(20 + Number(short.slice(1))).pub
+    const id = (short: string): string => short.repeat(32)
+    const t = setup({ tombstoned: c.removedHere.map(pub), pins: new Map(Object.entries(c.pinned).map(([at, k]) => [id(at), pub(k)])) })
+    for (const [at, was] of Object.entries(c.former)) t.former.set(id(at), { pub: pub(was.key), letGo: was.letGo })
+    for (const k of c.linked) t.byPerson.add(pub(k))
+    const named = (short: string): string => short.startsWith('told:') ? `told:${pub(short.slice(5))}` : short
+    const { by, told, own, under } = c.entry
+    const entry = { op: 'remove', pub: pub('k1'), kind: 'machine', machineId: id(under), signer: pub(by),
+      label: told === null ? named(own) : `told:${told && pub(told)}` } as DevLogEntry
+    const file = { preLog: c.before.map(pub), pending: c.pending.map(pub), suspended: c.suspended.map(pub),
+      state: { active: Object.fromEntries(c.list.map((k) => [pub(k), {}])) } }
+    ;(t.syncer as unknown as { settleKeys(e: DevLogEntry[], f: unknown, read: string): void }).settleKeys([entry], file, c.read)
+    expect(t.former.get(id('a'))).toMatchObject({ pub: pub('k1'), letGo: c.letGo })
   })
 })

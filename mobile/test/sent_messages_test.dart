@@ -2128,6 +2128,26 @@ void main() {
       expect(app._time.pendingTimers, isEmpty);
     });
 
+    // The computer may type a message right behind words of the app's own it left in the box (#6217), but a line that
+    // is one message's words whole is that message.
+    for (final (short, other, whole) in [
+      ('1', '2', '12'),
+      ('fix', 'it', 'fix it'),
+    ]) {
+      _run('a line equal to one open message is that message, not two shorter '
+          'ones joined: "$whole"', (app) {
+        app.working = true;
+        for (final text in [short, other, whole]) {
+          app.hear(app.send(text), 'sent');
+        }
+        app.after(3000);
+        expect(app.rows, [short, other, whole]);
+
+        app.says(whole);
+        expect(app.rows, [short, other]);
+      });
+    }
+
     _run('sent ends no row', (app) {
       final (:box, :id) = queued(app);
       app.hear(id, 'sent');

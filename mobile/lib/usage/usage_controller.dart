@@ -6,17 +6,17 @@ import 'usage_accounts.dart';
 import 'usage_source.dart';
 import 'usage_window.dart';
 
-/// What each agent account has spent, for the usage page.
+/// What each agent account has spent, for the model sheets and for what a Harness from before accounts says on Accounts
+/// (`AppNotifier.olderUsage`).
 ///
-/// Each machine is read on its own (`usage_read`), when asked: the page asks every machine as it
+/// Each machine is read on its own (`usage_read`), when asked: a screen asks every machine as it
 /// opens ([refresh]) and one machine when its turn ends ([turnEnded]). A machine is read at most
 /// once per [machineCap]; a trigger inside it arms one trailing read at its end, so a busy hour's
 /// last turn still shows. Neither vendor pushes, and a page nobody has open needs no figures, so
 /// nothing here runs on a clock of its own: the trailing reads' one-shots are its only timers.
 ///
-/// **The last good reading stays on screen through a failed read** — a page
-/// that blanked whenever a network hiccup landed would be worse than one that
-/// quietly went [stale].
+/// **The last good reading stays on screen through a failed read** — a line
+/// that blanked whenever a network hiccup landed would be worse than an old one.
 ///
 /// ⚠️ **Deliberately different from the desktop's controller in ONE way: this
 /// one reads no LOCAL sources.** The desktop constructs its
@@ -79,9 +79,6 @@ class UsageController extends ChangeNotifier {
   /// Each machine's last answer, by machine id, in the order they first answered.
   final Map<String, MachineUsage> _remote = {};
 
-  /// The machines whose entry shows a figure from an earlier read than their last.
-  final Set<String> _carried = {};
-
   /// Each machine's pacing, by machine id.
   final Map<String, _MachinePace> _paces = {};
 
@@ -90,36 +87,10 @@ class UsageController extends ChangeNotifier {
   bool _disposed = false;
   int _request = 0;
 
-  /// A read has been asked for and none has landed yet.
-  ///
-  /// Both halves matter. It is false before the first [refresh], because a
-  /// controller nobody has asked is not *waiting* for anything — and a page that
-  /// drew a skeleton for it would be promising an answer that was never coming.
-  /// It is false again after the first read lands, so a later one keeps the
-  /// figures already on screen rather than replacing them with skeletons.
-  bool get loading => _started && !_landed;
-
-  bool _started = false;
-  bool _landed = false;
-
-  /// What is on screen is older than it looks: some machine's figure is from a
-  /// read before its last one, which did not renew it — no answer at all, or a
-  /// vendor it could not reach. The local half, which the phone never reads, is
-  /// stale when every source failed.
-  bool get stale => _localStale || _carried.isNotEmpty;
-
-  bool _localStale = false;
-
   /// Every LOCAL provider's reading, in the order the sources were given. Empty
   /// on the phone, which is what makes [accounts] entirely remote.
   List<ProviderUsage> get readings => [
     for (final source in _sources) _readings[source.provider]!,
-  ];
-
-  /// The providers with figures worth printing.
-  List<ProviderUsage> get answered => [
-    for (final reading in readings)
-      if (reading.hasFigures) reading,
   ];
 
   /// One figure per ACCOUNT, this device's first — see [groupUsageAccounts].
@@ -130,17 +101,19 @@ class UsageController extends ChangeNotifier {
   List<UsageAccount> get accounts => groupUsageAccounts(readings, machines);
 
   /// The machines that have answered, in the order they first answered.
-  /// Empty is a real answer here rather than a blank: it is what "no machine
-  /// has anything to say" looks like once [hasAnswer] is true.
   List<MachineUsage> get machines => [..._remote.values];
 
-  /// Whether the page has anything at all to say — figures, or a reason there
-  /// are none. False only before the first read lands.
-  ///
-  /// The remote half is what decides it here, since there are no local
-  /// readings to move out of [UsageStatus.loading].
-  bool get hasAnswer =>
-      _landed || readings.any((r) => r.status != UsageStatus.loading);
+  /// [machineId]'s last answer: null before one came, or once it is no longer kept.
+  MachineUsage? answerOf(String machineId) => _remote[machineId];
+
+  /// Whether [machineId] was read and never answered: no answer at all, which an older CLI's silence also is.
+  bool unanswered(String machineId) {
+    final pace = _paces[machineId];
+    return pace != null &&
+        pace.lastStart != null &&
+        !pace.reading &&
+        !_remote.containsKey(machineId);
+  }
 
   /// The app went into a pocket: nothing is asked until [resume], and a
   /// trailing read waits for it. A read under way still lands.
@@ -184,11 +157,14 @@ class UsageController extends ChangeNotifier {
   /// loses its figures and its waiting read, as the Desktop forgets a machine's usage row, so its
   /// card cannot pass for a live one; a redialling one keeps both. Its pacing stays: a machine
   /// that comes back still waits out its cap. One back from a redial is asked the read that
-  /// waited for it.
+  /// waited for it, and one listed for the first time is asked.
   void machinesChanged() {
     if (_disposed) return;
     if (_forgetUnkept()) notifyListeners();
     final listed = {...?_machineIds?.call()};
+    for (final id in listed) {
+      if (!_paces.containsKey(id)) unawaited(_ask(id));
+    }
     for (final id in [..._paces.keys]) {
       final pace = _paces[id]!;
       if (pace.queued && !pace.reading && listed.contains(id)) {
@@ -211,26 +187,13 @@ class UsageController extends ChangeNotifier {
       for (final id in _remote.keys)
         if (!kept.contains(id)) id,
     ];
-    for (final id in gone) {
-      _remote.remove(id);
-      _carried.remove(id);
-    }
+    gone.forEach(_remote.remove);
     return gone.isNotEmpty;
   }
 
   Future<void> _refreshRemote() async {
     final ids = [...?_machineIds?.call()];
     if (!_disposed && _forgetUnkept()) notifyListeners();
-    if (_readMachine == null || ids.isEmpty) {
-      // Nothing to ask, and nothing to wait for: the first refresh has still
-      // RESOLVED, so the page shows its empty state rather than a skeleton
-      // that would sit there for the life of the screen.
-      if (_disposed) return;
-      _started = true;
-      _landed = true;
-      notifyListeners();
-      return;
-    }
     await Future.wait([for (final id in ids) _ask(id)]);
   }
 
@@ -276,7 +239,6 @@ class UsageController extends ChangeNotifier {
       ..cancelTrailing()
       ..lastStart = now
       ..reading = true;
-    _started = true;
     MachineUsage? answer;
     try {
       answer = await _readMachine!(id);
@@ -286,7 +248,6 @@ class UsageController extends ChangeNotifier {
     }
     if (_disposed) return;
     pace.reading = false;
-    _landed = true;
     // A machine forgotten while this was on its way: its answer lands nowhere. One redialling
     // keeps it.
     if (_machineIdsKept?.call().contains(id) ?? false) _merge(id, answer);
@@ -306,20 +267,13 @@ class UsageController extends ChangeNotifier {
   /// ([UsageStatus.failed] — Claude's endpoint answers 429 as a matter of
   /// course). Neither has said anything new about the account, and replacing
   /// its figure with nothing blanked that card until the next read brought it
-  /// back. A figure carried over keeps its own `fetchedAt`, so the page still
-  /// says how old it is, and the page is [stale].
+  /// back. A figure carried over keeps its own `fetchedAt`.
   ///
   /// Signed out is NOT a silence: the session really ended, and the figure
   /// goes.
   void _merge(String id, MachineUsage? answer) {
     final before = _remote[id];
-    if (answer == null) {
-      if (before != null && before.readings.any((r) => r.hasFigures)) {
-        _carried.add(id);
-      }
-      return;
-    }
-    var carried = false;
+    if (answer == null) return;
     final readings = <ProviderUsage>[];
     for (final reading in answer.readings) {
       final last = reading.status == UsageStatus.failed
@@ -327,23 +281,16 @@ class UsageController extends ChangeNotifier {
                 .where((r) => r.provider == reading.provider && r.hasFigures)
                 .firstOrNull
           : null;
-      if (last != null) carried = true;
       readings.add(last ?? reading);
     }
     _remote[id] = MachineUsage(
       machineName: answer.machineName,
       readings: readings,
     );
-    if (carried) {
-      _carried.add(id);
-    } else {
-      _carried.remove(id);
-    }
   }
 
   Future<void> _refreshLocal() async {
     if (_sources.isEmpty) return;
-    _started = true;
     final request = ++_request;
     final results = await Future.wait(_sources.map((s) => s.read()));
     // A refresh that finished after a newer one started is thrown away: its
@@ -353,8 +300,6 @@ class UsageController extends ChangeNotifier {
     for (final result in results) {
       _readings[result.provider] = result;
     }
-    _landed = true;
-    _localStale = results.every((r) => r.status == UsageStatus.failed);
     notifyListeners();
   }
 

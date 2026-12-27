@@ -82,6 +82,17 @@ class _TtyPrimaryButtonState extends State<TtyPrimaryButton> {
     final ink = !enabled && !widget.busy
         ? tty.faint
         : tty.onFill(tty.theme.black);
+    Widget label(String text) => Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: tty.style(
+        color: ink,
+        weight: FontWeight.w600,
+        size: TtySize.title,
+      ),
+    );
     return Semantics(
       button: true,
       enabled: enabled,
@@ -113,6 +124,7 @@ class _TtyPrimaryButtonState extends State<TtyPrimaryButton> {
           // One line, as a [TtyText] — but ending in "…" where it does not fit, not cut at the
           // edge: a busy label names the computer ("Pairing with Tonys-MacBook-Pro.local…"), and
           // a hostname that long lost its end, and the ellipsis that says it is still working.
+          // The button's own few words are drawn smaller instead: they say what it does.
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -121,19 +133,12 @@ class _TtyPrimaryButtonState extends State<TtyPrimaryButton> {
                 const SizedBox(width: 10),
               ],
               Flexible(
-                child: Text(
-                  widget.busy
-                      ? (widget.busyLabel ?? widget.label)
-                      : widget.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: tty.style(
-                    color: ink,
-                    weight: FontWeight.w600,
-                    size: TtySize.title,
-                  ),
-                ),
+                child: widget.busy
+                    ? label(widget.busyLabel ?? widget.label)
+                    : FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: label(widget.label),
+                      ),
               ),
             ],
           ),
