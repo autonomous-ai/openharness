@@ -696,15 +696,23 @@ void main() {
       );
       final f = _Fixture(tester, [studio, book]);
       await f.show();
-      expect(f.figures('claude'), '—');
+      // Its figure says nothing, and the account beside it here follows as any other.
+      expect(f.figures('claude'), '— · 73%');
       final usage = WorkspaceSubscriptionUsage.of(
         f.app.accounts,
         const [],
         DateTime.now(),
       ).accounts.single;
-      expect(usage.detail, "Claude Code\nWork's folder is gone.");
+      expect(
+        usage.detail,
+        "Claude Code\nWork's folder is gone.\n"
+        'System default — 73% used · resets in 3h 11m',
+      );
       expect(usage.tone, WorkspaceUsageTone.normal);
-      expect(find.byTooltip(usage.detail), findsOneWidget);
+      expect(
+        find.byTooltip("Claude Code\nWork's folder is gone."),
+        findsOneWidget,
+      );
 
       await f.tap(f.control('claude'));
       expect(
@@ -1839,6 +1847,43 @@ void main() {
           for (final (id, figures) in said) '${engines[id]} $figures',
         ]);
         expect(items.map((each) => each.detail), details);
+      },
+    );
+
+    testWidgets(
+      'the folder of the account in use here is gone: the other computer\'s account still follows it',
+      (tester) async {
+        final here = _Daemon(
+          'studio',
+          claude: [
+            _account(
+              'work',
+              number: 1,
+              name: 'Work',
+              state: 'missing',
+              inUse: true,
+            ),
+          ],
+        );
+        final there = _Daemon(
+          'book',
+          claude: [
+            _account(
+              'team',
+              number: 2,
+              name: 'Team',
+              inUse: true,
+              usage: [_read(55)],
+            ),
+          ],
+        );
+        final f = _Fixture(tester, [here, there]);
+        await f.show();
+        expect(f.figures('claude'), '— · 55%');
+        expect(tooltips(f), [
+          "Claude Code\nWork's folder is gone.",
+          'System default · 55% used · resets in 3h 11m\nOn: book\nSystem default on book',
+        ]);
       },
     );
   });
