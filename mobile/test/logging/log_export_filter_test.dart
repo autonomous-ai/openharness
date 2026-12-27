@@ -387,6 +387,8 @@ void main() {
       ])
         (StateError(text), ['Bad state: $text']),
       ('Request failed (502)', ['Request failed (502)']),
+      // `VoiceUploadSlowException` (#6297).
+      ('the upload ran out of time', ['err=the upload ran out of time']),
       ('The wizard of zorblat said no', ['<…>']),
       ('unknown', ['unknown']),
     ];
