@@ -178,6 +178,7 @@ class _Phone extends _Glass {
     required this.events,
     this.engine = 'claude',
     bool firstTask = false,
+    this.marks = false,
   }) {
     conn = EdgeConn(
       {
@@ -211,6 +212,9 @@ class _Phone extends _Glass {
   /// The conversation, as the computer gives it when it is read.
   List<Map<String, dynamic>> events;
   final String engine;
+
+  /// Whether the computer reads the app's marks on its own puts (#6217).
+  final bool marks;
   late final EdgeConn conn;
   late final AppNotifier app;
   final ({
@@ -221,6 +225,9 @@ class _Phone extends _Glass {
   mic = edgeVoice();
   late VoiceInputController voice = mic.voice;
   final keys = StringBuffer();
+
+  /// The keys the app typed itself, marked as its own.
+  final appKeys = StringBuffer();
 
   /// The keys typed before each message, one that did not go too, since the one before it.
   final keysBefore = <String>[];
@@ -255,9 +262,12 @@ class _Phone extends _Glass {
       sendBinary: (frame) async {
         if (frame.kind == TerminalBinaryKind.input) {
           keys.write(utf8.decode(frame.bytes));
+        } else if (frame.kind == TerminalBinaryKind.appInput) {
+          appKeys.write(utf8.decode(frame.bytes));
         }
         return true;
       },
+      marksPutsAvailable: () => marks,
     );
     app.adoptSessionForTest(session);
     await goLive(session);
@@ -382,6 +392,7 @@ void main() {
     String engine = 'claude',
     Phone size = largePhone,
     bool firstTask = false,
+    bool marks = false,
   }) async {
     setPhone(tester, size);
     final phone = _Phone(
@@ -389,6 +400,7 @@ void main() {
       events: events ?? chatRows(rows),
       engine: engine,
       firstTask: firstTask,
+      marks: marks,
     );
     for (final id in ['b', 'a']) {
       await phone.openTerminal(id);
@@ -1918,29 +1930,51 @@ void main() {
       await phone.close();
     });
 
-    for (final (engine, prompt) in [('claude', ''), ('opencode', ready)]) {
-      testWidgets('what is said here, then taken to the keyboard by a tap on '
-          "the terminal, stands in $engine's prompt alone", (tester) async {
-        final phone = await open(tester, firstTask: true, engine: engine);
-        phone.drawPrompt(prompt);
-        await phone.beginToSpeak();
-        await phone.showsChat(false);
-        phone.drawPrompt(prompt);
-        await frames(tester);
-        expect(phone.voice.status, VoiceInputStatus.listening);
-        phone.mic.stt.replies.add('add a login page');
-        // The prompt is its second row, and the terminal stands low, its last row at the foot of the screen.
-        await tester.tapAt(
-          tester.getTopLeft(find.byType(TerminalView)) + const Offset(100, 24),
-        );
-        await frames(tester);
-        expect(
-          phone.keys.toString(),
-          matches(RegExp('^\x0b+\x15+add a login page\$')),
-        );
-        expect(phone.holder, _Holder.terminal);
-        await phone.close();
-      });
+    for (final (engine, prompt, marks) in [
+      ('claude', '', false),
+      ('opencode', ready, false),
+      // The keys that empty the task are the app's own (#6217): the words after them are the person's.
+      ('claude', '', true),
+    ]) {
+      testWidgets(
+        'what is said here, then taken to the keyboard by a tap on '
+        "the terminal, stands in $engine's prompt alone"
+        "${marks ? ", its clear the app's on a computer that reads marks" : ''}",
+        (tester) async {
+          final phone = await open(
+            tester,
+            firstTask: true,
+            engine: engine,
+            marks: marks,
+          );
+          phone.drawPrompt(prompt);
+          await phone.beginToSpeak();
+          await phone.showsChat(false);
+          phone.drawPrompt(prompt);
+          await frames(tester);
+          expect(phone.voice.status, VoiceInputStatus.listening);
+          phone.mic.stt.replies.add('add a login page');
+          // The prompt is its second row, and the terminal stands low, its last row at the foot of the screen.
+          await tester.tapAt(
+            tester.getTopLeft(find.byType(TerminalView)) +
+                const Offset(100, 24),
+          );
+          await frames(tester);
+          final cleared = RegExp('^\x0b+\x15+\$');
+          if (marks) {
+            expect(phone.appKeys.toString(), matches(cleared));
+            expect(phone.keys.toString(), 'add a login page');
+          } else {
+            expect(
+              phone.keys.toString(),
+              matches(RegExp('^\x0b+\x15+add a login page\$')),
+            );
+            expect(phone.appKeys.toString(), isEmpty);
+          }
+          expect(phone.holder, _Holder.terminal);
+          await phone.close();
+        },
+      );
     }
 
     testWidgets('the microphone refused: nothing goes, and the task stays', (

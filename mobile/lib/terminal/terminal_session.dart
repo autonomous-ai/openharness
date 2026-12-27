@@ -186,6 +186,7 @@ Future<bool> sendMessage(
   String content, {
   String? engine,
   Attached? attached,
+  bool marksPuts = false,
 }) async {
   final box = sent?.attachments(machineId, agentId);
   final shown = box?.inPrompt;
@@ -203,6 +204,8 @@ Future<bool> sendMessage(
       if (engine != null && engine.isNotEmpty) 'engine': engine,
       'mode': 'auto',
       if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+      // This app's own puts are marked: the message may go in with them, and waits for anyone else's.
+      if (marksPuts) 'marksPuts': true,
     });
   } finally {
     if (left) {
@@ -313,6 +316,15 @@ class TerminalSession extends ChangeNotifier {
   /// terminal from it, as the Desktop's shared pane does (`keepWatchingAfterTakeover`).
   final bool guest;
 
+  /// Whether this session's computer reads the app's marks on what it puts in the agent's box (`marksPuts` in its
+  /// `terminal_capabilities_result`, #6217): then the app's own puts go marked ([appPaste], [appInput], an upload with
+  /// `app`) and each message says `marksPuts`, so it goes in with them and waits for anyone else's. Read at each put, as
+  /// the computer's answer can come or change after the session is made. Elsewhere nothing is marked: an older computer
+  /// would drop the new kinds, and gets exactly what it got before.
+  final bool Function() marksPutsAvailable;
+
+  static bool _readsNoMarks() => false;
+
   TerminalSession({
     required this.machineId,
     required this.agentId,
@@ -331,6 +343,7 @@ class TerminalSession extends ChangeNotifier {
     this.scrollMemory,
     this.readOnly = false,
     this.guest = false,
+    this.marksPutsAvailable = _readsNoMarks,
   }) {
     terminal = _newTerminal();
   }
@@ -371,7 +384,7 @@ class TerminalSession extends ChangeNotifier {
 
   bool _takeover;
 
-  /// A chat's session (`AppNotifier.chatWatches`, #6210): every open asks to watch (`watch: true`), so the computer
+  /// A chat's session (`AppNotifier.watchingChat`, #6210): every open asks to watch (`watch: true`), so the computer
   /// never hands this phone the terminal nor its size, whoever holds it, and whoever works there keeps both.
   ///
   /// Raised, it lowers [takeover] and an arrival ([armArrival]): neither may ride an open that watches. Only a person's
@@ -1550,14 +1563,21 @@ class TerminalSession extends ChangeNotifier {
   ///
   /// ⚠️ Not Ctrl+C: to Claude Code an empty prompt's Ctrl+C is the first half
   /// of quitting.
-  void clearPrompt() {
+  ///
+  /// [app]: the app empties the prompt itself (for a first task), not a person: the keys are [appInput]'s.
+  void clearPrompt({bool app = false}) {
     if (!acceptsInput) return;
     final kills = 2 * promptRowsBound(terminal.buffer);
-    for (var i = 0; i < kills; i++) {
-      terminal.keyInput(TerminalKey.keyK, ctrl: true);
-    }
-    for (var i = 0; i < kills; i++) {
-      terminal.keyInput(TerminalKey.keyU, ctrl: true);
+    if (app && marksPutsAvailable()) {
+      // Ctrl+K and Ctrl+U as the terminal would send them for the keys.
+      appInput([...List.filled(kills, 0x0b), ...List.filled(kills, 0x15)]);
+    } else {
+      for (var i = 0; i < kills; i++) {
+        terminal.keyInput(TerminalKey.keyK, ctrl: true);
+      }
+      for (var i = 0; i < kills; i++) {
+        terminal.keyInput(TerminalKey.keyU, ctrl: true);
+      }
     }
     resetInputBuffer();
     _attached = null;
@@ -1929,6 +1949,7 @@ class TerminalSession extends ChangeNotifier {
         content,
         engine: named,
         attached: attached,
+        marksPuts: marksPutsAvailable(),
       );
     } finally {
       if (left) {
@@ -1964,7 +1985,7 @@ class TerminalSession extends ChangeNotifier {
         !const ['claude', 'codex', 'opencode'].contains(engineId)) {
       return false;
     }
-    clearPrompt();
+    clearPrompt(app: true);
     await _flushInput();
     await _inputSendTail;
     return acceptsInput;
@@ -2011,6 +2032,46 @@ class TerminalSession extends ChangeNotifier {
     return sent;
   }
 
+  /// What the app pastes into the prompt itself (the space after a file it attached), not a person. On a computer that
+  /// reads marks ([marksPutsAvailable]) it is one [TerminalBinaryKind.appPaste] frame, sent behind whatever was typed
+  /// before it, so the computer records it as this app's put (#6217). Elsewhere it is [pasteText], as before.
+  Future<bool> appPaste(String text) async {
+    if (!marksPutsAvailable()) return pasteText(text);
+    if (!acceptsInput || text.isEmpty) return false;
+    final currentStreamId = streamId;
+    if (currentStreamId == null) return false;
+    final generation = _generation;
+    final frame = TerminalBinaryFrame(
+      kind: TerminalBinaryKind.appPaste,
+      streamId: currentStreamId,
+      // A paste has no place in the keys' seqs, as for [pasteText]: the computer counts none for it.
+      seq: 0,
+      bytes: Uint8List.fromList(utf8.encode(text)),
+      compressed: false,
+    );
+    // Behind the keys typed before it, on their tail: ahead of them it would land among them.
+    unawaited(_flushInput());
+    final went = Completer<bool?>();
+    _inputSendTail = _inputSendTail
+        .then((_) async {
+          if (!_isCurrent(generation) ||
+              !acceptsInput ||
+              streamId != currentStreamId) {
+            return went.complete(null);
+          }
+          went.complete(await sendBinary(frame));
+        })
+        .catchError((_) {
+          if (!went.isCompleted) went.complete(false);
+        });
+    // Null: the stream moved on while it waited, which says so itself.
+    final sent = await went.future;
+    if (sent == false && _isCurrent(generation)) {
+      transportLost('Terminal paste was not sent');
+    }
+    return sent ?? false;
+  }
+
   /// A clipboard IMAGE paste (raw PNG bytes) made directly into this pane, sent as a chunked
   /// upload (see [_uploadBytes]) over [TerminalBinaryKind.imagePaste] frames — the daemon's
   /// text-paste handler requires valid UTF-8 and would reject PNG bytes outright, hence its own
@@ -2019,13 +2080,17 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalImagePasteAvailable] first, same reason
   /// [pasteText] checks `terminalPasteRawAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<UploadEnd> pasteImage(Uint8List pngBytes) async {
+  ///
+  /// [app]: the app puts it itself (a picture picked in the chat or on the key bar), not a person's paste: marked
+  /// where the computer reads marks ([marksPutsAvailable]).
+  Future<UploadEnd> pasteImage(Uint8List pngBytes, {bool app = false}) async {
     if (pngBytes.isEmpty) return UploadEnd.notSent;
     final end = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
+      app: app,
     );
     if (end == UploadEnd.pasted) _attached = Attached.picture;
     return end;
@@ -2040,13 +2105,20 @@ class TerminalSession extends ChangeNotifier {
   /// The caller must check [MachineState.terminalPasteFileAvailable] first, same reason
   /// [pasteImage] checks `terminalImagePasteAvailable`: an older CLI does not know this binary kind
   /// at all, so sending it there would silently go nowhere.
-  Future<UploadEnd> pasteFile(String filename, Uint8List content) async {
+  ///
+  /// [app]: as for [pasteImage], a file the app puts itself (one picked, or attached to a new agent).
+  Future<UploadEnd> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     if (filename.isEmpty || content.isEmpty) return UploadEnd.notSent;
     final end = await _uploadBytes(
       uploadKind: 'file',
       filename: filename,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
+      app: app,
     );
     if (end == UploadEnd.pasted) _attached = Attached.file;
     return end;
@@ -2094,6 +2166,7 @@ class TerminalSession extends ChangeNotifier {
     required String? filename,
     required Uint8List bytes,
     required TerminalBinaryKind binaryKind,
+    required bool app,
   }) async {
     if (!acceptsInput) return UploadEnd.notSent;
     if (_activeUpload != null) return UploadEnd.notSent;
@@ -2129,6 +2202,8 @@ class TerminalSession extends ChangeNotifier {
         'uploadKind': uploadKind,
         'totalBytes': bytes.length,
         'filename': ?filename,
+        // The app's own put, once pasted (#6217).
+        if (app && marksPutsAvailable()) 'put': 'app',
       });
       if (!current()) return UploadEnd.notSent;
       if (!sentBegin) {
@@ -2323,6 +2398,27 @@ class TerminalSession extends ChangeNotifier {
     }
     final bytes = List<int>.from(_inputBytes);
     _inputBytes.clear();
+    await _sendKeys(bytes, TerminalBinaryKind.input);
+  }
+
+  /// What the app types into the prompt itself (a first task's clear keys), not a person. On a computer that reads marks
+  /// ([marksPutsAvailable]) these are [TerminalBinaryKind.appInput] frames, so the computer records them as this app's
+  /// put (#6217); elsewhere typing's own. Either way in the same line of seqs as typing, behind whatever was typed
+  /// before them.
+  void appInput(List<int> bytes) {
+    if (!acceptsInput || bytes.isEmpty) return;
+    unawaited(_flushInput());
+    final kind = marksPutsAvailable()
+        ? TerminalBinaryKind.appInput
+        : TerminalBinaryKind.input;
+    for (var at = 0; at < bytes.length; at += kInputFrameMaxBytes) {
+      final end = min(at + kInputFrameMaxBytes, bytes.length);
+      unawaited(_sendKeys(bytes.sublist(at, end), kind));
+    }
+  }
+
+  /// [bytes], at most one frame's, sent as [kind] on the tail every key goes out on, numbered there.
+  Future<void> _sendKeys(List<int> bytes, TerminalBinaryKind kind) async {
     _lastInputFlushAt = DateTime.now();
     final currentStreamId = streamId;
     if (currentStreamId == null) {
@@ -2363,7 +2459,7 @@ class TerminalSession extends ChangeNotifier {
       // tail runs one closure at a time, which is what keeps the numbers in
       // order.
       final frame = TerminalBinaryFrame(
-        kind: TerminalBinaryKind.input,
+        kind: kind,
         streamId: currentStreamId,
         seq: _inputSeq++,
         bytes: Uint8List.fromList(bytes),

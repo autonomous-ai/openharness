@@ -95,6 +95,19 @@ class _DeviceHistoryPageState extends State<DeviceHistoryPage> {
     if (left) unawaited(_app.dismissDeparted(r.pub));
   }
 
+  /// The one a red removal is about: who signed it while that one is new, as only it vouches for the
+  /// other; else who told of it, when that is the one to doubt and it is still on the account.
+  String _toReview(DevLogHistoryRow r) {
+    final signer = r.by!.pub, told = r.toldBy;
+    final here = _history!.rows.where((o) => o.active);
+    return told != null &&
+            told.flagged &&
+            here.any((o) => o.pub == told.pub) &&
+            !here.any((o) => o.pub == signer && o.pending)
+        ? told.pub
+        : signer;
+  }
+
   Widget _row(DevLogHistoryRow r) {
     final red = _history!.red.contains(r) && !_closed.contains((_id(r), true));
     final left = r.pending && !r.active && !_closed.contains((_id(r), false));
@@ -111,7 +124,7 @@ class _DeviceHistoryPageState extends State<DeviceHistoryPage> {
           : null,
       thisDevice: r.thisDevice,
       onTap: r.active && !r.thisDevice ? () => _open(r.pub) : null,
-      onReview: red ? () => _open(r.by!.pub) : null,
+      onReview: red ? () => _open(_toReview(r)) : null,
       onGotIt: red || (left && (r.op == 'removed' || r.op == 'signedOut'))
           ? () => _gotIt(r, red: red, left: left)
           : null,

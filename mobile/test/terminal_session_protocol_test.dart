@@ -29,6 +29,7 @@ void main() {
     Duration resync = const Duration(milliseconds: 40),
     Duration uploadStall = const Duration(seconds: 30),
     bool disposeAtEnd = true,
+    bool marks = false,
   }) {
     final built = TerminalSession(
       machineId: 'm',
@@ -44,6 +45,7 @@ void main() {
       resyncTimeout: resync,
       uploadStallTimeout: uploadStall,
       takeover: takeover,
+      marksPutsAvailable: () => marks,
     );
     if (disposeAtEnd) addTearDown(built.dispose);
     return built;
@@ -82,8 +84,14 @@ void main() {
     String screen = 'prompt> ',
     Duration resync = const Duration(milliseconds: 40),
     Duration uploadStall = const Duration(seconds: 30),
+    bool marks = false,
   }) async {
-    final s = session(engine: engine, resync: resync, uploadStall: uploadStall);
+    final s = session(
+      engine: engine,
+      resync: resync,
+      uploadStall: uploadStall,
+      marks: marks,
+    );
     await s.open();
     final streamId = await ready(s);
     await s.handleBinary(_keyframe(streamId, text: screen));
@@ -95,9 +103,10 @@ void main() {
   (TerminalSession, String) liveIn(
     FakeAsync async, {
     String screen = 'prompt> ',
+    bool marks = false,
   }) {
     late (TerminalSession, String) opened;
-    live(screen: screen).then((value) => opened = value);
+    live(screen: screen, marks: marks).then((value) => opened = value);
     async.flushMicrotasks();
     return opened;
   }
@@ -1694,6 +1703,129 @@ void main() {
         expect(s.errorMessage, 'Terminal paste was not sent');
       },
     );
+  });
+
+  // What the app puts in an agent's box itself is marked for a computer that reads the marks, so the app's message goes
+  // in with them and waits for anyone else's (#6217). A person's keys, paste and pictures stay unmarked.
+  group("the app's own puts", () {
+    // A prompt two rows from the foot of the screen: emptying it is four of each key.
+    final prompt = '${'\r\n' * 22}❯ fix it\r\n  ? for shortcuts\x1b[23;9H';
+    final clear = '${'\x0b' * 4}${'\x15' * 4}';
+
+    /// The app's puts and a person's, one after another, each gone before the next.
+    void putEach(FakeAsync async, TerminalSession s) {
+      s.terminal.textInput('a');
+      typed(async);
+      s.clearPrompt(app: true);
+      typed(async);
+      s.terminal.textInput('b');
+      typed(async);
+      s.appPaste(' ');
+      async.flushMicrotasks();
+      s.clearPrompt();
+      typed(async);
+      s.pasteText('c');
+      async.flushMicrotasks();
+      // Each upload refused once announced: only its announcement matters here.
+      void refuse() {
+        s.handleFrame('terminal_chunked_upload_begin_result', {
+          'streamId': s.streamId,
+          'accepted': false,
+        });
+        async.flushMicrotasks();
+      }
+
+      s.pasteImage(Uint8List(3), app: true);
+      async.flushMicrotasks();
+      refuse();
+      s.pasteImage(Uint8List(3));
+      async.flushMicrotasks();
+      refuse();
+      s.pasteFile('notes.md', Uint8List(2), app: true);
+      async.flushMicrotasks();
+      refuse();
+      s.sendComposerText('fix it');
+      async.flushMicrotasks();
+    }
+
+    /// What went up, by kind and bytes; frames of one kind in a row read as one, as the coalescer may part keys sent
+    /// together.
+    List<(TerminalBinaryKind, String)> went() {
+      final out = <(TerminalBinaryKind, String)>[];
+      for (final frame in wire.binaries) {
+        final text = utf8.decode(frame.bytes);
+        if (out.isNotEmpty && out.last.$1 == frame.kind) {
+          out.last = (frame.kind, out.last.$2 + text);
+        } else {
+          out.add((frame.kind, text));
+        }
+      }
+      return out;
+    }
+
+    /// The seqs of the frames in the line of keys, in the order they went.
+    List<int> keySeqs() => [
+      for (final frame in wire.binaries)
+        if (frame.kind == TerminalBinaryKind.input ||
+            frame.kind == TerminalBinaryKind.appInput)
+          frame.seq,
+    ];
+
+    List<Object?> puts() => [
+      for (final begin in wire.of('terminal_chunked_upload_begin'))
+        begin.containsKey('put') ? begin['put'] : 'none',
+    ];
+
+    test("a marking computer: the app's paste, clear keys and uploads are marked, in seq with typing", () {
+      fakeAsync((async) {
+        final (s, _) = liveIn(async, screen: prompt, marks: true);
+
+        putEach(async, s);
+
+        expect(went(), [
+          (TerminalBinaryKind.input, 'a'),
+          (TerminalBinaryKind.appInput, clear),
+          (TerminalBinaryKind.input, 'b'),
+          (TerminalBinaryKind.appPaste, ' '),
+          (TerminalBinaryKind.input, clear),
+          (TerminalBinaryKind.paste, 'c'),
+        ]);
+        expect(keySeqs(), List.generate(keySeqs().length, (i) => i));
+        // A paste is no keystroke: the computer counts no seq for it.
+        expect(
+          wire.binaries
+              .where((f) => f.kind == TerminalBinaryKind.appPaste)
+              .single
+              .seq,
+          0,
+        );
+        expect(puts(), ['app', 'none', 'app']);
+        expect(wire.last('message')['marksPuts'], isTrue);
+      });
+    });
+
+    test("an older computer: today's frames and no marksPuts", () {
+      fakeAsync((async) {
+        final (s, _) = liveIn(async, screen: prompt);
+
+        putEach(async, s);
+
+        expect(went(), [
+          (TerminalBinaryKind.input, 'a${clear}b'),
+          (TerminalBinaryKind.paste, ' '),
+          (TerminalBinaryKind.input, clear),
+          (TerminalBinaryKind.paste, 'c'),
+        ]);
+        expect(keySeqs(), List.generate(keySeqs().length, (i) => i));
+        expect(puts(), ['none', 'none', 'none']);
+        expect(wire.last('message'), {
+          'content': 'fix it',
+          'agentId': 'a',
+          'engine': 'claude',
+          'mode': 'auto',
+        });
+      });
+    });
   });
 
   group('images and files', () {

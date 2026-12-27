@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import '../core/harness_file_store.dart';
@@ -15,12 +16,16 @@ class MachinePeer {
     required this.pub,
     required this.linkedAt,
     this.label = '',
+    this.byPerson = false,
   });
 
   final String machineId;
   final Uint8List pub;
   final String label;
   final DateTime linkedAt;
+
+  /// The person linked it with this phone, and not the trust group or the device log.
+  final bool byPerson;
 
   /// Null for a row that is not one — a damaged file loses that row, not every link.
   static MachinePeer? tryParse(Object? json) {
@@ -34,6 +39,7 @@ class MachinePeer {
         pub: b64d(pub),
         label: label is String ? label : '',
         linkedAt: DateTime.fromMillisecondsSinceEpoch(linkedAt),
+        byPerson: json['byPerson'] == true,
       );
     } on FormatException {
       return null;
@@ -45,7 +51,50 @@ class MachinePeer {
     'pub': b64e(pub),
     'label': label,
     'linkedAt': linkedAt.millisecondsSinceEpoch,
+    if (byPerson) 'byPerson': true,
   };
+}
+
+/// The key each computer has here ([pinned]), or had when its pin went ([former]), by machine id.
+class MachineKeys {
+  const MachineKeys(this.pinned, this.former);
+
+  final Map<String, String> pinned;
+  final Map<String, ({String pub, bool letGo})> former;
+
+  String? keyOf(String machineId) =>
+      pinned[machineId] ?? former[machineId]?.pub;
+
+  /// Whether [pub] is, or was, a computer's key here: only the log names it as anything else.
+  bool isComputers(String pub) =>
+      pinned.containsValue(pub) || former.values.any((was) => was.pub == pub);
+
+  /// The most keys kept of computers that are gone. Those not let go are all kept: from this many on, a
+  /// computer new here is only the person's to link, or the log's to name while one let go is among them.
+  static const formerKept = 256;
+
+  /// Whether [pub] may be [machineId]'s key with no link by the person: the computer is new here, it
+  /// is the key it has, or the log names it ([fromLog]) after it let the last one go.
+  bool takes(String machineId, String pub, {bool fromLog = false}) {
+    if (pinned[machineId] case final has?) return has == pub;
+    return switch (former[machineId]) {
+      null =>
+        (fromLog || pinned.containsValue(pub) || !isComputers(pub)) &&
+            !_formerFull(fromLog),
+      final was => was.letGo ? fromLog : was.pub == pub,
+    };
+  }
+
+  /// Whether a computer not among [former] may be one that was forgotten: with [formerKept] there, those
+  /// linked again too. The log may name one while any of them is let go.
+  bool _formerFull(bool fromLog) =>
+      former.values.where((was) => !fromLog || !was.letGo).length >= formerKept;
+
+  /// Whether [pub] is, or was, another computer's key here and not [machineId]'s.
+  bool isOthers(String pub, String machineId) =>
+      isComputers(pub) &&
+      pinned[machineId] != pub &&
+      former[machineId]?.pub != pub;
 }
 
 /// This device's E2EE identity and the machines it has linked — what the harness CLI keeps under
@@ -78,6 +127,10 @@ class ViewerKeyStore {
   static const _seedKey = 'viewer_e2ee_identity_seed';
   static const _peersKey = 'viewer_e2ee_machine_peers';
   static const _groupKey = 'viewer_e2ee_group';
+
+  /// The key each computer had here when its pin went: `{machineId: {pub, letGo}}`, up to
+  /// [MachineKeys.formerKept] of them.
+  static const _formerKey = 'viewer_e2ee_former_machine_keys';
   static const _devLogKey = 'viewer_e2ee_devlog';
   static const _devLogArchiveKey = 'viewer_e2ee_devlog_archive';
   static const _signInKey = 'viewer_e2ee_sign_in';
@@ -146,7 +199,26 @@ class ViewerKeyStore {
     return null;
   }
 
-  Future<void> pin(String machineId, List<int> pub, {String label = ''}) async {
+  /// The changes to what is trusted here, one after another: each reads what it writes back.
+  Future<void> _changes = Future.value();
+
+  Future<T> _change<T>(Future<T> Function() body) {
+    final run = _changes.then((_) => body());
+    _changes = run.then<void>((_) {}, onError: (Object _) {});
+    return run;
+  }
+
+  /// The person linked [machineId] with this phone: its key from here on, whatever it was before.
+  /// Anything else that names a key goes through [adopt].
+  Future<void> pin(String machineId, List<int> pub, {String label = ''}) =>
+      _change(() => _pin(machineId, pub, label, byPerson: true));
+
+  Future<void> _pin(
+    String machineId,
+    List<int> pub,
+    String label, {
+    bool byPerson = false,
+  }) async {
     await _write([
       for (final peer in await peers())
         if (peer.machineId != machineId) peer,
@@ -155,19 +227,106 @@ class ViewerKeyStore {
         pub: Uint8List.fromList(pub),
         label: label,
         linkedAt: DateTime.now(),
+        byPerson: byPerson,
       ),
     ]);
   }
 
-  /// False when [machineId] was not linked.
-  Future<bool> unlink(String machineId) async {
-    final current = await peers();
-    final remaining = current
-        .where((peer) => peer.machineId != machineId)
-        .toList();
-    if (remaining.length == current.length) return false;
-    await _write(remaining);
+  /// Pins [machineId] by the word of the trust group or the device log ([fromLog]), unless another
+  /// key is known for it here ([MachineKeys.takes]): false then, and nothing changes.
+  Future<bool> adopt(
+    String machineId,
+    List<int> pub, {
+    String label = '',
+    bool fromLog = false,
+  }) => _change(() async {
+    final known = await machineKeys();
+    if (!known.takes(machineId, b64e(pub), fromLog: fromLog)) return false;
+    if (known.pinned[machineId] != b64e(pub)) await _pin(machineId, pub, label);
     return true;
+  });
+
+  /// False when [machineId] was not linked. Its key is kept as the one it had.
+  Future<bool> unlink(String machineId) => _change(() async {
+    final pinned = (await peer(machineId))?.pub;
+    if (pinned == null) return false;
+    await _forget(machineId, b64e(pinned), letGo: false);
+    return true;
+  });
+
+  /// What the account's log says became of these computers' keys here ([former]): each is unpinned,
+  /// and one let go has the next key the log names taken as any new computer's, that one only. One
+  /// linked since [before] was read keeps its link. Answers the computers that were pinned until now.
+  Future<List<String>> unpin(
+    MachineKeys before,
+    Map<String, ({String pub, bool letGo})> former,
+  ) => _change(() async {
+    final pinned = (await machineKeys()).pinned;
+    final gone = <String>[];
+    for (final MapEntry(key: machineId, value: was) in former.entries) {
+      if (pinned[machineId] != before.pinned[machineId]) continue;
+      await _forget(machineId, was.pub, letGo: was.letGo);
+      if (pinned.containsKey(machineId)) gone.add(machineId);
+    }
+    return gone;
+  });
+
+  /// The key first, then the pin: cut in between, the pin still says which key it is.
+  Future<void> _forget(
+    String machineId,
+    String pub, {
+    required bool letGo,
+  }) async {
+    final former = {...await _former()}..remove(machineId);
+    final all = [
+      ...former.entries,
+      MapEntry(machineId, (pub: pub, letGo: letGo)),
+    ];
+    // Only ones let go are forgotten, the first first.
+    final held = all.where((e) => !e.value.letGo),
+        free = all.where((e) => e.value.letGo);
+    final over = max(0, all.length - MachineKeys.formerKept);
+    await _storage.write(
+      _formerKey,
+      jsonEncode({
+        for (final e in [...held, ...free.skip(over)])
+          e.key: {'pub': e.value.pub, 'letGo': e.value.letGo},
+      }),
+    );
+    final current = await peers();
+    if (current.any((peer) => peer.machineId == machineId)) {
+      await _write([
+        for (final peer in current)
+          if (peer.machineId != machineId) peer,
+      ]);
+    }
+  }
+
+  Future<Map<String, ({String pub, bool letGo})>> _former() async {
+    final raw = await _storage.read(_formerKey);
+    if (raw == null) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      return {
+        if (decoded is Map)
+          for (final e in decoded.entries)
+            if ((e.key, e.value) case (
+              final String id,
+              {'pub': final String pub, 'letGo': final bool letGo},
+            ))
+              id: (pub: pub, letGo: letGo),
+      };
+    } on FormatException {
+      return const {};
+    }
+  }
+
+  /// The key each computer has here, or had when its pin went.
+  Future<MachineKeys> machineKeys() async {
+    final former = await _former();
+    return MachineKeys({
+      for (final peer in await peers()) peer.machineId: b64e(peer.pub),
+    }, former);
   }
 
   /// The trust group as this phone last knew it (`group_sync.dart`), as stored JSON; null when
@@ -246,16 +405,22 @@ class ViewerKeyStore {
     jsonEncode({'epoch': epoch, 'acct': acct}),
   );
 
-  /// What this device trusts — its pins and its trust group — as stored: kept with an account's
-  /// device key log when this device signs in to another one ([writeTrust] puts it back).
+  /// What this device trusts — its pins, the keys of those gone and its trust group — as stored:
+  /// kept with an account's device key log when this device signs in to another one ([writeTrust]
+  /// puts it back).
   Future<Map<String, Object?>> trustSnapshot() async => {
     'peers': await _storage.read(_peersKey),
     'group': await _storage.read(_groupKey),
+    'former': await _storage.read(_formerKey),
   };
 
   /// Trust exactly what [snapshot] ([trustSnapshot]) holds; an empty one trusts nothing. The held
   /// pins ([_peers]) are let go of on both sides of the write, so none is believed from before it.
-  Future<void> writeTrust(Map<Object?, Object?> snapshot) async {
+  Future<void> writeTrust(Map<Object?, Object?> snapshot) =>
+      _change(() => _writeTrust(snapshot));
+
+  Future<void> _writeTrust(Map<Object?, Object?> snapshot) async {
+    await _put(_formerKey, snapshot['former']);
     _peers = null;
     try {
       await _put(_peersKey, snapshot['peers']);

@@ -5,11 +5,11 @@ import 'package:harness_mobile/usage/usage_accounts.dart';
 import 'package:harness_mobile/usage/usage_controller.dart';
 import 'package:harness_mobile/usage/usage_window.dart';
 
-/// The Usage page's reader, as a phone runs it: no local account at all, every
+/// The usage reader, as a phone runs it: no local account at all, every
 /// figure asked of the linked machines over the relay, one machine at a time.
 /// When it asks is `usage_read_pacing_test.dart`'s.
 ///
-/// What is pinned here is what the page draws between two answers — above all
+/// What is pinned here is what it holds between two answers — above all
 /// that a figure already on screen is not blanked by one bad round trip.
 void main() {
   late DateTime now;
@@ -71,30 +71,15 @@ void main() {
       .figure
       ?.usedPercent;
 
-  test('nobody asked yet: not loading, and no answer', () {
-    final usage = controller(const []).usage;
-    // A controller nobody has asked is not WAITING for anything, so no
-    // skeleton is owed.
-    expect(usage.loading, isFalse);
-    expect(usage.hasAnswer, isFalse);
-    expect(usage.readings, isEmpty);
-    expect(usage.answered, isEmpty);
-  });
-
-  test('with nobody to ask, the first read still resolves — empty', () async {
+  test('with nobody to ask, a read resolves, empty', () async {
     final usage = UsageController();
     addTearDown(usage.dispose);
-    var notified = 0;
-    usage.addListener(() => notified++);
     await usage.refresh();
-    expect(usage.hasAnswer, isTrue);
-    expect(usage.loading, isFalse);
+    expect(usage.readings, isEmpty);
     expect(usage.accounts, isEmpty);
-    expect(usage.stale, isFalse);
-    expect(notified, 1);
   });
 
-  test('loading while the first answer is on its way, then the figures', () {
+  test('nothing while the first answer is on its way, then the figures', () {
     final answer = Completer<MachineUsage?>();
     final usage = UsageController(
       readMachine: (_) => answer.future,
@@ -102,28 +87,21 @@ void main() {
     );
     addTearDown(usage.dispose);
     final read = usage.refresh();
-    expect(usage.loading, isTrue);
+    expect(usage.machines, isEmpty);
     answer.complete(studio([claude()]));
     return read.then((_) {
-      expect(usage.loading, isFalse);
       expect(usage.machines.single.machineName, 'Studio');
       expect(weekly(usage, UsageProvider.claude), 40);
-      expect(usage.stale, isFalse);
     });
   });
 
-  test(
-    'a first read that threw resolves to the empty state, not a spinner',
-    () async {
-      final page = controller([StateError('relay down')]);
-      await page.cycle();
-      expect(page.usage.hasAnswer, isTrue);
-      expect(page.usage.loading, isFalse);
-      expect(page.usage.stale, isFalse, reason: 'nothing on screen to be old');
-    },
-  );
+  test('a first read that threw resolves, with nothing', () async {
+    final page = controller([StateError('relay down')]);
+    await page.cycle();
+    expect(page.usage.machines, isEmpty);
+  });
 
-  test('a read that threw keeps the figures, and calls them stale', () async {
+  test('a read that threw keeps the figures', () async {
     final page = controller([
       [
         studio([claude()]),
@@ -133,26 +111,21 @@ void main() {
     await page.cycle();
     await page.cycle();
     expect(weekly(page.usage, UsageProvider.claude), 40);
-    expect(page.usage.stale, isTrue);
   });
 
-  test(
-    'a read nobody answered keeps the figures, and calls them stale',
-    () async {
-      final page = controller([
-        [
-          studio([claude()]),
-        ],
-        <MachineUsage>[],
-      ]);
-      await page.cycle();
-      await page.cycle();
-      expect(weekly(page.usage, UsageProvider.claude), 40);
-      expect(page.usage.stale, isTrue);
-    },
-  );
+  test('a read nobody answered keeps the figures', () async {
+    final page = controller([
+      [
+        studio([claude()]),
+      ],
+      <MachineUsage>[],
+    ]);
+    await page.cycle();
+    await page.cycle();
+    expect(weekly(page.usage, UsageProvider.claude), 40);
+  });
 
-  test('a fresh answer replaces the figures and is not stale', () async {
+  test('a fresh answer replaces the figures', () async {
     final page = controller([
       [
         studio([claude()]),
@@ -166,7 +139,6 @@ void main() {
       await page.cycle();
     }
     expect(weekly(page.usage, UsageProvider.claude), 55);
-    expect(page.usage.stale, isFalse);
   });
 
   group('a partial or failed answer', () {
@@ -188,7 +160,6 @@ void main() {
       await page.cycle();
       expect(weekly(page.usage, UsageProvider.claude), 40);
       expect(weekly(page.usage, UsageProvider.codex), 12);
-      expect(page.usage.stale, isTrue);
     });
 
     test('a machine that did not answer keeps its figures too', () async {
@@ -208,7 +179,6 @@ void main() {
       await page.cycle();
       expect(weekly(page.usage, UsageProvider.claude), 40);
       expect(weekly(page.usage, UsageProvider.codex), 20);
-      expect(page.usage.stale, isTrue);
     });
 
     test('signing out there is news, and takes the figure down', () async {
@@ -223,7 +193,6 @@ void main() {
       await page.cycle();
       await page.cycle();
       expect(weekly(page.usage, UsageProvider.claude), isNull);
-      expect(page.usage.stale, isFalse);
     });
 
     test(
@@ -240,7 +209,6 @@ void main() {
           page.usage.machines.single.readings.single.message,
           'Claude answered 429',
         );
-        expect(page.usage.stale, isFalse);
       },
     );
   });

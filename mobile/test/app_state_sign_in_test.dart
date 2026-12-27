@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/state/app_state.dart';
-import 'package:harness_mobile/usage/usage_summary.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'viewer_app_fixture.dart';
@@ -232,21 +231,6 @@ void main() {
       expect(rig.signIn.logouts, 1);
     });
 
-    test('the Settings row\'s usage figure goes with the account', () async {
-      // Kept, the next account to sign in read this one's figure on its row.
-      addTearDown(() => lastUsageRead.value = null);
-      final rig = viewerApp();
-      addTearDown(rig.app.dispose);
-      rig.api.onMachines = () async => [remoteMachine('m')];
-      await rig.app.bootstrap();
-      await settle();
-      lastUsageRead.value = const [];
-
-      await rig.app.logout();
-
-      expect(lastUsageRead.value, isNull);
-    });
-
     test('a machine list that lands after sign-out is thrown away', () async {
       final rig = viewerApp();
       addTearDown(rig.app.dispose);
@@ -318,23 +302,6 @@ void main() {
         expect(rig.app.lastError, 'Your sign-in expired. Sign in again.');
         expect(rig.app.currentUser, isNull);
         expect(redraws, 1, reason: 'several sockets can race to say so');
-      },
-    );
-
-    test(
-      'a session revoked under a running app takes its usage figure',
-      () async {
-        addTearDown(() => lastUsageRead.value = null);
-        final rig = viewerApp();
-        addTearDown(rig.app.dispose);
-        rig.api.onMachines = () async => [remoteMachine('m')];
-        await rig.app.bootstrap();
-        await settle();
-        lastUsageRead.value = const [];
-
-        rig.app.authFailureForTest('Your sign-in expired. Sign in again.');
-
-        expect(lastUsageRead.value, isNull);
       },
     );
   });

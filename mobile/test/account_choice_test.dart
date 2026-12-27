@@ -35,6 +35,10 @@ import 'voice_fakes.dart';
 
 const _card = ValueKey('account-choice');
 
+/// Where the Accounts page that is open was opened: its computer, and the account where that is known (#6278).
+AccountsPlace? _opensOn(WidgetTester tester) =>
+    tester.widget<AccountsPage>(find.byType(AccountsPage)).opensOn;
+
 /// Today at 3:45 in the afternoon, or tomorrow once that has passed: within a day either way.
 int _resetsAt() {
   final now = DateTime.now();
@@ -589,6 +593,7 @@ void main() {
       await page.tap('Sign in');
       await frames(tester);
       expect(find.byType(AccountsPage), findsOneWidget);
+      expect(_opensOn(tester), (machineId: 'm', accountId: 'id-to'));
       expect(page.sent, isEmpty);
       await page.close();
     },
@@ -828,6 +833,7 @@ void main() {
       await frames(tester);
       await frames(tester);
       expect(find.byType(AccountsPage), findsOneWidget);
+      expect(_opensOn(tester), (machineId: 'm', accountId: 'id-to'));
       await page.close();
     },
   );
@@ -1509,6 +1515,7 @@ void main() {
         await page.open(null);
         await page.accountsOf();
         expect(find.byType(AccountsPage), findsOneWidget);
+        expect(_opensOn(tester), (machineId: 'm', accountId: 'id-from'));
         expect(page.sent, isEmpty);
         await page.close();
       },
@@ -1904,7 +1911,9 @@ void main() {
     ) async {
       final page = await offeredTeam(tester);
       final held = page.conn.held = Completer<void>();
+      // Pulled down: a list read inside the minute is not read again as the page opens.
       page.app.accounts.open();
+      unawaited(page.app.accounts.refresh());
       page.app.accounts.close();
       page.accounts = teamElsewhere();
       await page.tap('Sign in');
