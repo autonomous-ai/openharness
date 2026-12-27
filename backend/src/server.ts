@@ -72,12 +72,12 @@ let pendingUpgrades = 0
 const app = Fastify({
   logger: false,
   requestIdLogLabel: 'reqId',
-  connectionTimeout: 120000,
-  keepAliveTimeout: 72000,
   serverFactory: (handler) => {
     const server = http.createServer((req, res) => {
       handler(req, res)
     })
+    // Set here: Fastify applies its own timeout options only to a server it makes itself.
+    server.keepAliveTimeout = 72_000
     server.on('upgrade', (req, socket, head) => {
       keepErrorListener(socket)
       // Interactive low-latency channels (terminal PTY bytes, voice frames, control chat) — disable
