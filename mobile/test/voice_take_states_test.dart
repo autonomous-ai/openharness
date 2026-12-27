@@ -662,4 +662,18 @@ void main() {
       });
     });
   });
+
+  test('a send that fails after the sign-out leaves no line', () async {
+    final voice = VoiceInputController(
+      transcriber: FakeTranscriber().call,
+      recorder: FakeVoiceRecorder(),
+    );
+    final answer = Completer<bool>();
+    final sending = voice.submitText('run the tests', (_) => answer.future);
+    VoiceInputController.forgetKeptTakes();
+    answer.complete(false);
+    await sending;
+    expect(voice.notice, isNull);
+    voice.dispose();
+  });
 }
