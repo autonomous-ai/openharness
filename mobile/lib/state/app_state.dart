@@ -11380,8 +11380,9 @@ class AppNotifier extends ChangeNotifier {
   final agentVoices = AgentVoices();
 
   /// Sends [text], said on [agentId]'s page before that page went, as Chat does: its computer types the message, and says
-  /// what became of it ([SentMessages.outcome]). It holds one for a question or a dialog, but types it after a draft left
-  /// in the prompt. No terminal is opened or taken. False, with the words left to the sender, where the agent asks
+  /// what became of it ([SentMessages.outcome]). It holds one for a question or a dialog; a draft left in the prompt it
+  /// waits for where the computer reads the app's marks (#6217), as with the page open, and types it after on an older
+  /// one. No terminal is opened or taken. False, with the words left to the sender, where the agent asks
   /// something or has ended by now, or where the computer could not say that it was refused.
   Future<bool> sendOffScreen(
     String machineId,
@@ -11418,6 +11419,7 @@ class AppNotifier extends ChangeNotifier {
       agentId,
       text,
       engine: engine,
+      marksPuts: machine.marksPutsAvailable,
     );
   }
 

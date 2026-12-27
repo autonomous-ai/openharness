@@ -83,6 +83,37 @@ void main() {
       },
     );
 
+    // The same words to the same agent are the app's whether its page is open or not (#6217).
+    test('a message sent with its page closed says marksPuts as one sent with it open', () async {
+      final rig = await signedInWith({
+        'm': ['a'],
+      });
+      addTearDown(rig.app.dispose);
+      final machine = rig.app.stateOf('m')!
+        ..messageOutcomeAvailable = true
+        ..marksPutsAvailable = true;
+      final engine = machine.agents.single.engine ?? '';
+
+      expect(rig.app.paneOfAgent('m', 'a'), isNull);
+      expect(
+        await rig.app.sendOffScreen('m', 'a', 'shut', engine: engine),
+        isTrue,
+      );
+      await openAgent(rig, 'm', 'a');
+      expect(
+        await rig.app.sendOffScreen('m', 'a', 'open', engine: engine),
+        isTrue,
+      );
+
+      expect(
+        [
+          for (final (type, payload) in rig.conn('m').frames)
+            if (type == 'message') (payload['content'], payload['marksPuts']),
+        ],
+        [('shut', true), ('open', true)],
+      );
+    });
+
     test('an agent already live is only focused, not opened again', () async {
       final rig = await signedInWith({
         'm': ['a', 'b'],
