@@ -3598,7 +3598,8 @@ class _TerminalPageState extends State<TerminalPage>
         widget.isActive &&
         !_chatMicInSight &&
         !(_keyboardDismissing && _messageBoxLetGo)) {
-      widget.voice.clear();
+      // A take being tried again is kept, not dropped.
+      widget.voice.tryingAgain ? widget.voice.setAside() : widget.voice.clear();
     }
     // Search's keyboard has finished leaving: the terminal may read the
     // keyboard as its own again. See [_heldForSearch].

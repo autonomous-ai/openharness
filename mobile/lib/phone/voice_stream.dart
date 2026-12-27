@@ -202,6 +202,11 @@ class VoiceStream {
   /// The socket went while the take was still being recorded.
   bool get lost => _lost;
 
+  /// What the take has confirmed. Nothing once a whole `done` came: its text is the take's.
+  VoiceStreamFailed get heard => _phase == _Phase.done
+      ? const VoiceStreamFailed('', 0)
+      : VoiceStreamFailed(_confirmed, _confirmedMs);
+
   /// Two parts of one take's words, in the take's language.
   String join(String first, String second) => [
     first.trim(),
@@ -232,7 +237,7 @@ class VoiceStream {
     if (_refusal case final refusal?) {
       _settle(refusal);
     } else if (_phase == _Phase.gone) {
-      _settle(VoiceStreamFailed(_confirmed, _confirmedMs));
+      _settle(heard);
     } else {
       // Before `ready`, [_ready] sends it behind the queued audio.
       if (_phase == _Phase.live) _sendText('finalize');
@@ -254,7 +259,7 @@ class VoiceStream {
     _leave();
     _final?.cancel();
     _queue.clear();
-    _settle(VoiceStreamFailed(_confirmed, _confirmedMs));
+    _settle(heard);
   }
 
   bool _reported = false;
@@ -404,7 +409,7 @@ class VoiceStream {
     _final = null;
     _queue.clear();
     if (_finishing) {
-      _settle(VoiceStreamFailed(_confirmed, _confirmedMs));
+      _settle(heard);
     } else if (wasLive) {
       // Lost mid-take, for the measures.
       _lost = true;
