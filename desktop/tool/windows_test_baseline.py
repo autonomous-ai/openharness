@@ -74,6 +74,7 @@ def suite_file(path):
 
 
 def events_of(path):
+    events = []
     # Not splitlines(): a name may hold U+2028, U+2029 or U+0085, which JSON leaves as they are.
     for line in Path(path).read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
@@ -81,7 +82,13 @@ def events_of(path):
         except ValueError:
             continue  # Flutter also prints build output that is not JSON.
         if isinstance(event, dict):
-            yield event
+            events.append(event)
+    # A test may throw after it is done: its "success" was written before that.
+    threw = {event.get("testID") for event in events if event.get("type") == "error"}
+    for event in events:
+        if event.get("type") == "testDone" and event.get("result") == "success" and event.get("testID") in threw:
+            event["result"] = "error"
+    return events
 
 
 def outcomes(paths):
