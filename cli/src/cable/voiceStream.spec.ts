@@ -100,7 +100,7 @@ async function setup(options: { lang?: string; rate?: number; refusals?: number[
   }))
   const lines: string[] = []
   const stream = new VoiceStream({
-    rate: options.rate ?? 16_000, lang: options.lang ?? 'en', timer, now: () => clock, transcribe,
+    rate: options.rate ?? 16_000, lang: options.lang ?? 'en', againByMs: 55_000, timer, now: () => clock, transcribe,
     dial: { url: options.dialUrl ?? `${backend.url}?lang=${options.lang ?? 'en'}&sr=16000&autonomousEnv=prod`, token: tokens },
     log: (line) => lines.push(line),
   })
@@ -686,6 +686,95 @@ describe('VoiceStream: when the stream fails', () => {
     await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
     await vi.waitFor(() => expect(p.types()).toEqual(['finalize', 'close']))
     expect(calls).toEqual([])
+  })
+})
+
+describe('VoiceStream: a rest that comes back empty after confirmed words (#6306)', () => {
+  /** Ten seconds, the first two confirmed, the stream gone; `rest` is what comes after them. Stopped, its upload answered
+   *  with no words. */
+  async function emptyRest(options: { rest?: Buffer; offered?: boolean; uploadMs?: number; lang?: string } = {}) {
+    const t = await setup({ lang: options.lang })
+    const p = await t.peer()
+    const rest = options.rest ?? hum(8, 3000)
+    p.ready()
+    t.push(Buffer.concat([hum(2, 3000), rest]))
+    p.partial('open the door', true, 0, 2)
+    p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    const finished = t.stream.finish()
+    expect(t.calls).toHaveLength(1)
+    t.tick(options.uploadMs ?? 1_000)
+    t.calls[0]!.resolve('', options.offered ?? true)
+    return { ...t, finished, rest }
+  }
+  const asked = (calls: Call[]) => vi.waitFor(() => expect(calls).toHaveLength(2))
+
+  it('goes once to the fallback, as it was recorded, and its words join the confirmed ones', async () => {
+    const { stream, finished, calls, rest, lines } = await emptyRest()
+    await asked(calls)
+    expect(calls[1]!.fallback).toBe(true)
+    expect(calls[1]!.pcm).toEqual(rest)
+    calls[1]!.resolve(' and close it ')
+    await expect(finished).resolves.toBe('open the door and close it')
+    // One second ask a turn, whoever asks.
+    expect(stream.again(10_000)).toBeUndefined()
+    expect(calls).toHaveLength(2)
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=again kind=UPSTREAM_FAILED$/)])
+    expect(lines).toContain('cable: voice rest again · transcript=12')
+    expect(lines.join('\n')).not.toContain('door')
+  })
+
+  it('joins with no space in Japanese', async () => {
+    const { finished, calls } = await emptyRest({ lang: 'ja' })
+    await asked(calls)
+    calls[1]!.resolve('閉めて')
+    await expect(finished).resolves.toBe('open the door閉めて')
+  })
+
+  it('with nobody speaking in it is not asked again', async () => {
+    const { finished, calls } = await emptyRest({ rest: room(3) })
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('that finds no words, or fails, leaves the confirmed words', async () => {
+    const none = await emptyRest()
+    await asked(none.calls)
+    none.calls[1]!.resolve('')
+    await expect(none.finished).resolves.toBe('open the door')
+    expect(none.calls).toHaveLength(2)
+    const failed = await emptyRest()
+    await asked(failed.calls)
+    failed.calls[1]!.reject(new Error('boom secret'))
+    await expect(failed.finished).resolves.toBe('open the door')
+    expect(failed.lines).toContain('cable: voice rest again · failed')
+  })
+
+  it('has 15 s, then the confirmed words go', async () => {
+    const { finished, calls, fire } = await emptyRest()
+    await asked(calls)
+    fire(15_000)
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls[1]!.signal.aborted).toBe(true)
+  })
+
+  it('has only what is left of the 55 s from the stop, and is not asked past them', async () => {
+    const late = await emptyRest({ uploadMs: 48_000 })
+    await asked(late.calls)
+    late.fire(7_000)
+    await expect(late.finished).resolves.toBe('open the door')
+    const over = await emptyRest({ uploadMs: 55_000 })
+    await expect(over.finished).resolves.toBe('open the door')
+    expect(over.calls).toHaveLength(1)
+  })
+
+  it('is called off by an abort, and answers nothing', async () => {
+    const { stream, finished, calls } = await emptyRest()
+    await asked(calls)
+    stream.abort()
+    await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
+    expect(calls[1]!.signal.aborted).toBe(true)
   })
 })
 
