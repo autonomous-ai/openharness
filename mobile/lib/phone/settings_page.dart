@@ -1028,7 +1028,6 @@ class _ExportLogsRow extends StatelessWidget {
 
   Future<void> _share(BuildContext context) async {
     if (_busy) return;
-    _busy = true;
     // All read at the tap: the list drops a row scrolled far out of sight, and [context] with it.
     final page = ModalRoute.of(context)!;
     final messenger = ScaffoldMessenger.of(context);
@@ -1041,6 +1040,8 @@ class _ExportLogsRow extends StatelessWidget {
       }
     }
 
+    // Only now: what throws above would leave it set until the app restarts.
+    _busy = true;
     try {
       final zip = await export.write();
       if (zip == null) {
