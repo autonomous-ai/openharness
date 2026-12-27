@@ -2889,8 +2889,9 @@ class AppNotifier extends ChangeNotifier {
     _keptScreenStore?.clear();
     sessionPreviews.clear();
     chatConversations.clear();
-    // Again: the terminals took their time to close, and one may have been sent meanwhile.
+    // Again: the terminals took their time to close, and one may have been sent, or said, meanwhile.
     sentMessages.clear();
+    agentVoices.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();

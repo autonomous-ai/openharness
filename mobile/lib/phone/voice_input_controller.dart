@@ -644,7 +644,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     if (sent) _heard = '';
     _setStatus(
       VoiceInputStatus.idle,
-      notice: sent ? null : VoiceNotice.notSent,
+      // Signed out meanwhile, no words are left to send.
+      notice: _heard.isEmpty ? null : VoiceNotice.notSent,
     );
   }
 
