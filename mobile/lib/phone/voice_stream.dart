@@ -69,13 +69,8 @@ Uri voiceStreamUrl({
 /// ⚠️ **`IOWebSocketChannel`, not `WebSocketChannel.connect`.** The second goes through
 /// `package:web_socket`, which rethrows a refused upgrade with its message only, and the HTTP
 /// status is what decides between a token refresh (401), a final answer (429) and the batch path.
-VoiceSocket ioVoiceSocket(Uri url, String token) => _ChannelSocket(
-  IOWebSocketChannel.connect(
-    url,
-    protocols: [token],
-    connectTimeout: VoiceStream.openWait,
-  ),
-);
+VoiceSocket ioVoiceSocket(Uri url, String token) =>
+    _ChannelSocket(IOWebSocketChannel.connect(url, protocols: [token]));
 
 class _ChannelSocket implements VoiceSocket {
   _ChannelSocket(this._channel);
@@ -128,7 +123,8 @@ final class VoiceStreamFailed extends VoiceStreamEnd {
 }
 
 /// A final answer, with no batch, which would be refused the same way: the per-minute limit (a
-/// 429 before the upgrade), or the day's voice spent ([daily], with when it comes back).
+/// 429 before the upgrade), or the day's voice spent ([daily], with when it comes back). Of the
+/// take's first stream only.
 final class VoiceStreamRefused extends VoiceStreamEnd {
   const VoiceStreamRefused({required this.daily, this.resetAt});
   final bool daily;
@@ -279,10 +275,7 @@ class VoiceStream {
     } else {
       // Before `ready`, [_ready] sends it behind the kept audio.
       if (_phase == _Phase.live) _sendText('finalize');
-      _final = Timer(doneWait, () {
-        _final = null;
-        _takeOver();
-      });
+      _final = Timer(doneWait, _takeOver);
     }
     return finished.future;
   }
@@ -378,9 +371,10 @@ class VoiceStream {
     if (type == 'partial' && _phase == _Phase.live) return _partial(decoded);
     if (type == 'done' && _phase == _Phase.live) {
       if (!_finishing || decoded['partial'] == true) return _takeOver();
-      _finishAs(_Phase.done);
-      // Its text is this stream's alone.
+      // Its text is this stream's alone. None, after words of an earlier one, may be speech it missed.
       final text = decoded['text'] is String ? decoded['text'] as String : '';
+      if (text.trim().isEmpty && _before.isNotEmpty) return _takeOver();
+      _finishAs(_Phase.done);
       return _settle(VoiceStreamDone(join(_before, text)));
     }
     if (type == 'error') {
@@ -465,6 +459,8 @@ class VoiceStream {
 
   void _refuse(VoiceStreamRefused refusal) {
     if (_over) return;
+    // Met by a stream opened again: words may be confirmed, and the batch path says if the rest fits.
+    if (_tries > 0) return _takeOver(again: false);
     _refusal = refusal;
     _finishAs(_Phase.gone);
     _settle(refusal);
