@@ -6,6 +6,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,7 +33,7 @@ def run_log(directory, tests, done=True):
     if done:
         events.append({"type": "done", "success": False})
     path = Path(directory) / f"run-{len(list(Path(directory).iterdir()))}.json"
-    path.write_text("Building flutter tool...\n" + "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    path.write_text("Building flutter tool...\n" + "\n".join(json.dumps(e, ensure_ascii=False) for e in events) + "\n", encoding="utf-8")
     return str(path)
 
 
@@ -199,6 +200,27 @@ class RunTest(unittest.TestCase):
         self.assertLess(len(shown), 100)
         self.assertLess(max(map(len, shown)), 400)
         self.assertFalse([line for line in shown if line.lstrip().startswith("::set-output") or "##[" in line])
+
+    def test_a_failure_whose_name_has_a_rare_line_break_is_not_lost(self):
+        for mark in ("\u2028", "\u2029", "\x85"):
+            with self.subTest(mark=ascii(mark)):
+                code, said = self.suite([self.KNOWN, ("test/a_test.dart", f"line{mark}break", "error")])
+                self.assertEqual(code, 1)
+                self.assertIn("2 failing, 1 of them recorded", "\n".join(said))
+
+    def test_a_name_is_never_a_command_to_the_runner_and_never_endless(self):
+        code, said = self.suite([("test/a_test.dart", "x\n::stop-commands::t\n" + "y" * 100000, "error")])
+        shown = "\n".join(said).splitlines()
+        self.assertEqual(code, 1)
+        self.assertFalse([line for line in shown if line.startswith("::stop-commands")])
+        self.assertLess(max(map(len, shown)), 1100)
+
+    def test_a_reader_that_fails_does_not_end_the_run(self):
+        def fails(_):
+            raise OSError("in use")
+        with unittest.mock.patch.object(baseline.Progress, "files_done", fails):
+            code, _ = self.suite([self.KNOWN], wait=0.5, every=0.1)
+        self.assertEqual(code, 0)
 
     def test_many_failures_are_bounded_together(self):
         many = [("test/a_test.dart", f"t{index}", "error") for index in range(3000)]
