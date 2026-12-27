@@ -506,6 +506,7 @@ gateway/remoteShare.spec.ts
 gateway/renewalLines.spec.ts
 gateway/reportFailure.spec.ts
 gateway/share.spec.ts
+gateway/start.spec.ts
 gateway/tabRelay.spec.ts
 gateway/upstream.spec.ts
 gateway/usageEvents.spec.ts

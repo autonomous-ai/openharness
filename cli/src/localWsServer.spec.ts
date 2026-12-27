@@ -716,6 +716,7 @@ describe('local CLI WebSocket', () => {
   // (`relay closed before session ready: <the relay's own reason>`).
   it.each([
     ['no link', new RelayConnectError('NO_PEER_LINK'), [4404, 'NO_PEER_LINK']],
+    ['a machine set up again', new RelayConnectError('MACHINE_SET_UP_AGAIN', 4404), [4404, 'MACHINE_SET_UP_AGAIN']],
     ['off', new RelayConnectError('MACHINE_OFFLINE', 1013), [1013, 'MACHINE_OFFLINE']],
     ['refused for good', new RelayConnectError('NOT_YOUR_MACHINE', 4403), [4403, 'NOT_YOUR_MACHINE']],
     ['closed with words', new RelayConnectError('relay closed before session ready: ann@example.com left', 4000), [4000, 'relay failed']],

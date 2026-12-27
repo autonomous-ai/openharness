@@ -1408,7 +1408,7 @@ export class RelayGateway implements GatewayPort {
   /** `harness remote-password clear` — remove the persistent remote password. */
   clearRemotePassword(): void { this.e2ee.clearRemotePassword() }
   /** `harness link connect` — trust the machine this one just linked as a client too (mutual link). */
-  trustPeer(peer: LinkedPeer): void { this.e2ee.trustPeer(peer) }
+  trustPeer(peer: LinkedPeer, linkedAt?: number): void { this.e2ee.trustPeer(peer, linkedAt) }
   /** Stop trusting `pub` here (unlink / trust-group removal); true when it was trusted. */
   untrustPeer(pub: string): boolean { return this.e2ee.untrustPeer(pub) }
   pairedPeers(): ReturnType<E2eeManager['pairedPeers']> { return this.e2ee.pairedPeers() }

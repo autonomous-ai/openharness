@@ -31,6 +31,7 @@ import {
 } from './deviceLogStore.js'
 import { devLogHistory, removalLabel, toldByOf, type DevLogHistoryRow, type DevLogToldBy } from './deviceHistory.js'
 import { b64d, fingerprint, verify } from './core.js'
+import type { FormerKey, MachineKeys } from './machineKeys.js'
 import { codeOrLength, errorKind } from '../log.js'
 import { knownCode } from '../knownLine.js'
 import { StateFileUnreadable } from '../secureState.js'
@@ -87,15 +88,22 @@ export interface DeviceLogSyncerDeps {
   switchAccount?: (from: string, to: string) => void
   /** Trust these keys here (and tell the trust group, so devices that predate the log learn of them). */
   adopt: (members: DevLogMember[]) => void
-  /** Stop trusting a key here (and tombstone it in the trust group, with the device whose word it was). */
-  drop: (pub: string, teller?: string) => void
+  /** Stop trusting a key here (and tombstone it in the trust group, with the device whose word it was: empty when that is
+   *  not known, null for this machine's own). */
+  drop: (pub: string, teller: string | null) => void
   /** The keys this machine trusts right now: snapshotted once, when it joins the log (or migrates to
    *  this version), so what it already knew then is never news. */
   trustedNow: () => string[]
-  /** Whether the trust group holds a removal for `pub` that predates the log. */
+  /** Whether the trust group holds a removal for `pub`: one from before the log, or one the log did not take yet. */
   tombstoned: (pub: string) => boolean
-  /** The device whose word that removal was, when it was not made here. */
+  /** The device whose word that removal was, empty when it is not known which; undefined when it was made here. */
   teller: (pub: string) => string | undefined
+  /** The key each computer has here, or had (machineKeys.ts). Throws StateFileUnreadable. */
+  machineKeys: () => MachineKeys
+  /** These computers' keys went, as the log says: unpin them, and remember which they were. */
+  letGo: (former: ReadonlyMap<string, FormerKey>) => void
+  /** Ask the computers of the group what they know: a device removed here may have been linked again on another. */
+  askGroup: () => Promise<void>
   /** Whether this machine's user unpaired `pub` here — a local override the log never beats. */
   blocked: (pub: string) => boolean
   /** Whether `pub` may open a session here right now (it is paired). Given, every read of the log trusts
@@ -177,7 +185,7 @@ export interface DeviceLogHistory {
 }
 
 /** What `trustFromLog` made of a key: trusted, or why not. */
-export type DeviceLogTrustOutcome = 'trusted' | 'self' | 'absent' | 'suspended' | 'blocked' | 'tombstoned' | 'frozen' | 'unavailable'
+export type DeviceLogTrustOutcome = 'trusted' | 'self' | 'absent' | 'suspended' | 'blocked' | 'tombstoned' | 'otherKey' | 'noRoom' | 'frozen' | 'unavailable'
 
 export type DeviceLogRemoveResult = { ok: true } | { ok: false; error: 'NOT_ACTIVE' | 'NOT_IN_LOG' | 'UNAVAILABLE' | 'REFUSED'; detail?: string }
 
@@ -268,6 +276,12 @@ export class DeviceLogSyncer {
   /** Why the backend last refused this machine's own key; this run only (the file format stays as older
    *  versions read it). */
   private registerError: string | null = null
+  /** The pass `askAgain` is on. */
+  private askingAgain: Promise<void> | null = null
+  /** The machines' keys could not be read when they were last asked for. */
+  private keysUnread = false
+  /** Whether the backend answered the last read of the log to end (one on its way says nothing yet). */
+  private answered = false
   /** When `sweepStale` last ran here (ms); this run only. */
   private lastSweep: number | null = null
 
@@ -276,8 +290,13 @@ export class DeviceLogSyncer {
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   }
 
-  /** Read the log and put this machine's own key into it. Never throws. */
+  /** Read the log, put this machine's own key into it, and sign the removals it does not have yet. Never throws. */
   async register(): Promise<void> {
+    await this.registerSelf()
+    await this.askAgain()
+  }
+
+  private async registerSelf(): Promise<void> {
     try {
       const self = this.deps.self()
       if (!self.machineId) return
@@ -348,8 +367,8 @@ export class DeviceLogSyncer {
       if (this.suspendedKeys().includes(pub)) return 'suspended'
       if (this.deps.blocked(pub)) return 'blocked'
       if (this.deps.tombstoned(pub)) return 'tombstoned'
-      this.trustState(state, [member])
-      return 'trusted'
+      if (!this.trustState(state, [member]).length) return 'otherKey'
+      return this.deps.isTrusted?.(pub) === false ? 'noRoom' : 'trusted'
     } catch (err) {
       this.deps.log?.(`[devlog] could not read the log for a key: ${errorKind(err)}`)
       return 'unavailable'
@@ -560,7 +579,7 @@ export class DeviceLogSyncer {
       if (file.frozen || !state) return
       const selfPub = this.deps.identity().pub
       const missing = Object.values(state.active).filter((m) => m.pub !== selfPub && !isTrusted(m.pub))
-      const adopted = this.trustState(state, missing)
+      const adopted = this.trustState(state, missing).filter((m) => isTrusted(m.pub))
       if (adopted.length) this.deps.log?.(`[devlog] trusting ${adopted.length} key(s) the log has and this machine did not: ${adopted.map((m) => fp(m.pub)).join(', ')}`)
     } catch (err) {
       this.deps.log?.(`[devlog] could not trust what the log has: ${errorKind(err)}`)
@@ -578,6 +597,7 @@ export class DeviceLogSyncer {
       const file = this.deps.store.read()
       const since = file.state?.head.seq ?? 0
       const got = await this.deps.fetch(since)
+      this.answered = !!got
       if (!got) return
       // A head that is not a position is the backend lying (or broken): nothing to verify it against.
       if (!Number.isSafeInteger(got.head.seq) || got.head.seq < 0) return
@@ -838,12 +858,14 @@ export class DeviceLogSyncer {
       ...this.withDeparted(file.departed, departed),
       ...this.keptConfirmed(file.confirmed, applied.state),
     }, archived ?? [])
+    // Before the list is written: these entries are not read again.
+    this.handOn('keep which key each machine had', () => this.settleKeys(parsed, file, joining ? 'first' : 'next'))
     this.deps.store.write(next)
     if (archived) {
       const members = bootstrap ? Object.values(applied.state.active) : [...applied.added, ...applied.relabeled]
       this.handOn('trust the keys the log added', () => this.trustState(applied.state, members, [...(next.suspended ?? []), ...archived]))
     }
-    for (const m of applied.removed) this.handOn(`stop trusting ${fp(m.pub)}`, () => this.deps.drop(m.pub))
+    for (const m of applied.removed) this.handOn(`stop trusting ${fp(m.pub)}`, () => this.deps.drop(m.pub, ''))
     for (const m of toAnnounce) this.handOn(`announce ${fp(m.pub)}`, () => this.deps.announce(m))
     for (const n of notices) this.handOn(`say ${n.fingerprint} was removed`, () => this.deps.removed?.(n))
     if (applied.state.removed.includes(selfPub)) this.handOn('sign out', () => this.deps.signedOut())
@@ -854,23 +876,114 @@ export class DeviceLogSyncer {
     return true
   }
 
+  /** Which keys are known here as `file`'s next entries are read: on its list and looked at, not suspended, and not
+   *  unpaired or removed here. While the log is read for the first time nobody was looked at yet: only what was trusted
+   *  before it counts (`preLog`). */
+  private knownHere(file: DevLogFile, joining: boolean): (pub: string) => boolean {
+    const selfPub = this.deps.identity().pub
+    const preLog = new Set(file.preLog ?? [])
+    const active = file.state?.active ?? {}
+    const not = new Set([...(file.pending ?? []), ...(file.suspended ?? [])])
+    return (pub) => pub === selfPub || ((preLog.has(pub) || (!joining && !!active[pub]))
+      && !not.has(pub) && !this.deps.blocked(pub) && !this.deps.tombstoned(pub))
+  }
+
+  /** Read `entries` one after another for what they make of each machine's key here (machineKeys.ts). A removal lets a
+   *  key go when the machine made it itself, or one known here did and, where it was told, one known here told it. So does
+   *  any of a key that a first read brought in itself: this machine never knew that one. */
+  private settleKeys(entries: readonly DevLogEntry[], file: DevLogFile, read: 'first' | 'next' | 'frozen'): void {
+    if (!entries.some((e) => e.kind === 'machine')) return
+    const knownHere = this.knownHere(file, read === 'first')
+    const keys = this.deps.machineKeys()
+    const gone = keys.gone(keys.walk(entries, (e) => {
+      if (e.signer === e.pub) return true
+      if (read === 'first' && !file.preLog?.includes(e.pub) && keys.former.get(e.machineId)?.pub !== e.pub
+        && !keys.byPerson.has(e.pub)) return true
+      if (!knownHere(e.signer)) return false
+      // Its name does not matter here: only whether the entry names a device, and which (none can be named while frozen).
+      const told = toldByOf(e, read === 'frozen' ? undefined : '', () => '', () => false)
+      return !told || told.pub === e.pub || (!!told.pub && knownHere(told.pub))
+    }))
+    if (gone.size) this.deps.letGo(gone)
+  }
+
   /** Trust those of `members` the log leaves active and nothing here holds back; returns them. */
   private trustState(state: DevLogState, members: DevLogMember[], suspended: readonly string[] = this.suspendedKeys()): DevLogMember[] {
     const selfPub = this.deps.identity().pub
+    const keys = members.some((m) => m.kind === 'machine') ? this.readableKeys() : null
     const adopt = members.filter((m) => m.pub !== selfPub && state.active[m.pub] && !suspended.includes(m.pub)
-      && !this.deps.blocked(m.pub) && !this.deps.tombstoned(m.pub))
+      && !this.deps.blocked(m.pub) && !this.deps.tombstoned(m.pub) && (m.kind !== 'machine' || !!keys?.takes(m.machineId, m.pub, true)))
     if (adopt.length) this.deps.adopt(adopt)
     return adopt
   }
 
+  /** The machines' keys, or null while they cannot be read: no machine is trusted then, which is said once. */
+  private readableKeys(): MachineKeys | null {
+    try {
+      const keys = this.deps.machineKeys()
+      this.keysUnread = false
+      return keys
+    } catch (err) {
+      if (!(err instanceof StateFileUnreadable)) throw err
+      if (!this.keysUnread) this.deps.log?.(`[devlog] no machine is trusted from the log while their keys cannot be read: ${errorKind(err)}`)
+      this.keysUnread = true
+      return null
+    }
+  }
+
   /** A removal made in the trust group before the log existed must not be undone by the log: this
-   *  machine, holding that removal, writes it into the log. */
+   *  machine, holding that removal, writes it into the log. Stamped anew as it does: the log just gained
+   *  something, and with it maybe a computer that took the device in again. */
   private async carryOverTombstones(state: DevLogState): Promise<void> {
     const selfPub = this.deps.identity().pub
     if (!state.active[selfPub]) return
     for (const m of Object.values(state.active)) {
-      if (m.pub !== selfPub && this.deps.tombstoned(m.pub) && !this.removing.has(m.pub)) await this.remove(m.pub, this.deps.teller(m.pub))
+      if (m.pub === selfPub || !this.deps.tombstoned(m.pub)) continue
+      // `askAgain` is asking for each in its turn.
+      if (this.askingAgain) this.deps.drop(m.pub, this.deps.teller(m.pub) ?? null)
+      else if (!this.removing.has(m.pub)) await this.remove(m.pub, undefined, 'renewed')
     }
+  }
+
+  /** The removals the backend did not take when they were made, asked again at every `register`: once for each device,
+   *  one pass at a time. Never throws. */
+  private askAgain(): Promise<void> {
+    this.askingAgain ??= this.askEachAgain()
+      .catch((err) => { this.deps.log?.(`[devlog] the removals kept here are not signed: ${errorKind(err)}`) })
+      .finally(() => { this.askingAgain = null })
+    return this.askingAgain
+  }
+
+  private async askEachAgain(): Promise<void> {
+    // No answer to a read: an entry sent now would wait in the link's queue, one more at every check.
+    const acct = this.deps.store.read().state?.acct
+    if (!this.answered || !this.nextKept(acct)) return
+    await this.deps.askGroup()
+    const asked = new Set<string>()
+    while (this.nextKept(acct, asked)) {
+      // The backend takes only so many entries a minute, and a removal made by hand meanwhile is one.
+      if (asked.size) await this.sleep(SWEEP_GAP_MS)
+      const pub = this.nextKept(acct, asked)
+      if (!pub) return
+      asked.add(pub)
+      const r = await this.remove(pub, undefined, 'asItWas')
+      // Nobody to ask, or not now: the next check goes on. One the backend refuses holds up no other.
+      if (!r.ok && (r.error === 'UNAVAILABLE' || r.detail === 'RATE_LIMITED')) return
+    }
+  }
+
+  /** The next key whose removal is kept here and not in the log of `acct`, but for those `asked`. */
+  private nextKept(acct: string | undefined, asked?: ReadonlySet<string>): string | undefined {
+    const file = this.deps.store.read()
+    const selfPub = this.deps.identity().pub
+    if (!file.state?.active[selfPub] || file.state.acct !== acct) return undefined
+    return Object.keys(file.state.active)
+      .find((pub) => pub !== selfPub && !asked?.has(pub) && this.stillKept(file, pub))
+  }
+
+  /** Whether a removal kept here is still to be signed: this sign-in's list, not frozen, and the device not linked again. */
+  private stillKept(file: DevLogFile, pub: string): boolean {
+    return !!this.deps.self().machineId && !file.frozen && this.ownsFile(file) && this.deps.tombstoned(pub)
   }
 
   /** While frozen, a removal still counts — if a key this machine trusts signed it. A key a fork
@@ -895,9 +1008,10 @@ export class DeviceLogSyncer {
       const toldBy = toldByOf(e, name === e.label ? name : undefined, (pub) => known.get(pub)?.label, (pub) => (file.pending ?? []).includes(pub))
       const notice = this.removalNotice(e, joinedSeq, selfPub, file.pending ?? [], known, toldBy)
       if ((file.pending ?? []).includes(e.pub) && e.pub !== selfPub) departed.push(this.departedOf(state.active[e.pub], e, known.get(e.signer)?.label ?? '', toldBy))
+      this.settleKeys([e], file, 'frozen')
       delete state.active[e.pub]
       state.removed.push(e.pub)
-      this.deps.drop(e.pub)
+      this.deps.drop(e.pub, '')
       loose.push(e)
       if (notice) notices.push(notice)
     }
@@ -922,8 +1036,10 @@ export class DeviceLogSyncer {
   }
 
   /** Remove a device from the log (and so from every device). Signed by this machine, whoever asked: the log is all some
-   *  devices read. `teller` is the device whose word it was, which the entry says. */
-  remove(pub: string, teller?: string): Promise<DeviceLogRemoveResult> {
+   *  devices read. `teller` is the device whose word it was, which the entry says; empty when it is not known. `kept`: the trust group has the
+   *  removal already, with whose word it was, and it is stamped anew ('renewed') or, until the list gains something, left as old as it is
+   *  ('asItWas': stamped at every check, it would beat a link made since). */
+  remove(pub: string, teller?: string, kept?: 'renewed' | 'asItWas'): Promise<DeviceLogRemoveResult> {
     // One removal per key at a time: taking it out here tombstones it in the trust group, which hands
     // it straight back through `onDropped` — that second ask joins this one.
     const running = this.inFlightRemovals.get(pub)
@@ -932,7 +1048,7 @@ export class DeviceLogSyncer {
     // Started a tick later, once it is in the map: `removeOnce` drops the key before its first await, and
     // that drop's `onDropped` asks again at once — begun right away, the second ask found no entry and
     // appended its own removal, and this one came back NOT_IN_LOG for a key it had just taken out.
-    const task = Promise.resolve().then(() => this.removeOnce(pub, teller))
+    const task = Promise.resolve().then(() => this.removeOnce(pub, teller, kept))
       // A log that cannot be read is an answer, not a throw: most callers start a removal and do not wait for it.
       .catch((err: unknown): DeviceLogRemoveResult => {
         // A code, not err.message: the person's line is DEVLOG_LINES' (#5366). The log names the kind alone.
@@ -947,19 +1063,24 @@ export class DeviceLogSyncer {
     return task
   }
 
-  private async removeOnce(pub: string, teller?: string): Promise<DeviceLogRemoveResult> {
+  private async removeOnce(pub: string, teller: string | undefined, kept: 'renewed' | 'asItWas' | undefined): Promise<DeviceLogRemoveResult> {
     const { pub: selfPub, priv } = this.deps.identity()
+    const acct = this.deps.store.read().state?.acct
     for (let attempt = 0; attempt < APPEND_ATTEMPTS; attempt++) {
       const file = this.deps.store.read()
       const state = file.state
-      if (!state) return { ok: false, error: 'UNAVAILABLE' }
+      // Read again at every attempt: the list of an account switched to meanwhile is not the one it was removed from.
+      if (!state || state.acct !== acct) return { ok: false, error: 'UNAVAILABLE' }
+      if (kept && !this.stillKept(file, pub)) return { ok: false, error: 'UNAVAILABLE' }
       const target = state.active[pub]
       if (!target) return { ok: false, error: 'NOT_IN_LOG' }
       if (!state.active[selfPub]) return { ok: false, error: 'NOT_ACTIVE' }
       // Take effect here at once, whatever the backend does with it.
-      this.deps.drop(pub, teller)
+      // A kept one may have become another device's word meanwhile.
+      const word = kept ? this.deps.teller(pub) : teller
+      if (kept !== 'asItWas') this.deps.drop(pub, word ?? null)
       const entry = signDevLogEntry(nextDevLogEntry(state, {
-        op: 'remove', pub, kind: target.kind, machineId: target.machineId, label: teller ? removalLabel(teller) : target.label, signer: selfPub,
+        op: 'remove', pub, kind: target.kind, machineId: target.machineId, label: word === undefined ? target.label : removalLabel(word), signer: selfPub,
       }, this.now()), priv)
       const answer = await this.deps.append(entry)
       if (!answer) return { ok: false, error: 'UNAVAILABLE' }
@@ -1118,9 +1239,13 @@ export class DeviceLogSyncer {
         ...this.withDeparted(base.departed, this.reviewDeparted(base, next, parsed, removed, selfPub, preLog)),
         ...(signIn ? { owner: signIn.epoch } : {}),
       }, archived ?? [])
+      // What a removal read while frozen did was settled then.
+      const settled = new Set((base.looseRemoved ?? []).map((e) => e.sig))
+      const unread = parsed.filter((e) => !settled.has(e.sig) && !(e.seq <= (base.state?.head.seq ?? 0) && base.state?.hashes[e.seq - 1] === devLogHash(e)))
+      this.handOn('keep which key each machine had', () => this.settleKeys(unread, base, !base.state || base.joining ? 'first' : 'next'))
       if (!kept || !this.deps.store.restore(next.acct, () => reviewed)) this.deps.store.write(reviewed)
       if (archived) this.handOn('trust the reviewed list', () => this.trustState(next, Object.values(next.active), [...(reviewed.suspended ?? []), ...archived]))
-      for (const m of removed) this.handOn(`stop trusting ${fp(m.pub)}`, () => this.deps.drop(m.pub))
+      for (const m of removed) this.handOn(`stop trusting ${fp(m.pub)}`, () => this.deps.drop(m.pub, ''))
       // The review is done: what a fork suspended is trusted again, along with the rest of the log —
       // after the drops, so a key the reviewed log removed is not pinned again on the way out.
       this.handOn('trust the roster again', () => this.deps.resume?.())
@@ -1128,6 +1253,30 @@ export class DeviceLogSyncer {
       this.deps.changed?.()
     }
     return { head: next.head, added, removed }
+  }
+
+  /** Why `machineId`, which has no key here that could reach it, is not linked: the account took it out, or it was set up
+   *  again and has another key, which only the person's link lets in, or a link would find no room. Null for none of
+   *  them. */
+  unlinkedWhy(machineId: string): 'MACHINE_REMOVED' | 'MACHINE_SET_UP_AGAIN' | 'TOO_MANY' | null {
+    const state = this.deps.store.read().state
+    if (!state) return null
+    const keys = this.deps.machineKeys()
+    const active = Object.values(state.active)
+    const had = keys.keyOf(machineId)
+    if (had !== undefined) {
+      const next = active.find((m) => m.kind === 'machine' && m.machineId === machineId)
+      // The trust group can hear of a removal before the log is read.
+      if (next ? next.pub === had && this.deps.tombstoned(had) : state.removed.includes(had) || this.deps.tombstoned(had)) return 'MACHINE_REMOVED'
+      if (next && !keys.takes(machineId, next.pub, true) && !this.suspendedKeys().includes(next.pub)) return 'MACHINE_SET_UP_AGAIN'
+    }
+    return keys.roomFor(machineId, active) ? null : 'TOO_MANY'
+  }
+
+  /** The keys the log names, this machine's own aside. */
+  named(): string[] {
+    const selfPub = this.deps.identity().pub
+    return Object.keys(this.deps.store.read().state?.active ?? {}).filter((pub) => pub !== selfPub)
   }
 
   /** What rides this machine's side of a `group_sync`. */

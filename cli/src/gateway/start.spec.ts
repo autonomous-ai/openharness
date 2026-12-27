@@ -1,7 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DevLogMember } from '../lib/e2ee/deviceLog.js'
 import type { DeviceRemovalNotice } from '../lib/e2ee/deviceLogSyncer.js'
-import { announceNewDevice, postDeviceAck, reportRemovedDevice, signDropped } from './start.js'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { env } from '../config/env.js'
+import type { GatewayEvents } from '../core/api.js'
+import { emptyDevLogState } from '../lib/e2ee/deviceLog.js'
+import { DeviceLogStore } from '../lib/e2ee/deviceLogStore.js'
+import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
+import { E2eeStore } from '../lib/e2ee/store.js'
+import { announceNewDevice, postDeviceAck, reportRemovedDevice, signDropped, startGateway } from './start.js'
 
 describe('postDeviceAck', () => {
   // The backend's refusal is its own text: a code reads as itself, anything else by its length.
@@ -87,5 +95,40 @@ describe('a key the trust group dropped', () => {
     drop('gone', 'teller')
     drop('held')
     expect(remove.mock.calls).toEqual([['held', 'teller'], ['held', undefined]])
+  })
+})
+
+describe('the trust group as the gateway starts', () => {
+  const E2E = join(env.ADAPTER_DATA_DIR, 'e2e')
+  const key = (n: number) => Buffer.alloc(32, n).toString('base64')
+  const id = (n: number) => String(n).repeat(32)
+  const machine = (n: number) => ({ pub: key(n), kind: 'machine', machineId: id(n), label: `box ${n}`, at: n })
+  const start = (signedIn: boolean) => startGateway({
+    events: new Proxy({}, { get: () => () => undefined }) as GatewayEvents, tokens: { accessToken: async () => { throw new Error('offline') } },
+    machineId: id(1), computerId: id(1), autonomousEnv: 'test', signedIn, machineName: 'here', hostname: 'here', account: { machineId: signedIn ? id(1) : null } as never,
+  })
+  const trusted = () => { const store = new E2eeStore(); store.init(); return [2, 3].filter((n) => store.isPaired(key(n)) || new MachinePeerStore().get(id(n))) }
+  beforeEach(() => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    rmSync(E2E, { recursive: true, force: true })
+    mkdirSync(E2E, { recursive: true })
+    writeFileSync(join(E2E, 'group.json'), JSON.stringify({ members: [machine(2), machine(3)], removed: [] }), { mode: 0o600 })
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); rmSync(E2E, { recursive: true, force: true }) })
+
+  it.each([
+    ['trusts its members but the ones the device log holds back', true, () => { new DeviceLogStore().write({ ...new DeviceLogStore().read(), state: emptyDevLogState('acct'), suspended: [key(2)] }) }, [3]],
+    ['trusts nobody new while the device log cannot be read', true, () => { writeFileSync(join(E2E, 'devlog.json'), '{') }, []],
+    ['waits for the sign-in', false, () => {}, []],
+  ] as Array<[string, boolean, () => void, number[]]>)('%s', async (_name, signedIn, log, there) => {
+    log()
+    const started = start(signedIn)
+    try {
+      expect(trusted()).toEqual(there)
+      if (signedIn) return
+      started.ops.account({ machineId: id(1), signIn: null })
+      expect(trusted()).toEqual([2, 3])
+    } finally { await started.stop() }
   })
 })

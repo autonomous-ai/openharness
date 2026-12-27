@@ -15,9 +15,10 @@
 import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { env } from '../../config/env.js'
-import { errorKind } from '../log.js'
+import { errorKind, sid } from '../log.js'
 import { atomicWriteFile, atomicWriteJson, jsonArray, readState, requireState, type TrustFile } from '../secureState.js'
 import { b64d, fingerprint } from './core.js'
+import { FORMER_MAX, MachineKeys, type FormerKey } from './machineKeys.js'
 
 const DIR = join(env.ADAPTER_DATA_DIR, 'e2e')
 const FILE = join(DIR, 'machinePeers.json')
@@ -25,6 +26,8 @@ const FILE = join(DIR, 'machinePeers.json')
 // Not per account (accountTrust.ts leaves it in place): a deleted machine id is gone for every account.
 const GONE_FILE = join(DIR, 'machinePeers-gone.json')
 const GONE_MAX = 256
+// The key each computer had here when its pin went (machineKeys.ts): another key for it is not taken for a new computer's.
+const FORMER_FILE = join(DIR, 'machinePeers-former.json')
 // Marks the file could not take (a full or read-only disk, review of #2101), for every store in this process: they still
 // keep the trust group from pinning the machine again and the relay from dialling it, until the daemon restarts.
 const goneInMemory = new Set<string>()
@@ -39,11 +42,13 @@ export interface MachinePeer {
   /** Another account's machine shared with this one (gateway/sharedTrust.ts): dialed like the account's
    *  own, but never a member of the trust group, which never exchanges rosters with it. */
   shared?: true
+  /** The person linked it, with this computer or from it: no other device brought it. */
+  byPerson?: true
 }
 
-/** Both files, for whoever names the trust files that cannot be read. */
+/** The files, for whoever names the trust files that cannot be read. */
 export function machinePeerFiles(): TrustFile[] {
-  return [{ file: FILE, parse: jsonArray }, { file: GONE_FILE, parse: jsonArray }]
+  return [{ file: FILE, parse: jsonArray }, { file: GONE_FILE, parse: jsonArray }, { file: FORMER_FILE, parse: jsonArray }]
 }
 
 function peersIn(list: unknown[] | null): Map<string, MachinePeer> {
@@ -71,6 +76,26 @@ function writeAll(peers: Map<string, MachinePeer>): void {
   atomicWriteJson(FILE, [...peers.values()], 'trust')
 }
 
+/** Throws StateFileUnreadable while the file cannot be read: which key a computer had is not known then. */
+function readFormer(): Map<string, FormerKey> {
+  const former = new Map<string, FormerKey>()
+  for (const f of (requireState(FORMER_FILE, jsonArray) ?? []) as Array<Partial<FormerKey & { machineId: string }> | null>) {
+    if (typeof f?.machineId === 'string' && typeof f.pub === 'string') former.set(f.machineId, { pub: f.pub, letGo: f.letGo === true, ...(f.byPerson === true ? { byPerson: true as const } : {}) })
+  }
+  return former
+}
+
+/** Past FORMER_MAX the oldest let go goes; one held to stays. */
+function writeFormer(former: Map<string, FormerKey>): void {
+  const kept = new Map(former)
+  for (const [machineId, f] of former) {
+    if (kept.size <= FORMER_MAX) break
+    if (f.letGo) kept.delete(machineId)
+  }
+  mkdirSync(DIR, { recursive: true, mode: 0o700 })
+  atomicWriteFile(FORMER_FILE, JSON.stringify([...kept].map(([machineId, f]) => ({ machineId, ...f }))), 'trust')
+}
+
 function writeGone(gone: Set<string>): void {
   mkdirSync(DIR, { recursive: true, mode: 0o700 })
   atomicWriteFile(GONE_FILE, JSON.stringify([...gone].slice(-GONE_MAX)), 'trust')
@@ -87,13 +112,87 @@ export class MachinePeerStore {
     return readAll().get(machineId) ?? null
   }
 
+  /** The person linked `machineId` (or shares it): its key from here on, whatever it was before. What the trust group or
+   *  the device log names goes through `adopt`. */
   pin(machineId: string, pub: string, label: string, at = Date.now(), shared = false): void {
+    const had = readForChange().get(machineId)
+    if (had?.byPerson && had.pub !== pub) {
+      try {
+        this.remember(machineId, { pub: had.pub, letGo: false })
+      } catch (err) {
+        console.warn(`[link] could not keep which key machine=${sid(machineId)} had: ${errorKind(err)}`)
+      }
+    }
+    this.set({ machineId, pub, label, linkedAt: at, ...(shared ? { shared: true as const } : { byPerson: true as const }) })
+  }
+
+  private set(peer: MachinePeer): void {
     const peers = readForChange()
-    peers.set(machineId, { machineId, pub, label, linkedAt: at, ...(shared ? { shared: true as const } : {}) })
+    peers.set(peer.machineId, peer)
     writeAll(peers)
   }
 
+  /** The key each computer has here, or had when its pin went. `byPerson`: the pairings the person made (`linkedByPerson`).
+   *  Throws StateFileUnreadable when either cannot be read. */
+  keys(byPerson: Iterable<string> = []): MachineKeys {
+    const peers = [...readForChange().values()]
+    return new MachineKeys(new Map(peers.map((p) => [p.machineId, p.pub])), readFormer(), new Set([...byPerson, ...peers.filter((p) => p.byPerson).map((p) => p.pub)]))
+  }
+
+  /** Pins `machineId` by the word of the trust group or the device log (`fromLog`), unless another key is known for it
+   *  here (`MachineKeys.takes`): false then, and nothing changes. One marked gone is not pinned, only known by that key. */
+  adopt(machineId: string, pub: string, label: string, at = Date.now(), fromLog = false): boolean {
+    const keys = this.keys()
+    if (!keys.takes(machineId, pub, fromLog)) return false
+    if (keys.pinned.get(machineId) === pub) return true
+    const was = keys.former.get(machineId)
+    if (!this.gone().has(machineId)) this.set({ machineId, pub, label, linkedAt: at, ...(was?.pub === pub && was.byPerson ? { byPerson: true as const } : {}) })
+    else if (was?.pub !== pub || was.letGo) this.remember(machineId, { pub, letGo: false })
+    return true
+  }
+
+  /** The key pinned for `machineId`. Throws StateFileUnreadable: none is not the same as one that cannot be read. */
+  pinnedKey(machineId: string): string | undefined {
+    return readForChange().get(machineId)?.pub
+  }
+
+  /** Its key is kept as the one it had, unless it was another account's. */
   unlink(machineId: string): boolean {
+    const held = readForChange().get(machineId)
+    if (!held) return false
+    return held.shared ? this.unpin(machineId) : this.letGo(machineId, { pub: held.pub, letGo: false, ...(held.byPerson ? { byPerson: true as const } : {}) })
+  }
+
+  /** `machineId`'s key went, as `former` says. False when it was not pinned. The key is written first: cut in between, the
+   *  pin still says which one it is. Throws when it could not be, with the pin gone all the same. */
+  letGo(machineId: string, former: FormerKey): boolean {
+    let gone = false
+    try {
+      this.remember(machineId, former)
+    } finally {
+      gone = this.unpin(machineId)
+    }
+    return gone
+  }
+
+  /** `pub` was taken out: another device that brings it back does not make it the person's link again, though its pin went
+   *  before. */
+  takenOut(pub: string): void {
+    const all = readFormer()
+    const marked = [...all].filter(([, f]) => f.pub === pub && f.byPerson)
+    if (!marked.length) return
+    for (const [machineId, f] of marked) all.set(machineId, { pub, letGo: f.letGo })
+    writeFormer(all)
+  }
+
+  private remember(machineId: string, former: FormerKey): void {
+    const all = readFormer()
+    all.delete(machineId)
+    all.set(machineId, former)
+    writeFormer(all)
+  }
+
+  private unpin(machineId: string): boolean {
     const peers = readForChange()
     if (!peers.delete(machineId)) return false
     writeAll(peers)

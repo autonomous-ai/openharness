@@ -160,11 +160,176 @@ describe('a pin file that cannot be read', () => {
     expect(peers.list().map(p => p.machineId)).toEqual([b, a])
   })
 
-  it('names both files, each read as a list, for whoever reports the unreadable ones', () => {
-    expect(machinePeerFiles().map(f => f.file)).toEqual([FILE, GONE_FILE])
+  it('names its files, each read as a list, for whoever reports the unreadable ones', () => {
+    expect(machinePeerFiles().map(f => f.file)).toEqual([FILE, GONE_FILE, join(env.ADAPTER_DATA_DIR, 'e2e', 'machinePeers-former.json')])
     for (const { parse } of machinePeerFiles()) {
       expect(parse('["x"]')).toEqual(['x'])
       expect(() => parse('{}')).toThrow()
     }
+  })
+})
+
+/** The key a computer had when its pin went (machineKeys.ts). */
+describe('a computer whose pin went', () => {
+  const FORMER_FILE = join(env.ADAPTER_DATA_DIR, 'e2e', 'machinePeers-former.json')
+  const id = (n: number): string => n.toString(16).padStart(32, '0')
+  beforeEach(() => { rmSync(FORMER_FILE, { force: true }) })
+  afterEach(() => { rmSync(FORMER_FILE, { force: true }) })
+
+  it('is known by the key it had, over a restart: another one is not adopted, a link is taken', () => {
+    new MachinePeerStore().pin(id(1), 'first', 'box')
+    expect(new MachinePeerStore().adopt(id(1), 'next', 'box')).toBe(false)
+    new MachinePeerStore().unlink(id(1))
+    const peers = new MachinePeerStore()
+    expect(peers.keys().keyOf(id(1))).toBe('first')
+    expect(peers.adopt(id(1), 'next', 'box', 1, true)).toBe(false)
+    expect(peers.get(id(1))).toBeNull()
+    expect(peers.adopt(id(1), 'first', 'box')).toBe(true)
+    peers.pin(id(1), 'next', 'box')
+    expect(peers.get(id(1))?.pub).toBe('next')
+  })
+
+  it('is the person’s when they linked it, and no other device’s word makes it so', () => {
+    const peers = new MachinePeerStore()
+    const byPerson = () => [...peers.keys().byPerson].sort()
+    peers.pin(id(1), 'linked', 'box')
+    peers.pin(id(2), 'shared', 'box', 1, true)
+    peers.adopt(id(3), 'brought', 'box')
+    expect(byPerson()).toEqual(['linked'])
+    peers.adopt(id(1), 'linked', 'box')
+    expect(byPerson()).toEqual(['linked'])
+    peers.pin(id(3), 'brought', 'box')
+    expect(byPerson()).toEqual(['brought', 'linked'])
+    peers.letGo(id(1), { pub: 'linked', letGo: true })
+    peers.adopt(id(1), 'next', 'box', 1, true)
+    expect(byPerson()).toEqual(['brought'])
+  })
+
+  it('let go, takes the next key by the log’s word alone', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'first', 'box')
+    expect(peers.letGo(id(1), { pub: 'first', letGo: true })).toBe(true)
+    expect(peers.adopt(id(1), 'next', 'box', 1)).toBe(false)
+    expect(peers.adopt(id(1), 'next', 'box', 1, true)).toBe(true)
+  })
+
+  it('keeps the last 256, the ones let go going first', () => {
+    const peers = new MachinePeerStore()
+    atomicWriteFile(FORMER_FILE, JSON.stringify([{ machineId: id(0), pub: 'held', letGo: false },
+      ...Array.from({ length: 255 }, (_, n) => ({ machineId: id(n + 1), pub: `k${n + 1}`, letGo: true }))]), 'trust')
+    peers.letGo(id(256), { pub: 'k256', letGo: true })
+    const { former } = peers.keys()
+    expect(former.size).toBe(256)
+    expect(former.get(id(0))).toEqual({ pub: 'held', letGo: false })
+    expect(former.has(id(1))).toBe(false)
+    expect(former.has(id(256))).toBe(true)
+  })
+
+  it('is never forgotten for another while it is held to; with that many, only the person links an unknown computer', () => {
+    const peers = new MachinePeerStore()
+    const rows = (count: number, letGo: boolean) => Array.from({ length: count }, (_, n) => ({ machineId: id(n), pub: `k${n}`, letGo: letGo && n > 0 }))
+    const write = (list: object[]) => atomicWriteFile(FORMER_FILE, JSON.stringify(list), 'trust')
+    write(rows(256, true))
+    expect(peers.adopt(id(999), 'new', 'box')).toBe(false) // it may be one that was forgotten
+    expect(peers.adopt(id(999), 'new', 'box', 1, true)).toBe(true)
+    peers.unlink(id(999))
+    const { former } = peers.keys()
+    expect([former.size, former.get(id(0))?.pub, former.has(id(1)), former.get(id(999))?.pub]).toEqual([256, 'k0', false, 'new'])
+
+    write(rows(256, false))
+    expect(peers.adopt(id(999), 'new', 'box', 1, true)).toBe(false)
+    peers.pin(id(999), 'new', 'box')
+    peers.unlink(id(999))
+    expect(peers.keys().former.size).toBe(257)
+    expect(peers.adopt(id(0), 'other', 'box', 1, true)).toBe(false)
+    expect(peers.adopt(id(0), 'k0', 'box')).toBe(true)
+  })
+
+  it.each([['refused', (peers: InstanceType<typeof MachinePeerStore>) => { peers.unlink(id(1)) }],
+    ['deleted and listed again', (peers: InstanceType<typeof MachinePeerStore>) => { peers.markGone(id(1)); peers.restore([id(1)]) }],
+  ])('the person linked, %s, is theirs still once it is back', (_name, went) => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'linked', 'box')
+    went(peers)
+    peers.adopt(id(1), 'linked', 'box')
+    expect(peers.get(id(1))?.byPerson).toBe(true)
+  })
+
+  it('let go, is not taken back with that key on another device’s word', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'first', 'box')
+    peers.letGo(id(1), { pub: 'first', letGo: true })
+    expect(peers.adopt(id(1), 'first', 'box')).toBe(false)
+    expect(peers.adopt(id(1), 'first', 'box', 1, true)).toBe(true)
+  })
+
+  it('let go and set up again while it is marked gone, is known by the new key, pinned once it is listed', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'first', 'box')
+    peers.letGo(id(1), { pub: 'first', letGo: true })
+    peers.markGone(id(1))
+    expect(peers.adopt(id(1), 'second', 'box', 1, true)).toBe(true)
+    expect(peers.get(id(1))).toBeNull()
+    peers.restore([id(1)])
+    expect(peers.adopt(id(1), 'third', 'box', 1, true)).toBe(false)
+    expect(peers.adopt(id(1), 'second', 'box')).toBe(true)
+    expect(peers.get(id(1))?.pub).toBe('second')
+  })
+
+  it('taken out, is the person’s no more when another device brings it back', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'linked', 'box')
+    peers.letGo(id(1), { pub: 'linked', letGo: false })
+    peers.adopt(id(1), 'linked', 'box')
+    expect(peers.get(id(1))).toMatchObject({ pub: 'linked' })
+    expect(peers.get(id(1))).not.toHaveProperty('byPerson')
+  })
+
+  it('taken out after its pin went, is the person’s no more either', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'linked', 'box')
+    peers.unlink(id(1))
+    peers.takenOut('other')
+    expect(peers.keys().former.get(id(1))).toEqual({ pub: 'linked', letGo: false, byPerson: true })
+    peers.takenOut('linked')
+    expect(peers.keys().former.get(id(1))).toEqual({ pub: 'linked', letGo: false })
+  })
+
+  it('linked with another key, still knows the one before as its own', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'first', 'box')
+    peers.pin(id(1), 'second', 'box')
+    expect(peers.keys().former.get(id(1))).toEqual({ pub: 'first', letGo: false })
+    expect(peers.adopt(id(1), 'first', 'box')).toBe(false)
+    // One another device brought was not the person's to hold to.
+    peers.adopt(id(2), 'brought', 'box')
+    peers.pin(id(2), 'linked', 'box')
+    expect(peers.keys().former.has(id(2))).toBe(false)
+    // One that cannot be kept does not stop the link.
+    writeFileSync(FORMER_FILE, '[{')
+    peers.pin(id(1), 'third', 'box')
+    expect(peers.get(id(1))?.pub).toBe('third')
+  })
+
+  it('goes though the key it had cannot be kept', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'first', 'box')
+    writeFileSync(FORMER_FILE, '[{"machineId"')
+    expect(() => peers.unlink(id(1))).toThrow(StateFileUnreadable)
+    expect(peers.get(id(1))).toBeNull()
+  })
+
+  it('leaves another account’s machine as it was: unlinked, nothing is kept of it', () => {
+    const peers = new MachinePeerStore()
+    peers.pin(id(1), 'kims', 'box', 1, true)
+    peers.unlink(id(1))
+    expect(peers.keys().keyOf(id(1))).toBeUndefined()
+  })
+
+  it('adopts nothing while the file cannot be read, and does not write it over', () => {
+    writeFileSync(FORMER_FILE, '[{"machineId"')
+    expect(() => new MachinePeerStore().adopt(id(1), 'next', 'box')).toThrow(StateFileUnreadable)
+    expect(readFileSync(FORMER_FILE, 'utf8')).toBe('[{"machineId"')
+    expect(new MachinePeerStore().get(id(1))).toBeNull()
   })
 })
