@@ -53,14 +53,14 @@ class JoinedAccount {
     required this.account,
     required this.name,
     required this.usage,
-    this.here = false,
+    this.inUse = false,
     this.on = const [],
     this.onElsewhere = false,
     this.defaultOn = const [],
   });
 
-  /// The row it reads as: this computer's where it is one of its accounts, else that of the first computer it is signed
-  /// in on.
+  /// The row it reads as: this computer's where it is one of its accounts, but that of another computer it is signed in
+  /// on where it is signed out here; else that of the first computer it is signed in on.
   final EngineAccount account;
 
   /// As Settings ▸ Accounts names it on this computer: never an email.
@@ -69,8 +69,8 @@ class JoinedAccount {
   /// Its newest reading ([AccountsController.usageOf]).
   final AccountUsage? usage;
 
-  /// It is one of this computer's accounts.
-  final bool here;
+  /// New agents start on it here.
+  final bool inUse;
 
   /// The names of the computers it is signed in on, in the order of [AccountsController.computers].
   final List<String> on;
@@ -166,15 +166,26 @@ List<List<JoinedAccount>> _join(
         .where((each) => !each.account.isDefault)
         .firstOrNull
         ?.account;
+    // Signed out here, but in on another of the person's computers: its figure is from there.
+    final there = isHere && account.state == AccountState.signedOut
+        ? same
+              .where(
+                (each) =>
+                    !each.computer.here &&
+                    each.account.state == AccountState.signedIn,
+              )
+              .firstOrNull
+              ?.account
+        : null;
     return JoinedAccount(
-      account: account,
+      account: there ?? account,
       name: isHere
           ? accountName(account)
           : notHere != null
           ? elsewhereName(notHere)
           : accountName(added ?? account),
       usage: usageOf(account),
-      here: isHere,
+      inUse: isHere && account.inUse,
       on: names((_, each) => each.hasLogin),
       onElsewhere: same.any(
         (each) => !each.computer.here && each.account.hasLogin,

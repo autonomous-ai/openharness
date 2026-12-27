@@ -280,8 +280,7 @@ class WorkspaceSubscriptionUsage {
       );
       final first = groups.first.first, account = first.account;
       // Agents don't start on it: what it has used elsewhere says nothing here.
-      final gone =
-          first.here && account.inUse && account.state == AccountState.missing;
+      final gone = first.inUse && account.state == AccountState.missing;
       // No agent starts on it: its folder being gone is all there is to say.
       if (gone) {
         accounts.add(of(first, id: engine.name, name: engine.label));
@@ -369,7 +368,7 @@ class WorkspaceSubscriptionUsage {
     if (group.length == 1) return group;
     double used(JoinedAccount each) {
       final account = each.account;
-      if (each.here && account.inUse) return double.infinity;
+      if (each.inUse) return double.infinity;
       if (account.state != AccountState.signedIn) return -1;
       // A stopped one is the most used, whatever its week says (#6267).
       if (isLimited(account, each.usage, now)) return 100.5;
