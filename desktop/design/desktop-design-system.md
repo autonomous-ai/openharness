@@ -2042,8 +2042,8 @@ The picker and footer share cached model inventory; background reads never force
 set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in Monitor.
 
 Each engine has its authentic provider icon and the percentage used of the week of the account in use on this
-computer, as its Account row says it. Until this computer has told its accounts, and where its Harness has none, each distinct
-account the computers report has one instead. The account's name, what is used and each window with its
+computer, as its Account row says it. Until one of the person's computers has told its accounts, each distinct account
+the computers report has one instead. The account's name, what is used and each window with its
 reset stay in the tooltip, with the reading's age from 2 minutes, `Read 2h ago`: the one place that says it. The
 bar's figure and each line keep their reset however old, `61%` and `Session — 61% used · resets in 1h 5m`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
@@ -2052,19 +2052,30 @@ the window's reset, when the figure is `—`. Percentages use neutral ink below
 above. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
-provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
-and expose overflow through `+N`.
+provider artwork. Omit an engine nobody is signed in to on any of the person's computers. Compact widths preserve
+whole account controls and expose overflow through `+N`.
 
-Where this computer has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
-`[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
-in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading, `Limited`
+**Every computer's accounts** (gallery `accounts` and `footer`) — the figures are the person's, not this computer's:
+every account signed in on any of their own linked computers, each once, with its newest reading, whichever computer
+read it. A computer shared with them adds nothing. One that is off keeps its accounts with their last readings until
+they reset; once unlinked, the accounts only it had go at once. An engine nobody uses here shows the others'. One email
+is one figure, the account new agents use here, else the most used; its tooltip names each account by its name and its
+organization or plan, never the email, each with its line, so `Limited` is never hidden. A tooltip also says where an
+account is, `On: Mac Studio, MacBook Pro`, by each computer's own name, and where it is System default:
+`System default on MacBook Pro`. An account on this computer alone has neither line. Nothing more is read for it: the
+lists the app holds already.
+
+Where the person has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
+`[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; this computer's others follow
+in the order of Settings ▸ Accounts, then those only on other computers, by the computers' order, quieter, with the same amber and red; `—` for one with no reading, `Limited`
 for one at its limit, which a screen reader hears with its line, `Work, Limited · resets in 21m`. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
 would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, with `Read 2h ago` under it from 2 minutes, named as the
 Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
 lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
-account, the one in use with its folder gone, and a computer that has not told its accounts read as above.
+account on one computer, the one in use with its folder gone, and computers that have not told their accounts read as
+above.
 
 **The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
@@ -2087,7 +2098,8 @@ engine's accounts on this computer, `+N` every engine's. It behaves as a titleba
 points wide, its foot above the footer. The one in use has an accent `●` before its name and is not a
 button; another reads `Use Work on this machine`, and a click picks it for new agents, with the menu
 still open. Under each is its account row's line. One that is signed out, but for System default, or
-whose folder is gone only says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
+whose folder is gone only says so. `Sign in to Studio on Mac Studio`, an account only other computers have, has the
+footer's line of it under it, `37% used · resets in 3h 11m`. A pick that was not kept says why under its engine, or on the workspace's line once the menu
 has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
 says what each reported account has used.
 

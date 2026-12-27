@@ -1803,9 +1803,10 @@ class _Gallery extends StatelessWidget {
                 'couldn\'t check, in its Mac\'s words; the sign-in panel\'s '
                 'steps; Remove held by an agent that can\'t go to System default now, '
                 'and what a removal left in its folder; '
-                'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
-                'opens; the account of the focused pane in its context, at '
-                'its limit, and narrow',
+                'the status bar\'s subscriptions, each account\'s percent with the MacBook Pro\'s too, '
+                'one person\'s two accounts as one, and the tooltips of one also on the MacBook Pro and '
+                'of one there alone; the menu a click opens; the account of the focused pane in its '
+                'context, at its limit, and narrow',
             [
               ListenableBuilder(
                 listenable: accountsApp.accounts,
@@ -1852,7 +1853,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'footer',
-            'The footer: every Claude account\'s percent and Codex\'s on the '
+            'The footer: every Claude account\'s percent of both computers and Codex\'s on the '
                 'left, the focused pane\'s account before its computer on the '
                 'right; then narrow',
             [
@@ -2144,6 +2145,10 @@ class _AccountsElements extends StatelessWidget {
   /// The status bar's ink.
   final Color foreground;
 
+  /// What the status bar says of the subscriptions.
+  WorkspaceSubscriptionUsage get _usage =>
+      WorkspaceSubscriptionUsage.of(app.accounts, const [], DateTime.now());
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2232,16 +2237,25 @@ class _AccountsElements extends StatelessWidget {
         child: SizedBox(
           width: WorkspaceAccountsMenu.width,
           child: WorkspaceSubscriptionStrip(
-            usage: WorkspaceSubscriptionUsage.of(
-              app.accounts,
-              const [],
-              DateTime.now(),
-            ),
+            usage: _usage,
             foreground: foreground,
             surface: grid.AppTheme.palette.value.workspace,
             onOpen: (_, _) {},
           ),
         ),
+      ),
+      const SizedBox(height: 8),
+      // Work's tooltip, one person's two accounts, also on the MacBook Pro; and +1's, Studio, there alone.
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final each in [
+            ..._usage.accounts.first.others.take(1),
+            ..._usage.accounts.first.unshown.take(1),
+          ])
+            _HeldTooltip(each.tooltip),
+        ],
       ),
       const SizedBox(height: 8),
       // A ribbon theme paints its words itself, not as text the gallery leaves out, so only the plain one is drawn.
@@ -2282,6 +2296,25 @@ class _AccountsElements extends StatelessWidget {
       ),
     ],
   );
+}
+
+/// A tooltip held open, as it is drawn: without its shadow, which a test draws as a black frame.
+class _HeldTooltip extends StatelessWidget {
+  const _HeldTooltip(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).tooltipTheme;
+    return Container(
+      padding: theme.padding,
+      decoration: (theme.decoration! as BoxDecoration).copyWith(
+        boxShadow: const [],
+      ),
+      child: Text(text, style: theme.textStyle),
+    );
+  }
 }
 
 /// Remove… as it stays open after a refusal (account_menu.dart `showRemoveAccount`): its line in red under the text,
@@ -2634,11 +2667,35 @@ class _AccountsDaemon extends WsConn {
           ],
         },
       ],
+      // The MacBook Pro: Work, read there an hour before, as its System default, and Studio, signed in there alone.
+      if (type.startsWith('accounts_') && machineId == 'm2')
+        {
+          'engine': 'claude',
+          'newAgents': 'w2',
+          'accounts': [
+            _account(
+              'w2',
+              key: 'work-grace',
+              email: 'grace',
+              used: 58,
+              read: const Duration(hours: 1),
+            ),
+            _account(
+              'studio',
+              key: 'studio',
+              number: 5,
+              name: 'Studio',
+              email: 'joan',
+              used: 37,
+            ),
+          ],
+        },
     ],
   };
 
   static Map<String, dynamic> _account(
     String id, {
+    String? key,
     int? number,
     String? name,
     String? email,
@@ -2658,7 +2715,7 @@ class _AccountsDaemon extends WsConn {
         .millisecondsSinceEpoch;
     return {
       'id': id,
-      'key': '$id-${email ?? ''}',
+      'key': key ?? '$id-${email ?? ''}',
       'number': number,
       'name': name,
       'email': email == null ? null : '$email@example.invalid',

@@ -211,21 +211,16 @@ class WorkspaceSubscriptionAccount {
 class WorkspaceSubscriptionUsage {
   const WorkspaceSubscriptionUsage._(this.accounts);
 
-  /// What is used of the accounts in use on this computer, or, while it has told none, of every one in [rows].
+  /// What is used of the accounts of all the person's own computers, each once ([AccountsController.everywhere]), or,
+  /// while none of them has told its accounts, of every one in [rows].
   factory WorkspaceSubscriptionUsage.of(
     AccountsController accounts,
     List<Map<String, Object?>> rows,
     DateTime now,
-  ) {
-    final here = accounts.here;
-    return here.isEmpty
-        ? WorkspaceSubscriptionUsage.fromRows(rows)
-        : WorkspaceSubscriptionUsage.fromAccounts(
-            here,
-            usageOf: accounts.usageOf,
-            now: now,
-          );
-  }
+  ) => switch (accounts.everywhere) {
+    final joined? => WorkspaceSubscriptionUsage.fromJoined(joined, now: now),
+    null => WorkspaceSubscriptionUsage.fromRows(rows),
+  };
 
   final List<WorkspaceSubscriptionAccount> accounts;
 
@@ -264,87 +259,144 @@ class WorkspaceSubscriptionUsage {
     ],
   ];
 
-  factory WorkspaceSubscriptionUsage.fromAccounts(
-    List<EngineAccounts> engines, {
-    required AccountUsage? Function(EngineAccount account) usageOf,
+  factory WorkspaceSubscriptionUsage.fromJoined(
+    List<JoinedEngine> engines, {
     required DateTime now,
   }) {
     final accounts = <WorkspaceSubscriptionAccount>[];
-    for (final engine in engines) {
-      final account = engine.accounts.where((each) => each.inUse).firstOrNull;
-      if (account == null) continue;
-      // Agents don't start on it: what it has used elsewhere says nothing here.
-      final gone = account.state == AccountState.missing;
-      // Nobody is signed in to it here.
-      if (!gone && !engine.accounts.any((each) => each.hasLogin)) continue;
-      final inUse = WorkspaceSubscriptionAccount.of(
-        account,
-        id: engine.engine.name,
-        name: engine.engine.label,
-        about: [if (!gone) accountName(account)],
-        usageOf: usageOf,
+    for (final (:engine, accounts: groups) in engines) {
+      WorkspaceSubscriptionAccount of(
+        JoinedAccount each, {
+        String? id,
+        String? name,
+        List<String> about = const [],
+      }) => WorkspaceSubscriptionAccount.of(
+        each.account,
+        id: id ?? each.account.id,
+        name: name ?? each.name,
+        about: about,
+        usageOf: (_) => each.usage,
         now: now,
       );
-      // The same account in a second folder is one account.
-      final all = [
-        account,
-        for (final each in engine.accounts)
-          if (each.sameAs == null && each.id != account.id) each,
-      ];
+      final first = groups.first.first, account = first.account;
+      // Agents don't start on it: what it has used elsewhere says nothing here.
+      final gone =
+          first.here && account.inUse && account.state == AccountState.missing;
       // No agent starts on it: its folder being gone is all there is to say.
-      if (all.length < 2 || gone) {
-        accounts.add(inUse);
+      if (gone) {
+        accounts.add(of(first, id: engine.name, name: engine.label));
+        continue;
+      }
+      if (groups.length == 1 && groups.single.length == 1) {
+        accounts.add(
+          of(
+            first,
+            id: engine.name,
+            name: engine.label,
+            about: [first.name, ..._where(first)],
+          ),
+        );
         continue;
       }
       final shown = [
-        for (final each in all)
-          WorkspaceSubscriptionAccount.of(
-            each,
-            id: each.id,
-            name: accountName(each),
-            about: const [],
-            usageOf: usageOf,
-            now: now,
-          ),
+        for (final group in groups)
+          [
+            for (final each in _inOrder(group, now))
+              (
+                joined: each,
+                figure: of(each),
+                // Of one person's several, each with what Settings says of it beside its name: never the email.
+                title: group.length == 1
+                    ? each.name
+                    : [each.name, ?_about(each.account)].join(' · '),
+              ),
+          ],
       ];
-      // Named as its row is, with what its row says of it.
-      WorkspaceUsageFigure named(WorkspaceSubscriptionAccount each) => (
-        figure: each.figure,
-        tone: each.tone,
-        label:
-            '${each.name}, ${WorkspaceSubscriptionAccount.isPercent(each.figure) ? '${each.figure} used' : each.note}',
-        tooltip: ['${each.name} · ${each.note}', ?each.read].join('\n'),
-      );
+      // Named as its row is, with what its row says of it, and of each other account of its person.
+      WorkspaceUsageFigure named(List<_Shown> group) {
+        final each = group.first.figure;
+        return (
+          figure: each.figure,
+          tone: each.tone,
+          label:
+              '${each.name}, ${WorkspaceSubscriptionAccount.isPercent(each.figure) ? '${each.figure} used' : each.note}',
+          tooltip: [
+            for (final (:joined, :figure, :title) in group) ...[
+              '$title · ${figure.note}',
+              ?figure.read,
+              ..._where(joined),
+            ],
+          ].join('\n'),
+        );
+      }
+
+      final figure = shown.first.first.figure;
       accounts.add(
         WorkspaceSubscriptionAccount(
-          id: inUse.id,
-          engine: inUse.engine,
-          name: inUse.name,
-          figure: inUse.figure,
-          tone: inUse.tone,
+          id: engine.name,
+          engine: engine.name,
+          name: engine.label,
+          figure: figure.figure,
+          tone: figure.tone,
           limits: [
-            for (final each in shown) ...[
-              '${each.name} — ${each.note}',
-              ?each.read,
-            ],
+            for (final group in shown)
+              for (final (:joined, :figure, :title) in group) ...[
+                '$title — ${figure.note}',
+                ?figure.read,
+                ..._where(joined),
+              ],
           ],
           perAccount: [
-            for (final each in shown.take(
+            for (final group in shown.take(
               WorkspaceSubscriptionAccount.maxFigures,
             ))
-              named(each),
+              named(group),
           ],
           unshown: [
-            for (final each in shown.skip(
+            for (final group in shown.skip(
               WorkspaceSubscriptionAccount.maxFigures,
             ))
-              named(each),
+              named(group),
           ],
         ),
       );
     }
     return WorkspaceSubscriptionUsage._(List.unmodifiable(accounts));
   }
+
+  /// [group], one person's accounts, the figure's first: the one new agents use here, else the most used as of [now].
+  static List<JoinedAccount> _inOrder(List<JoinedAccount> group, DateTime now) {
+    if (group.length == 1) return group;
+    double used(JoinedAccount each) {
+      final account = each.account;
+      if (each.here && account.inUse) return double.infinity;
+      if (account.state != AccountState.signedIn) return -1;
+      // A stopped one is the most used, whatever its week says (#6267).
+      if (isLimited(account, each.usage, now)) return 100.5;
+      return each.usage?.shown(now)?.usedPercent ?? -1;
+    }
+
+    final first = group.reduce((a, b) => used(b) > used(a) ? b : a);
+    return [
+      first,
+      for (final each in group)
+        if (!identical(each, first)) each,
+    ];
+  }
+
+  /// What Settings says of [account] beside its name, but its email: its organization, else its plan.
+  static String? _about(EngineAccount account) {
+    final plan = account.plan;
+    return account.organization ??
+        (plan == null ? null : plan[0].toUpperCase() + plan.substring(1));
+  }
+
+  /// Where [account] is: the computers it is signed in on, where one is not this one, and where it is System default.
+  static List<String> _where(JoinedAccount account) => [
+    if (account.onElsewhere) 'On: ${account.on.join(', ')}',
+    if (account.defaultOn.isNotEmpty)
+      '$kSystemDefault on ${account.defaultOn.join(', ')}',
+  ];
 
   factory WorkspaceSubscriptionUsage.fromRows(List<Map<String, Object?>> rows) {
     final accounts = <WorkspaceSubscriptionAccount>[];
@@ -418,6 +470,13 @@ class WorkspaceSubscriptionUsage {
     _ => WorkspaceUsageTone.exhausted,
   };
 }
+
+/// One account of a figure, with what its control says of it and what it is called there.
+typedef _Shown = ({
+  JoinedAccount joined,
+  WorkspaceSubscriptionAccount figure,
+  String title,
+});
 
 typedef _Part = ({
   List<StatusLinePaintSegment> segments,

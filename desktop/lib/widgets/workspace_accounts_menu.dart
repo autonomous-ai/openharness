@@ -15,7 +15,8 @@ import 'pane_menu.dart';
 import 'workspace_subscription_usage.dart';
 
 /// What a click on the status bar's subscriptions opens: this computer's accounts with what is used of each, a pick for
-/// new agents, and a sign-in to those that only other computers have. Where there is no list of accounts, what its subscriptions have used.
+/// new agents, and a sign-in to those that only other computers have, with what is used of each there. Where there is no
+/// list of accounts, what its subscriptions have used.
 class WorkspaceAccountsMenu extends StatefulWidget {
   const WorkspaceAccountsMenu({
     super.key,
@@ -153,6 +154,10 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
         child: PaneMenuRow(
           selected: false,
           title: signInOnLine(account, computer.name),
+          subtitle: switch (_elsewhere(engine.engine, account.key)) {
+            final joined? => usageLine(joined.account, joined.usage, now),
+            null => null,
+          },
         ),
       ),
     if (_refused case (final of, final error) when of == engine.engine)
@@ -172,6 +177,13 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
         ),
       ),
   ];
+
+  /// The account [key] of [engine] as the person's other computers have it, with its newest reading.
+  JoinedAccount? _elsewhere(AccountEngine engine, String key) => [
+    for (final each in widget.accounts.everywhere ?? const <JoinedEngine>[])
+      if (each.engine == engine)
+        for (final group in each.accounts) ...group,
+  ].where((each) => each.account.key == key).firstOrNull;
 
   Widget _account(
     AccountsComputer computer,

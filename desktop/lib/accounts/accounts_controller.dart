@@ -47,6 +47,165 @@ typedef HeldAgent = ({
 /// on, and its row says the rest.
 typedef HeldSwitch = ({String? error, Map<String, dynamic>? said});
 
+/// One of the person's accounts as all their own linked computers have it, once (#6324).
+class JoinedAccount {
+  const JoinedAccount({
+    required this.account,
+    required this.name,
+    required this.usage,
+    this.here = false,
+    this.on = const [],
+    this.onElsewhere = false,
+    this.defaultOn = const [],
+  });
+
+  /// The row it reads as: this computer's where it is one of its accounts, else that of the first computer it is signed
+  /// in on.
+  final EngineAccount account;
+
+  /// As Settings ▸ Accounts names it on this computer: never an email.
+  final String name;
+
+  /// Its newest reading ([AccountsController.usageOf]).
+  final AccountUsage? usage;
+
+  /// It is one of this computer's accounts.
+  final bool here;
+
+  /// The names of the computers it is signed in on, in the order of [AccountsController.computers].
+  final List<String> on;
+
+  /// It is signed in on a computer other than this one.
+  final bool onElsewhere;
+
+  /// The names of the other computers where it is System default: there it is another account than here.
+  final List<String> defaultOn;
+}
+
+/// One engine's accounts on the person's own computers: the one new agents use here first, then this computer's others
+/// as in Settings ▸ Accounts, then those only on other computers, by the computers' order. Each entry is one person's
+/// accounts by their email, one figure; most are one account.
+typedef JoinedEngine = ({
+  AccountEngine engine,
+  List<List<JoinedAccount>> accounts,
+});
+
+/// One computer's engines, for [joinAccounts].
+typedef ComputerLists = ({
+  AccountsComputer computer,
+  List<EngineAccounts> engines,
+});
+
+/// The accounts of [lists], one computer's each, the same account once: by its key, then by its email, case folded,
+/// within one engine. This computer's are those the footer has always shown: its accounts while new agents start on one
+/// of them and somebody is signed in to one, the same one in a second folder once. Another computer's count once
+/// somebody has signed in to them there. One with no key is only itself.
+List<JoinedEngine> joinAccounts(
+  List<ComputerLists> lists, {
+  required AccountUsage? Function(EngineAccount account) usageOf,
+}) {
+  final engines = {
+    for (final list in lists)
+      for (final each in list.engines) each.engine,
+  };
+  return [
+    for (final engine in engines)
+      if (_join(engine, lists, usageOf) case final accounts
+          when accounts.isNotEmpty)
+        (engine: engine, accounts: accounts),
+  ];
+}
+
+List<List<JoinedAccount>> _join(
+  AccountEngine engine,
+  List<ComputerLists> lists,
+  AccountUsage? Function(EngineAccount account) usageOf,
+) {
+  final rows = [
+    for (final list in lists)
+      if (list.engines.where((each) => each.engine == engine).firstOrNull
+          case final accounts?)
+        (computer: list.computer, accounts: accounts),
+  ];
+  final here = rows.where((each) => each.computer.here).firstOrNull?.accounts;
+  final inUse = here?.accounts.where((each) => each.inUse).firstOrNull;
+  final shown = [
+    if (here != null &&
+        inUse != null &&
+        (inUse.state == AccountState.missing ||
+            here.accounts.any((each) => each.hasLogin))) ...[
+      inUse,
+      for (final each in here.accounts)
+        if (each.sameAs == null && each.id != inUse.id) each,
+    ],
+  ];
+  final keys = {for (final each in shown) ?each.key};
+  final elsewhere = [
+    for (final (:computer, :accounts) in rows)
+      if (!computer.here)
+        for (final each in accounts.accounts)
+          if (each.key case final key? when each.hasLogin && keys.add(key))
+            each,
+  ];
+
+  JoinedAccount joined(EngineAccount account, {required bool isHere}) {
+    final key = account.key;
+    final same = [
+      for (final (:computer, :accounts) in rows)
+        for (final each in accounts.accounts)
+          if (key == null ? identical(each, account) : each.key == key)
+            (computer: computer, account: each),
+    ];
+    List<String> names(bool Function(AccountsComputer, EngineAccount) where) =>
+        {
+          for (final (:computer, :account) in same)
+            if (where(computer, account)) computer.id: computer.name,
+        }.values.toList();
+    final notHere = here?.notHere.where((each) => each.key == key).firstOrNull;
+    final added = same
+        .where((each) => !each.account.isDefault)
+        .firstOrNull
+        ?.account;
+    return JoinedAccount(
+      account: account,
+      name: isHere
+          ? accountName(account)
+          : notHere != null
+          ? elsewhereName(notHere)
+          : accountName(added ?? account),
+      usage: usageOf(account),
+      here: isHere,
+      on: names((_, each) => each.hasLogin),
+      onElsewhere: same.any(
+        (each) => !each.computer.here && each.account.hasLogin,
+      ),
+      defaultOn: names(
+        (computer, each) => !computer.here && each.isDefault && each.hasLogin,
+      ),
+    );
+  }
+
+  final groups = <List<JoinedAccount>>[];
+  final byEmail = <String, List<JoinedAccount>>{};
+  for (final each in [
+    for (final account in shown) joined(account, isHere: true),
+    for (final account in elsewhere) joined(account, isHere: false),
+  ]) {
+    final email = each.account.key == null
+        ? null
+        : each.account.email?.toLowerCase();
+    final group = email == null ? null : byEmail[email];
+    if (group != null) {
+      group.add(each);
+      continue;
+    }
+    final alone = [each];
+    groups.add(alone);
+    if (email != null) byEmail[email] = alone;
+  }
+  return groups;
+}
+
 /// What the last reading of a computer came to. [unsupported]: its Harness has no accounts. [away]: it is off.
 enum AccountsStatus { reading, read, failed, unsupported, away }
 
@@ -163,7 +322,11 @@ class AccountsController extends ChangeNotifier {
   /// [machineId]'s engines with their accounts; empty until it has answered.
   List<EngineAccounts> of(String machineId) {
     final machine = _machines[machineId];
-    if (machine == null) return const [];
+    return machine == null ? const [] : _shown(machineId, machine);
+  }
+
+  /// [machine]'s engines, with the changes it has still to say itself.
+  List<EngineAccounts> _shown(String machineId, _Machine machine) {
     var engines = machine.engines;
     for (final change in _changes) {
       if (change.isSaidBy(machineId, machine.asked)) continue;
@@ -184,19 +347,47 @@ class AccountsController extends ChangeNotifier {
           ?.switchesAgents ??
       engine == AccountEngine.claude;
 
-  /// The account's newest reading, whichever computer took it. With no key it is only known to be itself.
+  /// The account's newest reading, whichever of the person's own computers took it: one that is off counts with what it
+  /// had read, until that resets ([AccountUsage.shown]). With no key it is only known to be itself.
   AccountUsage? usageOf(EngineAccount account) {
     final key = account.key;
     if (key == null) return account.usage;
+    final known = [for (final (_, machine) in _known) machine];
     return AccountUsage.newest([
-      for (final machine in _machines.values)
+      for (final machine in known)
         for (final engine in machine.engines)
           if (engine.engine == account.engine)
             for (final each in engine.accounts)
               if (each.key == key) ?each.usage,
-      for (final machine in _machines.values)
-        ?machine.usage[(account.engine, key)],
+      for (final machine in known) ?machine.usage[(account.engine, key)],
     ]);
+  }
+
+  /// Each of the person's own linked computers with its last list: as it answered, or, off, as it was when it went.
+  Iterable<(AccountsComputer, _Machine)> get _known sync* {
+    for (final computer in computers) {
+      final machine = _machines[computer.id] ?? _connects[computer.id]?.last;
+      if (machine != null) yield (computer, machine);
+    }
+  }
+
+  List<JoinedEngine>? _everywhere;
+  List<AccountsComputer>? _everywhereOf;
+
+  /// The accounts of all the person's own linked computers, each once, per engine ([joinAccounts]); null while none of
+  /// them has told its accounts. Made from the lists already held, and kept until one of them, or the computers, change:
+  /// it holds each account's readings as read, and whoever shows one says what is left of it as of their own now.
+  List<JoinedEngine>? get everywhere {
+    final computers = this.computers;
+    if (listEquals(_everywhereOf, computers)) return _everywhere;
+    final lists = [
+      for (final (computer, machine) in _known)
+        (computer: computer, engines: _shown(computer.id, machine)),
+    ];
+    _everywhereOf = computers;
+    return _everywhere = lists.every((each) => each.engines.isEmpty)
+        ? null
+        : joinAccounts(lists, usageOf: usageOf);
   }
 
   /// The account new agents of [engine] start on at [machineId], or null while that isn't known.
@@ -1004,6 +1195,7 @@ class AccountsController extends ChangeNotifier {
   }
 
   void _changed() {
+    _everywhereOf = null;
     if (!_disposed) notifyListeners();
   }
 

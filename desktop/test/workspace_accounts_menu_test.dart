@@ -154,6 +154,21 @@ class _Daemon extends WsConn {
   }
 }
 
+/// What the footer makes of [engines], this computer's alone.
+WorkspaceSubscriptionUsage _ofHere(
+  List<EngineAccounts> engines, {
+  required AccountUsage? Function(EngineAccount account) usageOf,
+  required DateTime now,
+}) => WorkspaceSubscriptionUsage.fromJoined(
+  joinAccounts([
+    (
+      computer: (id: 'studio', name: 'studio', here: true, online: true),
+      engines: engines,
+    ),
+  ], usageOf: usageOf),
+  now: now,
+);
+
 class _Rows extends ModelsMenuController {
   List<Map<String, Object?>> values = [];
 
@@ -311,7 +326,7 @@ void main() {
       ),
     ]);
     WorkspaceSubscriptionUsage of(EngineAccount account, AccountUsage? usage) =>
-        WorkspaceSubscriptionUsage.fromAccounts(
+        _ofHere(
           [
             EngineAccounts(engine: account.engine, accounts: [account]),
           ],
@@ -412,7 +427,7 @@ void main() {
       'Weekly — 60% used · resets in 5h 0m',
     ]);
     // With another account beside it, each one's tooltip says how old its figure is, as one alone does (#6267).
-    final several = WorkspaceSubscriptionUsage.fromAccounts(
+    final several = _ofHere(
       [
         EngineAccounts(
           engine: AccountEngine.claude,
@@ -478,7 +493,7 @@ void main() {
     for (final state in AccountState.values) {
       if (state == AccountState.signedIn) continue;
       final usage = read(100), other = account(AccountEngine.claude);
-      final shown = WorkspaceSubscriptionUsage.fromAccounts(
+      final shown = _ofHere(
         [
           EngineAccounts(
             engine: AccountEngine.claude,
@@ -499,7 +514,7 @@ void main() {
       expect(shown.detail, isNot(contains(RegExp('%|Limited|Session'))));
     }
     // One whose folder is gone stays, with nobody signed in to another either.
-    final gone = WorkspaceSubscriptionUsage.fromAccounts(
+    final gone = _ofHere(
       [
         EngineAccounts(
           engine: AccountEngine.claude,
@@ -519,7 +534,7 @@ void main() {
     expect(gone.figure, '—');
     expect(gone.detail, "Claude Code\nAccount 1's folder is gone.");
     // An engine nobody signed in to is not there, and no id names anybody.
-    final both = WorkspaceSubscriptionUsage.fromAccounts(
+    final both = _ofHere(
       [
         EngineAccounts(
           engine: AccountEngine.claude,
@@ -823,7 +838,7 @@ void main() {
 
   testWidgets('old figures are whole in the bar, or under +N', (tester) async {
     final now = DateTime.now();
-    final usage = WorkspaceSubscriptionUsage.fromAccounts(
+    final usage = _ofHere(
       [
         for (final engine in AccountEngine.values)
           EngineAccounts(
@@ -1440,7 +1455,10 @@ void main() {
         // Off: what it had stays, with its last readings, and nothing asks it.
         f.app.accounts.machineConnected('book');
         await tester.pumpAndSettle();
-        f.app.connectionStatusForTest('book', ConnectionStatus.disconnected);
+        // As the app has it go off: no line to it, and its accounts told.
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.disconnected;
+        f.app.accounts.machineGone('book');
         await tester.pumpAndSettle();
         expect(f.app.accounts.computers.map((each) => (each.id, each.online)), [
           ('studio', true),
@@ -1462,7 +1480,9 @@ void main() {
           for (final each in there.claude!)
             if (each['id'] != 'team') each,
         ];
-        f.app.connectionStatusForTest('book', ConnectionStatus.connected);
+        f.app.machineStates['book']!.connectionStatus =
+            ConnectionStatus.connected;
+        f.app.accounts.machineConnected('book');
         await tester.pump(AccountsController.connectEvery);
         await tester.pumpAndSettle();
         expect(f.figures('claude'), '73% · 9% · 20%');
@@ -1473,8 +1493,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(f.figures('claude'), '73% · 4%');
         expect(tooltips(f), [
-          'Claude Code\nSystem default · 73% used · resets in 3h 11m',
-          'Work · 4% used · resets in 3h 11m',
+          // A minute on, for the book's list.
+          'Claude Code\nSystem default · 73% used · resets in 3h 10m',
+          'Work · 4% used · resets in 3h 10m',
         ]);
         expect(f.control('codex'), findsNothing);
       },
