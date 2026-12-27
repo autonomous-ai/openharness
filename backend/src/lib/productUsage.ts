@@ -4,7 +4,9 @@ import { createHmac } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { env } from '../config/env.js'
+import { saveChoice } from './saveChoice.js'
 import { prisma } from './prisma.js'
+import { inStampLane } from './stampLane.js'
 import { ensureIndex } from './db/indexes.js'
 import { PRODUCT_USAGE_DAYS, type ProductUsageChoice, type ProductUsageMetric, type ProductUsageReport } from '../types/productUsage.js'
 import type { DialRetiredMetric, DialUsageMetric } from '../types/dialUsage.js'
@@ -29,10 +31,10 @@ export async function productUsageChoice(userId: string, db: Db = prisma): Promi
 
 export async function setProductUsageChoice(userId: string, enabled: boolean): Promise<ProductUsageChoice> {
   // Every explicit save advances the generation. A queue prepared before an off/on cycle is refused.
-  const choice = await prisma.productUsagePreference.upsert({
+  const choice = await saveChoice(tx => tx.productUsagePreference.upsert({
     where: { userId }, create: { userId, enabled, revision: 1 },
     update: { enabled, revision: { increment: 1 } }, select: { enabled: true, revision: true },
-  })
+  }))
   dropRelayChoice(userId)
   if (!enabled) await deleteActivity(userId)
   return choice
@@ -332,6 +334,10 @@ let activityWarnedAt = 0
 export async function markActivity(userId: string, now: Date, mark: { surface?: ActivitySurface; worked?: boolean },
   key: string = env.PRODUCT_USAGE_SUBJECT_KEY): Promise<void> {
   if (!key || (!mark.surface && !mark.worked)) return
+  await inStampLane(() => writeMark(userId, now, mark, key))
+}
+
+async function writeMark(userId: string, now: Date, mark: { surface?: ActivitySurface; worked?: boolean }, key: string): Promise<void> {
   try {
     const dayUtc = new Date(Math.floor(now.getTime() / DAY) * DAY)
     const day = dayUtc.toISOString().slice(0, 10)

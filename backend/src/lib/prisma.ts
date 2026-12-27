@@ -1,6 +1,7 @@
 import { PrismaClient, type Prisma } from '@prisma/client'
 import { env } from '../config/env.js'
 import { PING_POOL, POOL_DEFAULTS, secondaryReadsUrl, withPoolDefaults } from './databaseUrl.js'
+import { PING_LIMITS, REQUEST_LIMITS, renewingClient } from './renewingClient.js'
 import { withQueryStats } from './queryStats.js'
 import { activeEngineCpu } from './engineCpu.js'
 import { metrics } from './metrics.js'
@@ -8,11 +9,22 @@ import { metrics } from './metrics.js'
 // The Prisma CLI (db push) reads env("DATABASE_URL"); keep it in sync for any manual run.
 process.env.DATABASE_URL ??= env.DATABASE_URL
 
+/** Whether the database answers, for readiness (lib/readiness.ts), asked on connections of its own: a pod whose requests
+ *  use their whole pool is busy, not unready. */
+export const prismaPing = renewingClient('ping', send => new PrismaClient({ datasources: { db: { url: withPoolDefaults(env.DATABASE_URL, PING_POOL) } } })
+  .$extends({ query: { $allOperations: ({ args, query }) => send(() => query(args)) } }) as unknown as PrismaClient, PING_LIMITS)
+export const pingDatabase = (): Promise<unknown> => prismaPing.$runCommandRaw({ ping: 1 })
+/** Whether a write would be taken by enough members now, asked on the ping's connections without writing. Writes that wait for
+ *  members that are behind look like hung ones, and would wait on a new client as well. */
+export const writesLand = (): Promise<unknown> => prismaPing.$runCommandRaw({
+  find: 'users', filter: { _id: 'none' }, limit: 1, readConcern: { level: 'linearizable' }, maxTimeMS: 2_000,
+})
+
 // Every query is timed for the per-minute `db by shape` log (lib/queryStats.ts, DB roadmap Phase 1) and into
 // prisma_query_duration_seconds (lib/metrics.ts), and its engine CPU sampled for `prisma by query` (lib/engineCpu.ts).
-export const prisma = withQueryStats(new PrismaClient({
+export const prisma = renewingClient('requests', send => withQueryStats(new PrismaClient({
   datasources: { db: { url: withPoolDefaults(env.DATABASE_URL, POOL_DEFAULTS) } },
-}), undefined, undefined, metrics.observeQuery, undefined, activeEngineCpu)
+}), undefined, undefined, metrics.observeQuery, undefined, activeEngineCpu, send), REQUEST_LIMITS, writesLand)
 
 /** The client for reads that tolerate a few seconds of lag, on [url] with the secondary options (databaseUrl.ts
  *  secondaryReadsUrl) and the pool defaults, its queries logged as `secondary:` in `db by shape`; [primary] itself when
@@ -20,17 +32,13 @@ export const prisma = withQueryStats(new PrismaClient({
 export function readReplica(primary: PrismaClient, url: string, reads: 'on' | 'off',
   make: (url: string) => PrismaClient = url => new PrismaClient({ datasources: { db: { url } } })): PrismaClient {
   if (reads === 'off') return primary
-  return withQueryStats(make(withPoolDefaults(secondaryReadsUrl(url), POOL_DEFAULTS)), undefined, undefined, metrics.observeQuery, 'secondary', activeEngineCpu)
+  return renewingClient('secondary', send => withQueryStats(make(withPoolDefaults(secondaryReadsUrl(url), POOL_DEFAULTS)), undefined, undefined,
+    metrics.observeQuery, 'secondary', activeEngineCpu, send), REQUEST_LIMITS, writesLand)
 }
 
 /** Older history pages, costs, search, leaderboard names and usage totals (task #2970). It connects on its first query. On a
  *  failover `secondaryPreferred` reads the primary by itself. */
 export const prismaSecondary = readReplica(prisma, env.DATABASE_URL, env.DATABASE_SECONDARY_READS)
-
-/** Whether the database answers, for readiness (lib/readiness.ts), asked on connections of its own: a pod whose requests
- *  use their whole pool is busy, not unready. */
-export const prismaPing = new PrismaClient({ datasources: { db: { url: withPoolDefaults(env.DATABASE_URL, PING_POOL) } } })
-export const pingDatabase = (): Promise<unknown> => prismaPing.$runCommandRaw({ ping: 1 })
 
 /** "Not soft-deleted" filter for Machine findMany where-clauses. Mongo-Prisma gotcha: legacy
  *  rows have NO `deletedAt` field and `{deletedAt: null}` matches only an explicit null, so the

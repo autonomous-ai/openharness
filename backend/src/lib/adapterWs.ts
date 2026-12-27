@@ -28,12 +28,11 @@ import { PROCESS_ID } from './registry.js'
 import { guardedSend, guardedSendJson } from './wsSend.js'
 import { trackSocket } from './wsAttribution.js'
 import { attachNodeRole, PRESENCE_TTL_SEC } from './nodeRole.js'
-import { machineConnectChanges, presenceStateFromRow, presenceTracker, presenceWriteDue, recordTurnStarted, touchClientOnlineDay, touchMachineOnlineDay, touchUserOnlineDay, TUI_SURFACES, type ClientSurface, type MachineConnectChanges, type PresenceWriteState } from './dailyTracking.js'
+import { machineConnectChanges, presenceTracker, recordTurnStarted, touchClientOnlineDay, touchMachineOnlineDay, touchUserOnlineDay, TUI_SURFACES, type ClientSurface, type MachineConnectChanges } from './dailyTracking.js'
 import { countryCodeFromHeaders } from './clientGeo.js'
 import { recordCreatedAgent, recordDeletedAgent } from './agentTracker.js'
 import type { Frame, UpBusMsg } from './tunnel.js'
 import { logger } from '../utils/logger.js'
-import { utcDayKey } from '../types/analytics.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { normalizeComputerId } from './deviceAuth.js'
 import { sanitizeClientVersion } from './clientVersion.js'
@@ -305,12 +304,12 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   // webWs/deviceWs. The guard only advances on a SUCCESSFUL write, so a transient DB failure is retried on the next
   // heartbeat instead of being silently skipped until the interval elapses again. Heartbeats also
   // skip while a write is still in flight: `onHeartbeat` fires from two 15s sources (node role
-  // interval + app ping), and before the connect write lands `presenceWriteDue` would say "due" —
+  // interval + app ping), and before the connect write lands the stamp is still "due" —
   // without this a slow Mongo gets a second concurrent upsert precisely when it is already slow.
   // The floor starts from the row's own stamp, not from this socket: a reconnect a minute after the last stamp neither
   // stamps on connect nor on its first heartbeat (#2676). A close stamps the "offline since" unless the row was stamped less
   // than MACHINE_CLOSE_FLOOR_MS ago.
-  const lastMachinePresence: PresenceWriteState = presenceStateFromRow(machine.lastSeenAt)
+  let stampedAt = machine.lastSeenAt?.getTime() ?? 0
   let machinePresenceInFlight = false
   // The connect's changed facts until a write carries them: a failed connect write is retried by the next heartbeat.
   let pendingChanges: MachineConnectChanges = {}
@@ -318,8 +317,8 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
     const now = new Date()
     if (changes) pendingChanges = changes
     const carried = pendingChanges
-    const due = kind === 'close' ? presenceWriteDue(lastMachinePresence, now, MACHINE_CLOSE_FLOOR_MS)
-      : presenceWriteDue(lastMachinePresence, now, MACHINE_PRESENCE_WRITE_MS)
+    // Never sooner because the UTC day turned: every connected computer would then stamp at once.
+    const due = now.getTime() - stampedAt >= (kind === 'close' ? MACHINE_CLOSE_FLOOR_MS : MACHINE_PRESENCE_WRITE_MS)
     if (kind === 'heartbeat' && machinePresenceInFlight) return
     if (kind !== 'connect' && !due && !Object.keys(carried).length) return
     const stamp = due
@@ -327,7 +326,7 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
     touchMachineOnlineDay(userId, machineId, now, { isNewConnection: kind === 'connect', countryCode, changes: carried, stamp })
       .then(() => {
         if (pendingChanges === carried) pendingChanges = {}
-        if (stamp) { lastMachinePresence.dayKey = utcDayKey(now); lastMachinePresence.wroteAt = now.getTime() }
+        if (stamp) stampedAt = now.getTime()
       })
       .catch((err) => logger.warn('machine presence tracking failed', { machineId, kind, error: String(err) }))
       .finally(() => { machinePresenceInFlight = false })

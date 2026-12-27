@@ -102,6 +102,17 @@ describe('an adapter socket\'s writes to its machine row', () => {
     expect(writes()[2]).toEqual({ lastSeenAt: new Date(t0.getTime() + 10 * MIN) })
   })
 
+  it('does not stamp sooner because the UTC day turned: every connected computer would at once', async () => {
+    const night = new Date('2026-11-04T23:59:00.000Z')
+    vi.setSystemTime(night)
+    m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: new Date(night.getTime() - MIN) }, created: false })
+    await connect()
+    await heartbeatAt(night.getTime() - t0.getTime() + 75_000)
+    expect(writes()).toEqual([])
+    await heartbeatAt(night.getTime() - t0.getTime() + 4 * MIN)
+    expect(writes()).toHaveLength(1)
+  })
+
   it('writes nothing when a socket closes within a minute of the row\'s last stamp, as each turn of a reconnect loop does (#3119)', async () => {
     m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: new Date(t0.getTime() - 30_000) }, created: false })
     for (let turn = 0; turn < 3; turn++) {

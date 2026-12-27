@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { Prisma } from '@prisma/client'
 const mocks = vi.hoisted(() => ({
   prisma: { desk: { findUnique: vi.fn() }, machine: { findMany: vi.fn() },
-    agentMessageTab: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() }, agentMessageShare: { findMany: vi.fn() } },
+    agentMessageTab: { findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() }, agentMessageShare: { findMany: vi.fn() }, $transaction: vi.fn() },
   auth: vi.fn(),
   publish: vi.fn(),
   shareChanged: vi.fn(),
@@ -26,6 +26,7 @@ describe('Agent Messages per tab', () => {
   const auth = { authorization: 'Bearer fixture' }
   beforeEach(async () => {
     vi.resetAllMocks()
+    mocks.prisma.$transaction.mockImplementation(async save => save(mocks.prisma))
     mocks.auth.mockResolvedValue({ sub: 'owner', email: 'fixture@example.com', role: 'user', autonomousEnv: 'prod' })
     mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 8, tabs: [tab, other] })
     mocks.prisma.machine.findMany.mockResolvedValue([{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: null }])
@@ -96,8 +97,8 @@ describe('Agent Messages per tab', () => {
   })
 
   it('converges when two first writes race', async () => {
-    mocks.prisma.agentMessageTab.upsert.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'fixture' }))
-    mocks.prisma.agentMessageTab.update.mockResolvedValue({ userId: 'owner', tabId: 'app', enabled: false, revision: 4 })
+    mocks.prisma.agentMessageTab.upsert.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('duplicate', { code: 'P2002', clientVersion: 'fixture' }))
+      .mockResolvedValueOnce({ userId: 'owner', tabId: 'app', enabled: false, revision: 4 })
     expect((await set('app', { enabled: false })).json().data).toEqual({ tabId: 'app', enabled: false, revision: 4 })
   })
 
@@ -148,7 +149,6 @@ describe('Agent Messages per tab', () => {
       expect(mocks.prisma.agentMessageTab.findUnique).toHaveBeenCalledWith({ where: { id }, select: { userId: true, tabId: true, enabled: true, revision: true } })
       expect(mocks.prisma.desk.findUnique).not.toHaveBeenCalled()
       expect(mocks.prisma.agentMessageTab.upsert).not.toHaveBeenCalled()
-      expect(mocks.prisma.agentMessageTab.update).not.toHaveBeenCalled()
       expect(mocks.publish).not.toHaveBeenCalled()
     })
 

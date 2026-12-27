@@ -3,7 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomUUID } from 'node:crypto'
 const mocks = vi.hoisted(() => ({
   prisma: { harnessShare: { findFirst: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
-    machine: { findFirst: vi.fn(), findMany: vi.fn() }, user: { findMany: vi.fn(), findUnique: vi.fn() }, harnessLink: { findMany: vi.fn() } },
+    machine: { findFirst: vi.fn(), findMany: vi.fn() }, user: { findMany: vi.fn(), findUnique: vi.fn() }, harnessLink: { findMany: vi.fn() }, $transaction: vi.fn() },
   presence: vi.fn(), changed: vi.fn(), listChanged: vi.fn(), auth: vi.fn(),
 }))
 vi.mock('../lib/prisma.js', () => ({ prisma: mocks.prisma, machineAlive: { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] } }))
@@ -25,6 +25,7 @@ describe('account-bound harness invitations', () => {
   let app: FastifyInstance
   beforeEach(async () => {
     vi.resetAllMocks()
+    mocks.prisma.$transaction.mockImplementation(async save => save(mocks.prisma))
     mocks.auth.mockResolvedValue(owner)
     mocks.prisma.machine.findFirst.mockResolvedValue(machine)
     mocks.prisma.machine.findMany.mockResolvedValue([machine])
@@ -82,6 +83,24 @@ describe('account-bound harness invitations', () => {
       expect((await put()).statusCode).toBe(403)
     }
     mocks.prisma.harnessShare.findUnique.mockResolvedValueOnce({ ...input(), ownerId: owner.sub })
+    expect((await put()).statusCode).toBe(200)
+  })
+  it('a share is changed only by its owner', async () => {
+    const { Prisma } = await import('@prisma/client')
+    mocks.prisma.harnessShare.upsert.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' }))
+    mocks.prisma.harnessShare.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ ...input(), ownerId: 'other' })
+    expect((await put()).statusCode).toBe(403)
+    expect(mocks.prisma.harnessShare.upsert).toHaveBeenCalledTimes(1)
+  })
+  it('a save that runs again leaves an invitation taken back meanwhile as it is', async () => {
+    const mine = { ...input(), ownerId: owner.sub, revokedAt: null }
+    mocks.prisma.harnessShare.upsert.mockRejectedValueOnce({ code: 'P2034' })
+    mocks.prisma.harnessShare.findUnique.mockResolvedValueOnce(mine).mockResolvedValueOnce({ ...mine, revokedAt: new Date() })
+    expect((await put()).statusCode).toBe(403)
+    expect(mocks.prisma.harnessShare.upsert).toHaveBeenCalledTimes(1)
+    // One taken back before is shared anew.
+    mocks.prisma.harnessShare.upsert.mockReset().mockRejectedValueOnce({ code: 'P2034' })
+    mocks.prisma.harnessShare.findUnique.mockResolvedValue({ ...mine, revokedAt: new Date(1) })
     expect((await put()).statusCode).toBe(200)
   })
   // Diego's issue file (2026-10-27): a daemon that lost its grants file sends a new id for a recipient it already invited;
