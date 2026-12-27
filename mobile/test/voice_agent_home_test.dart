@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
+import 'package:harness_mobile/phone/find_row.dart';
 import 'package:harness_mobile/phone/phone_navigation.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/phone/voice_mic_action.dart';
@@ -23,6 +25,16 @@ import 'voice_fakes.dart';
 class _HandshakenConn extends PagerConn {
   @override
   Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  /// Find reads the agents again: still on its way, so those listed stay.
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) => type == 'agents_list'
+      ? Completer<Map<String, dynamic>>().future
+      : super.request(type, payload: payload, timeout: timeout);
 }
 
 /// A take outlives the page it was spoken on (#6297): people move with Find, which takes that page away.
@@ -83,7 +95,7 @@ void main() {
       for (var i = 0; i < agents; i++)
         Agent(
           id: String.fromCharCode(97 + i),
-          name: String.fromCharCode(97 + i),
+          name: 'harness ${String.fromCharCode(97 + i)}',
           engine: 'claude',
           project: const AgentProject(name: 'work', cwd: '/work'),
           terminalAvailable: true,
@@ -170,6 +182,85 @@ void main() {
     expect(sent['messageId'], isNotNull);
     expect(onB.status, VoiceInputStatus.listening);
     expect(conn.opens.where((open) => open['agentId'] == 'a'), hasLength(1));
+    await end(tester);
+  });
+
+  /// Find pulled in over the page, its keyboard up, and [name] typed.
+  Future<void> typeInFind(WidgetTester tester, String name) async {
+    await tester.dragFrom(const Offset(60, 420), const Offset(300, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(TerminalSearchOverlay), findsOneWidget);
+    await tester.tap(find.byType(EditableText).last);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.enterText(find.byType(EditableText).last, name);
+    await settle(tester);
+  }
+
+  testWidgets('its upload fails, another agent is found by typing its name: '
+      'the keyboard stops nothing, and its agent gets the words once', (
+    tester,
+  ) async {
+    await home(tester);
+    batch.error = offline;
+    await speak(tester);
+    final onA = shown(tester);
+    expect(onA.tryingAgain, isTrue);
+    await typeInFind(tester, 'harness b');
+    expect(onA.tryingAgain, isTrue);
+    batch
+      ..error = null
+      ..replies.add('chạy lại các test');
+
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(FindRow),
+            matching: find.text('harness b', findRichText: true),
+          )
+          .first,
+    );
+    tester.view.resetViewInsets();
+    await settle(tester);
+    expect(tester.widget<TerminalPage>(find.byType(TerminalPage)).agentId, 'b');
+    await tester.pump(allTries);
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
+    await end(tester);
+  });
+
+  testWidgets("Find's keyboard still ends a take being recorded", (
+    tester,
+  ) async {
+    await home(tester);
+    final onA = shown(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    recorderOf(onA).speak(800);
+    await typeInFind(tester, 'harness b');
+    expect(onA.isIdle, isTrue);
+    expect(recorderOf(onA).cancels, 1);
+    expect(batch.calls, isEmpty);
+    await end(tester);
+  });
+
+  testWidgets("a take begun in Find and sent by the agent's mic is the "
+      "agent's: it goes there after another is opened", (tester) async {
+    await home(tester);
+    final onA = shown(tester);
+    beginWords(onA);
+    await onA.startListening();
+    recorderOf(onA).speak(800);
+    await tester.pump();
+    batch.pending = Completer<String>();
+    await tester.tap(mic);
+    await settle(tester);
+    await open(tester, 'b');
+    batch.pending!.complete('chạy lại các test');
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
     await end(tester);
   });
 

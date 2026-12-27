@@ -578,15 +578,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
-  testWidgets("Find's mic over a kept take sends it into the search, and "
-      'starts none', (tester) async {
-    await failOnce(tester);
-    batch.error = offline;
-    await tester.pump(allTries);
-    expect(voice.kept, isNotNull);
-    batch
-      ..error = null
-      ..replies.add('hai');
+  Future<void> openFind(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -601,16 +593,66 @@ void main() {
       ),
     );
     await tester.pump();
-    final starts = recorder.starts;
-    await tester.tap(find.byType(TtyFieldMic));
-    await settle(tester);
-    expect(recorder.starts, starts);
-    expect(voice.kept, isNull);
-    final field = tester.widget<EditableText>(find.byType(EditableText).first);
-    expect(field.controller.text, 'một hai hai');
-    expect(messages(), isEmpty);
+  }
+
+  Future<void> closeFind(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(allTries);
+  }
+
+  final fieldMic = find.byType(TtyFieldMic);
+
+  String query(WidgetTester tester) => tester
+      .widget<EditableText>(find.byType(EditableText).first)
+      .controller
+      .text;
+
+  testWidgets("a take said into Find and kept: its mic sends it into the "
+      'search', (tester) async {
+    await openFind(tester);
+    await tester.tap(fieldMic);
+    await tester.pump();
+    recorder.speak(500);
+    backend.socket.drop();
+    batch.error = offline;
+    await tester.tap(fieldMic);
+    await settle(tester);
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+
+    batch
+      ..error = null
+      ..replies.add('docker');
+    await tester.tap(fieldMic);
+    await settle(tester);
+    expect(recorder.starts, 1);
+    expect(voice.kept, isNull);
+    expect(query(tester), 'docker');
+    expect(messages(), isEmpty);
+    await closeFind(tester);
+  });
+
+  testWidgets("a take said to an agent leaves Find no mic, tried again or "
+      'kept: its field still takes a name', (tester) async {
+    await failOnce(tester);
+    batch.error = offline;
+    await openFind(tester);
+    expect(voice.tryingAgain, isTrue);
+    expect(fieldMic, findsNothing);
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    expect(fieldMic, findsNothing);
+    await tester.enterText(find.byType(EditableText).first, 'docker');
+    await tester.pump();
+    expect(query(tester), 'docker');
+    expect(voice.kept, isNotNull);
+
+    // Gone: Find's mic is back.
+    await tester.enterText(find.byType(EditableText).first, '');
+    voice.deleteKept();
+    await tester.pump();
+    expect(fieldMic, findsOneWidget);
+    await closeFind(tester);
   });
 
   testWidgets("a swipe down on a kept take's retry face deletes it, and its "
