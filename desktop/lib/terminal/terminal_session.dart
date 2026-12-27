@@ -1195,6 +1195,9 @@ class TerminalSession extends ChangeNotifier {
     if (identical(_viewport, viewport)) _viewport = null;
   }
 
+  /// See [TerminalViewport.sendHeld].
+  void sendHeld() => _viewport?.sendHeld();
+
   /// Changes only the local paint phase of the cursor. Incoming terminal data
   /// is always parsed against [_remoteCursorVisible], so blinking cannot turn
   /// a remote DECTCEM hide/show command into terminal input or corrupt its

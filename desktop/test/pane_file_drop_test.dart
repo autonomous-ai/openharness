@@ -9,7 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
+import 'support/engine_input.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -492,6 +494,57 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     app.dispose();
   });
+
+  // The design of #6321: a file dropped while a Return is held for a letter on its way waits
+  // behind it, as a paste does; the letter comes after both.
+  testWidgets(
+    'a Return held for a letter on its way goes before a dropped file',
+    (tester) async {
+      final app = createApp(connected: true);
+      app.machineStates['m']!
+        ..marksPutsAvailable = true
+        ..terminalPasteFileAvailable = true;
+      final binaries = <TerminalBinaryFrame>[];
+      final pane = app.adoptSessionForTest(_TakesFiles(binaries));
+      await mount(tester, app);
+      await tester.tap(find.byType(TerminalView));
+      await tester.pump(const Duration(milliseconds: 400));
+      final platform = EngineInput(tester, 'macos', oneKeyAtATime: false);
+      expect(
+        await platform.press(LogicalKeyboardKey.keyA, character: 'a'),
+        isFalse,
+        reason: 'the input method types it',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+      expect(binaries, isEmpty, reason: 'held for the letter');
+      final one = _onThisComputer('one.txt');
+      tester
+          .widget<DropTarget>(find.byKey(ValueKey('pane-file-drop-${pane.id}')))
+          .onDragDone!(
+        DropDoneDetails(
+          files: [_file(one)],
+          localPosition: const Offset(20, 20),
+          globalPosition: const Offset(20, 20),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+      await platform.run();
+      await tester.pump();
+      expect(
+        [for (final f in binaries) (f.kind, utf8.decode(f.bytes))],
+        [
+          (TerminalBinaryKind.input, '\r'),
+          (TerminalBinaryKind.pasteFile, 'one.txt'),
+          (TerminalBinaryKind.appPaste, ' '),
+          (TerminalBinaryKind.input, 'a'),
+        ],
+      );
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('zoomed-out panes do not register drop handlers', (tester) async {
     final app = createApp(connected: true);

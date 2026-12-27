@@ -3404,6 +3404,8 @@ class _PaneFileDropState extends State<PaneFileDrop> {
     if (files.isEmpty || !_active) return;
     final session = _session;
     if (session == null || !session.acceptsInput) return;
+    // As a paste: keys held for a letter on its way go before it (#6321).
+    session.sendHeld();
     final streamId = session.streamId!;
     widget.notifier.focusPane(widget.pane.id);
     final machine = widget.notifier.stateOf(widget.pane.machineId);

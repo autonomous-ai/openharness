@@ -50,4 +50,8 @@ abstract interface class TerminalViewport {
   /// Claims an already mounted editor before navigation's next rendered frame.
   /// False means the destination has no ready input view yet.
   bool focusInput();
+
+  /// Sends the keys held for a letter still on its way, before something the
+  /// app puts in the prompt that waits for nothing typed: a dropped file.
+  void sendHeld();
 }

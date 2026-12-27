@@ -1188,6 +1188,9 @@ class _TerminalPanelState extends State<TerminalPanel>
       ModalRoute.of(context)?.isCurrent != false;
 
   @override
+  void sendHeld() => _terminalViewKey.currentState?.sendHeld();
+
+  @override
   bool focusInput() {
     // The model has already selected this retained view, but widget visibility
     // and focus flags will not catch up until the canvas's next frame.
@@ -2338,7 +2341,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (!stillOwnsPaste()) return;
     // A paste waits for nothing typed (#6292), and what is typed after it waits for it (#6256):
     // keys held for a letter on its way go before it.
-    _terminalViewKey.currentState?.sendHeld();
+    sendHeld();
 
     // Whoever pasted looks at this pane yet, also while it catches up.
     bool stillShown() =>
