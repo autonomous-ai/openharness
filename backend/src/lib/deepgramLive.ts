@@ -21,6 +21,8 @@ export const FINALIZE_TIMEOUT_MS = 2_000
  * lost their last words, and one whose stream kept up 10 ms at most (12-27).
  */
 const FINALIZE_SHORT_MS = 100
+/** Deepgram's answers follow each other to the hundredth of a second (489 of 489, 12-27). */
+const ANSWER_ROUNDING_MS = 10
 export const LIVE_SLOW_BYTES = 256 * 1024
 /**
  * Before the finalize, Deepgram is taken as silent once it holds this much audio it has not answered, and this long has
@@ -40,8 +42,9 @@ const LIVE_MAX_PAYLOAD = 64 * 1024
 
 export type LiveFailure = 'UPSTREAM_FAILED' | 'UPSTREAM_SLOW'
 export interface LiveResult { text: string; final: boolean; start: number; end: number }
-/** `partial`: the finalize got no answer to the end of the audio in time, so `text` is only what was confirmed. */
-export interface LiveDone { text: string; ms: number; partial: boolean }
+/** `partial`: the finalize got no answer to the end of the audio in time, so `text` is only what was confirmed.
+ *  `flushed`: its first answer was short, so the rest was waited for. */
+export interface LiveDone { text: string; ms: number; partial: boolean; flushed?: true }
 
 /** After `open`, exactly one of `done` or `failed` is called, once, unless the caller closes first. */
 export interface LiveHandlers {
@@ -76,9 +79,12 @@ export function cutUtf8(text: string, max: number): string {
   return bytes.subarray(0, end).toString('utf8')
 }
 
+/** A word as two answers can be compared by it: no case, no marks. */
+const bare = (word: string | undefined): string => (word ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+
 interface ResultsFrame {
   type?: unknown; start?: unknown; duration?: unknown; is_final?: unknown; from_finalize?: unknown
-  channel?: { alternatives?: Array<{ transcript?: unknown }> }
+  channel?: { alternatives?: Array<{ transcript?: unknown; words?: Array<{ start?: unknown; end?: unknown }> }> }
 }
 
 const num = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) ? n : 0)
@@ -96,11 +102,15 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
   let keepAlive: NodeJS.Timeout | undefined
   let finalizeTimer: NodeJS.Timeout | undefined
   let finalizeStarted = 0
-  // The audio Deepgram was sent, and how far into it its final answers reach, in ms. `flushing`: the finalize's answer was
-  // short and Deepgram is told to close, which makes it send the rest.
+  // The audio Deepgram was sent, and how far into it its final answers reach, those with words, and the last word, in ms.
   let sentBytes = 0
   let heardMs = 0
+  let wordsMs = 0
+  let lastWordMs = 0
+  // The finalize's answer was short, and Deepgram is told to close, which makes it send the rest.
   let flushing = false
+  /** Where that answer ended. */
+  let cutMs = 0
   // What Deepgram has not answered, and since when an answer is due: its last one, or later audio (AUDIO_GAP_MS).
   const silentBytes = (LIVE_SILENT_MS * opts.sr * 2) / 1000
   let unansweredBytes = 0
@@ -139,7 +149,7 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     if (state !== 'finalizing') return
     stop()
     shut()
-    on.done({ text: join(), ms: Math.round(performance.now() - finalizeStarted), partial })
+    on.done({ text: join(), ms: Math.round(performance.now() - finalizeStarted), partial, ...(flushing ? { flushed: true } : {}) })
   }
 
   ws.on('open', () => {
@@ -162,25 +172,39 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     dueSince = performance.now()
     clearTimeout(silentTimer)
     silentTimer = undefined
-    const transcript = frame.channel?.alternatives?.[0]?.transcript
-    const text = typeof transcript === 'string' ? cutUtf8(transcript.trim(), RESULT_TEXT_MAX_BYTES) : ''
+    const { transcript, words } = frame.channel?.alternatives?.[0] ?? {}
+    let text = typeof transcript === 'string' ? cutUtf8(transcript.trim(), RESULT_TEXT_MAX_BYTES) : ''
     const final = frame.is_final === true
     const start = num(frame.start)
     const end = start + num(frame.duration)
-    if (flushing && final && text && start * 1000 < heardMs - FINALIZE_SHORT_MS) {
-      // Confirmed before: its words are not taken twice. One that also goes on past them cannot be cut at a word.
-      if (end * 1000 > heardMs + FINALIZE_SHORT_MS) finish(true)
-      return
+    if (flushing && final) {
+      if (text && start * 1000 < wordsMs - ANSWER_ROUNDING_MS) {
+        // Confirmed before: its words are not taken twice. One that also goes on past them cannot be cut at a word.
+        if (end * 1000 > wordsMs + ANSWER_ROUNDING_MS) finish(true)
+        return
+      }
+      // Audio in between that no answer covers: the client asks for it again.
+      if (start * 1000 > heardMs + FINALIZE_SHORT_MS) { finish(true); return }
+      // The finalize cuts inside a word too, which Deepgram then hears on both sides: once is enough.
+      const nearCut = (ms: number) => Math.abs(ms - cutMs) <= FINALIZE_SHORT_MS
+      const [first] = text.split(/\s/, 1)
+      if (bare(first) && bare(first) === bare(finals.at(-1)?.split(/\s/).at(-1)) && nearCut(lastWordMs) &&
+        nearCut(num(words?.[0]?.start) * 1000)) text = text.slice(first.length).trim()
     }
     if (final) heardMs = Math.max(heardMs, end * 1000)
     if (text) {
-      if (final) finals.push(text)
+      if (final) {
+        finals.push(text)
+        wordsMs = end * 1000
+        lastWordMs = num(words?.at(-1)?.end) * 1000
+      }
       on.result({ text, final, start, end })
     }
     if (state !== 'finalizing' || !(flushing || frame.from_finalize === true)) return
     if (heardMs >= (sentBytes * 1000) / (opts.sr * 2) - FINALIZE_SHORT_MS) { finish(false); return }
     if (flushing) return
     flushing = true
+    cutMs = heardMs
     sendJson({ type: 'CloseStream' })
   })
 
