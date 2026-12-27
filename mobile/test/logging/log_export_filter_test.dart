@@ -1,6 +1,7 @@
 // What may leave a person's phone in Export logs (#6301). Each line is written by the app's own log, from the error
 // classes and frames it logs, and `zorblat` is planted wherever a person's text can be: no output may hold it.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -243,12 +244,15 @@ void main() {
     };
     expect(kinds.keys, unorderedEquals(DioExceptionType.values));
 
-    Object? typeError;
-    try {
-      (<String, Object>{'zorblat': 1}['zorblat'] as dynamic) as String;
-    } catch (error) {
-      typeError = error;
+    Object thrown(void Function(dynamic value) run, Object value) {
+      try {
+        run(value);
+      } catch (error) {
+        return error;
+      }
+      return fail('nothing thrown');
     }
+
     final errors = <(Object, List<String>)>[
       for (final MapEntry(key: type, value: kind) in kinds.entries)
         (
@@ -322,7 +326,37 @@ void main() {
         PlatformException(code: 'sign_in_failed', message: 'zorblat'),
         ['PlatformException(sign_in_failed'],
       ),
-      (typeError!, ["type 'int' is not a subtype of type 'String'"]),
+      (
+        thrown((value) => value as String, 1),
+        ["type 'int' is not a subtype of type 'String'"],
+      ),
+      (
+        thrown((value) => value as Map<String, dynamic>?, 'zorblat'),
+        ["type 'String' is not a subtype of type 'Map<String, dynamic>?'"],
+      ),
+      (
+        thrown((value) => value as List<Object?>?, jsonDecode('{"zorblat":1}')),
+        [
+          "type '_Map<String, dynamic>' is not a subtype of type 'List<Object?>?'",
+        ],
+      ),
+      (
+        thrown((value) => value[5], const ['zorblat', 'zorblat']),
+        ['RangeError (', 'Not in inclusive range 0..1: 5'],
+      ),
+      (
+        RangeError.index(3, const ['zorblat'], 'zorblat'),
+        ['RangeError (', 'index should be less than 1: 3'],
+      ),
+      (
+        thrown((value) => value.add('zorblat'), const <String>[]),
+        ['Unsupported operation: <…>'],
+      ),
+      (ArgumentError('zorblat'), ['Invalid argument(s): <…>']),
+      (ArgumentError.value('zorblat', 'zorblat'), ['Invalid argument (<…>']),
+      (AssertionError('zorblat'), ['Assertion failed: <…>']),
+      (const StackOverflowError(), ['Stack Overflow']),
+      (const OutOfMemoryError(), ['Out of Memory']),
       (FlutterError('zorblat was not laid out\nzorblat'), ['<…>']),
       (
         "'package:flutter/src/widgets/framework.dart': Failed assertion: "
