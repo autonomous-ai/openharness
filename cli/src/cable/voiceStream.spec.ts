@@ -749,6 +749,44 @@ describe('VoiceStream: a rest that comes back empty after confirmed words (#6306
     failed.calls[1]!.reject(new Error('boom secret'))
     await expect(failed.finished).resolves.toBe('open the door')
     expect(failed.lines).toContain('cable: voice rest again · failed')
+    expect(failed.lines.join('\n')).not.toContain('secret')
+  })
+
+  it('that went up as it came, with no fallback offered, is not asked again: it would be the same request', async () => {
+    const { finished, calls } = await emptyRest({ offered: false })
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('is asked again after a takeover that comes after the stop too', async () => {
+    const { stream, peer, push, calls, heard, fire } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(10, 3000))
+    p.partial('open the door', true, 0, 2)
+    await heard(1)
+    const finished = stream.finish()
+    fire(2_500)
+    calls[0]!.resolve('', true)
+    await asked(calls)
+    calls[1]!.resolve('and close it')
+    await expect(finished).resolves.toBe('open the door and close it')
+  })
+
+  it('over 60 s, sent in parts, is not asked again', async () => {
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(72, 3000))
+    p.partial('open the door', true, 0, 2)
+    p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    const finished = stream.finish()
+    calls[0]!.resolve('', true)
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    calls[1]!.resolve('', true)
+    await expect(finished).resolves.toBe('open the door')
+    expect(calls.map((c) => c.fallback)).toEqual([false, false])
   })
 
   it('has 15 s, then the confirmed words go', async () => {
@@ -770,11 +808,17 @@ describe('VoiceStream: a rest that comes back empty after confirmed words (#6306
   })
 
   it('is called off by an abort, and answers nothing', async () => {
-    const { stream, finished, calls } = await emptyRest()
+    const { stream, finished, calls, lines } = await emptyRest()
     await asked(calls)
     stream.abort()
     await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
     expect(calls[1]!.signal.aborted).toBe(true)
+    await vi.waitFor(() => expect(lines).toContain('cable: voice rest again · aborted'))
+    // Gone before the empty answer is read: nothing more is asked.
+    const early = await emptyRest()
+    early.stream.abort()
+    await expect(early.finished).rejects.toMatchObject({ name: 'AbortError' })
+    expect(early.calls).toHaveLength(1)
   })
 })
 
