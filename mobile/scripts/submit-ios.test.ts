@@ -1584,7 +1584,7 @@ test('a picture or a text file larger than its bound is refused by its size befo
     }
   }
   // A file at the bound goes on to be read: its CRLF line ends and blank space at its end are dropped.
-  const blank = writeFolder(path.join(r.work, 'texts-blank'), { 'keywords.txt': `terminal,agent${'\r\n'.repeat(393)}` });
+  const blank = writeFolder(path.join(r.work, 'texts-blank'), { 'keywords.txt': `terminal,agent${'\r\n'.repeat(393)}`, 'whats-new.txt': NEW.whatsNew });
   assert.equal(statSync(path.join(blank, 'keywords.txt')).size, 800);
   const res = await go(r, [...args(r).map((a) => (a === r.texts ? blank : a)), '--dry-run']);
   assert.equal(res.code, 0, res.out);

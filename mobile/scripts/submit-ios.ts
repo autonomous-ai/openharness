@@ -463,6 +463,11 @@ const measure = (k: TextKey | 'notes', text: string): string => `${lengthOf(k, t
 function readText(dir: string, k: TextKey | 'notes', file: string): string | undefined {
   const p = path.join(dir, file);
   if (!existsSync(p)) return undefined;
+  // A file is read whole, so its size is held first to eight bytes for each unit of its limit: a
+  // character is at most four in UTF-8 and a CRLF two, with room for blank space at its end.
+  const [max, unit] = LIMITS[k];
+  const size = statSync(p).size;
+  if (size > 8 * max) stop(`${file} is ${size} bytes on disk, more than a text of at most ${max} ${unit} can be; not read`);
   let text: string;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(p));
@@ -471,7 +476,6 @@ function readText(dir: string, k: TextKey | 'notes', file: string): string | und
   }
   text = text.replace(/\r\n?/g, '\n').trimEnd();
   if (!text) stop(`${file} is empty; leave the file out to keep the text as it stands`);
-  const [max, unit] = LIMITS[k];
   if (lengthOf(k, text) > max) stop(`${file} is ${lengthOf(k, text)} ${unit}; Apple takes at most ${max}`);
   return text;
 }
@@ -515,7 +519,10 @@ function readPictures(dir: string): Map<string, Picture[]> {
     if (!names.length) stop(`${type} holds no picture`);
     if (names.length > MAX_PICTURES) stop(`${type} holds ${names.length} pictures; it takes at most ${MAX_PICTURES}`);
     sets.set(type, names.map((name) => {
-      const bytes = readFileSync(path.join(dir, type, name));
+      // A picture is read whole: one past what any display type's PNG can be is refused before that.
+      const file = path.join(dir, type, name);
+      if (statSync(file).size > MAX_PICTURE_BYTES) stop(`${type}/${name} is over ${MAX_PICTURE_BYTES / 2 ** 20} MB; not read`);
+      const bytes = readFileSync(file);
       const size = /\.png$/i.test(name) ? pngHead(bytes) : null;
       if (!size) stop(`${type}/${name} is not a PNG`);
       if (size.transparent) stop(`${type}/${name} has transparency; Apple takes none`);
