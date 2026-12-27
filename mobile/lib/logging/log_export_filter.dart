@@ -110,7 +110,8 @@ String _message(String tag, String message) {
         rule.keep(message.substring(from, to ?? message.length)) +
         message.substring(to ?? message.length);
   }
-  return message;
+  // The app's longest line of its own is about 700, and `redactSecretsInText` takes a minute over 16 KB of `?key`.
+  return message.length > 1000 ? blanked : message;
 }
 
 /// The lines that carry a person's text, or what a computer or a server answered: between [before], which starts the
