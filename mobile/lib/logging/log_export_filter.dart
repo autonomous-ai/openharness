@@ -123,7 +123,7 @@ typedef _Rule = ({
 });
 
 final List<_Rule> _rules = [
-  _rule('attach', '', _blank, after: r' did not reach [\w-]{8,64}$'),
+  _rule('attach', '', _blank, after: r' did not reach [0-9a-f-]{8,36}$'),
   _rule('store', '', _blank, after: r'\.json not written · \w{1,60}$'),
   _rule('agents', r'change agent \S{1,8}: stopped: ', _blank),
   _rule(
