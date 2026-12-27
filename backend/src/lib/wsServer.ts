@@ -11,7 +11,7 @@
  * invisible to `http.Server#close`, which is why the old shutdown just let `process.exit` cut them.
  */
 import { WebSocket, WebSocketServer } from 'ws'
-import type { IncomingMessage } from 'http'
+import type { IncomingMessage, Server } from 'http'
 import type { Socket } from 'net'
 
 // A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). Every server made by
@@ -105,6 +105,13 @@ export async function drainAllSockets(graceMs = 4_000): Promise<void> {
       try { client.terminate() } catch { /* ignore */ }
     }
   }
+}
+
+/** Ends what still holds a closing [server]: its WebSockets, then the connections of requests answered since it began to
+ *  close, which would else be kept for the whole keep-alive. */
+export async function drainServer(server: Server, graceMs?: number): Promise<void> {
+  await drainAllSockets(graceMs)
+  server.closeIdleConnections()
 }
 
 const UPGRADE_STATUS_TEXT: Record<number, string> = {
