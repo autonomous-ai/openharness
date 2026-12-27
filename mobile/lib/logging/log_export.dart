@@ -52,6 +52,21 @@ class PhoneLogExport {
   /// Deletes the zip and any left before it; with [pluginCopy] the share plugin's own copy too, which on Android the
   /// app that took it may still be reading right after a share. Never throws.
   Future<void> clear({bool pluginCopy = false}) async {
+    while (_clearing != null) {
+      await _clearing;
+    }
+    final clearing = _clearing = _clear(pluginCopy);
+    try {
+      await clearing;
+    } finally {
+      _clearing = null;
+    }
+  }
+
+  /// The clear under way: the start's may still run when an export begins, and would take its zip with the leftover.
+  static Future<void>? _clearing;
+
+  Future<void> _clear(bool pluginCopy) async {
     for (final name in [_folder, if (pluginCopy) 'share_plus']) {
       try {
         // Recursive, it takes a link itself and never what the link points at.
