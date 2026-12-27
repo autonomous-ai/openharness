@@ -473,17 +473,18 @@ void main() {
     ];
 
     machine.localOnly = true;
-    await dropped([_file('/work/one.txt'), _file('/work/two.txt')]);
+    final one = _onThisComputer('one.txt'), two = _onThisComputer('two.txt');
+    await dropped([_file(one), _file(two)]);
     expect(puts(), [
-      (TerminalBinaryKind.appPaste, '/work/one.txt'),
+      (TerminalBinaryKind.appPaste, one),
       (TerminalBinaryKind.appPaste, ' '),
-      (TerminalBinaryKind.appPaste, '/work/two.txt'),
+      (TerminalBinaryKind.appPaste, two),
       (TerminalBinaryKind.appPaste, ' '),
     ]);
 
     binaries.clear();
     machine.localOnly = false;
-    await dropped([_file('/work/list.txt')]);
+    await dropped([_file(_onThisComputer('list.txt'))]);
     expect(puts(), [
       (TerminalBinaryKind.pasteFile, 'list.txt'),
       (TerminalBinaryKind.appPaste, ' '),
