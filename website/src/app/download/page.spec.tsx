@@ -25,10 +25,10 @@ describe("/download", () => {
     render(<Page />);
 
     expect(screen.getByRole("heading", { name: "Download Harness" })).toBeInTheDocument();
-    // Downloads stay public; entering the separate Flutter workspace, the site's front door, is an
-    // ordinary link.
-    expect(screen.getByRole("link", { name: "[ Open web app ]" })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: "Harness" })).toHaveAttribute("href", "/");
+    // There is no web app to open: the brand is plain text.
+    expect(screen.queryByRole("link", { name: /web app/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Harness")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Harness" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /sign in/i })).not.toBeInTheDocument();
   });
 
