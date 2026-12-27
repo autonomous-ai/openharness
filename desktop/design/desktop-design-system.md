@@ -2058,7 +2058,9 @@ whole account controls and expose overflow through `+N`.
 **Every computer's accounts** (gallery `accounts` and `footer`) — the figures are the person's, not this computer's:
 every account signed in on any of their own linked computers, each once, with its newest reading, whichever computer
 read it. A computer shared with them adds nothing. One that is off keeps its accounts with their last readings until
-they reset; once unlinked, the accounts only it had go at once. An engine nobody uses here shows the others'. One email
+they reset, and keeps them while it is back and its list is read again; once unlinked, the accounts only it had go at
+once. An engine nobody uses here shows the others'. One signed out here but signed in on another of their computers has
+its figure from there; `Sign in to see usage` is for one signed in on none. One email
 is one figure, the account new agents use here, else the most used; its tooltip names each account by its name and its
 organization or plan, never the email, each with its line, so `Limited` is never hidden. A tooltip also says where an
 account is, `On: Mac Studio, MacBook Pro`, by each computer's own name, and where it is System default:
