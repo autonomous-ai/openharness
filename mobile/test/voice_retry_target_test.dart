@@ -66,8 +66,8 @@ void main() {
     }
   }
 
-  /// The pager on `a`, with a take there kept offline and its Retry held open.
-  Future<void> retryPendingOnA(WidgetTester tester) async {
+  /// The pager on `a`, with a take there whose upload just failed offline.
+  Future<void> failOnA(WidgetTester tester) async {
     sent = {};
     conn = _HandshakenConn();
     app = pagerApp(conn);
@@ -123,7 +123,14 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+  }
+
+  /// The pager on `a`, with a take there kept offline and its Retry held open.
+  Future<void> retryPendingOnA(WidgetTester tester) async {
+    await failOnA(tester);
+    await tester.pump(allTries);
     expect(voice.kept?.why, VoiceKeptWhy.offline);
+    final mic = find.byKey(const ValueKey('voice-mic')).hitTestable();
 
     batch
       ..error = null
@@ -172,6 +179,29 @@ void main() {
     expect(sent['a'], ['gửi cho a']);
     expect(sent['b'], isNull);
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('swiped to another agent while a take is tried again by itself: '
+      'the mic there is busy, and the words go to the agent it was spoken to, '
+      'once', (tester) async {
+    await failOnA(tester);
+    expect(voice.tryingAgain, isTrue);
+    batch
+      ..error = null
+      ..pending = Completer<String>();
+    await swipeTo(tester, 'b');
+    await tester.tap(find.byKey(const ValueKey('voice-mic')).hitTestable());
+    await tester.pump(const Duration(seconds: 2));
+    expect(recorder.starts, 1);
+    expect(batch.calls, hasLength(2));
+
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    expect(sent['a'], ['gửi cho a']);
+    expect(sent['b'], isNull);
+    await tester.pump(allTries);
+    expect(sent['a'], hasLength(1));
   });
 
   /// After a swipe to `d`: `a`'s page is not built.
@@ -290,6 +320,7 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    await tester.pump(allTries);
     batch
       ..error = null
       ..pending = Completer<String>();

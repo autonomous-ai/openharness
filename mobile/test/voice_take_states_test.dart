@@ -104,8 +104,8 @@ void main() {
   });
 
   group('a take that cannot be sent is kept', () {
-    test('offline: the whole take kept, nothing sent; Retry sends its words '
-        'once', () {
+    test('offline: kept with its confirmed words, nothing sent; Retry sends '
+        'the audio after them, and all its words once', () {
       fakeAsync((async) {
         start(async);
         speak(async, 300);
@@ -116,7 +116,7 @@ void main() {
         batch.error = offline;
 
         unawaited(voice.submit(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
 
         expect(delivered, isEmpty);
         expect(voice.kept?.why, VoiceKeptWhy.offline);
@@ -127,12 +127,12 @@ void main() {
 
         batch
           ..error = null
-          ..replies.add('Sửa lỗi đăng nhập, rồi chạy lại các bài test.');
+          ..replies.add('rồi chạy lại các bài test.');
         unawaited(voice.retryKept(deliver));
         async.flushMicrotasks();
 
-        // The whole take, again: 0.8 s under a 44-byte header.
-        expect(batch.calls.last.bytes, 44 + 800 * 32);
+        // 0.8 s spoken, the first 0.3 s confirmed.
+        expect(batch.calls.last.bytes, 44 + 500 * 32);
         expect(delivered, ['Sửa lỗi đăng nhập, rồi chạy lại các bài test.']);
         expect(voice.kept, isNull);
         expect(voice.notice, isNull);
@@ -165,10 +165,10 @@ void main() {
         batch.error = offline;
         backend.socket.drop();
         unawaited(voice.submit(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
 
         unawaited(voice.retryKept(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
         expect(voice.kept?.why, VoiceKeptWhy.offline);
         expect(voice.status, VoiceInputStatus.idle);
         expect(delivered, isEmpty);
@@ -182,7 +182,7 @@ void main() {
         batch.error = offline;
         backend.socket.drop();
         unawaited(voice.submit(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
 
         batch.error = null;
         unawaited(voice.retryKept(deliver));
@@ -246,7 +246,7 @@ void main() {
         batch.error = offline;
         backend.socket.drop();
         unawaited(voice.submit(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
         expect(voice.kept, isNotNull);
 
         batch.error = null;
@@ -386,7 +386,7 @@ void main() {
         batch.error = offline;
         backend.socket.drop();
         unawaited(voice.submit(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
         expect(voice.kept?.why, VoiceKeptWhy.offline);
 
         batch
@@ -529,7 +529,7 @@ void main() {
       backend.socket.drop();
       batch.error = offline;
       unawaited(voice.submit(deliver));
-      async.flushMicrotasks();
+      async.elapse(allTries);
       expect(voice.kept?.why, VoiceKeptWhy.offline);
       batch.error = null;
       final answer = batch.pending = Completer<String>();
@@ -583,7 +583,7 @@ void main() {
         batch.error = offline;
         backend.socket.drop();
         unawaited(voice.submit(deliver));
-        async.flushMicrotasks();
+        async.elapse(allTries);
         expect(voice.kept, isNotNull);
         swipe();
         expect(voice.kept, isNull);

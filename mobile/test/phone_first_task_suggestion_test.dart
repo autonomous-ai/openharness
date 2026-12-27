@@ -1149,7 +1149,7 @@ void main() {
       transcriber.fails = true;
       await speak(tester, 'add a login page');
       expect(messages(), isEmpty);
-      expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+      expect(find.text('audio is kept · tap the mic to send'), findsOneWidget);
       transcriber.fails = false;
       await tester.tap(find.byType(VoiceMicButton));
       for (var i = 0; i < 4; i++) {

@@ -231,6 +231,7 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    await tester.pump(allTries);
 
     expect(messages(), isEmpty);
     expect(find.text('offline · tap the mic to send'), findsOneWidget);
@@ -249,7 +250,7 @@ void main() {
     expect(find.text('offline · tap the mic to send'), findsNothing);
     expectNoWords();
 
-    batch.pending!.complete('một hai ba');
+    batch.pending!.complete('ba');
     await settle(tester);
     expect(messages(), ['một hai ba']);
     expect(recorder.starts, 1, reason: 'no new take was started');
@@ -268,7 +269,7 @@ void main() {
     await tester.tap(mic);
     await settle(tester);
 
-    expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+    expect(find.text('audio is kept · tap the mic to send'), findsOneWidget);
     expect(face(tester), VoiceMicFace.retry);
     expect(messages(), isEmpty);
 
@@ -279,7 +280,7 @@ void main() {
     await settle(tester);
     expect(messages(), ['chạy lại các test']);
     expect(recorder.starts, 1, reason: 'no new take was started');
-    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
+    expect(find.text('audio is kept · tap the mic to send'), findsNothing);
     await tester.pump(const Duration(seconds: 2));
   });
 
@@ -300,11 +301,11 @@ void main() {
     expect(face(tester), VoiceMicFace.retry);
     expectNoWords();
 
-    batch.replies.add('một hai ba');
+    // Every word was confirmed before the app left: nothing goes up.
     await tester.tap(mic);
     await settle(tester);
     expect(messages(), ['một hai ba']);
-    expect(batch.calls.single.fallback, isFalse);
+    expect(batch.calls, isEmpty);
     await tester.pump(const Duration(seconds: 2));
   });
 
@@ -457,6 +458,67 @@ void main() {
     expect(face(tester), VoiceMicFace.talk);
   });
 
+  /// A take said and stopped whose first upload fails offline: tried again by itself.
+  Future<void> failOnce(WidgetTester tester) async {
+    await open(tester);
+    await startSaying(tester, 'một hai');
+    backend.socket.drop();
+    await talk(tester, 500);
+    batch.error = offline;
+    await tester.tap(mic);
+    await settle(tester);
+    expect(find.text('trying again · audio is kept'), findsOneWidget);
+    expect(face(tester), VoiceMicFace.busy);
+    batch.error = null;
+  }
+
+  testWidgets('an upload that fails: its line and a busy mic, then sent by '
+      'itself, once', (tester) async {
+    await failOnce(tester);
+    batch.replies.add('ba bốn');
+    // A tap starts nothing.
+    await tester.tap(mic);
+    await tester.pump(const Duration(seconds: 1));
+    expect(recorder.starts, 1);
+    expect(messages(), isEmpty);
+
+    await tester.pump(const Duration(seconds: 1));
+    await settle(tester);
+    expect(messages(), ['một hai ba bốn']);
+    expect(find.text('trying again · audio is kept'), findsNothing);
+    await tester.pump(allTries);
+    expect(face(tester), VoiceMicFace.talk);
+    expect(messages(), hasLength(1));
+    expect(batch.calls, hasLength(2));
+  });
+
+  testWidgets('a swipe down while an upload waits to be sent again drops the '
+      'take: nothing more goes up, nothing sent', (tester) async {
+    await failOnce(tester);
+    await tester.drag(mic, const Offset(0, 60));
+    await settle(tester);
+    expect(find.text('trying again · audio is kept'), findsNothing);
+    expect(face(tester), VoiceMicFace.talk);
+    expect(voice.kept, isNull);
+    await tester.pump(allTries);
+    expect(batch.calls, hasLength(1));
+    expect(messages(), isEmpty);
+  });
+
+  testWidgets('the keyboard coming up while a take is tried again keeps it for '
+      'a tap', (tester) async {
+    await failOnce(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.pump();
+    expect(voice.kept, isNotNull);
+    await tester.pump(allTries);
+    expect(voice.kept, isNotNull);
+    expect(batch.calls, hasLength(1));
+    expect(messages(), isEmpty);
+  });
+
   testWidgets("a swipe down on a kept take's retry face deletes it, and its "
       'line', (tester) async {
     await open(tester);
@@ -466,6 +528,7 @@ void main() {
     batch.error = offline;
     await tester.tap(mic);
     await settle(tester);
+    await tester.pump(allTries);
     expect(face(tester), VoiceMicFace.retry);
 
     await tester.drag(mic, const Offset(0, 60));
@@ -474,6 +537,6 @@ void main() {
     expect(find.text('offline · tap the mic to send'), findsNothing);
     expect(face(tester), VoiceMicFace.talk);
     expect(messages(), isEmpty);
-    expect(batch.calls, hasLength(1), reason: 'nothing was heard again');
+    expect(batch.calls, hasLength(4), reason: 'nothing more goes up');
   });
 }
