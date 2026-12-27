@@ -166,8 +166,10 @@ List<List<JoinedAccount>> _join(
         .where((each) => !each.account.isDefault)
         .firstOrNull
         ?.account;
-    // Signed out here, but in on another of the person's computers: its figure is from there.
-    final there = isHere && account.state == AccountState.signedOut
+    // Signed out here, but in on another of the person's computers: its figure is from there. Not the one new agents use
+    // here, which they can't run on while it is signed out here, whatever it has used elsewhere.
+    final there =
+        isHere && !account.inUse && account.state == AccountState.signedOut
         ? same
               .where(
                 (each) =>
