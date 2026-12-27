@@ -1022,7 +1022,9 @@ async function fileServer(what: string, url: string, init: RequestInit = {}): Pr
   let res: Response;
   let body: Buffer;
   try {
-    res = await fetch(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    // A redirect would carry a picture's bytes and the headers the store asked for to any address:
+    // its 3xx is a refusal, not followed.
+    res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     body = await readBounded(res, MAX_PICTURE_BYTES, what);
   } catch (e) {
     if (e instanceof Stop) throw e;
