@@ -101,6 +101,7 @@ import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
 import '../phone/phone_name_store.dart';
 import '../phone/phone_status.dart' show PhoneActivity, phoneActivityOf;
+import '../phone/agent_voices.dart';
 import '../phone/voice_input_controller.dart';
 import '../phone/voice_stream.dart';
 import '../viewer/device_log.dart';
@@ -2838,6 +2839,7 @@ class AppNotifier extends ChangeNotifier {
     pendingPairing = null;
     pendingComputerSignIn = null;
     // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
+    agentVoices.clear();
     VoiceInputController.forgetKeptTakes();
     // The Settings row's usage figure was this account's — see [lastUsageRead]. Here, before the
     // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
@@ -3492,6 +3494,7 @@ class AppNotifier extends ChangeNotifier {
       if (visible.contains(id)) return false;
       _accounts?.machineGone(id);
       sentMessages.machineGone(id);
+      agentVoices.machineGone(id);
       return true;
     });
     // One that left while the app was closed has no state here to go.
@@ -3602,6 +3605,7 @@ class AppNotifier extends ChangeNotifier {
       for (final SharedHarness(:agentId) in shares) {
         if (_sharedGrant(machineId, agentId) == null) {
           sentMessages.agentGone(machineId, agentId);
+          agentVoices.agentGone(machineId, agentId);
         }
       }
     }
@@ -6474,6 +6478,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
       sentMessages.agentGone(machine.machine.machineId, old.id);
+      agentVoices.agentGone(machine.machine.machineId, old.id);
       // Gone from its machine's list: its kept screen is a terminal nobody can open again.
       _keptScreenStore?.remove('${machine.machine.machineId}/${old.id}');
     }
@@ -8574,6 +8579,7 @@ class AppNotifier extends ChangeNotifier {
     machineStates.remove(machineId);
     _accounts?.machineGone(machineId);
     sentMessages.machineGone(machineId);
+    agentVoices.machineGone(machineId);
     machines.removeWhere((m) => m.machineId == machineId);
     _retuneDeafPoll();
     expandedMachines.remove(machineId);
@@ -11148,6 +11154,54 @@ class AppNotifier extends ChangeNotifier {
   bool rowsOnTerminal(String machineId, String agentId) =>
       _rowsOnTerminal.containsKey((machineId, agentId));
 
+  /// Voice input for each agent, kept past its page while something said there is in hand.
+  final agentVoices = AgentVoices();
+
+  /// Sends [text], said on [agentId]'s page before that page went. By the computer, which types a message itself and
+  /// never into a question, a dialog or somebody's draft: it says what became of it ([SentMessages.outcome]). No terminal
+  /// is opened or taken for it. False where the page would not send it, where another device is known to hold the
+  /// terminal, or where the computer could not say that it was refused.
+  Future<bool> sendOffScreen(
+    String machineId,
+    String agentId,
+    String text, {
+    required String engine,
+  }) async {
+    final machine = stateOf(machineId);
+    final agent = machine?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    if (machine == null ||
+        agent == null ||
+        !agent.terminalAvailable ||
+        isSharedMachine(machineId) ||
+        !machine.messageOutcomeAvailable ||
+        machine.waitsForPerson(agent)) {
+      return false;
+    }
+    final session = paneOfAgent(machineId, agentId)?.session;
+    if (session != null) {
+      if (session.acceptsMessages) {
+        return session.sendComposerText(text, engine: engine);
+      }
+      if (session.status == TerminalSessionStatus.takenOver) return false;
+    }
+    final messageId = sentMessages.begin(machineId, agentId, text);
+    var left = false;
+    try {
+      left = await _sendTerminalFrame(machineId, 'message', {
+        'content': text,
+        'agentId': agentId,
+        if (engine.isNotEmpty) 'engine': engine,
+        'mode': 'auto',
+        'messageId': messageId,
+      });
+    } finally {
+      if (!left) sentMessages.notSent(messageId);
+    }
+    return left;
+  }
+
   /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move
   /// nothing else: the take [selectAgent] makes for [AttachIntent.person], without its focus.
   /// A holder it can name who is not a guest is taken at once, one nobody named is asked first,
@@ -13017,6 +13071,7 @@ class AppNotifier extends ChangeNotifier {
           // A stopped one's text waits for it to be resumed.
           if (payload['retained'] != true) {
             sentMessages.agentGone(machineId, agentId);
+            agentVoices.agentGone(machineId, agentId);
           }
         }
         // ⚠️ **`retained` is a stop, not a deletion — the desktop's rule.** The
@@ -14007,6 +14062,7 @@ class AppNotifier extends ChangeNotifier {
     }
     sessionPreviews.dispose();
     sentMessages.dispose();
+    agentVoices.dispose();
     agentNotices.dispose();
     _accounts?.dispose();
     _automaticSwitch?.dispose();

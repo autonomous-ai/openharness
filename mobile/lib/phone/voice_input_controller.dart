@@ -49,8 +49,8 @@ enum VoiceInputStatus {
   unavailable,
 }
 
-/// Voice input for one pager of terminal pages: what is being recorded, and what
-/// has been heard and not yet sent.
+/// Voice input for one agent: what is being recorded, and what has been heard
+/// and not yet sent.
 ///
 /// A take streams to the backend's `/api/voice-stream-ws` while it is spoken, so
 /// its final text is one round trip after the stop (#5723). Nothing of it shows
@@ -61,9 +61,9 @@ enum VoiceInputStatus {
 /// in a way that passes is sent again by itself ([tryAgainAfter]).
 /// Each take's words join the transcript when it ends, and are sent once.
 ///
-/// Owned by `AgentSwipeHost`, not by a page, for the reason the keyboard is one
-/// screen-wide fact in `terminal_page.dart`: swiping to the next agent must not
-/// drop what was said. What is SENT goes to whichever page's mic is pressed.
+/// Held by `AgentVoices`, not by a page: opening another agent must not drop
+/// what was said to this one. What is SENT goes to whichever page's mic is
+/// pressed, and to its agent once that page is gone ([leavePage]).
 class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   VoiceInputController({
     required this.transcriber,
@@ -83,7 +83,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Signing out: every kept take goes, as the account's other data does (design §1).
   static void forgetKeptTakes() {
     for (final voice in _alive) {
-      voice._forgetKept();
+      voice.forget();
     }
   }
 
@@ -93,7 +93,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// ⚠️ **The take is bumped whatever it is doing, idle included**: a take ended from outside a
   /// moment ago may still be leaving the mic ([_keepFromMic]), and must keep nothing of the old
   /// session when it lands. Words held from a send that failed go too.
-  void _forgetKept() {
+  void forget() {
     _abandonTake();
     _heard = '';
     if (_status != VoiceInputStatus.idle &&
@@ -224,6 +224,28 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// are still for that one.
   ({String machineId, String agentId, QuestionPaneView? asked})? saidTo;
 
+  /// The words in hand were begun at an agent's mic, not in a search or a form ([beginWords]).
+  bool forAgent = false;
+
+  /// How words reach the agent once its page went ([leavePage]); null for a send tapped since.
+  Future<bool> Function(String text)? _away;
+
+  /// Its audio is in memory: a take kept, or with the backend.
+  bool get holdsAudio =>
+      _kept != null || _status == VoiceInputStatus.transcribing;
+
+  /// The agent's page went. A take still recorded ends with it, as does one for a search or a form over that page;
+  /// what else is in hand stays, and its words go by [send].
+  void leavePage(Future<bool> Function(String text) send) {
+    _away = send;
+    if (_recording || _status == VoiceInputStatus.transcribing && !forAgent) {
+      _dropTake();
+    }
+  }
+
+  /// The kept take went for want of room (`AgentVoices.most`).
+  void sayLost() => _setStatus(_status, notice: VoiceNotice.lost);
+
   /// The take is with the backend's second transcriber, or waits or goes up again after an upload
   /// that failed — the one wait a swipe down on the mic can call off, as it can a take being
   /// recorded: it can run for minutes.
@@ -275,6 +297,17 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     if (tryingAgain) _upload?.cancel(_setAside);
   }
 
+  /// The microphone is open for a take, or opening.
+  bool get _recording =>
+      _status == VoiceInputStatus.starting ||
+      _status == VoiceInputStatus.listening;
+
+  /// The take in progress goes; words held from an earlier one stay.
+  void _dropTake() {
+    _abandonTake();
+    _setStatus(VoiceInputStatus.idle);
+  }
+
   static bool _calledOff(Object error) =>
       error is DioException &&
       CancelToken.isCancel(error) &&
@@ -291,6 +324,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final take = ++_take;
+    _away = null;
     _kept = null;
     _setStatus(VoiceInputStatus.transcribing);
     final cancel = _upload = CancelToken();
@@ -309,7 +343,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       }
       _heard = _joinWords(_heard, words);
       _setStatus(VoiceInputStatus.idle);
-      await submit(deliver);
+      await _sendHeard(deliver);
     } catch (error) {
       if (_calledOff(error)) return;
       appLog.warn('voice', 'retry failed', error: error);
@@ -560,17 +594,23 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// something new.
   Future<void> submit(Future<bool> Function(String text) deliver) async {
     if (_isSending || _status == VoiceInputStatus.transcribing) return;
+    _away = null;
     if (_status == VoiceInputStatus.listening &&
         await _transcribeTake() == _Take.failed) {
       return;
     }
+    await _sendHeard(deliver);
+  }
+
+  /// By [_away] where the page went meanwhile.
+  Future<void> _sendHeard(Future<bool> Function(String text) deliver) async {
     final text = transcript.trim();
     if (text.isEmpty || _isSending) return;
     _isSending = true;
     _setStatus(VoiceInputStatus.idle);
     var sent = false;
     try {
-      sent = await deliver(text);
+      sent = await (_away ?? deliver)(text);
     } catch (error) {
       // Reported below exactly like a refusal: the words stay, Send stays live.
       // ⚠️ Every throwable, not only [Exception]: anything that escaped here
