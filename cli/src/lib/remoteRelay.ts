@@ -503,6 +503,8 @@ export class RemoteRelayPool {
   private readonly expectsTrust: ((machineId: string, pub: string) => boolean) | null
   private readonly unlinkedWhy: RemoteRelayPoolOptions['unlinkedWhy']
   private readonly root: RemoteRelayPool
+  /** The key linked here, of each machine that last answered with another one. */
+  private readonly answeredOtherKey = new Map<string, string>()
   private readonly denials: Map<string, number[]>
   private readonly refusals: Map<string, Refusal>
   private readonly blinks: Blinks
@@ -824,6 +826,21 @@ export class RemoteRelayPool {
     sink: LocalClientSink,
     onClosed: (code: number, reason: string) => void,
   ): Promise<RelaySession> {
+    try {
+      return await this.attach(machineId, autonomousEnv, selectFrame, sink, onClosed)
+    } catch (error) {
+      const offline = error instanceof RelayConnectError && error.message === 'MACHINE_OFFLINE'
+      throw (offline && this.askForLink(machineId)) || error
+    }
+  }
+
+  private async attach(
+    machineId: string,
+    autonomousEnv: string,
+    selectFrame: Frame,
+    sink: LocalClientSink,
+    onClosed: (code: number, reason: string) => void,
+  ): Promise<RelaySession> {
     const client: AttachedClient = { sink, onClosed }
     // Before the lookups below, so a select that waited for the list joins a dial begun meanwhile. Not even a redial is
     // dialled while held: the backend, whose list this is, would refuse it.
@@ -973,6 +990,15 @@ export class RemoteRelayPool {
     const asked = error instanceof RelayConnectError && typeof error.retryAfterMs === 'number' && Number.isFinite(error.retryAfterMs)
       ? Math.min(Math.max(error.retryAfterMs, 0), RETRY_AFTER_MAX_MS) : 0
     this.refusals.set(machineId, { until: this.now() + Math.max(backoff, asked), error, count, askedUntil: this.now() + asked })
+  }
+
+  /** What a machine that is off says first: why it needs its person's link. Null when it needs none, or nothing says why. */
+  private askForLink(machineId: string): RelayConnectError | null {
+    const pin = this.peers.gone().has(machineId) ? null : this.peers.get(machineId)
+    // Linked, it needs none, whatever the list says of its key: only its own answer with another one does.
+    if (pin && this.root.answeredOtherKey.get(machineId) !== pin.pub) return null
+    const why = this.unlinked(machineId)
+    return why.message === 'NO_PEER_LINK' || (pin && why.message !== 'MACHINE_SET_UP_AGAIN') ? null : why
   }
 
   private unlinked(machineId: string): RelayConnectError {
@@ -1127,10 +1153,12 @@ export class RemoteRelayPool {
                 settled = true; clearTimeout(timeout)
                 // The signed list names another key for it than the one pinned here: only the person's link changes that.
                 const why = this.unlinked(machineId)
+                this.root.answeredOtherKey.set(machineId, peer.pub)
                 reject(why.message === 'MACHINE_SET_UP_AGAIN' ? new OtherKey(why.message, why.closeCode, peer.pub) : new OtherKey('E2EE_WELCOME_INVALID', undefined, peer.pub))
               }
               return
             }
+            this.root.answeredOtherKey.delete(machineId)
             try { this.onSessionReady?.(machineId) } catch { /* an observer must not break the session */ }
             // Three ways p2p never even starts, and until now all three looked identical from outside —
             // the terminal just quietly stayed on the ws relay. The peer-version case is the important
