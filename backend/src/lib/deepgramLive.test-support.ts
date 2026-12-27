@@ -44,7 +44,7 @@ export class FakeDeepgram {
   heard(): number { return this.frames.reduce((n, f) => n + (f.binary ? f.data.length : 0), 0) / 32_000 }
   /** A finalize's answer reaches the end of the audio, as a Deepgram that kept up gives it, unless a test says where. */
   results(fields: { text: string; isFinal?: boolean; fromFinalize?: boolean; start?: number; duration?: number;
-    words?: Array<{ word: string; start: number; end: number }> }): void {
+    words?: unknown }): void {
     const start = fields.start ?? 0
     this.peer!.send(JSON.stringify({
       type: 'Results', start, duration: fields.duration ?? (fields.fromFinalize ? Math.max(0, this.heard() - start) : 1), is_final: fields.isFinal ?? false,

@@ -450,8 +450,8 @@ describe('Deepgram live', () => {
 
     // The finalize cuts the audio where it stands, inside a word too, which Deepgram then hears on both sides of the cut.
     describe('a word on the cut', () => {
-      async function cut(last: { word: string; end: number }, next: { text: string; word: string; start: number }) {
-        const { rec, live } = await opened('vi')
+      async function cut(last: { word: string; end: number }, next: { text: string; word: string; start: number }, lang = 'vi') {
+        const { rec, live } = await opened(lang)
         live.send(Buffer.alloc(320_000))
         live.finalize()
         await fake.until(() => fake.texts().length === 1)
@@ -463,7 +463,7 @@ describe('Deepgram live', () => {
         const { done } = await rec.until('done')
         expect(done.partial).toBe(false)
         // The daemon joins the frames, so they say what the done says.
-        expect(rec.of('result').map((r) => r.result.text).join(' ')).toBe(done.text)
+        expect(rec.of('result').map((r) => r.result.text).join(lang === 'ja' ? '' : ' ')).toBe(done.text)
         return done.text
       }
 
@@ -480,7 +480,39 @@ describe('Deepgram live', () => {
         expect(await cut({ word: 'tin', end: 8.5 }, { text: 'tin nào', word: 'tin', start: 8.8 })).toBe('tập tin tin nào')
         await fake.close()
         fake = await FakeDeepgram.start()
-        expect(await cut({ word: 'tin', end: 8.73 }, { text: 'tin nào', word: 'tin', start: 9.2 })).toBe('tập tin tin nào')
+        expect(await cut({ word: 'tin', end: 8.73 }, { text: 'tin nào', word: 'tin', start: 8.85 })).toBe('tập tin tin nào')
+      })
+      it('that differs by a mark inside it is another word', async () => {
+        expect(await cut({ word: '5.5', end: 8.73 }, { text: '55 now', word: '55', start: 8.8 })).toBe('tập 5.5 55 now')
+      })
+      it('is left alone in Japanese, whose words have no spaces to cut at', async () => {
+        expect(await cut({ word: 'はい', end: 8.73 }, { text: 'はい', word: 'はい', start: 8.8 }, 'ja')).toBe('tập はいはい')
+      })
+      it('counts in the first answer after the cut only', async () => {
+        const { rec, live } = await opened()
+        live.send(Buffer.alloc(320_000))
+        live.finalize()
+        await fake.until(() => fake.texts().length === 1)
+        const no = (start: number) => [{ word: 'no', start, end: start + 0.08 }]
+        fake.results({ text: 'no', isFinal: true, fromFinalize: true, start: 0, duration: 8.8, words: no(8.68) })
+        await fake.until(() => fake.texts().length === 2)
+        fake.results({ text: 'no', isFinal: true, start: 8.8, duration: 0.08, words: no(8.8) })
+        fake.results({ text: 'no', isFinal: true, start: 8.88, duration: 1.12, words: no(8.88) })
+        expect((await rec.until('done')).done.text).toBe('no no')
+      })
+      it('whose times are missing or no list is kept, and nothing throws', async () => {
+        for (const words of [undefined, null, {}, 7, 'x', [null], [{}]]) {
+          const { rec, live } = await opened()
+          live.send(Buffer.alloc(320_000))
+          live.finalize()
+          await fake.until(() => fake.texts().length === 1)
+          fake.results({ text: 'open tin', isFinal: true, fromFinalize: true, start: 0, duration: 8.8, words })
+          await fake.until(() => fake.texts().length === 2)
+          fake.results({ text: 'tin now', isFinal: true, start: 8.8, duration: 1.2, words })
+          expect((await rec.until('done')).done).toMatchObject({ text: 'open tin tin now', partial: false })
+          await fake.close()
+          fake = await FakeDeepgram.start()
+        }
       })
     })
 
