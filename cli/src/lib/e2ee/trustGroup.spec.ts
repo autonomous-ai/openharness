@@ -227,6 +227,56 @@ describe('TrustGroupStore: a file it cannot read', () => {
     expect(() => blocked.parse('{}')).toThrow()
   })
 
+  it('a block that could not be saved keeps the key out all the same, and is saved when it can be, tried once a minute', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    const [pubA, pubB, pubC] = [pub(), pub(), pub()]
+    const store = new G.TrustGroupStore()
+    store.block(pubA)
+    fault.tear = true
+    expect(() => store.block(pubB)).toThrow('ENOSPC')
+    fault.tear = true
+    expect([...store.blocked()]).toEqual([pubA, pubB])
+    expect(fault.tear).toBe(true) // not tried so soon
+    clock.mockReturnValue(1_060_000)
+    expect([...store.blocked()]).toEqual([pubA, pubB])
+    expect(fault.tear).toBe(false)
+    expect([...store.blocked()]).toEqual([pubA, pubB])
+    expect(JSON.parse(readFileSync(BLOCKED(), 'utf8'))).toEqual([pubA])
+    clock.mockReturnValue(1_120_000)
+    expect([...store.blocked()]).toEqual([pubA, pubB])
+    expect(JSON.parse(readFileSync(BLOCKED(), 'utf8'))).toEqual([pubA, pubB])
+    fault.tear = true
+    expect(() => store.block(pubC)).toThrow('ENOSPC')
+    fault.tear = true
+    store.unblock(pubC)
+    expect(fault.tear).toBe(true) // linked again, with nothing to write for it
+    fault.tear = false
+    expect([...store.blocked()]).toEqual([pubA, pubB])
+    clock.mockRestore()
+  })
+
+  it.each([['saved then', false], ['not kept for the next account when that fails too', true]])('a block still waiting as the account is left is %s', (_name, full) => {
+    const [pubA, pubB] = [pub(), pub()]
+    const store = new G.TrustGroupStore()
+    store.block(pubA)
+    fault.tear = true
+    expect(() => store.block(pubB)).toThrow('ENOSPC')
+    fault.tear = full
+    store.settleBlocks()
+    expect(JSON.parse(readFileSync(BLOCKED(), 'utf8'))).toEqual(full ? [pubA] : [pubA, pubB])
+    rmSync(BLOCKED())
+    expect([...store.blocked()]).toEqual([])
+  })
+
+  it('a block made while the list cannot be read counts once it can', () => {
+    const [pubA, pubB] = [pub(), pub()]
+    put(BLOCKED(), '["' + pubA)
+    const store = new G.TrustGroupStore()
+    expect(() => store.block(pubB)).toThrow(Sx.StateFileUnreadable)
+    put(BLOCKED(), JSON.stringify([pubA]))
+    expect([...store.blocked()]).toEqual([pubA, pubB])
+  })
+
   // The roster holds no block: it still merges, so a removal still lands, and GroupSyncer trusts nobody new meanwhile.
   it('a torn block list is never replaced by one entry, and the roster still merges', () => {
     const [self, pubA, pubC] = [pub(), pub(), pub()]

@@ -1485,6 +1485,43 @@ describe('RemoteRelayPool when a machine denies this one', () => {
     }
   })
 
+  it.each([['MACHINE_SET_UP_AGAIN', 0], [null, 0], ['MACHINE_SET_UP_AGAIN', 30_000]])('a machine that answers with another key is not dialled for each select, and at once after a link (the log saying %s, a pool that waits %s ms)', async (why, dialCooldownMs) => {
+    const peers = new MachinePeerStore()
+    peers.pin(machineId, b64e(newIdentity().pub), 'box')
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>((resolve) => wss.once('listening', resolve))
+    let dials = 0
+    wss.on('connection', (ws) => { dials++; ws.on('message', (raw) => {
+      const { type } = JSON.parse(raw.toString()) as { type: string }
+      if (type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: { machineId } }))
+      else if (type === 'e2e_hello') ws.send(JSON.stringify({ type: 'e2e_welcome', payload: {} }))
+    }) })
+    let now = 1_000
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never,
+      `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, newIdentity(), peers, { p2p: false, now: () => now, dialCooldownMs, unlinkedWhy: () => why as 'MACHINE_SET_UP_AGAIN' | null })
+    const said = why ?? 'E2EE_WELCOME_INVALID'
+    const select = () => expect(pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } },
+      { sendFrame: () => true, sendBinary: () => true }, () => {})).rejects.toMatchObject({ message: said })
+    try {
+      for (let i = 0; i < 5; i++) await select()
+      expect(dials).toBe(1)
+      now += 1_000
+      await select()
+      const before = dialCooldownMs ? 1 : 2
+      expect(dials).toBe(before)
+      peers.pin(machineId, b64e(newIdentity().pub), 'box')
+      await select()
+      expect(dials).toBe(before + 1)
+      // The new key's own first step, not the old one's next.
+      now += 1_000
+      await select()
+      expect(dials).toBe(dialCooldownMs ? before + 1 : 4)
+    } finally {
+      for (const ws of wss.clients) ws.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+    }
+  })
+
   // The daemon's half of the handshake is the real one, so the session does come up.
   it.each([['unlinked while it is dialled gets no session', false, 'NO_PEER_LINK', 1], ['linked with another key while it is dialled is dialled again by that one', true, 'E2EE_WELCOME_INVALID', 2]])('a machine %s', async (_name, relinked, said, dials) => {
     const manager = new E2eeManager({ machineId, isConnected: () => true, sendTo: (_id: string, frame: unknown) => socket?.send(JSON.stringify(frame)) })

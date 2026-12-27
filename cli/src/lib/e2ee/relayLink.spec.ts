@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
+import { once } from 'events'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -52,6 +53,16 @@ const REMOTE_PASSWORD = 'correct horse battery staple'
 const WRONG = 'definitely the wrong password'
 const NEW_PASSWORD = 'a brand new remote password'
 
+/**
+ * A fake backend on 127.0.0.1, where the clients dial. On every address instead, macOS may give it a port another
+ * program already holds on 127.0.0.1, and that program answers the dial ("relay refused: HTTP 404").
+ */
+async function loopbackServer(): Promise<WebSocketServer> {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+  await once(wss, 'listening')
+  return wss
+}
+
 beforeAll(async () => {
   process.env.ADAPTER_DATA_DIR = mkdtempSync(join(tmpdir(), 'e2ee-link-'))
   C = await import('./core.js')
@@ -102,7 +113,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
     // frame relay) to drive a REAL E2eeManager on the "adapter" side against real client-role code —
     // no backend involved, but the exact same frame shapes cross the exact same transport primitive
     // (a WebSocket) that production uses.
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => {
@@ -300,7 +311,7 @@ describe('remote-password link + relay session crypto (interop with the real E2e
   /** Spin up the same fake `/api/web-ws` (machine_select -> connected, then e2e_* frame relay) used
    *  above, wired to a fresh real E2eeManager, and return both plus a cleanup function. */
   function fakeMachine(onPeerLinked?: (peer: import('./manager.js').LinkedPeer) => void): { manager: InstanceType<typeof E2eeManagerCtor>; wsBase: Promise<string>; close: () => Promise<void> } {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 })
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => { for (const client of wss.clients) client.send(JSON.stringify(frame)) },
@@ -578,7 +589,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
   const fakeAuth = { accessToken: async () => 'unused-in-this-fake' } as unknown as import('../authRefresh.js').AuthSessionManager
 
   it('isolates concurrent fleet clients from each other and the desktop connection', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const sockets = new Map<string, import('ws').WebSocket>()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID, isConnected: () => true,
@@ -629,7 +640,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
   })
 
   it('e2e_denied during the handshake unlinks the peer and surfaces NO_PEER_LINK', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     wss.on('connection', (ws) => {
       let selected = false
       ws.on('message', (raw) => {
@@ -664,7 +675,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
   })
 
   it('e2e_denied from a machine the device key log names keeps the pin for a few tries, then drops it', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     wss.on('connection', (ws) => {
       ws.on('message', (raw) => {
         let frame: Frame
@@ -696,7 +707,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
 
   it('a mid-session e2e_denied unlinks the peer and closes the local session with 4404', async () => {
     const inbox: Frame[] = []
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => {
@@ -766,7 +777,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
 
   it('invalidate() drops a pooled entry so the next acquire() dials fresh, without firing its old onClosed', async () => {
     let selects = 0
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const manager = new E2eeManagerCtor({
       machineId: MACHINE_ID,
       sendTo: (_connId, frame) => {
@@ -860,7 +871,7 @@ describe('RemoteRelayPool closes the upstream socket when the handshake fails', 
   /** Dials once against a fake backend and reports how it ended: the acquire() rejection and the close
    *  code the SERVER saw on the socket (-1 = never closed within 2s, i.e. leaked). */
   async function dialAgainst(serverBehaviour: (ws: import('ws').WebSocket) => void): Promise<{ rejection: unknown; closeCode: number }> {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     let resolveClose!: (code: number) => void
     const serverSawClose = new Promise<number>((resolve) => { resolveClose = resolve })
     wss.on('connection', (ws) => {
@@ -981,7 +992,7 @@ describe('a client\'s sessions with one machine never open the same broadcast tw
   })
 
   it('RemoteRelayPool carries the record from a session to its next: a replayed broadcast is not forwarded', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const sockets = new Map<string, import('ws').WebSocket>()
     const client = C.newIdentity()
     const manager = new E2eeManagerCtor({ machineId: MACHINE_ID, isConnected: () => true, sendTo: (id, frame) => sockets.get(id)?.send(JSON.stringify(frame)) })
@@ -1033,7 +1044,7 @@ describe('RemoteRelayPool retires a session the machine no longer has', () => {
 
   it('e2e_session_unknown closes the local connection as for node_status offline, keeps the pin, and the next acquire dials a new session', async () => {
     const E2eeStore = (await import('./store.js')).E2eeStore
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = await loopbackServer()
     const sockets = new Map<string, import('ws').WebSocket>()
     const client = C.newIdentity()
     const manager = new E2eeManagerCtor({ machineId: MACHINE_ID, isConnected: () => true, sendTo: (id, frame) => sockets.get(id)?.send(JSON.stringify(frame)) })

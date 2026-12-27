@@ -3293,6 +3293,7 @@ describe('DeviceLogSyncer: a machine set up again', () => {
     ['a known device, told by another known one', (t) => removal(t, box2, phone, told(me))],
     ['a known device, told by the machine itself', (t) => removal(t, box2, phone, told(box2))],
     ['this machine, told by a known device', (t) => t.syncer.remove(box2.pub, phone.pub)],
+    ['a known device while it was suspended', (t) => { t.store.update((f) => ({ ...f, suspended: [box2.pub] })); removal(t, box2, phone) }],
   ]
   const HELD: Array<[string, (t: T) => unknown]> = [
     ['a new device', (t) => removal(t, box2, evil)],
@@ -3306,6 +3307,11 @@ describe('DeviceLogSyncer: a machine set up again', () => {
     }],
     ['this machine, told by a new device', (t) => t.syncer.remove(box2.pub, evil.pub)],
     ['a suspended device', (t) => { t.store.update((f) => ({ ...f, suspended: [phone.pub] })); removal(t, box2, phone) }],
+    ['the machine itself, suspended', (t) => { t.store.update((f) => ({ ...f, suspended: [box2.pub] })); removal(t, box2, box2) }],
+    ['a known device, told by the machine itself, suspended', (t) => {
+      t.store.update((f) => ({ ...f, suspended: [box2.pub] }))
+      removal(t, box2, phone, told(box2))
+    }],
     ['a device unpaired here', (t) => { t.blocked.push(phone.pub); removal(t, box2, phone) }],
     ['a device removed here', (t) => { t.tombstoned.add(phone.pub); removal(t, box2, phone) }],
   ]
@@ -3507,9 +3513,10 @@ describe('DeviceLogSyncer: a machine set up again', () => {
   it.each([
     ['a known device', phone, undefined, true], ['a known device, told by another', phone, told(me), true],
     ['a known device, told by a new one', phone, told(evil), false], ['a new one', evil, undefined, false],
-  ])('taken out by %s and back, both read at a review', async (_name, by, label, taken) => {
+    ['itself', box2, undefined, true], ['itself, suspended', box2, undefined, false], ['a known device, told by itself, suspended', phone, told(box2), false],
+  ])('taken out by %s and back, both read at a review', async (name, by, label, taken) => {
     const t = await known()
-    t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head }, ...(name.endsWith('suspended') ? { suspended: [box2.pub] } : {}) }))
     removal(t, box2, by, label)
     t.backend.add(next, 'machine', MID2, 'box2')
     await t.syncer.rebaseline(true)

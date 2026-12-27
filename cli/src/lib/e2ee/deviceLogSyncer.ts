@@ -890,19 +890,21 @@ export class DeviceLogSyncer {
 
   /** Read `entries` one after another for what they make of each machine's key here (machineKeys.ts). A removal lets a
    *  key go when the machine made it itself, or one known here did and, where it was told, one known here told it. So does
-   *  any of a key that a first read brought in itself: this machine never knew that one. */
+   *  any of a key that a first read brought in itself: this machine never knew that one. A suspended machine waits for the
+   *  review, by its own word too. */
   private settleKeys(entries: readonly DevLogEntry[], file: DevLogFile, read: 'first' | 'next' | 'frozen'): void {
     if (!entries.some((e) => e.kind === 'machine')) return
     const knownHere = this.knownHere(file, read === 'first')
     const keys = this.deps.machineKeys()
     const gone = keys.gone(keys.walk(entries, (e) => {
-      if (e.signer === e.pub) return true
+      const itself = !file.suspended?.includes(e.pub)
+      if (itself && e.signer === e.pub) return true
       if (read === 'first' && !file.preLog?.includes(e.pub) && keys.former.get(e.machineId)?.pub !== e.pub
         && !keys.byPerson.has(e.pub)) return true
       if (!knownHere(e.signer)) return false
       // Its name does not matter here: only whether the entry names a device, and which (none can be named while frozen).
       const told = toldByOf(e, read === 'frozen' ? undefined : '', () => '', () => false)
-      return !told || told.pub === e.pub || (!!told.pub && knownHere(told.pub))
+      return !told || (itself && told.pub === e.pub) || (!!told.pub && knownHere(told.pub))
     }))
     if (gone.size) this.deps.letGo(gone)
   }

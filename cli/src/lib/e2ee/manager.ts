@@ -169,9 +169,13 @@ function parseJoiner(p: { machineId?: unknown; kind?: unknown; label?: unknown }
   return { kind: kind === 'machine' && !machineId ? undefined : kind, machineId, label }
 }
 
+const FINISH_EVERY_MS = 60_000
+
 export class E2eeManager {
   private store = new E2eeStore()
   private groupKey: Uint8Array
+  private finishing: ReturnType<typeof setInterval> | null = null
+  private stopped = false
   private epoch: string
   private groupCounter = 0
   private slot: PairSlot | null = null
@@ -218,9 +222,9 @@ export class E2eeManager {
     this.store.addPaired(peer.pub, peer.label, existing?.pairedAt ?? this.now(), existing?.role ?? 'web',
       { machineId: peer.machineId, kind: peer.kind, shared: peer.shared, sharedWith: peer.sharedWith, byPerson: existing?.byPerson, linkedAt: newest })
   }
-  /** Stop trusting `pub` (a no-op when it is not paired): the same path as `harness unpair`. */
+  /** Stop trusting `pub` (a no-op when neither this nor paired.json holds it): the same path as `harness unpair`. */
   untrustPeer(pub: string): boolean {
-    if (!this.store.isPaired(pub)) return false
+    if (!this.store.named().some((p) => p.identityPub === pub)) return false
     this.revokeIdentity(pub)
     return true
   }
@@ -275,7 +279,7 @@ export class E2eeManager {
   }
 
   private findPaired(selector: string): { ok: true; identityPub: string; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } {
-    const paired = this.store.list()
+    const paired = this.store.named()
     const norm = (s: string): string => s.toUpperCase().replace(/[·\s-]/g, '')
     const sel = norm(selector)
     const idx = /^\d+$/.test(selector) ? Number(selector) - 1 : -1
@@ -291,10 +295,16 @@ export class E2eeManager {
   }
 
   private revokeIdentity(identityPub: string): void {
-    this.store.removePaired(identityPub)
-    try { this.deps.onIdentityRevoked?.(identityPub) } catch { /* Optional device cleanup must not interrupt trust revocation. */ }
-    this.denyAndDropSessionsFor(identityPub)
-    this.rotateGroupKey()
+    try {
+      this.store.removePaired(identityPub)
+    } catch (err) {
+      this.finishLater()
+      throw err
+    } finally { // its session ends whatever the disk says
+      try { this.deps.onIdentityRevoked?.(identityPub) } catch { /* Optional device cleanup must not interrupt trust revocation. */ }
+      this.denyAndDropSessionsFor(identityPub)
+      this.rotateGroupKey()
+    }
   }
 
   /** Revoke ONE paired browser, selected by fingerprint (full or unique prefix, case/·-insensitive) or
@@ -302,8 +312,7 @@ export class E2eeManager {
   revoke(selector: string): { ok: true; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } {
     const found = this.findPaired(selector)
     if (!found.ok) return found
-    this.revokeIdentity(found.identityPub)
-    this.noteUnpaired(found.identityPub)
+    try { this.revokeIdentity(found.identityPub) } finally { this.noteUnpaired(found.identityPub) }
     return { ok: true, label: found.label, fingerprint: found.fingerprint }
   }
 
@@ -314,8 +323,7 @@ export class E2eeManager {
     if (payload.ok) {
       const reply = this.wrapRpcReply(connId, 'e2ee_pairing_unpair_result', requestId, { ok: true, label: payload.label, fingerprint: payload.fingerprint })
       if (reply) this.deps.sendTo(connId, reply)
-      this.revokeIdentity(payload.identityPub)
-      this.noteUnpaired(payload.identityPub)
+      try { this.revokeIdentity(payload.identityPub) } finally { this.noteUnpaired(payload.identityPub) }
       return
     }
     const reply = this.wrapRpcReply(connId, 'e2ee_pairing_unpair_result', requestId, { error: payload.error })
@@ -325,14 +333,48 @@ export class E2eeManager {
   /** Revoke every paired browser. Signals all online sessions to re-pair + rotates the group key. */
   revokeAll(): { count: number } {
     const count = this.store.count()
-    const unpaired = this.store.list().map((p) => p.identityPub)
+    const unpaired = this.store.named().map((p) => p.identityPub)
     // Device cleanup first: it needs the live session to seal a pair.revoke frame before deny drops it.
     for (const paired of this.store.list()) { try { this.deps.onIdentityRevoked?.(paired.identityPub) } catch { /* Continue revoking every stored identity. */ } }
     for (const s of [...this.sessions.entries()]) { this.deny(s[0]); this.dropSession(s[0]) }
-    this.store.clear()
-    this.rotateGroupKey()
-    for (const pub of unpaired) this.noteUnpaired(pub)
+    try {
+      this.store.clear()
+    } catch (err) {
+      this.finishLater()
+      throw err
+    } finally {
+      this.rotateGroupKey()
+      for (const pub of unpaired) this.noteUnpaired(pub)
+    }
     return { count }
+  }
+
+  /** Whether paired.json names no device taken out any more; it is written now if it does. Before the account's files are
+   *  put away, or the device would be back with them. */
+  finishUnpairing(): boolean {
+    try { this.store.finishLeaving() } catch { return false }
+    return true
+  }
+
+  /** The gateway stops: paired.json may be another manager's from here on. */
+  stop(): void {
+    this.stopped = true
+    this.finishUnpairing()
+    if (this.finishing) clearInterval(this.finishing)
+    this.finishing = null
+  }
+
+  /** paired.json could not be written, and names a device taken out: tried again each minute until it can. */
+  private finishLater(): void {
+    if (this.stopped || this.finishing || !this.store.isLeaving()) return // a file that cannot be read took nobody out
+    console.log('[e2ee] a device taken out could not be saved as that: trying again each minute')
+    this.finishing = setInterval(() => {
+      if (!this.finishUnpairing()) return
+      clearInterval(this.finishing!)
+      this.finishing = null
+      console.log('[e2ee] the device taken out is saved as that')
+    }, FINISH_EVERY_MS)
+    this.finishing.unref?.()
   }
 
   private noteUnpaired(identityPub: string): void {

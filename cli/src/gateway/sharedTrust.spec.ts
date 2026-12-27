@@ -116,6 +116,26 @@ describe('applySharedTrust', () => {
     expect(deps.untrust).not.toHaveBeenCalled()
   })
 
+  it.each(['list', 'keys', 'unlink', 'pin'] as const)('a guest no longer shared with goes though the pins’ `%s` fails, which is said', (broken) => {
+    const { deps, trusted } = stores([{ machineId: id('k'), pub: key(12), label: 'gone', linkedAt: 1, shared: true }],
+      [21, 22].map((n) => ({ identityPub: key(n), label: 'guest', pairedAt: 1, role: 'web' as const, shared: true as const })))
+    deps.peers[broken] = () => { throw new Error('unreadable') }
+    expect(() => applySharedTrust(deps, { pins: [{ machineId: id('b'), pub: key(3), label: 'Kim' }], keys: [] })).toThrow('unreadable')
+    expect([...trusted.keys()]).toEqual([])
+    if (broken === 'unlink') expect(deps.dropSessions).toHaveBeenCalledWith(id('k'))
+  })
+
+  it('one key or pin that fails holds up none of the others', () => {
+    const { deps, held, trusted } = stores(['j', 'k'].map((c) => ({ machineId: id(c), pub: key(12), label: 'gone', linkedAt: 1, shared: true as const })),
+      [21, 22].map((n) => ({ identityPub: key(n), label: 'guest', pairedAt: 1, role: 'web' as const, shared: true as const })))
+    const { untrust, peers: { unlink } } = deps
+    deps.untrust = (pub) => { if (pub === key(21)) throw new Error('disk full'); untrust(pub) }
+    deps.peers.unlink = (machineId) => { if (machineId === id('j')) throw new Error('disk full'); return unlink(machineId) }
+    expect(() => applySharedTrust(deps, { pins: [{ machineId: id('b'), pub: key(3), label: 'Kim' }], keys: [{ machineId: id('b'), pub: key(4), label: 'Kim' }] })).toThrow('disk full')
+    expect([...trusted.keys()]).toEqual([key(21), key(4)])
+    expect([...held.keys()]).toEqual([id('j'), id('b')])
+  })
+
   it('knows a key trusted only through sharing', () => {
     const paired: PairedClient[] = [{ identityPub: key(1), label: '', pairedAt: 1, role: 'web', shared: true }, { identityPub: key(2), label: '', pairedAt: 1, role: 'web' }]
     expect(isSharedKey(paired, key(1))).toBe(true)

@@ -735,7 +735,9 @@ describe('models in its own process', () => {
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, 'codex', 'models-crash-loop')
     await until('the master to park models', () => d.log().includes('[harnessd] service models ended 3 times') || null, 60_000, 250)
-    expect(await client.request('grid_fleet_models_list', {}, 10_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
+    // It may have crashed each time before it connected: the core then gives the first ask its start wait (20 s,
+    // core/serviceLinks.ts `ON_DEMAND_START_MS`), and answers every one after it at once.
+    expect(await client.request('grid_fleet_models_list', {}, 45_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
     expect(await client.request('models_list', { agentId: agent.id }, 10_000)).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: true })
     expect(await createOnGrid(client, d)).toMatchObject({ error: 'GRID_UNAVAILABLE' })
     // The handshake is the core's: the Grid harness is told its command was refused, not to update Harness.

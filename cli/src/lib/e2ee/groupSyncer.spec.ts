@@ -1153,6 +1153,7 @@ describe('GroupSyncer — a trust file it cannot read', () => {
       merge: () => ({ roster, upserted: [n], dropped: [b] }),
       blocked: broken === 'the block list' ? unreadable('group-blocked.json') : () => new Set<string>(),
       block: broken === 'the block list' ? unreadable('group-blocked.json') : () => {},
+      settleBlocks: () => {},
     }
     const peers = new MemPeers()
     peers.pin(b.machineId, b.pub, b.label)
@@ -1171,6 +1172,13 @@ describe('GroupSyncer — a trust file it cannot read', () => {
     })
     return { syncer, peers, trusted, b, n, log }
   }
+
+  it('a block still waiting is saved as it stops', () => {
+    const { syncer } = machine('the device log')
+    const settle = vi.spyOn((syncer as unknown as { deps: { store: { settleBlocks(): void } } }).deps.store, 'settleBlocks')
+    syncer.stop()
+    expect(settle).toHaveBeenCalledOnce()
+  })
 
   it.each<Broken>(['the block list', 'the device log'])('nobody new is pinned or trusted while %s cannot be read', (broken) => {
     const { syncer, peers, trusted, b, n, log } = machine(broken)
