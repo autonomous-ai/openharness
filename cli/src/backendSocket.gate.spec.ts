@@ -22,6 +22,19 @@ describe('BackendSocket request gate', () => {
     expect(cancelled).toEqual(['a1'])
   })
 
+  // A Stop from a process on this computer is a program's, and only a window's is the app's (#6252).
+  it('tells the Stop whether a local window or a local tool sent it', async () => {
+    const socket = relaySocket('fixture')
+    const cancelled: string[] = []
+    bindCancelRequest(socket, async (target, source) => { cancelled.push(`${target} ${source}`); return true })
+    client(socket, 'local:window')
+    socket.registerLocalClient('local:tool', { sendFrame: () => true, sendBinary: () => true }, { tool: true })
+    socket.handleLocalFrame('local:window', { type: 'cancel', payload: { agentId: 'a1' } })
+    socket.handleLocalFrame('local:tool', { type: 'cancel', payload: { agentId: 'a2', source: 'device' } })
+    await settle()
+    expect(cancelled).toEqual(['a1 app', 'a2 program'])
+  })
+
   it('holds requests until it is opened, then dispatches them in the order they came', async () => {
     const socket = relaySocket('fixture')
     socket.holdRequests()

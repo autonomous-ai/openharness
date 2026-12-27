@@ -361,7 +361,7 @@ describe('the core\'s doors, across the link', () => {
     // A Stop says whether it did what was asked: one the core did not answer, as its link broke, did not.
     for (const [answer, ok] of [[{ ok: true }, true], [{ ok: false }, false], [{ error: 'QUERY_FAILED' }, false], [new Error('the core went away'), false]] as const) {
       f.answer('stop', answer)
-      expect(await api.turns.stop('a1')).toBe(ok)
+      expect(await api.turns.stop('a1', 'device')).toBe(ok)
       expect(f.queries.at(-1)).toEqual(['stop', { agentId: 'a1' }])
     }
     // The account through the link every service in its own process uses (services/accountLink.ts).
@@ -400,7 +400,7 @@ describe('the core\'s doors, across the link', () => {
     // Gone from the core: told nothing, and a bridge's ask says it did not go.
     f.options().onDisconnected!()
     api.turns.send('a1', 'lost')
-    expect(await api.turns.stop('a1')).toBe(false)
+    expect(await api.turns.stop('a1', 'device')).toBe(false)
     expect(api.clients.sendToWindow('w1', { type: 'dial_form', payload: {} })).toBe(false)
     expect(f.notices).toHaveLength(7)
   })

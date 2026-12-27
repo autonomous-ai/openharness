@@ -297,7 +297,8 @@ export class DeviceFleet implements MachineFleet {
       const timer = setTimeout(() => ended(true), STOP_ANSWER_MS)
       timer.unref?.()
       this.stops.set(requestId, { machineId, ended })
-      this.tagged(machineId, { type: 'cancel', payload: { agentId, requestId } })
+      // A dial's press, routed: the computer it reaches reads whose it was (core/turns/cancel.ts, #6252).
+      this.tagged(machineId, { type: 'cancel', payload: { agentId, requestId, source: 'device' } })
     })
   }
 

@@ -1653,7 +1653,8 @@ describe('the dial\'s host, wired to the core', () => {
     await w.listModels!('a1')
     await w.forkAgent!('a1')
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
-    expect(core.turns.stop).toHaveBeenCalledWith('a1')
+    // The USB dial's Stop, the person's own (#6252).
+    expect(core.turns.stop).toHaveBeenCalledWith('a1', 'device')
     expect(core.questions.answer).toHaveBeenCalledWith('a1', 'r1', { q: 'Coffee' })
     expect(core.questions.answerReviewed).toHaveBeenCalledWith({ agentId: 'a1' })
     expect(core.turns.recent).toHaveBeenCalledWith('a1', 3)

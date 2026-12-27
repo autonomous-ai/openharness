@@ -117,7 +117,7 @@ export async function answerExperimentQuery(core: Core, experiments: ReadonlySet
       return { ...await core.agents.create(request) }
     }
     case 'stop_turn':
-      return { ok: !!text(payload.agentId) && await core.turns.stop(text(payload.agentId)) }
+      return { ok: !!text(payload.agentId) && await core.turns.stop(text(payload.agentId), 'program') }
     case 'windows': {
       const frame = payload.frame as Payload | undefined
       // A change notice and nothing else: what the windows hear from the core itself is the core's to say.

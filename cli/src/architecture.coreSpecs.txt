@@ -142,6 +142,7 @@ core/agents/retarget.spec.ts
 core/agents/swap.spec.ts
 core/agents/update.spec.ts
 core/api.spec.ts
+core/appPuts.spec.ts
 core/browserStreams.spec.ts
 core/cardText.spec.ts
 core/cloudLink.spec.ts
@@ -392,6 +393,7 @@ engines/kit/nativeInstallProcess.spec.ts
 engines/kit/nativeLaunchGuard.spec.ts
 engines/kit/nativeMutationDispatch.spec.ts
 engines/kit/nativePaths.windows.spec.ts
+engines/kit/nativeSubmission.spec.ts
 engines/kit/nativeVersion.spec.ts
 engines/kit/notifyHooks.spec.ts
 engines/kit/pane.spec.ts
@@ -409,6 +411,7 @@ engines/kit/sessionLocation.spec.ts
 engines/kit/statusLine.spec.ts
 engines/kit/storePool.spec.ts
 engines/kit/storeSource.spec.ts
+engines/kit/submission.spec.ts
 engines/kit/terminalRecord.spec.ts
 engines/kit/transcriptDiscovery.spec.ts
 engines/kit/transcriptOpen.guard.spec.ts
@@ -496,6 +499,7 @@ gateway/accountHttp.spec.ts
 gateway/gateway.spec.ts
 gateway/gatewayProcess.spec.ts
 gateway/hoursAway.spec.ts
+gateway/keptUploads.spec.ts
 gateway/keyRoutes.spec.ts
 gateway/productUsage.spec.ts
 gateway/remoteShare.spec.ts
@@ -733,6 +737,7 @@ lib/machineHardware.spec.ts
 lib/machineMcp.spec.ts
 lib/machineNames.spec.ts
 lib/messageHold.spec.ts
+lib/messagePictures.spec.ts
 lib/mountView.spec.ts
 lib/nativeConsumers.golden.spec.ts
 lib/nativeConversation.probe.spec.ts
