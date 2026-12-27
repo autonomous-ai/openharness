@@ -2051,7 +2051,8 @@ the window's reset, when the figure is `—`. Percentages use neutral ink below
 5-hour one too, or its 5-hour window or week is spent, says `Limited` in place of its percent, in `usageCritical`, until the later reset; its tooltip is as
 above. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
-is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
+is gone its figure is `—`, and its tooltip says `Work's folder is gone.` and nothing else; while somebody is signed in to
+another account of the engine on any of the person's computers, those follow it as in any control. Color only the value; retain
 provider artwork. Omit an engine nobody is signed in to on any of the person's computers. Compact widths preserve
 whole account controls and expose overflow through `+N`.
 

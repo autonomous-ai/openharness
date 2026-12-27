@@ -279,10 +279,15 @@ class WorkspaceSubscriptionUsage {
         now: now,
       );
       final first = groups.first.first, account = first.account;
-      // Agents don't start on it: what it has used elsewhere says nothing here.
+      // Agents don't start on it: what it has used elsewhere says nothing here, and its folder being gone is all there is
+      // to say of it. The engine's other accounts follow it as in any control, while somebody is signed in to one.
       final gone = first.inUse && account.state == AccountState.missing;
-      // No agent starts on it: its folder being gone is all there is to say.
-      if (gone) {
+      if (gone &&
+          groups.every(
+            (group) => group.every(
+              (each) => identical(each, first) || each.on.isEmpty,
+            ),
+          )) {
         accounts.add(of(first, id: engine.name, name: engine.label));
         continue;
       }
@@ -305,7 +310,9 @@ class WorkspaceSubscriptionUsage {
                 joined: each,
                 figure: of(each),
                 // Of one person's several, each with what Settings says of it beside its name: never the email.
-                title: group.length == 1
+                title: gone && identical(each, first)
+                    ? null
+                    : group.length == 1
                     ? each.name
                     : [each.name, ?_about(each.account)].join(' · '),
               ),
@@ -313,19 +320,15 @@ class WorkspaceSubscriptionUsage {
       ];
       // Named as its row is, with what its row says of it, and of each other account of its person.
       WorkspaceUsageFigure named(List<_Shown> group) {
-        final each = group.first.figure;
+        final (:figure, :title, joined: _) = group.first;
         return (
-          figure: each.figure,
-          tone: each.tone,
-          label:
-              '${each.name}, ${WorkspaceSubscriptionAccount.isPercent(each.figure) ? '${each.figure} used' : each.note}',
-          tooltip: [
-            for (final (:joined, :figure, :title) in group) ...[
-              '$title · ${figure.note}',
-              ?figure.read,
-              ..._where(joined),
-            ],
-          ].join('\n'),
+          figure: figure.figure,
+          tone: figure.tone,
+          label: title == null
+              ? figure.note!
+              : '${figure.name}, ${WorkspaceSubscriptionAccount.isPercent(figure.figure) ? '${figure.figure} used' : figure.note}',
+          tooltip: [for (final each in group) ..._lines(each, ' · ')]
+              .join('\n'),
         );
       }
 
@@ -339,11 +342,7 @@ class WorkspaceSubscriptionUsage {
           tone: figure.tone,
           limits: [
             for (final group in shown)
-              for (final (:joined, :figure, :title) in group) ...[
-                '$title — ${figure.note}',
-                ?figure.read,
-                ..._where(joined),
-              ],
+              for (final each in group) ..._lines(each, ' — '),
           ],
           perAccount: [
             for (final group in shown.take(
@@ -361,6 +360,14 @@ class WorkspaceSubscriptionUsage {
       );
     }
     return WorkspaceSubscriptionUsage._(List.unmodifiable(accounts));
+  }
+
+  /// What a control says of [shown]: its title and note with [between] them, how old its figure is, and where it is; only
+  /// the note of one with no title.
+  static List<String> _lines(_Shown shown, String between) {
+    final (:joined, :figure, :title) = shown;
+    if (title == null) return [?figure.note];
+    return ['$title$between${figure.note}', ?figure.read, ..._where(joined)];
   }
 
   /// [group], one person's accounts, the figure's first: the one new agents use here, else the most used as of [now].
@@ -470,11 +477,12 @@ class WorkspaceSubscriptionUsage {
   };
 }
 
-/// One account of a figure, with what its control says of it and what it is called there.
+/// One account of a figure, with what its control says of it and what it is called there; no title: the account in use
+/// here whose folder is gone, of which its note says it all.
 typedef _Shown = ({
   JoinedAccount joined,
   WorkspaceSubscriptionAccount figure,
-  String title,
+  String? title,
 });
 
 typedef _Part = ({
