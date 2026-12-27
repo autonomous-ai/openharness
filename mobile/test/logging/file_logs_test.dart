@@ -156,6 +156,33 @@ void main() {
       );
     });
 
+    test('a record is one line, each break in it marked, its stack below', () {
+      log.warn('desk', 'one\ntwo', error: 'three\r\nfour');
+      log.failure('flutter', 'threw', error: 'x\nat 1');
+      // The same first line is the same burst, whatever is below it.
+      log.failure('flutter', 'threw', error: 'x\nat 2');
+
+      expect(lines(), [
+        '[2026-09-27 09:05:07] WARN  desk    one ⏎ two  err=three ⏎ four',
+        '[2026-09-27 09:05:07] ERROR flutter threw  err=x ⏎ at 1',
+      ]);
+    });
+
+    test('a masked value still ends where its line did', () {
+      log.warn('api', 'code: 4829\nerrno = 61');
+      log.warn('api', 'code: {4829\nerrno = 61');
+      log.warn('api', 'https://h.invalid/a?b=4829\nerrno = 61');
+
+      expect(lines(), [
+        for (final text in [
+          'code: <redacted>',
+          'code: <redacted>',
+          'https://h.invalid/a?b=<redacted>',
+        ])
+          '[2026-09-27 09:05:07] WARN  api     $text ⏎ errno = 61',
+      ]);
+    });
+
     test('lower levels are said once by choice and never filtered', () {
       log.warn('ws', 'redialling');
       log.warn('ws', 'redialling');

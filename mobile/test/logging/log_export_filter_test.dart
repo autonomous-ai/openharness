@@ -144,9 +144,21 @@ void main() {
       );
       expect(out[2], startsWith('$_at WARN  voice   retry failed  err='));
       expect(out[2], contains('DioException [connection error]: '));
-      expect(out[3], startsWith('Error: SocketException: Connection refused'));
-      expect(out[3], contains('errno = 61'));
-      expect(out, hasLength(4));
+      expect(
+        out[2],
+        contains(' SocketException: Connection refused (OS Error: '),
+      );
+      expect(out[2], contains('errno = 61'));
+      expect(out, hasLength(3));
+    });
+
+    test('the take of a day written before a record was one line', () {
+      final out = _filtered([
+        '$_at WARN  voice   retry failed  err=DioException [connection error]: zorblat',
+        'Error: SocketException: Connection refused (OS Error: Connection refused, errno = 61), address = zorblat',
+      ]);
+      expect(out[1], startsWith('Error: SocketException: Connection refused'));
+      expect(out[1], contains('errno = 61'));
     });
 
     test('the 503, and a request that never landed', () async {
@@ -512,7 +524,7 @@ void main() {
         );
       }, filter);
       expect(out, ['$_at DEBUG ws      ↓ agent_updated {id: $_id}']);
-      expect(filter.errorTextLines, 2);
+      expect(filter.errorTextLines, 0);
     });
 
     test('what is no frame of ours is blanked', () async {
@@ -784,16 +796,105 @@ void main() {
         error: const FormatException('Unexpected character', 'zorblat', 2),
         stackTrace: StackTrace.fromString(stack),
       );
-      log.warn('desk', 'read failed: x\nError: zorblat');
     }, filter);
     expect(out, [
       '$_at ERROR async   uncaught  err=FormatException',
       for (final frame in stack.split('\n').take(4)) '    $frame',
-      '$_at WARN  desk    read failed: <…>',
     ]);
-    // The source, its caret and the empty line after it, the three that are no frames, and the text below a failed read.
-    expect(filter.errorTextLines, 7);
+    // The three that are no frames.
+    expect(filter.errorTextLines, 3);
   });
+
+  test('a line break in a text plants no line and no frame', () async {
+    for (final end in [
+      '\n',
+      '\r\n',
+      '\r',
+      '\v',
+      '\f',
+      '\x85',
+      '\u2028',
+      '\u2029',
+    ]) {
+      final planted =
+          'x$end    #0      Zorblat.owes.me/500 (package:harness_mobile/a.dart:1)'
+          '$end$_at INFO  app     zorblat';
+      const real =
+          '    #0      _HomeState.build (package:harness_mobile/phone/agent_home.dart:12:3)';
+      final lines = await _written((log) {
+        log.failure(
+          'async',
+          'uncaught',
+          error: planted,
+          stackTrace: StackTrace.fromString(real.trimLeft()),
+        );
+        log.failure('async', planted);
+        log.warn('desk', 'read failed: $planted');
+      });
+      expect(lines, hasLength(4), reason: jsonEncode(end));
+      // A reader sees where the break was.
+      expect(lines.first, contains('  err=x ⏎     #0      Zorblat'));
+      expect(_filtered([lines[0], lines[1], lines[3]]), [
+        // A time is a number an error keeps.
+        '$_at ERROR async   uncaught  err=<…> 10:00:00<…>',
+        real,
+        '$_at WARN  desk    read failed: <…> 10:00:00<…>',
+      ]);
+    }
+  });
+
+  test(
+    'an error under dio keeps its type and errno, its text only its type',
+    () async {
+      final out = await _message(
+        (log) => log.failure(
+          'async',
+          'uncaught',
+          error: DioException(
+            requestOptions: request,
+            error: const FormatException(
+              'zorblat',
+              '{"zorblat": 1}\nzorblat',
+              3,
+            ),
+          ),
+        ),
+      );
+      expect(out, startsWith('uncaught  err=DioException [unknown]: '));
+      expect(out, endsWith(' FormatException'));
+    },
+  );
+
+  test(
+    "a frame is kept only from Dart's, Flutter's or this app's own code",
+    () {
+      final kept = [
+        '    #0      f (dart:async/future.dart:419:7)',
+        for (final package in [
+          'harness_mobile',
+          'flutter',
+          'dio',
+          'web_socket_channel',
+          'xterm',
+          'flutter_riverpod',
+        ])
+          '    #1      f (package:$package/src/a.dart:1:2)',
+      ];
+      final filter = LogExportFilter();
+      final head = '$_at ERROR async   uncaught';
+      expect(
+        _filtered([
+          head,
+          ...kept,
+          '    #2      Zorblat.owes.me/500 (package:a/Users/zorblat/Q4.dart:1)',
+          '    #3      Bob.owes.me/500 (package:flutters/a.dart:1)',
+          '    #4      Bob.owes.me/500 (package:flutter)',
+        ], filter),
+        [head, ...kept],
+      );
+      expect(filter.errorTextLines, 3);
+    },
+  );
 
   test('a code masked on disk stays masked', () async {
     final lines = await _written(
