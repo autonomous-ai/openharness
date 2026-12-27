@@ -2072,7 +2072,7 @@ test("an id of another shape in the store's answer stops the run at its step, na
     });
     const res = await go(r, args(r, ...extra));
     refused(res, '4 save', BAD_IDS[0]);
-    assert.equal(res.reqs.filter((q) => q.path.startsWith('/v1/appStoreVersions/ver-live')).length, 0);
+    assert.equal(res.reqs.filter((q) => q.path.startsWith('/v1/appStoreVersions/ver-live/appScreenshots')).length, 0);
     assert.equal(res.writes.length, 0);
   }
   // A picture's id in the answer to its reservation, the next write's path.

@@ -61,7 +61,6 @@ const IN_FLIGHT = new Set([
 // The states in which a version can still be filled in: "being prepared".
 const EDITABLE = new Set(['PREPARE_FOR_SUBMISSION', 'DEVELOPER_REJECTED', 'REJECTED', 'METADATA_REJECTED', 'INVALID_BINARY']);
 const ON_SALE = 'READY_FOR_DISTRIBUTION';
-const OPEN_SUBMISSION = ['READY_FOR_REVIEW', 'WAITING_FOR_REVIEW', 'IN_REVIEW', 'UNRESOLVED_ISSUES', 'CANCELING', 'COMPLETING'];
 
 const USAGE = `Submits an iPhone version to the App Store, step by step, each step read back.
 
@@ -108,11 +107,31 @@ type Resource = { type: string; id: string; attributes?: any; relationships?: an
 type Picture = { name: string; bytes: Buffer; md5: string; width: number; height: number };
 type Creds = { keyId: string; issuerId: string; key: KeyObject };
 
+// A path and query on the store, built only by route.
+class Route {
+  where: string;
+  constructor(where: string) {
+    this.where = where;
+  }
+}
+
+// The store's ids go into the paths and queries of later requests, and one of another shape ('../x',
+// '%2e%2e', '?', '#') would send a request somewhere else: a set's id of '../appStoreVersions/<id>'
+// turns its DELETE into one of a version. So every value a path holds goes through here, and the
+// client takes no other path. A value starts with a letter or digit, so it is never a '.' or '..'
+// segment; the dots of a build number or the bundle id may follow.
+const VALUE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/;
+
+function route(parts: TemplateStringsArray, ...values: unknown[]): Route {
+  if (!values.every((v) => typeof v === 'string' && VALUE.test(v))) stop('the store sent an id of another shape; not used');
+  return new Route(String.raw(parts, ...values));
+}
+
 type Api = {
-  get(where: string): Promise<{ data: any; included?: Resource[] }>;
-  all(where: string): Promise<{ data: Resource[]; included: Resource[] }>;
-  one(where: string): Promise<Resource | null>;
-  write(method: string, where: string, body?: unknown): Promise<{ data: any } | null>;
+  get(where: Route): Promise<{ data: any; included?: Resource[] }>;
+  all(where: Route): Promise<{ data: Resource[]; included: Resource[] }>;
+  one(where: Route): Promise<Resource | null>;
+  write(method: string, where: Route, body?: unknown): Promise<{ data: any } | null>;
 };
 
 type Ctx = {
@@ -302,11 +321,10 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
     }
     return token;
   };
-  const urlOf = (where: string) => (where.startsWith('/') ? `${baseUrl}${where}` : where);
-  // A path holds ids the store sent: it is printed as it was asked for, encoded, never raw.
-  const pathOf = (where: string) => new URL(urlOf(where)).pathname;
-  async function call(method: string, where: string, body?: unknown, emptyIf404 = false): Promise<any> {
-    const url = urlOf(where);
+  const urlOf = (where: Route) => `${baseUrl}${where.where}`;
+  // A next link is the store's own: its path is printed as it was asked for, encoded, never raw.
+  const pathOf = (url: string) => new URL(url).pathname;
+  async function call(method: string, url: string, body?: unknown, emptyIf404 = false): Promise<any> {
     // The token goes to the store's own address only, whatever a next link names.
     if (!url.startsWith(`${baseUrl}/`)) stop('the store pointed at another address; not followed');
     const name = `${method} ${pathOf(url)}`;
@@ -349,15 +367,16 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
     }
   }
   return {
-    get: (where) => call('GET', where),
+    get: (where) => call('GET', urlOf(where)),
     async all(where) {
       const data: Resource[] = [];
       const included: Resource[] = [];
-      let next: string | undefined = where;
+      const first = urlOf(where);
+      let next: string | undefined = first;
       for (let i = 0; next; i++) {
-        if (i === MAX_PAGES) stop(`more than ${MAX_PAGES} pages at ${pathOf(where)}`);
+        if (i === MAX_PAGES) stop(`more than ${MAX_PAGES} pages at ${pathOf(first)}`);
         const doc = await call('GET', next);
-        if (doc.data.length > MAX_PAGE_ROWS || (doc.included?.length ?? 0) > MAX_PAGE_ROWS) stop(`more than ${MAX_PAGE_ROWS} rows in a page at ${pathOf(where)}`);
+        if (doc.data.length > MAX_PAGE_ROWS || (doc.included?.length ?? 0) > MAX_PAGE_ROWS) stop(`more than ${MAX_PAGE_ROWS} rows in a page at ${pathOf(first)}`);
         data.push(...doc.data);
         included.push(...(doc.included ?? []));
         next = doc.links?.next;
@@ -366,8 +385,8 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
     },
     // A to-one with nothing in it: the docs don't say whether the store answers data null or 404,
     // so both read as none.
-    one: async (where) => (await call('GET', where, undefined, true))?.data ?? null,
-    write: (method, where, body) => call(method, where, body),
+    one: async (where) => (await call('GET', urlOf(where), undefined, true))?.data ?? null,
+    write: (method, where, body) => call(method, urlOf(where), body),
   };
 }
 
@@ -513,11 +532,11 @@ function readPictures(dir: string): Map<string, Picture[]> {
 const stateOf = (v: Resource): string => v.attributes.appVersionState;
 
 async function versionsOf(ctx: Ctx, appId: string): Promise<Resource[]> {
-  return (await ctx.api.all(`/v1/apps/${appId}/appStoreVersions?filter[platform]=IOS&limit=200`)).data;
+  return (await ctx.api.all(route`/v1/apps/${appId}/appStoreVersions?filter[platform]=IOS&limit=200`)).data;
 }
 
 async function localizations(ctx: Ctx, versionId: string | undefined): Promise<Resource[]> {
-  return versionId ? (await ctx.api.all(`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations?limit=200`)).data : [];
+  return versionId ? (await ctx.api.all(route`/v1/appStoreVersions/${versionId}/appStoreVersionLocalizations?limit=200`)).data : [];
 }
 
 async function localization(ctx: Ctx, versionId: string | undefined): Promise<Resource | undefined> {
@@ -527,27 +546,27 @@ async function localization(ctx: Ctx, versionId: string | undefined): Promise<Re
 // Every set is read here, and its display type names a folder of the saved state: one of another
 // shape ('../..') could reach outside it, so it is refused before any use.
 async function setsOf(ctx: Ctx, localizationId: string): Promise<Resource[]> {
-  const sets = (await ctx.api.all(`/v1/appStoreVersionLocalizations/${localizationId}/appScreenshotSets?limit=200`)).data;
+  const sets = (await ctx.api.all(route`/v1/appStoreVersionLocalizations/${localizationId}/appScreenshotSets?limit=200`)).data;
   if (!sets.every((s) => /^[A-Z0-9_]+$/.test(String(s.attributes?.screenshotDisplayType)))) stop('the store named a display type of another shape; not used');
   return sets;
 }
 
 // A set's pictures, in the order the store shows them.
 async function picturesIn(ctx: Ctx, setId: string): Promise<Resource[]> {
-  return (await ctx.api.all(`/v1/appScreenshotSets/${setId}/appScreenshots?limit=200`)).data;
+  return (await ctx.api.all(route`/v1/appScreenshotSets/${setId}/appScreenshots?limit=200`)).data;
 }
 
 async function reviewDetail(ctx: Ctx, versionId: string | undefined): Promise<Resource | null> {
-  return versionId ? ctx.api.one(`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`) : null;
+  return versionId ? ctx.api.one(route`/v1/appStoreVersions/${versionId}/appStoreReviewDetail`) : null;
 }
 
+// A submission in any of these states is open.
 async function openSubmissions(ctx: Ctx, appId: string): Promise<Resource[]> {
-  const states = OPEN_SUBMISSION.join(',');
-  return (await ctx.api.all(`/v1/reviewSubmissions?filter[app]=${appId}&filter[platform]=IOS&filter[state]=${states}&limit=200`)).data;
+  return (await ctx.api.all(route`/v1/reviewSubmissions?filter[app]=${appId}&filter[platform]=IOS&filter[state]=READY_FOR_REVIEW,WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES,CANCELING,COMPLETING&limit=200`)).data;
 }
 
 async function itemsOf(ctx: Ctx, submissionId: string): Promise<Resource[]> {
-  return (await ctx.api.all(`/v1/reviewSubmissions/${submissionId}/items?include=appStoreVersion&limit=200`)).data;
+  return (await ctx.api.all(route`/v1/reviewSubmissions/${submissionId}/items?include=appStoreVersion&limit=200`)).data;
 }
 
 // -- the steps ------------------------------------------------------------------------------------
@@ -564,7 +583,7 @@ async function submitVersion(ctx: Ctx, a: Args, home: string, now: () => number)
 
   ctx.at.step = 'app';
   // The docs don't say the filter matches exactly: only the bundle id itself counts.
-  const app = (await api.all(`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data.find((x) => x.attributes?.bundleId === BUNDLE_ID);
+  const app = (await api.all(route`/v1/apps?filter[bundleId]=${BUNDLE_ID}`)).data.find((x) => x.attributes?.bundleId === BUNDLE_ID);
   if (!app) stop(`no app ${BUNDLE_ID}`);
 
   const territories = await countriesStep(ctx, app.id, countries);
@@ -612,9 +631,9 @@ async function readAgain(ctx: Ctx, versionId: string, want: {
   notes?: string;
 }): Promise<void> {
   const differ: string[] = [];
-  const v = (await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data;
+  const v = (await ctx.api.get(route`/v1/appStoreVersions/${versionId}`)).data;
   if (v.attributes.releaseType !== want.releaseType) differ.push(`the release choice is ${plain(v.attributes.releaseType)}`);
-  if ((await ctx.api.one(`/v1/appStoreVersions/${versionId}/build`))?.id !== want.buildId) differ.push('another build is on it');
+  if ((await ctx.api.one(route`/v1/appStoreVersions/${versionId}/build`))?.id !== want.buildId) differ.push('another build is on it');
   const all = await localizations(ctx, versionId);
   const others = all.map((l) => l.attributes.locale).filter((l) => l !== LOCALE);
   if (others.length) differ.push(`it has texts in ${plain(others.join(', '))}`);
@@ -641,10 +660,10 @@ async function readAgain(ctx: Ctx, versionId: string, want: {
 
 async function countriesStep(ctx: Ctx, appId: string, file: Map<string, boolean>): Promise<{ on: number; total: number }> {
   ctx.at.step = '1 countries';
-  const availability = await ctx.api.one(`/v1/apps/${appId}/appAvailabilityV2`);
+  const availability = await ctx.api.one(route`/v1/apps/${appId}/appAvailabilityV2`);
   if (!availability) stop('the app has no availability on the store; set its countries on the website once, then run again');
   ctx.log(`1 countries: later countries stay on: ${availability.attributes.availableInNewTerritories ? 'yes' : 'no'}`);
-  const rows = await ctx.api.all(`/v2/appAvailabilities/${availability.id}/territoryAvailabilities?include=territory&limit=50`);
+  const rows = await ctx.api.all(route`/v2/appAvailabilities/${availability.id}/territoryAvailabilities?include=territory&limit=50`);
   const store = new Map<string, boolean>(rows.data.map((r) => [r.relationships.territory.data.id, r.attributes.available === true]));
   const onOff = (on: boolean | undefined) => (on ? 'on' : 'off');
   const differ: string[] = [];
@@ -662,7 +681,7 @@ async function countriesStep(ctx: Ctx, appId: string, file: Map<string, boolean>
 // Exactly the build asked for, never "the newest": another number or version is a refusal.
 async function buildStep(ctx: Ctx, appId: string, version: string, number: string): Promise<string> {
   ctx.at.step = '2 build';
-  const res = await ctx.api.all(`/v1/builds?filter[app]=${appId}&filter[version]=${number}&include=preReleaseVersion&limit=200`);
+  const res = await ctx.api.all(route`/v1/builds?filter[app]=${appId}&filter[version]=${number}&include=preReleaseVersion&limit=200`);
   const versionOf = (b: Resource): string | undefined => {
     const id = b.relationships?.preReleaseVersion?.data?.id;
     return res.included.find((i) => i.type === 'preReleaseVersions' && i.id === id)?.attributes?.version;
@@ -766,7 +785,7 @@ async function saveStep(ctx: Ctx, from: Resource | undefined, home: string, vers
     pictures[type] = saved;
   }
   const texts = loc ? Object.fromEntries(Object.keys(TEXT_FILES).map((k) => [k, loc.attributes[k] ?? null])) : null;
-  const build = from ? await ctx.api.one(`/v1/appStoreVersions/${from.id}/build`) : null;
+  const build = from ? await ctx.api.one(route`/v1/appStoreVersions/${from.id}/build`) : null;
   const state = {
     id: from?.id ?? null,
     version: from?.attributes.versionString ?? null,
@@ -798,7 +817,7 @@ async function recordStep(ctx: Ctx, appId: string, version: string, record: Reso
       ctx.log(`5 record: would rename ${was} to ${version}`);
       return record.id;
     }
-    const id = await change(ctx, `the record renamed ${version}`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${record.id}`, {
+    const id = await change(ctx, `the record renamed ${version}`, () => ctx.api.write('PATCH', route`/v1/appStoreVersions/${record.id}`, {
       data: { type: 'appStoreVersions', id: record.id, attributes: { versionString: version } },
     }), lookFor);
     ctx.log(`5 record: ${was} renamed ${version}`);
@@ -808,7 +827,7 @@ async function recordStep(ctx: Ctx, appId: string, version: string, record: Reso
     ctx.log(`5 record: would make ${version}`);
     return undefined;
   }
-  const id = await change(ctx, `a new record ${version}`, () => ctx.api.write('POST', '/v1/appStoreVersions', {
+  const id = await change(ctx, `a new record ${version}`, () => ctx.api.write('POST', route`/v1/appStoreVersions`, {
     data: {
       type: 'appStoreVersions', attributes: { platform: 'IOS', versionString: version, releaseType },
       relationships: { app: { data: { type: 'apps', id: appId } } },
@@ -832,11 +851,11 @@ async function demoSignInStep(ctx: Ctx, versionId: string, version: string): Pro
 
 async function releaseStep(ctx: Ctx, versionId: string | undefined, wanted: string): Promise<void> {
   ctx.at.step = '6 release';
-  const read = async () => (versionId ? (await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data.attributes.releaseType : undefined);
+  const read = async () => (versionId ? (await ctx.api.get(route`/v1/appStoreVersions/${versionId}`)).data.attributes.releaseType : undefined);
   const stands = await read();
   if (stands === wanted) return ctx.log(`6 release: ${wanted}`);
   if (ctx.dry) return ctx.log(`6 release: would be ${wanted} (stands: ${plain(stands ?? 'none')})`);
-  await change(ctx, `the release choice ${wanted}`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${versionId}`, {
+  await change(ctx, `the release choice ${wanted}`, () => ctx.api.write('PATCH', route`/v1/appStoreVersions/${versionId}`, {
     data: { type: 'appStoreVersions', id: versionId, attributes: { releaseType: wanted } },
   }), async () => yes((await read()) === wanted));
   ctx.log(`6 release: ${wanted}, read back`);
@@ -844,10 +863,10 @@ async function releaseStep(ctx: Ctx, versionId: string | undefined, wanted: stri
 
 async function buildOnRecordStep(ctx: Ctx, versionId: string | undefined, buildId: string, number: string): Promise<void> {
   ctx.at.step = '7 build on the record';
-  const read = async () => (versionId ? (await ctx.api.one(`/v1/appStoreVersions/${versionId}/build`))?.id : undefined);
+  const read = async () => (versionId ? (await ctx.api.one(route`/v1/appStoreVersions/${versionId}/build`))?.id : undefined);
   if ((await read()) === buildId) return ctx.log(`7 build on the record: ${number}`);
   if (ctx.dry) return ctx.log(`7 build on the record: would be ${number}`);
-  await change(ctx, `build ${number} on the record`, () => ctx.api.write('PATCH', `/v1/appStoreVersions/${versionId}/relationships/build`, {
+  await change(ctx, `build ${number} on the record`, () => ctx.api.write('PATCH', route`/v1/appStoreVersions/${versionId}/relationships/build`, {
     data: { type: 'builds', id: buildId },
   }), async () => yes((await read()) === buildId));
   ctx.log(`7 build on the record: ${number}, read back`);
@@ -883,7 +902,7 @@ async function textsStep(ctx: Ctx, versionId: string | undefined, fromLive: bool
   // A store that keeps a text otherwise than sent never shows it: giving up says what it holds.
   let held: Resource | undefined;
   try {
-    await change(ctx, `the texts ${differ.join(', ')}`, () => ctx.api.write('PATCH', `/v1/appStoreVersionLocalizations/${id}`, {
+    await change(ctx, `the texts ${differ.join(', ')}`, () => ctx.api.write('PATCH', route`/v1/appStoreVersionLocalizations/${id}`, {
       data: { type: 'appStoreVersionLocalizations', id, attributes: Object.fromEntries(differ.map((k) => [k, texts[k]])) },
     }), async () => {
       held = await localization(ctx, versionId);
@@ -956,7 +975,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
   for (const p of plans) {
     for (const shot of p.unfinished) await removePicture(ctx, p.type, p.setId as string, shot);
     if (p.ids.every(Boolean)) continue;
-    p.setId ??= await change(ctx, `the ${p.type} set`, () => ctx.api.write('POST', '/v1/appScreenshotSets', {
+    p.setId ??= await change(ctx, `the ${p.type} set`, () => ctx.api.write('POST', route`/v1/appScreenshotSets`, {
       data: {
         type: 'appScreenshotSets', attributes: { screenshotDisplayType: p.type },
         relationships: { appStoreVersionLocalization: { data: { type: 'appStoreVersionLocalizations', id: locId } } },
@@ -971,14 +990,14 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
     for (const shot of p.old) await removePicture(ctx, p.type, setId, shot);
     const order = p.ids.join();
     if ((await picturesIn(ctx, setId)).map((s) => s.id).join() !== order) {
-      await change(ctx, `${p.type} in the folder's order`, () => ctx.api.write('PATCH', `/v1/appScreenshotSets/${setId}/relationships/appScreenshots`, {
+      await change(ctx, `${p.type} in the folder's order`, () => ctx.api.write('PATCH', route`/v1/appScreenshotSets/${setId}/relationships/appScreenshots`, {
         data: p.ids.map((id) => ({ type: 'appScreenshots', id })),
       }), async () => yes((await picturesIn(ctx, setId)).map((s) => s.id).join() === order));
     }
     ctx.log(`9 pictures: ${p.type}: ${p.files.length} in the folder's order, read back`);
   }
   for (const d of dropped) {
-    await change(ctx, `the ${d.type} set removed`, () => ctx.api.write('DELETE', `/v1/appScreenshotSets/${d.id}`),
+    await change(ctx, `the ${d.type} set removed`, () => ctx.api.write('DELETE', route`/v1/appScreenshotSets/${d.id}`),
       async () => yes(!(await setsOf(ctx, locId)).some((s) => s.id === d.id)));
     ctx.log(`9 pictures: ${d.type}: removed`);
   }
@@ -986,7 +1005,7 @@ async function picturesStep(ctx: Ctx, versionId: string | undefined, wanted: Map
 }
 
 async function removePicture(ctx: Ctx, type: string, setId: string, shot: Resource): Promise<void> {
-  await change(ctx, `${type}/${plain(shot.attributes.fileName)} removed`, () => ctx.api.write('DELETE', `/v1/appScreenshots/${shot.id}`),
+  await change(ctx, `${type}/${plain(shot.attributes.fileName)} removed`, () => ctx.api.write('DELETE', route`/v1/appScreenshots/${shot.id}`),
     async () => yes(!(await picturesIn(ctx, setId)).some((s) => s.id === shot.id)));
 }
 
@@ -1010,7 +1029,7 @@ async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Pro
   const name = `${type}/${file.name}`;
   let made: Resource;
   try {
-    made = (await ctx.api.write('POST', '/v1/appScreenshots', {
+    made = (await ctx.api.write('POST', route`/v1/appScreenshots`, {
       data: {
         type: 'appScreenshots', attributes: { fileName: file.name, fileSize: file.bytes.length },
         relationships: { appScreenshotSet: { data: { type: 'appScreenshotSets', id: setId } } },
@@ -1029,10 +1048,10 @@ async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Pro
     const headers = Object.fromEntries((op.requestHeaders ?? []).map((h: { name: string; value: string }) => [h.name, h.value]));
     await fileServer(`uploading ${name}`, op.url, { method: op.method, headers, body: file.bytes.subarray(op.offset, op.offset + op.length) });
   }
-  await change(ctx, `${name} COMPLETE`, () => ctx.api.write('PATCH', `/v1/appScreenshots/${made.id}`, {
+  await change(ctx, `${name} COMPLETE`, () => ctx.api.write('PATCH', route`/v1/appScreenshots/${made.id}`, {
     data: { type: 'appScreenshots', id: made.id, attributes: { uploaded: true, sourceFileChecksum: file.md5 } },
   }), async () => {
-    const a = (await ctx.api.get(`/v1/appScreenshots/${made.id}`)).data.attributes;
+    const a = (await ctx.api.get(route`/v1/appScreenshots/${made.id}`)).data.attributes;
     const state = a.assetDeliveryState?.state;
     if (state === 'FAILED') {
       const codes = (a.assetDeliveryState.errors ?? []).map((e: { code?: string }) => e.code).join(', ');
@@ -1059,7 +1078,7 @@ async function notesStep(ctx: Ctx, versionId: string | undefined, notes: string 
   if (ctx.dry) return ctx.log(`${line}, would be written`);
   // The demo sign-in step found these review details on the record.
   const id = (stands as Resource).id;
-  await change(ctx, 'the notes', () => ctx.api.write('PATCH', `/v1/appStoreReviewDetails/${id}`, {
+  await change(ctx, 'the notes', () => ctx.api.write('PATCH', route`/v1/appStoreReviewDetails/${id}`, {
     data: { type: 'appStoreReviewDetails', id, attributes: { notes } },
   }), async () => yes((await reviewDetail(ctx, versionId))?.attributes?.notes === notes));
   ctx.log(`${line}, written, read back`);
@@ -1069,12 +1088,12 @@ async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined
   ctx.at.step = '11 submission';
   if (ctx.dry) return ctx.log('11 submission: would submit for review');
   // Step 3 left no open submission but this run's, so one that shows up after a lost answer is ours.
-  const submissionId = submission?.id ?? await change(ctx, 'a review submission', () => ctx.api.write('POST', '/v1/reviewSubmissions', {
+  const submissionId = submission?.id ?? await change(ctx, 'a review submission', () => ctx.api.write('POST', route`/v1/reviewSubmissions`, {
     data: { type: 'reviewSubmissions', attributes: { platform: 'IOS' }, relationships: { app: { data: { type: 'apps', id: appId } } } },
   }), async () => (await openSubmissions(ctx, appId)).find((s) => s.attributes.state === 'READY_FOR_REVIEW')?.id);
   const holds = async () => yes((await itemsOf(ctx, submissionId)).some((i) => i.relationships?.appStoreVersion?.data?.id === versionId));
   if (!(await holds())) {
-    await change(ctx, `${version} in the submission`, () => ctx.api.write('POST', '/v1/reviewSubmissionItems', {
+    await change(ctx, `${version} in the submission`, () => ctx.api.write('POST', route`/v1/reviewSubmissionItems`, {
       data: {
         type: 'reviewSubmissionItems',
         relationships: {
@@ -1092,7 +1111,7 @@ async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined
   try {
     state = await change(ctx, `${version} submitted`, async () => {
       try {
-        await ctx.api.write('PATCH', `/v1/reviewSubmissions/${submissionId}`, {
+        await ctx.api.write('PATCH', route`/v1/reviewSubmissions/${submissionId}`, {
           data: { type: 'reviewSubmissions', id: submissionId, attributes: { submitted: true } },
         });
       } catch (e) {
@@ -1101,7 +1120,7 @@ async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined
       }
       sent = true;
     }, async () => {
-      const now = stateOf((await ctx.api.get(`/v1/appStoreVersions/${versionId}`)).data);
+      const now = stateOf((await ctx.api.get(route`/v1/appStoreVersions/${versionId}`)).data);
       return IN_FLIGHT.has(now) && now !== 'READY_FOR_REVIEW' ? now : undefined;
     });
   } catch (e) {
