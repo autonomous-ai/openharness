@@ -19,7 +19,7 @@ bool ht_need_proceeds(const ht_need_t *row)
     return row->kind == HT_NEED_CARD && !row->act && !row->where[0];
 }
 // It waits on the person and its page is not on the glass (ht_needs_waiting).
-static bool waits(const ht_need_t *row)
+bool ht_need_waiting(const ht_need_t *row)
 {
     return !ht_need_proceeds(row) && row->state != HT_NEED_OPENED;
 }
@@ -158,7 +158,7 @@ const ht_need_t *ht_needs_due(const ht_needs_t *n, const ht_needs_guard_t *g, bo
     // Over the rest screen any row that waits comes, not only one ahead: a waiting Needs you is never left behind the
     // clock (Diego, 2026-12-17).
     for (int i = 0; i < n->count; i++)
-        if (n->row[i].state == HT_NEED_AHEAD || (g->rest && waits(&n->row[i]))) return &n->row[i];
+        if (n->row[i].state == HT_NEED_AHEAD || (g->rest && ht_need_waiting(&n->row[i]))) return &n->row[i];
     return NULL;
 }
 bool ht_needs_open(ht_needs_t *n, const char *id, bool by_itself, uint32_t now)
@@ -221,7 +221,7 @@ int ht_needs_waiting(const ht_needs_t *n, int *first)
     int count = 0;
     if (first) *first = -1;
     for (int i = 0; i < n->count; i++) {
-        if (!waits(&n->row[i])) continue;
+        if (!ht_need_waiting(&n->row[i])) continue;
         if (first && *first < 0) *first = i;
         count++;
     }

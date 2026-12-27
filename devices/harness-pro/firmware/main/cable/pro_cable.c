@@ -830,31 +830,6 @@ static bool stat_of(const cJSON *p, const char *key, int max, int *out)
     return true;
 }
 
-static bool account_pool(const cJSON *frame, const char *key, struct pod_pool *pool)
-{
-    const cJSON *p = cJSON_GetObjectItemCaseSensitive(frame,key);
-    if (!p) return true;
-    if (!cJSON_IsObject(p) || !stat_of(p,"total",POD_ALLOWANCES_MAX,&pool->total) || pool->total<=0 ||
-        !stat_of(p,"ready",pool->total,&pool->ready) || pool->ready<0 ||
-        !stat_of(p,"limited",pool->total-pool->ready,&pool->limited) || pool->limited<0 ||
-        !stat_of(p,"low",pool->ready,&pool->low) || pool->low<0) return false;
-    const char *reset=str_of(p,"reset");
-    if (reset) copy_cut(pool->reset,sizeof pool->reset,reset);
-    memset(pool->left,-1,sizeof pool->left);
-    const cJSON *left=cJSON_GetObjectItemCaseSensitive(p,"left");
-    if (left) {
-        if (!cJSON_IsArray(left) || cJSON_GetArraySize(left)!=pool->total) return false;
-        const cJSON *value;
-        int i=0;
-        cJSON_ArrayForEach(value,left) {
-            if (!cJSON_IsNumber(value) || value->valueint!=value->valuedouble || value->valueint < -1 ||
-                value->valueint > 100) return false;
-            pool->left[i++]=(int8_t)value->valueint;
-        }
-    }
-    return true;
-}
-
 static void handle_turn_stats(const char *id, const cJSON *p)
 {
     int passed, failed, commits, tin, tout;
@@ -1334,35 +1309,8 @@ static void handle_message(const cJSON *root)
         pro_app_chief_keys(ids, n);
         return;
     }
-    if (!strcmp(t, "chief.live")) {
-        struct pod_live r = {0};
-        if (!account_pool(p,"claudePool",&r.claude_pool) || !account_pool(p,"codexPool",&r.codex_pool)) return;
-        if (!stat_of(p, "claudeLeft", 100, &r.claude_left) || !stat_of(p, "codexLeft", 100, &r.codex_left) ||
-            !stat_of(p, "merged", 200, &r.merged) || !stat_of(p, "failing", 200, &r.failing) ||
-            !stat_of(p, "pending", 200, &r.pending)) return;
-        const char *keys[] = {"claude","codex","claudeReset","codexReset","coverage"};
-        char *fields[] = {r.claude,r.codex,r.claude_reset,r.codex_reset,r.coverage};
-        const size_t caps[] = {sizeof r.claude,sizeof r.codex,sizeof r.claude_reset,sizeof r.codex_reset,
-                               sizeof r.coverage};
-        for (size_t i=0; i<sizeof keys/sizeof keys[0]; i++) {
-            const char *s = str_of(p, keys[i]);
-            if (s) copy_cut(fields[i], caps[i], s);
-        }
-        pro_app_chief_live(&r);
-        return;
-    }
-    if (!strcmp(t, "chief.today")) {
-        int turns, commits, passed, failures, tokens, minutes;
-        if (!stat_of(p, "turns", 0x7fffffff, &turns) || turns < 0 ||
-            !stat_of(p, "commits", 0x7fffffff, &commits) || commits < 0 ||
-            !stat_of(p, "passed", 0x7fffffff, &passed) || passed < 0 ||
-            !stat_of(p, "failures", 0x7fffffff, &failures) || failures < 0 ||
-            !stat_of(p, "tokens", 0x7fffffff, &tokens) || tokens < 0 ||
-            !stat_of(p, "minutes", 180, &minutes) || minutes < 0) return;
-        pro_app_chief_today(turns, commits, passed, failures, tokens, minutes,
-                            str_of(p, "goal"), str_of(p, "review"), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "armed")));
-        return;
-    }
+    // Earlier hosts still send dashboard snapshots. The frame receipt is handled by the transport.
+    if (!strcmp(t,"chief.live") || !strcmp(t,"chief.today")) return;
     if (!strcmp(t, "chief.focus")) {
         int id, count, watched, finished, group;
         const char *kind = str_of(p, "kind");

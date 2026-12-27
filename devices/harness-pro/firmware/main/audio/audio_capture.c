@@ -169,10 +169,10 @@ static void play_tone(unsigned speech)
         size_t count = total - offset;
         if (count > TONE_BLOCK_SAMPLES) count = TONE_BLOCK_SAMPLES;
         if (speech) {
-            // Keep the same volume ceiling as the shipped chime and some additional headroom.
+            // Use the full signed PCM range at the same hardware level as the shipped chime.
             unsigned energy = 0;
             for (size_t i = 0; i < count; i++) {
-                const int sample = s_clip[offset+i] * 3 / 4;
+                const int sample = s_clip[offset+i];
                 s_tone[i] = (int16_t)sample;
                 energy += (unsigned)(sample<0 ? -sample : sample);
             }

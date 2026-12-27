@@ -108,7 +108,7 @@ typedef struct {
     bool touched;
     uint32_t last_touch_ms;
     // The rest screen (#5465, #5553): until a change (pro_app's noticed()), a touch, the dark or a card in its place.
-    bool rest, waiting_for_host;
+    bool rest, waiting_for_host, pairing;
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
     // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is

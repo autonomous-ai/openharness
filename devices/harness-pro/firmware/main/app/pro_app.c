@@ -313,6 +313,7 @@ bool pro_app_chief_ready(void)
     struct pod_chief *c = &s_pod.model.chief;
     if (!c->enabled && s_linked) {
         c->enabled = true;
+        s_pod.pairing = false;
         change();
     }
     const bool greet = !s_greeted && !c->quiet && chief_visible() && !s_pod.down;
@@ -342,38 +343,6 @@ void pro_app_chief_keys(const char *const ids[], int n)
     pro_app_unlock();
 }
 
-void pro_app_chief_live(const struct pod_live *report)
-{
-    pro_app_lock();
-    struct pod_chief *c = &s_pod.model.chief;
-    if (s_linked && c->enabled && !atomic_load(&s_locked)) {
-        c->report = *report;
-        if (c->today && chief_visible()) change();
-    }
-    pro_app_unlock();
-}
-
-void pro_app_chief_today(int turns, int commits, int passed, int failures, int tokens, int minutes,
-                         const char *goal, const char *review, bool armed)
-{
-    pro_app_lock();
-    struct pod_chief *c = &s_pod.model.chief;
-    if (s_linked && c->enabled && !atomic_load(&s_locked)) {
-        struct pod_today *d = &c->day;
-        d->turns = turns;
-        d->commits = commits;
-        d->passed = passed;
-        d->failures = failures;
-        d->tokens = tokens;
-        d->minutes = minutes;
-        d->armed = armed;
-        copy_cut(d->goal, sizeof d->goal, goal);
-        copy_cut(d->review, sizeof d->review, review);
-        if (chief_visible()) change();
-    }
-    pro_app_unlock();
-}
-
 void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
                          const char *row, bool draft, int count, int watched, int finished, int group)
 {
@@ -392,6 +361,7 @@ void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const 
         f->watched = watched;
         f->finished = finished;
         f->group = group;
+        if (c->decisions && !f->draft && !ht_needs_waiting(&s_pod.model.needs,NULL)) c->decisions = false;
         if (chief_visible()) change();
     }
     pro_app_unlock();
@@ -405,7 +375,7 @@ void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *
     struct pod_chief *c = &s_pod.model.chief;
     if (!chief_visible() || c->recording || pro_voice_open()) { pro_app_unlock(); return; }
     if (!strcmp(kind, "chief.cue")) {
-        if (c->today || c->reading || c->thinking || c->quiet || c->proposal || c->chat || c->speaking || s_pod.down || s_pod.talk_after) {
+        if (c->decisions || c->reading || c->thinking || c->quiet || c->proposal || c->chat || c->speaking || s_pod.down || s_pod.talk_after) {
             pro_app_unlock();
             return;
         }
@@ -495,6 +465,7 @@ void pro_app_link(bool up, const char *machine)
         // A drop clears everything the daemon told us: no busy agent outlives its link (owner decision 1), a sweep
         // is abandoned and the next link starts it again from offset 0.
         s_linked = false;
+        s_pod.pairing = true;
         audio_silence();
         s_pod.model.chief = (struct pod_chief){.quiet = s_pod.model.chief.quiet};
         memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
@@ -563,6 +534,8 @@ void pro_app_link_hint(pod_link_hint_t hint)
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open)
 {
     pro_app_lock();
+    // A paired Mac sends chief.ready before its roster or tabs.
+    s_pod.pairing = false;
     pod_model_clock(&s_pod.model, ms());   // a pick's wait is timed on this clock, which otherwise stands still while the glass sleeps
     int m = 0;
     memset(s_info, 0, sizeof s_info);
@@ -590,6 +563,7 @@ void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members
                     const cable_tile_t *tiles, int tile_n)
 {
     pro_app_lock();
+    s_pod.pairing = false;
     pod_model_clock(&s_pod.model, ms());   // the focus echo window is measured on this clock, which otherwise stands still while the glass sleeps
     settle(pod_ui_swarms(&s_pod, items, n, members, selected, tiles, tile_n));   // every frame, changed or not (P12)
     leave();
@@ -899,6 +873,7 @@ void pro_app_needs(const ht_need_t *rows, int count)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     pro_app_lock();
+    s_pod.pairing = false;
     const uint32_t now = ms();
     for (int i = 0; i < count; i++) {
         s_need_rows[i] = rows[i];
@@ -1311,7 +1286,9 @@ bool pro_app_touch(bool down, int x, int y)
         s_pod.model.chief.again_at = 0;
         if (!s_pod.model.chief.recording && !s_pod.model.chief.proposal) s_pod.model.chief.chat = false;
     }
+    const int previous_cols = s_pod.nav.live_cols;
     const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
+    const int cols = s_pod.nav.live_cols;
     const char *chief_op = s_pod.chief_op;
     const uint32_t chief_id = s_pod.chief_id;
     char question[ID_MAX] = {0};
@@ -1322,8 +1299,7 @@ bool pro_app_touch(bool down, int x, int y)
     settle(fx);
     if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
     leave();
-    // Leaving the conversation stops any speech before Today requests fresh readings.
-    if (chief_op && !strcmp(chief_op, "live")) pro_cable_chief("cancel", 0);
+    if (cols && cols!=previous_cols) (void)config_save_columns((uint8_t)cols);
     if (chief_op && !(question[0] ? pro_cable_chief_question(question) : pro_cable_chief(chief_op,chief_id))) {
         pro_app_lock();
         s_pod.model.chief.thinking = false;
@@ -1624,7 +1600,7 @@ void pro_app_tick(void)
     if (chief->speaking && !audio_speaking()) {
         chief->speaking = false;
         const bool alert = chief->cue_focus && chief->cue_focus == chief->focus.id && chief->focus.kind[0];
-        if (chief->audio && !chief->proposal && !s_pod.down && !chief->quiet && !chief->today && chief_visible() &&
+        if (chief->audio && !chief->proposal && !s_pod.down && !chief->quiet && !chief->decisions && chief_visible() &&
             (alert || (chief->chat && chief->text[0]))) {
             chief->chat = true;
             chief->resume_window = false;
@@ -1975,6 +1951,8 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
+    s_pod.nav.live_cols = config_load_columns();
+    s_pod.pairing = true;
     s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     s_dirty = true;
     pro_frame_init();
@@ -2089,6 +2067,7 @@ void pro_app_test_reset(void)
     atomic_store(&s_wake_pending, false);
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
     pod_ui_init(&s_pod);
+    s_pod.nav.live_cols = config_load_columns();
     s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     memset(s_info, 0, sizeof s_info);
     memset(s_busy, 0, sizeof s_busy);

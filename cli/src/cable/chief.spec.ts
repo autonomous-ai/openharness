@@ -42,13 +42,19 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   })
   const reply = vi.fn(async (_words: string) => ({ ok: true }))
   const pin = vi.fn((_row: NeedRow) => reply)
+  const bodies = new Map<string, string>()
   const tabs: Array<{ id: string; name: string; agentIds: string[] }> = []
   const reports = vi.fn(async (_id: string): Promise<string[]> => [])
   const update = vi.fn(async (_id: string): Promise<string | undefined> => undefined)
   const chief: Chief = new Chief(language, {
     stateFile,
     observe,
-    projects: { tabs: () => tabs, selected: () => tabs[0]?.id, reports, update },
+    projects: {
+      tabs: () => tabs,
+      selected: () => tabs[0]?.id,
+      reports: async id => (await reports(id)).map(recap => ({ recap, text: bodies.get(id) ?? '' })),
+      update,
+    },
     name: (id) => agents.find((a) => a.id === id)?.name,
     pin,
     freeGB: async () => disk,
@@ -64,6 +70,7 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   })
   return {
     chief,
+    bodies,
     tabs,
     reports,
     update,
@@ -81,6 +88,150 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
 }
 afterEach(() => vi.useRealTimers())
 describe('Chief', () => {
+  it('stays silent through overnight updates, a new connection and unlock until I talk to Chief', async () => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(join(tmpdir(), 'chief-night-'))
+    try {
+      const file = join(dir, 'desk.json')
+      const one = harness(200, file)
+      one.chief.listen()
+      await one.chief.ask('Good night, Chief.')
+      expect(one.language.speak).not.toHaveBeenCalled()
+      expect(one.sent.at(-1)).toMatchObject({ t: 'chief.end' })
+      one.chief.close()
+      const morning = harness(200, file)
+      morning.set(agents, [row('urgent')])
+      morning.chief.sync()
+      await morning.chief.control('hello', 0)
+      await vi.advanceTimersByTimeAsync(60000)
+      morning.chief.sleep()
+      morning.chief.summary(agents[2].id, 'Test result')
+      await vi.advanceTimersByTimeAsync(8 * 3600000)
+      morning.chief.wake()
+      await vi.advanceTimersByTimeAsync(65000)
+      expect(morning.language.speak).not.toHaveBeenCalled()
+      expect(morning.sent.filter(f => f.t === 'chief.cue')).toHaveLength(0)
+      expect(morning.audio).not.toHaveBeenCalled()
+      morning.chief.listen()
+      await morning.chief.ask('Who needs me?')
+      expect(morning.language.speak).toHaveBeenCalledTimes(1)
+      expect(morning.audio).toHaveBeenCalled()
+      await morning.chief.ask('Remember I prefer quick answers')
+      expect(JSON.parse(readFileSync(file, 'utf8')).asleep).not.toBe(true)
+      morning.chief.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('lets a deliberate tap on a decision speak again after good night', async () => {
+    const { chief, set, language } = harness()
+    await chief.ask('Goodnight.')
+    set(agents, [row('morning')])
+    chief.sync()
+    await chief.control('news', 'morning')
+    expect(language.speak).toHaveBeenCalledTimes(1)
+    expect(language.speak.mock.calls.at(-1)?.[0]).toContain('Should I wait?')
+    chief.close()
+  })
+  it('refreshes a named project for the reason behind the headline and masks the short card body', async () => {
+    const { chief, tabs, set, reports, language, send, bodies } = harness()
+    set([agents[0], agents[1]])
+    tabs.push({ id: 'studio', name: 'Studio', agentIds: [agents[0].id] })
+    chief.summary(agents[0].id, 'Testing the new panel')
+    chief.progress(agents[0].id, 'Measuring brightness')
+    await chief.ask('How’s Studio doing?')
+    expect(reports).not.toHaveBeenCalled()
+    reports.mockResolvedValue(['Testing the new panel'])
+    bodies.set(agents[0].id, 'USB fixture missing. Lamp_privateexample ' + 'x'.repeat(500))
+    chief.listen()
+    await chief.ask('What’s holding it up?')
+    expect(reports.mock.calls).toEqual([[agents[0].id]])
+    const input = language.ask.mock.calls.at(-1)![0]
+    expect(input).toContain('USB fixture missing')
+    expect(input).not.toMatch(/privateexample|x{251}/)
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('keeps a project blocker ahead of a later cosmetic update from another worker', async () => {
+    const { chief, tabs, language } = harness()
+    tabs.push({ id: 'studio', name: 'Studio', agentIds: agents.slice(0, 3).map(a => a.id) })
+    chief.progress(agents[0].id, 'Release blocked on a USB cable for the screen test')
+    chief.progress(agents[1].id, 'Resized a button')
+    await chief.ask('How are my projects doing?')
+    const context = JSON.parse(language.ask.mock.calls.at(-1)![0])
+    expect(context.overview.projects[0].current).toContain('USB cable')
+    chief.close()
+  })
+  it('rebuilds a morning brief after lock, midnight and reconnect without saving reports or spending calls overnight', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 6, 3, 23, 30))
+    const dir = mkdtempSync(join(tmpdir(), 'chief-morning-'))
+    try {
+      const file = join(dir, 'local.json')
+      const one = harness(200, file)
+      one.chief.sleep()
+      one.chief.summary(agents[0].id, 'Proof printed')
+      one.chief.summary(agents[1].id, 'Green ink ordered')
+      expect(one.language.ask).not.toHaveBeenCalled()
+      expect(one.reports).not.toHaveBeenCalled()
+      one.chief.wake()
+      await one.chief.ask('Remember I prefer short answers')
+      one.chief.close()
+      expect(readFileSync(file, 'utf8')).not.toMatch(/Proof printed|Green ink ordered|private-/)
+      vi.setSystemTime(new Date(2026, 6, 4, 7, 0))
+      const { chief, set, tabs, reports, language, send } = harness(200, file)
+      set(agents.slice(0, 3), [row('ink')])
+      tabs.push({ id: 'q', name: 'Print', agentIds: [agents[0].id] },
+        { id: 'r', name: 'Ink', agentIds: [agents[1].id, agents[2].id] })
+      reports.mockImplementation(async id => id === agents[0].id ? ['Proof printed', 'Old plan'] : ['Red ink delivered'])
+      await chief.ask('What changed overnight?')
+      const context = JSON.parse(language.ask.mock.calls.at(-1)![0])
+      expect(context.overview?.projects).toEqual(expect.arrayContaining([
+        expect.objectContaining({ name: 'Print', reported: 'Proof printed', observedMinutesAgo: 450 }),
+        expect.objectContaining({ name: 'Ink', question: 'Should I wait?' }),
+      ]))
+      expect(context.overview.projects.find((p: { name: string }) => p.name === 'Ink').observedMinutesAgo).toBeUndefined()
+      expect(JSON.stringify(context)).not.toMatch(/private-|Old plan/)
+      expect(language.ask).toHaveBeenCalledTimes(1)
+      expect(send).not.toHaveBeenCalled()
+      chief.listen()
+      await chief.ask('And Print?')
+      expect(JSON.parse(language.ask.mock.calls.at(-1)![0]).project.work[0].observedMinutesAgo).toBe(450)
+      vi.setSystemTime(new Date(2026, 6, 4, 13, 0))
+      await chief.ask('How is Print?')
+      expect(language.ask.mock.calls.at(-1)![0]).not.toContain('observedMinutesAgo')
+      chief.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('recognizes a spoken project from its named lead if no tab is visible and can switch projects in one follow-up', async () => {
+    const { chief, set, reports, language, send } = harness()
+    set([{ ...agents[0], name: 'DeskOS // PM' }, { ...agents[1], name: 'DeskOS // UI' },
+      { ...agents[2], name: 'New Devices // PM' }])
+    reports.mockImplementation(async id => id === agents[2].id ? ['New case'] : ['Glass samples arrived'])
+    await chief.ask('How is Desk OS doing?')
+    expect(JSON.parse(language.ask.mock.calls.at(-1)![0]).project?.total).toBe(2)
+    chief.listen()
+    await chief.ask('And New Devices?')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('New case')
+    expect(language.ask.mock.calls.at(-1)![0]).not.toContain('Glass samples')
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('fills a cold briefing from at most eight leads and prioritizes the waiting team across 100 workers', async () => {
+    const { chief, set, tabs, reports, language, send } = harness()
+    set(agents, [{ ...row('open'), agentId: agents[99].id }])
+    for (const a of agents) tabs.push({ id: a.id, name: 'Studio ' + a.name, agentIds: [a.id] })
+    reports.mockImplementation(async id => id === agents[99].id ? ['Paper shortage'] : ['Working'])
+    await chief.ask('Catch me up on everything this morning')
+    expect(reports.mock.calls.length).toBe(8)
+    const data = JSON.parse(language.ask.mock.calls.at(-1)![0])
+    expect(data.overview.projects[0]).toMatchObject({ name: 'Studio Worker 99', question: 'Should I wait?', reported: 'Paper shortage' })
+    expect(data.overview.projects.length).toBeLessThanOrEqual(24)
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
   it('keeps project updates from the ordinary agent stream without polling workers or spending model calls', async () => {
     const { chief, tabs, reports, update, language, set } = harness()
     tabs.push({ id: 'p', name: 'Painting', agentIds: [agents[0].id, agents[1].id] },
@@ -185,7 +336,7 @@ describe('Chief', () => {
     expect(language.ask.mock.calls.at(-1)![0]).toContain('Greenhouse')
     chief.close()
   })
-  it('ranks the last nine people prompted, even when an older one has more sends', () => {
+  it('ranks the last people prompted, even when an older one has more sends', () => {
     vi.useFakeTimers()
     const { chief, sent } = harness()
     const keys = () => sent.filter((m) => m.t === 'chief.keys').at(-1)
@@ -1667,7 +1818,7 @@ describe('Chief', () => {
       signal = new AbortController().signal
     expect(await relay.ask('a', signal)).toMatchObject(draft)
     expect((await relay.speak('b', signal)).length).toBe(3200)
-    expect(f.mock.calls[0][1].body).toContain('qwen/qwen3.6-35b-a3b')
+    expect(f.mock.calls[0][1].body).toContain('qwen/qwen4-35b-a3b')
     expect(f.mock.calls[1][1].body).toContain('eleven_v4_turbo')
     expect(f.mock.calls[1][1].redirect).toBe('error')
     await expect(relay.speak('c', signal)).rejects.toThrow('relay 403')

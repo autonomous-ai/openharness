@@ -131,9 +131,9 @@ export class ChiefKeys {
       const at = Math.max(this.recent.get(tile.digest)?.at ?? 0, typed ?? 0)
       if (valid(at, now)) ranked.push({ id, at })
     }
-    // Never fill unused positions with arbitrary IDs. The board prioritizes unanswered questions there.
+    // A filtered tab can consist entirely of people beyond the first nine. Rank the full device roster.
     ranked.sort((a, b) => b.at - a.at)
-    this.send(ranked.slice(0, 9).map((tile) => tile.id))
+    this.send(ranked.slice(0, 100).map((tile) => tile.id))
   }
 
   close() {

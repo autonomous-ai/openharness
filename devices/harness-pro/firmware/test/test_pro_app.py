@@ -144,6 +144,8 @@ void last_words_phase(lw_task_t t, const char *p) { if (t == LW_RENDER) RENDER_P
 void last_words_rx(uint32_t ms) { (void)ms; }
 size_t heap_caps_get_free_size(unsigned c) { (void)c; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
+uint8_t config_load_columns(void) { return 3; }
+bool config_save_columns(uint8_t n) { return n>=1 && n<=3; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
 static bool MUTED = false;   // the Sound setting the beep reads

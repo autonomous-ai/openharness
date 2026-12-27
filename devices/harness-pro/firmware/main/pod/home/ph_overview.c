@@ -645,16 +645,7 @@ static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t 
     pod_hit_add(f,0,0,layout_width,POD_LIVE_TOP,POD_A_LAYOUT,0);
 }
 
-static void note_mic(ht_scene_t *s, int x, int y, unsigned ink, unsigned fill)
-{
-    ht_pro_rect_aa(s,x-10,y-6,20,15,8,C(ink));
-    ht_pro_rect_aa(s,x-7,y-9,14,15,7,C(fill));
-    ht_pro_rect(s,x-10,y-9,20,8,0,C(fill));
-    ht_pro_rect_aa(s,x-4,y-12,8,15,4,C(ink));
-    ht_pro_rect_aa(s,x-2,y+7,4,6,2,C(ink));
-}
-
-// Fit the visible team, including app threads that arrive after the tab was selected.
+// All and every filter keep the chosen tile size.
 static void working_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
@@ -666,7 +657,7 @@ static void working_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_mod
     const int page = nav->work_page < pages ? nav->work_page : pages - 1;
     const struct pod_chief *c = &m->chief;
     const bool live = c->enabled && c->team;
-    const int cols = live ? pod_live_cols(nav,n) : n == 1 ? 1 : n <= 4 ? 2 : 3;
+    const int cols = live ? pod_live_cols(nav) : n == 1 ? 1 : n <= 4 ? 2 : 3;
     const int rows = live ? cols : n <= 2 ? 1 : n <= 6 ? 2 : 3;
     const int offset = members ? nav->members_y : nav->live_y;
     const int limit = pod_live_max(nav,n);
@@ -709,12 +700,26 @@ static void working_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_mod
         const bool ask = request || state == POD_ASKING;
         const bool direct = live && (c->recording || c->sent_until) && !strcmp(a->id,c->direct);
         const bool listening = direct && c->recording && !c->sending;
+        if (listening) {
+            // The whole key becomes a recording surface. Keep the recipient and hit area fixed.
+            const int label = y + h - (cols==3 ? 31 : cols==2 ? 46 : 92);
+            const ht_pro_font_t *face = cols==3 ? &ph_sb_22 : cols==2 ? &ph_sb_26 : &ph_sb_34;
+            ht_pro_rect_aa(s,x,y,w,h,26,C(0x1D644D));
+            ht_pro_rect_aa(s,x+2,y+2,w-4,h-4,24,s->background);
+            ph_note_light(s,cx,y+(label-y-(cols==3 ? 12 : 22))/2,cols,now_ms,f->mic_level*25);
+            if (cols!=3 || !live_name(s,a->name,cx,label-5,w-14)) {
+                key_name(txt,sizeof txt,a->name,w-14,face);
+                const int width=ht_pro_width(face,txt);
+                ph_text(s,cx-width/2,label,width+2,face,0xF2F7FF,txt);
+            }
+            if (!partial) pod_hit_add_id(f,x,y,w,h,POD_A_FOLLOW,(int)(a-m->agents),a->id);
+            continue;
+        }
         const bool picked = live ? direct : !strcmp(a->id, nav->selected_key);
         const unsigned accent = direct ? (c->sent_until ? 0x7DE6B0 : 0xC5A0FF) : PH_PILL_WORK;
         unsigned tint, dark;
         ph_engine_tint(a->engine, &tint, &dark);
-        const unsigned fill = listening ? 0x543690 :
-                              live ? (direct ? 0x211D33 : ask ? 0x362516 : ph_mix(tint, 0x0E1724, state == POD_WORKING ? 10 : 4)) :
+        const unsigned fill = live ? (direct ? 0x211D33 : ask ? 0x362516 : ph_mix(tint, 0x0E1724, state == POD_WORKING ? 10 : 4)) :
                               ask ? 0x462305 : ph_mix(tint, 0x101116, state == POD_WORKING ? 19 : 6);
         const int border = picked || ask ? 4 : 1;
         const unsigned rim = direct ? accent : ask ? PH_NOTICE1 : picked ? PH_PILL_WORK : live ? fill : ph_mix(tint, fill, 29);
@@ -723,9 +728,7 @@ static void working_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_mod
         if (ask && !direct) {
             ht_pro_rect_aa(s, x + w - 46, y + 14, 32, 32, 16, C(PH_NOTICE1));
             ph_text(s, x + w - 30 - ht_pro_width(&ph_sb_26, "?") / 2, y + 30, 22, &ph_sb_26, PH_LETTER_INK, "?");
-        } else if (live && !direct && state != POD_OFFLINE) {
-            note_mic(s,x+w-26,y+26,ph_mix(0xC8D7ED,fill,43),fill);
-        } else if (picked && !listening) {
+        } else if (picked) {
             ht_pro_rect_aa(s, x + w - 34, y + 20, 14, 14, 7, C(accent));
         }
         if (pet) {
@@ -742,16 +745,6 @@ static void working_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_mod
             key_name(txt, sizeof txt, a->name, w - 14, face);
             tw = ht_pro_width(face, txt);
             ph_text(s,cx-tw/2,label_y,tw+2,face,live ? 0xF2F7FF : PH_INK,txt);
-        }
-        if (listening) {
-            // The same tile sends. Its arrow carries the mic level without an extra meter.
-            const int right = x + w - 39;
-            const int radius = 24 + f->mic_level * 2;
-            ht_pro_rect_aa(s,right-radius,y+39-radius,2*radius,2*radius,radius,C(accent));
-            const int arrow = ht_pro_width(&ph_sb_34,"↑");
-            ph_text(s,right-arrow/2,y+39,arrow+2,&ph_sb_34,PH_LETTER_INK,"↑");
-            if (!partial) pod_hit_add_id(f,x,y,w,h,POD_A_FOLLOW,(int)(a-m->agents),a->id);
-            continue;
         }
         if (direct) snprintf(txt, sizeof txt, "%s", c->sent_until ? "Sent" : "Sending");
         else if (live && request && request->text[0])

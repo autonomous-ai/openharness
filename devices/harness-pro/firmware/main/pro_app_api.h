@@ -140,10 +140,6 @@ void pro_app_ask_done(const char *agent, const char *ask, bool ok);
 // The chief has its own conversation and never takes the desktop's focus.
 bool pro_app_chief_ready(void);
 void pro_app_chief_keys(const char *const ids[], int n);
-struct pod_live;
-void pro_app_chief_live(const struct pod_live *report);
-void pro_app_chief_today(int turns, int commits, int passed, int failures, int tokens, int minutes,
-                         const char *goal, const char *review, bool armed);
 void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
                          const char *row, bool draft, int count, int watched, int finished, int group);
 void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,

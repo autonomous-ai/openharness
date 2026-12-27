@@ -14,7 +14,7 @@ typedef cable_app_t pod_app_t;                      // { char id[16]; char name[
 // F open it, A answer its questions. An agent the daemon says nothing about can do all four, as on the round dial.
 enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL = 15 };
 
-#define POD_FAMILIAR_MAX 9
+#define POD_FAMILIAR_MAX POD_AGENTS_MAX
 #define POD_AGENTS_MAX 100   // agent records live in PSRAM. Pane and ring positions use signed bytes.
 _Static_assert(POD_AGENTS_MAX <= INT8_MAX, "roster positions must fit the navigation frames");
 #define POD_TABS_MAX   24
@@ -104,8 +104,8 @@ typedef struct {
 #define POD_TOKEN_MAX   64
 #define POD_UNREAD_TTL_MS    (6u * 3600u * 1000u)   // an entry lives 6 h from receipt (the device's monotonic ms, uint32-wrap safe)
 #define POD_CHAT_WAIT_MS 20000u  // quiet time to start a question after each answer
-#define POD_ALLOWANCES_MAX 384
-#define POD_ALLOWANCE_STEP 56
+#define POD_DECISIONS_VISIBLE 3
+#define POD_DECISION_STEP 196
 #define POD_BEEP_COALESCE_MS 30000                  // at most one beep per this long
 typedef enum { POD_UNREAD_FINISHED, POD_UNREAD_FAILED } pod_unread_kind_t;
 typedef struct {
@@ -153,22 +153,8 @@ typedef struct {
             bool draft;
             int count, watched, finished, group;
         } focus;
-        bool today, reading;
-        int account_first;
-        struct pod_live {
-            struct pod_pool {
-                int total, ready, limited, low;
-                int8_t left[POD_ALLOWANCES_MAX];
-                char reset[24];
-            } claude_pool, codex_pool;
-            int claude_left, codex_left, merged, failing, pending;
-            char claude[48], codex[48], claude_reset[24], codex_reset[24], coverage[64];
-        } report;
-        struct pod_today {
-            int turns, commits, passed, failures, tokens, minutes;
-            bool armed;
-            char goal[450], review[200];
-        } day;
+        bool decisions, reading;
+        int decision_first;
     } chief;
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something

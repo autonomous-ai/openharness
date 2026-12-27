@@ -7,7 +7,10 @@
 void ph_chief_sleep(ht_scene_t *s);
 typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } ph_motion_t;
 void ph_light(ht_scene_t *, uint32_t now, bool compact, bool muted, bool news, ph_motion_t, int energy);
+void ph_note_light(ht_scene_t *, int x, int y, int columns, uint32_t now, int energy);
+void ph_decision_light(ht_scene_t *, int x, int y, uint32_t now);
 void ph_light_paint(void);   // render task only, after the scene releases the model lock
+void ph_chief_agent(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, uint32_t now);
 void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now);
 void ph_voice_reply(pod_out_frame_t *f, const char *name, const char *question, bool sending, uint32_t now);
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
@@ -61,9 +64,9 @@ void ph_band(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *);
 // Whether the agent has recap text (a non-empty line).
 bool ph_has_recap(const pod_agent_t *);
 // Text on one line, vertically centred on cy (the lowercase band), cut with an ellipsis at w px.
-enum { CHIEF_TALK, CHIEF_SEND, CHIEF_BRIEF, CHIEF_TEAM, CHIEF_HOME, CHIEF_QUIET,
+enum { CHIEF_TALK, CHIEF_SEND, CHIEF_TEAM, CHIEF_HOME, CHIEF_QUIET,
        CHIEF_DISMISS, CHIEF_CONFIRM, CHIEF_CANCEL, CHIEF_STOP, CHIEF_LATER, CHIEF_REVIEW, CHIEF_REPLY,
-       CHIEF_TODAY, CHIEF_BACK, CHIEF_CANCEL_REVIEW, CHIEF_NEWS };
+       CHIEF_DECISIONS, CHIEF_BACK, CHIEF_NEWS };
 void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned rgb, const char *);
 // The runs a frame has used so far (the budget tests).
 int ph_runs(const pod_out_frame_t *);

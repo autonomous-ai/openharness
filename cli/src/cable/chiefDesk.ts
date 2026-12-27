@@ -2,6 +2,7 @@ import { readPrivateStateFile, atomicWriteJsonAsync } from '../lib/secureState.j
 import type { TurnStatsFields } from './turnStats.js'
 import type { Focus } from './chiefFocus.js'
 import { ChiefAttention } from './chiefAttention.js'
+import { ReportTimes } from './chiefProjects.js'
 import { ChiefKeys } from './chiefKeys.js'
 
 const dateKey = () => {
@@ -21,6 +22,7 @@ type Policy = ReturnType<typeof preferences>
 // nor successful git commits imply a particular cost, review, merge or deployment.
 export class ChiefDesk {
   readonly keys: ChiefKeys
+  readonly reports = new ReportTimes()
   private day = counts()
   private choices = preferences()
   private attention = new ChiefAttention()
@@ -34,6 +36,7 @@ export class ChiefDesk {
   private readOnly = false
   private serial = ''
   private pauseUntil = 0
+  private night = false
   private lastLater = 0
   private handoff = ''
   constructor(
@@ -44,7 +47,7 @@ export class ChiefDesk {
     this.keys = new ChiefKeys(() => this.changed(), showKeys)
     if (!file) return
     try {
-      const record = JSON.parse(readPrivateStateFile(file, 12 * 1024))
+      const record = JSON.parse(readPrivateStateFile(file, 48 * 1024))
       if (
         record.version !== 1 ||
         typeof record.priority !== 'string' ||
@@ -55,6 +58,8 @@ export class ChiefDesk {
         throw Error('invalid')
       this.attention = new ChiefAttention(record.attention)
       this.keys.restore(record.keys)
+      this.reports.restore(record.reports)
+      this.night = record.asleep === true
       this.choices = { priority: record.priority, style: record.style, tokenLimit: amount(record.tokenLimit) }
       if (record.today?.date === this.day.date) {
         for (const k of ['turns', 'commits', 'passed', 'tokens', 'failures', 'samples'] as const)
@@ -83,7 +88,16 @@ export class ChiefDesk {
     return this.choices
   }
   get quiet() {
-    return Date.now() < this.pauseUntil
+    return this.night || Date.now() < this.pauseUntil
+  }
+  get asleep() {
+    return this.night
+  }
+  async setAsleep(value: boolean) {
+    if (value === this.night) return
+    this.night = value
+    await this.save()
+    if (this.error) this.log('chief night state not saved')
   }
   get minutes() {
     return Math.max(0, Math.ceil((this.pauseUntil - Date.now()) / 60000))
@@ -124,6 +138,8 @@ export class ChiefDesk {
       ...this.choices,
       attention: this.attention.snapshot(),
       keys: this.keys.snapshot(),
+      reports: this.reports.snapshot(),
+      ...(this.night ? { asleep: true } : {}),
       today: { ...this.today },
     }
     this.writing = this.writing.then(async () => {
@@ -165,12 +181,15 @@ export class ChiefDesk {
     ) {
       const before = this.attention.snapshot()
       const keys = this.keys.snapshot()
+      const reports = this.reports.snapshot()
+      this.reports.restore()
       this.attention.clear()
       this.keys.restore()
       const error = await this.remember(preferences())
       if (error) {
         this.attention = new ChiefAttention(before)
         this.keys.restore(keys)
+        this.reports.restore(reports)
       } else this.keys.show()
       return error || 'I cleared your preferences.'
     }
@@ -230,6 +249,11 @@ export class ChiefDesk {
       )
     }
     return undefined
+  }
+  report(id: string, headline: string) {
+    if (!headline) return
+    this.reports.record(id, headline)
+    this.changed()
   }
   started(id: string) {
     this.seen.delete(id)

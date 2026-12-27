@@ -136,7 +136,10 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     CHECK(dev == &s_spk_tok && data == s_tone && len > 0 && len <= (int)sizeof s_tone);
     if (!log_ends_with("write")) note("write");
     s_writes++;
-    if (audio_speaking() && s_writes==1) CHECK(audio_speech_level()>0);
+    if (audio_speaking() && s_writes==1) {
+        CHECK(audio_speech_level()>0);
+        CHECK(s_tone[0]==-4500 && s_tone[1]==4500);
+    }
     codec_call();
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
     return s_writes == s_fail_write_at ? -1 : ESP_CODEC_DEV_OK;

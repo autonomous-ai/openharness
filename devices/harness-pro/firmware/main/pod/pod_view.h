@@ -51,15 +51,14 @@ enum { POD_WORK_KEYS = 9, POD_WORK_TOP = 128, POD_WORK_BOTTOM = 614,
        POD_LIVE_TOP = 84, POD_LIVE_HEIGHT = 630 };
 int pod_teams(const pod_model_t *, int *rows);
 int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out);
-static inline int pod_live_cols(const pod_nav_t *nav, int count)
+static inline int pod_live_cols(const pod_nav_t *nav)
 {
-    if (nav->live_cols) return nav->live_cols;
-    return count == 1 ? 1 : count >= 2 && count <= 4 ? 2 : 3;
+    return nav->live_cols ? nav->live_cols : 3;
 }
 static inline int pod_live_step(int cols) { return POD_LIVE_HEIGHT / cols; }
 static inline int pod_live_max(const pod_nav_t *nav, int count)
 {
-    const int cols = pod_live_cols(nav,count);
+    const int cols = pod_live_cols(nav);
     const int rows = (count + cols - 1) / cols;
     return rows > cols ? (rows - cols) * pod_live_step(cols) : 0;
 }

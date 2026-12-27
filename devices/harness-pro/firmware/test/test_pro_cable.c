@@ -176,10 +176,6 @@ static bool asks_on_on;
 void pro_app_asks_on(bool on) { asks_on_calls++; asks_on_on = on; asks_on_at = nev; }
 bool pro_app_chief_ready(void) { return false; }
 void pro_app_chief_keys(const char *const ids[], int n) { (void)ids; (void)n; }
-void pro_app_chief_live(const struct pod_live *report) { (void)report; }
-void pro_app_chief_today(int turns, int commits, int passed, int failures, int tokens, int minutes,
-                         const char *goal, const char *review, bool armed)
-{ (void)turns; (void)commits; (void)passed; (void)failures; (void)tokens; (void)minutes; (void)goal; (void)review; (void)armed; }
 void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
                          const char *row, bool draft, int count, int watched, int finished, int group)
 { (void)id; (void)kind; (void)name; (void)line; (void)row; (void)draft; (void)count; (void)watched; (void)finished; (void)group; }

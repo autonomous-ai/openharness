@@ -232,12 +232,12 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     switch (a) {
     case POD_A_LAYOUT: {
         if (!m->chief.team || m->chief.recording) break;
-        const int count = n->team_id[0] ? pod_members(n,m,NULL) : pod_home_keys(m);
-        const int cols = pod_live_cols(n,count);
+        const int cols = pod_live_cols(n);
         int *offset = n->team_id[0] ? &n->members_y : &n->live_y;
         const int first = *offset / pod_live_step(cols) * cols;
         n->live_cols = cols == 1 ? 3 : cols - 1;
         *offset = first / n->live_cols * pod_live_step(n->live_cols);
+        if (n->team_id[0]) n->live_y=0;
         break;
     }
     case POD_A_OPEN_TAB:

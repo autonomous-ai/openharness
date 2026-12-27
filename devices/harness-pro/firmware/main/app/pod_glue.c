@@ -40,6 +40,15 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         u->dirty = false;
         return;
     }
+    if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
+    if (u->pairing) {
+        u->frame.banner = false;
+        scene->background = ht_rgb(0x03060B);
+        ph_light(scene,now_ms,false,false,false,PH_LIGHT_IDLE,0);
+        u->seen_revision = u->model.revision;
+        u->dirty = false;
+        return;
+    }
     if (u->waiting_for_host) {
         u->frame.banner = false;
         ph_chief_sleep(scene);
@@ -59,12 +68,11 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
     const pod_unread_t *ban = NULL;
     if (u->ban_on && (int32_t)(now_ms - u->ban_until) >= 0) u->ban_on = false;
     if (u->ban_on && !(ban = pod_model_unread_find(&u->model, u->ban_agent))) u->ban_on = false;
-    u->frame.banner = ban && u->model.linked && !pod_ui_talking(u) && toast_fits(u);   // the toast, only over a room
+    u->frame.banner = !u->model.chief.enabled && ban && u->model.linked && !pod_ui_talking(u) && toast_fits(u);   // the toast, only over a room
     pod_render(&u->frame, &u->nav, &u->model, now_ms);
     if (u->frame.banner) {   // over everything, with the hit on top
         ph_toast(&u->frame, &u->model, ban, pod_ui_banner_shown_ms(u), now_ms);
     }
-    if (u->notice_on && (int32_t)(now_ms - u->notice_until) >= 0) u->notice_on = false;
     // A toast never stands over a card or Talk that came up after it: it ends there (an update's notice stays).
     if (u->notice_on && u->notice_toast && (u->nav.card.up || pod_ui_talking(u))) u->notice_on = false;
     if (u->notice_on && u->model.linked) {
@@ -765,6 +773,12 @@ static bool chief_home(const pod_ui_t *u)
            top(u)->scroll == POD_HOME_WORKING && !u->nav.card.up;
 }
 
+static bool focused_agent(const pod_ui_t *u)
+{
+    return u->model.chief.enabled && u->model.chief.team && u->nav.depth &&
+           !u->nav.card.up && agent_view(top(u)->view);
+}
+
 static bool live_grid(const pod_ui_t *u)
 {
     return u->model.chief.enabled && u->model.chief.team && !u->model.chief.recording &&
@@ -795,7 +809,7 @@ static bool live_drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *
     int offset = u->scroll_px + travel;
     if (!down) {
         if (!strip) {
-            const int step = pod_live_step(pod_live_cols(&u->nav,count));
+            const int step = pod_live_step(pod_live_cols(&u->nav));
             offset = (offset + step / 2) / step * step;
             if (offset == u->scroll_px && iabs(travel) >= 55)
                 offset += travel > 0 ? step : -step;
@@ -823,30 +837,23 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         if (action != CHIEF_TALK || !c->text[0] || c->proposal) c->remaining = 0;
     }
     switch (action) {
-    case CHIEF_TODAY:
+    case CHIEF_DECISIONS:
         if (!c->thinking && !c->recording && !c->proposal) {
-            c->today = true;
-            c->account_first = 0;
+            c->decisions = c->focus.draft || ht_needs_waiting(&u->model.needs,NULL)>0;
+            c->decision_first = 0;
             c->text[0] = c->target[0] = 0;
-            u->chief_op = "live";
+            u->chief_op = "cancel";
         }
         break;
     case CHIEF_BACK:
-        c->today = false;
-        break;
-    case CHIEF_CANCEL_REVIEW:
-        if (c->today && c->day.armed) u->chief_op = "cancelReview";
+        c->decisions = false;
         break;
     case CHIEF_HOME:
         c->team = false;
         return live_board(u, now);
     case CHIEF_TEAM:
-        u->nav.team_id[0] = 0;
-        u->nav.team_app = false;
-        u->nav.filters_x = u->nav.live_y = 0;
-        u->nav.live_cols = 0;
-        u->nav.work_page = 0;
-        c->today = false;
+        // Reopen the current filter. pod_nav_sync drops it if its last member leaves.
+        c->decisions = false;
         c->team = true;
         c->sent_until = 0;
         pod_live_arrange(&u->model);
@@ -875,7 +882,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
                 break;
             }
             c->reading = true;
-            c->today = false;
+            c->decisions = false;
             c->started = now;
             break;
         }
@@ -922,18 +929,17 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
         c->thinking = true;
         c->started = now;
         break;
-    case CHIEF_BRIEF:
     case CHIEF_NEWS:
         if (c->thinking || c->recording || c->proposal) break;
-        c->chat = action == CHIEF_NEWS && !c->quiet;
-        c->today = false;
+        c->chat = !c->quiet;
+        c->decisions = false;
         c->text[0] = c->target[0] = 0;
         c->thinking = true;
         c->started = now;
-        u->chief_op = action == CHIEF_NEWS ? "news" : "brief";
+        u->chief_op = "news";
         break;
     case CHIEF_DISMISS:
-        c->today = false;
+        c->decisions = false;
         c->proposal = 0;
         c->text[0] = c->target[0] = 0;
         c->thinking = false;
@@ -951,7 +957,7 @@ pod_out_t pod_ui_chief_tap(pod_ui_t *u, uint32_t now_ms)
     const struct pod_chief *c = &u->model.chief;
     if (!u->talk_after || (int32_t)(now_ms-u->talk_after)<0) return (pod_out_t){0};
     u->talk_after = 0;
-    if (!chief_home(u) || u->down || u->rest || u->ota || c->today || c->proposal || c->thinking || c->recording)
+    if (!chief_home(u) || u->down || u->rest || u->ota || c->decisions || c->proposal || c->thinking || c->recording)
         return (pod_out_t){0};
     return chief_press(u,CHIEF_TALK,now_ms);
 }
@@ -986,7 +992,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->start_x = x;
         u->start_y = y;
         u->anchor_y = y;
-        u->scroll_px = live_grid(u) ? *roster_offset(u) : u->model.chief.today ? u->model.chief.account_first : 0;
+        u->scroll_px = live_grid(u) ? *roster_offset(u) : u->model.chief.decisions ? u->model.chief.decision_first : 0;
         // There is no transport line: a contact from anywhere may swipe sideways, or up (Home),
         // decided on the lift by which direction dominates.
         u->sw_ok = !u->hands_free && swipes(u);
@@ -1014,6 +1020,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             card_down(u, y, now_ms);
             return none;
         }
+        if (focused_agent(u)) { u->bar=false; return none; }
         if (u->ask_open) {
             *changed = true;
             ask_down(u);
@@ -1056,7 +1063,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     // Consume a hold on the light as soon as it settles, including the eventual lift.
     if (u->down && !u->cancelled && u->hit_valid && u->hit.action==POD_A_CHIEF &&
         (u->hit.arg==CHIEF_TALK || u->hit.arg==CHIEF_SEND || u->hit.arg==CHIEF_STOP) &&
-        chief_home(u) && !u->model.chief.proposal && !u->model.chief.today &&
+        chief_home(u) && !u->model.chief.proposal && !u->model.chief.decisions &&
         now_ms-u->down_ms>=550 && iabs(x-u->start_x)<=POD_TAP_SLOP && iabs(y-u->start_y)<=POD_TAP_SLOP) {
         u->down = down;
         u->cancelled = true;
@@ -1065,18 +1072,18 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     }
     if (u->down && !u->cancelled && !u->sw_on && !u->ban_touch && !u->band_touch &&
         live_grid(u) && live_drag(u, down, x, y, now_ms, changed)) return none;
-    if (u->down && !u->cancelled && chief_home(u) && u->model.chief.today && u->start_y >= 286 &&
+    if (u->down && !u->cancelled && chief_home(u) && u->model.chief.decisions && u->start_y >= 102 &&
         (u->dragging || (iabs(y-u->start_y)>POD_TAP_SLOP && wide(y-u->start_y,x-u->start_x)))) {
         struct pod_chief *c = &u->model.chief;
-        const int max = c->report.claude_pool.total+c->report.codex_pool.total-(c->day.armed ? 4 : 6);
+        const int max = ht_needs_waiting(&u->model.needs,NULL)-POD_DECISIONS_VISIBLE;
         const int dy = u->start_y-y;
-        int row = u->scroll_px + (dy + (dy<0 ? -1 : 1)*POD_ALLOWANCE_STEP/2)/POD_ALLOWANCE_STEP;
+        int row = u->scroll_px + (dy + (dy<0 ? -1 : 1)*POD_DECISION_STEP/2)/POD_DECISION_STEP;
         if (row > max) row = max;
         if (row < 0) row = 0;
         u->dragging = true;
         u->hit_valid = false;
-        *changed = c->account_first != row;
-        c->account_first = row;
+        *changed = c->decision_first != row;
+        c->decision_first = row;
         if (!down) { u->down=false; u->last_touch_ms=now_ms; }
         return none;
     }
@@ -1119,6 +1126,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             card_drag(u, y, changed);
             return none;
         }
+        if (focused_agent(u)) return none;
         if (recap_drag(u, y, now_ms, changed)) return none;
         if (scrolls(u) && !u->sw_on && !u->bar && !u->edge && (u->dragging || iabs(y - u->start_y) > POD_TAP_SLOP)) {
             // The first step carries the travel since the DOWN; each later one the travel since the last.
@@ -1170,6 +1178,10 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             }
             return none;
         }
+        if (focused_agent(u)) {
+            if (up || swiped(u,x,y,now_ms)) { *changed=true; return live_board(u,now_ms); }
+            if (!tap || iabs(x-u->start_x)>POD_TAP_SLOP || iabs(y-u->start_y)>POD_TAP_SLOP) return none;
+        }
         if (live_grid(u) && swiped(u,x,y,now_ms)) {
             *changed = true;
             return x > u->start_x ? chief_press(u,CHIEF_HOME,now_ms) : none;
@@ -1177,17 +1189,17 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         if (chief_home(u) && !c->sending && !c->thinking && !c->proposal && swiped(u,x,y,now_ms)) {
             *changed = true;
             if (c->reading) return chief_press(u,CHIEF_BACK,now_ms);
-            if (c->today) return x < u->start_x ? chief_press(u,CHIEF_BACK,now_ms) : none;
+            if (c->decisions) return x < u->start_x ? chief_press(u,CHIEF_BACK,now_ms) : none;
             pod_out_t stop = c->recording ? chief_press(u,CHIEF_CANCEL,now_ms) : none;
-            (void)chief_press(u,x < u->start_x ? CHIEF_TEAM : CHIEF_TODAY,now_ms);
+            (void)chief_press(u,x < u->start_x ? CHIEF_TEAM : CHIEF_DECISIONS,now_ms);
             return stop;
         }
         if (up && chief_home(u)) {
             *changed = true;
-            const bool later = !c->today && !c->recording && !c->thinking && !c->text[0] && c->focus.kind[0];
+            const bool later = !c->decisions && !c->recording && !c->thinking && !c->text[0] && c->focus.kind[0];
             return chief_press(u,c->recording ? CHIEF_CANCEL : later ? CHIEF_LATER : CHIEF_DISMISS,now_ms);
         }
-        if (tap && chief_home(u) && c->today && u->hit.action == POD_A_NEED) {
+        if (tap && chief_home(u) && c->decisions && u->hit.action == POD_A_NEED) {
             *changed = true;
             if (c->quiet) card_open(u,u->hit.id,now_ms);
             else {
@@ -1349,11 +1361,6 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     if (arg == -1 && u->hit.id[0]) { *changed = true; return none; }   // what it named is gone: redraw, open nothing
     if ((u->hit.action == POD_A_OPEN_TAB || u->hit.action == POD_A_PICK_APP) && live_grid(u)) {
         // Load the app's sessions into Live without entering the legacy single-agent room.
-        if (!u->nav.team_id[0] && u->nav.live_cols) {
-            const int first = u->nav.live_y / pod_live_step(u->nav.live_cols) * u->nav.live_cols;
-            u->nav.live_y = first / 3 * pod_live_step(3);
-        }
-        u->nav.live_cols = 0;
         u->nav.team_app = u->hit.action == POD_A_PICK_APP;
         pod_copy_str(u->nav.team_id,sizeof u->nav.team_id,u->hit.id);
         u->nav.members_y = 0;
@@ -1362,7 +1369,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             return out_of(POD_FX_APP_PICK,u->hit.id,"");
         return none;
     }
-    if (u->hit.action == POD_A_FOLLOW && u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING) {
+    if (u->hit.action == POD_A_FOLLOW && (focused_agent(u) || (u->nav.depth == 1 && top(u)->scroll == POD_HOME_WORKING))) {
         const pod_agent_t *a = &u->model.agents[arg];
         *changed = true;
         if (a->state == POD_OFFLINE) {
@@ -1370,6 +1377,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             return none;
         }
         set_id(u->nav.selected_key, a->id);
+        if (focused_agent(u) && (uint32_t)(now_ms-u->down_ms)>=500) return none;
         // The first tap starts a note. Only another tap on that agent sends it.
         if ((uint32_t)(now_ms - u->down_ms) < 500) {
             struct pod_chief *c = &u->model.chief;
@@ -1932,6 +1940,13 @@ bool pod_ui_needs(pod_ui_t *u, const ht_need_t *rows, int count, uint32_t now_ms
 {
     pod_card_res_t r;
     const bool rings = pod_card_needs(&u->model, &u->nav.card, rows, count, now_ms, &r);
+    struct pod_chief *c = &u->model.chief;
+    if (c->decisions) {
+        const int waiting = ht_needs_waiting(&u->model.needs,NULL);
+        const int end = waiting > POD_DECISIONS_VISIBLE ? waiting-POD_DECISIONS_VISIBLE : 0;
+        if (c->decision_first>end) c->decision_first=end;
+        if (!waiting && !c->focus.draft) c->decisions=false;
+    }
     card_apply(u, &r);
     return rings;
 }

@@ -169,140 +169,79 @@ static void priority(pod_out_frame_t *f, const struct pod_priority *p)
     pod_hit_add(f,0,96,720,480,POD_A_CHIEF,p->draft ? CHIEF_REPLY : CHIEF_TALK);
 }
 
-// One brief, in reading order. A shared failure is one issue even when it affects many agents.
-static bool day_lead(const pod_model_t *m, char *line, size_t size)
-{
-    const struct pod_chief *c=&m->chief;
-    const struct pod_priority *p=&c->focus;
-    const struct pod_live *r=&c->report;
-    const bool claude=r->claude_pool.total>1 ? r->claude_pool.total==r->claude_pool.limited : !r->claude_left;
-    const bool codex=r->codex_pool.total>1 ? r->codex_pool.total==r->codex_pool.limited : !r->codex_left;
-    const int working=pod_home_working(m);
-    if (!strcmp(p->kind,"disk")) snprintf(line,size,"Storage is running low");
-    else if (p->group>1) snprintf(line,size,"%d agents failed one check",p->group);
-    else if (!strcmp(p->kind,"question")) snprintf(line,size,"One decision waiting");
-    else if (r->coverage[0] && (claude || codex)) {
-        if (claude && codex) snprintf(line,size,"Both limits reached");
-        else snprintf(line,size,"%s hit its limit",claude ? "Claude" : "Codex");
-    } else if (r->coverage[0] && r->failing>0) {
-        snprintf(line,size,"%d PR%s failing checks",r->failing,r->failing==1 ? " is" : "s are");
-        return true;
-    } else if (!strcmp(p->kind,"ci")) snprintf(line,size,"A check failed");
-    else if (!strcmp(p->kind,"failed")) snprintf(line,size,"A turn stopped early");
-    else if (!strcmp(p->kind,"result")) snprintf(line,size,"A result is ready");
-    else if (working) snprintf(line,size,"%d agent%s working",working,working==1 ? "" : "s");
-    else if (c->day.turns) snprintf(line,size,"%d turn%s finished",c->day.turns,c->day.turns==1 ? "" : "s");
-    else snprintf(line,size,"No active agents");
-    return false;
-}
-
-static void progress_count(char *line, size_t size, int n, const char *unit, const char *state)
-{
-    if (n<=0) return;
-    const size_t at=strlen(line);
-    snprintf(line+at,size-at,"%s%d%s%s%s%s%s",at ? " · " : "",n,*unit ? " " : "",unit,
-             *unit && n!=1 ? "s" : "",*state ? " " : "",state);
-}
-
-static void day_progress(const struct pod_chief *c, bool led_with_ci, char *line, size_t size)
-{
-    const struct pod_live *r=&c->report;
-    const struct pod_today *d=&c->day;
-    line[0]=0;
-    if (r->coverage[0]) {
-        progress_count(line,size,r->merged,"PR","merged");
-        if (!led_with_ci) progress_count(line,size,r->failing,line[0] ? "" : "PR","failing");
-        progress_count(line,size,r->pending,line[0] ? "" : "PR","pending");
-        if (line[0] && strstr(r->coverage,"partial")) snprintf(line+strlen(line),size-strlen(line)," · partial");
-    }
-    if (!line[0]) {
-        progress_count(line,size,d->commits,"commit","");
-        progress_count(line,size,d->passed,"test","passed");
-        progress_count(line,size,d->failures,d->passed ? "" : "test","failed");
-    }
-}
-
-// One row per provider. Counts refer to configured accounts on reporting machines.
-// A percentage only describes a single account. Missing readings stay unknown.
-static void accounts(ht_scene_t *s, const struct pod_chief *c)
-{
-    const struct pod_live *r = &c->report;
-    const int claude = r->claude_pool.total ? r->claude_pool.total : r->claude_left >= 0;
-    const int codex = r->codex_pool.total ? r->codex_pool.total : r->codex_left >= 0;
-    const int count = claude + codex, visible = c->day.armed ? 4 : 6;
-    const int start = count<=visible ? 0 : c->account_first>count-visible ? count-visible : c->account_first;
-    ht_pro_rect(s,50,334,620,1,0,ht_rgb(0x223141));
-    for (int i=start; i<count && i<start+visible; i++) {
-        const bool first = i < claude;
-        const int index = first ? i : i-claude;
-        const struct pod_pool *pool = first ? &r->claude_pool : &r->codex_pool;
-        const int left = pool->total ? pool->left[index] : first ? r->claude_left : r->codex_left;
-        const int y = 369 + (i-start)*POD_ALLOWANCE_STEP;
-        char name[32], value[32];
-        const char *provider = first ? "Claude" : "Codex";
-        if (pool->total>1) snprintf(name,sizeof name,"%s %d",provider,index+1);
-        else snprintf(name,sizeof name,"%s",provider);
-        if (left>=0) snprintf(value,sizeof value,"%d%% left",left);
-        else snprintf(value,sizeof value,"No reading");
-        ph_text(s,50,y,250,&ph_sb_26,INK,name);
-        const int w = ht_pro_width(&ph_sb_26,value);
-        ph_text(s,670-w,y,w+2,&ph_sb_26,left<0 ? STEEL : left<=10 ? WARM : SKY,value);
-        if (pool->total<=1) {
-            const char *reset = first ? r->claude_reset : r->codex_reset;
-            if (*reset) {
-                char detail[48];
-                snprintf(detail,sizeof detail,"Resets %s",reset);
-                ph_text(s,253,y,257,&ph_sb_22,STEEL,detail);
-            }
-        }
-    }
-}
-
-static void today(pod_out_frame_t *f, const pod_model_t *m)
+// Show the actual requests. A touch keeps the row ID even if a newer question arrives.
+static void decision(pod_out_frame_t *f, int index, const char *name, const char *text, uint32_t now)
 {
     ht_scene_t *s=f->scene;
-    const struct pod_today *d=&m->chief.day;
-    const struct pod_priority *p=&m->chief.focus;
-    const struct pod_live *r=&m->chief.report;
-    const bool claude=r->coverage[0] && (r->claude_pool.total || r->claude_left>=0);
-    const bool codex=r->coverage[0] && (r->codex_pool.total || r->codex_left>=0);
-    int first=-1;
-    const int waiting=ht_needs_waiting(&m->needs,&first);
-    const ht_need_t *question=first<0 ? NULL : &m->needs.row[first];
-    char line[HT_TEXT_BYTES], copy[HT_TEXT_BYTES];
-    ph_text(s,48,61,112,&ph_sb_26,SKY,"Today");
-    if (d->goal[0]) {
-        ph_fit(copy,sizeof copy,d->goal,&ph_sb_26,490);
-        ph_text(s,169,61,495,&ph_sb_26,STEEL,copy);
+    const int y=108+index*POD_DECISION_STEP;
+    if (index) ht_pro_rect(s,44,y,632,1,0,ht_rgb(0x1D2836));
+    char line[HT_TEXT_BYTES];
+    ph_fit(line,sizeof line,name,&ph_sb_26,556);
+    ph_text(s,44,y+41,562,&ph_sb_26,STEEL,line);
+    ht_need_line_t lines[3];
+    const int n=ph_need_layout(text,lines,3);
+    for (int i=0;i<n && i<2;i++) {
+        const int len=lines[i].len;
+        snprintf(line,sizeof line,"%.*s",len,text+lines[i].at);
+        for (char *p=line;*p;p++) if (*p=='\n' || *p=='\r' || *p=='\t') *p=' ';
+        if (i==1 && n>2) {
+            size_t end=strlen(line);
+            while (end && (end+4>sizeof line || ht_pro_width(&ph_rg_36,line)>535)) {
+                while (--end && ((unsigned char)line[end]&0xc0)==0x80) {}
+                line[end]=0;
+            }
+            memcpy(line+end,"…",4);
+        }
+        ph_text(s,43,y+97+i*43,576,&ph_rg_36,INK,line);
     }
-    const bool review=question || (p->id && p->kind[0]);
-    bool led_with_ci=false;
-    if (question) snprintf(line,sizeof line,"%d decision%s waiting",waiting,waiting==1 ? "" : "s");
-    else led_with_ci=day_lead(m,line,sizeof line);
-    const ht_pro_font_t *heading=ht_pro_width(&ph_sb_48,line)>478 ? &ph_sb_34 : &ph_sb_48;
-    ph_text(s,48,157,486,heading,INK,line);
-    centered(s,609,157,&ph_sb_26,review ? WARM : SKY,m->chief.quiet ? "Read" : "Listen");
-    if (question) {
-        // A newly arriving decision cannot steal a tap on the visible preview.
-        pod_hit_add_id(f,18,101,684,174,POD_A_NEED,first,question->id);
-    } else pod_hit_add(f,18,101,684,174,POD_A_CHIEF,review ? CHIEF_REVIEW : CHIEF_BRIEF);
-    const char *preview=question ? question->text : review ? p->line : "";
-    if (*preview) {
-        ph_fit(copy,sizeof copy,preview,&ph_sb_32,619);
-        ph_text(s,50,223,622,&ph_sb_32,0xC8D5E2,copy);
+    ph_decision_light(s,655,y+94,now);
+}
+
+static void decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
+{
+    const struct pod_chief *c=&m->chief;
+    ph_text(f->scene,42,59,605,&ph_sb_48,INK,"Decisions");
+    int shown=0,skip=c->decision_first;
+    for (int i=0;i<m->needs.count && shown<POD_DECISIONS_VISIBLE;i++) {
+        const ht_need_t *row=&m->needs.row[i];
+        if (!ht_need_waiting(row)) continue;
+        if (skip>0) { skip--; continue; }
+        const pod_agent_t *a=pod_model_find(m,row->agent);
+        const char *name=row->name[0] ? row->name : a ? a->name : row->where;
+        decision(f,shown,*name ? name : "Agent",row->text,now);
+        pod_hit_add_id(f,18,108+shown*POD_DECISION_STEP,684,POD_DECISION_STEP,POD_A_NEED,i,row->id);
+        shown++;
     }
-    day_progress(&m->chief,led_with_ci,line,sizeof line);
-    if (line[0]) {
-        ph_fit(copy,sizeof copy,line,&ph_sb_26,620);
-        ph_text(s,50,*preview ? 297 : 223,625,&ph_sb_26,STEEL,copy);
+    if (!shown && c->focus.draft) {
+        decision(f,0,c->focus.name,c->focus.line,now);
+        pod_hit_add(f,18,108,684,POD_DECISION_STEP,POD_A_CHIEF,CHIEF_REVIEW);
     }
-    if (claude || codex) accounts(s,&m->chief);
-    if (d->armed) {
-        ph_fit(line,sizeof line,d->review,&ph_sb_26,448);
-        ph_text(s,50,639,453,&ph_sb_26,STEEL,line);
-        centered(s,600,639,&ph_sb_26,SKY,"Cancel");
-        pod_hit_add(f,510,583,195,116,POD_A_CHIEF,CHIEF_CANCEL_REVIEW);
+}
+
+void ph_chief_agent(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now)
+{
+    ht_scene_t *s=f->scene;
+    s->background=ht_rgb(NIGHT);
+    const pod_agent_t *a=pod_view_agent_of(nav,m);
+    if (!a) return;
+    const struct pod_chief *c=&m->chief;
+    ph_title(s,a->name,75);
+    const bool direct=!strcmp(c->direct,a->id);
+    if (direct && c->recording && !c->sending) {
+        ph_note_light(s,360,365,1,now,f->mic_level*25);
+    } else {
+        ph_room_pet(s,m,a,ph_room_scene(m,a),360,464,now,0);
+        const pod_state_t state=pod_model_eff(m,a);
+        const char *line=direct && c->sending ? "Sending" : direct && c->sent_until ? "Sent" :
+            state==POD_OFFLINE ? "Offline" : state==POD_WORKING ? a->activity :
+            state==POD_ASKING ? a->question : a->recap;
+        if (*line) {
+            ht_need_line_t lines[4];
+            const int n=ph_need_layout(line,lines,4);
+            rows(s,line,lines,n>3 ? 3 : n,586,INK,n>3);
+        }
     }
+    pod_hit_add_id(f,0,0,720,720,POD_A_FOLLOW,(int)(a-m->agents),a->id);
 }
 
 void ph_chief_sleep(ht_scene_t *s)
@@ -317,7 +256,7 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     const struct pod_priority *p = &c->focus;
     ht_scene_t *s = f->scene;
     s->background=ht_rgb(NIGHT);
-    if (c->today) { today(f,m); return; }
+    if (c->decisions) { decisions(f,m,now); return; }
     const bool recording = c->recording && !c->sending, busy = c->thinking || c->sending;
     if (c->reading && p->kind[0]) { priority(f,p); return; }
     const bool news = p->kind[0] || ht_needs_waiting(&m->needs,NULL)>0;

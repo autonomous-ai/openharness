@@ -6,41 +6,58 @@
 #include "pod/pod_mem.h"
 #include "pro_canvas.h"
 
-enum { LARGE=366, SMALL=216, NIGHT=0x03060B };
-enum { BLUE, AMBER, SILVER };
+enum { LARGE=366, SMALL=216, TILE=156, MARK=84, NIGHT=0x03060B };
+enum { BLUE, AMBER, SILVER, GREEN, THEMES };
 // A texture row runs from 0.5 to 1.5 radii. Each word of the polar map stores
 // an angle in its high byte and distance in its low byte.
-static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], frame[LARGE*LARGE];
-static EXT_RAM_BSS_ATTR uint16_t strands[3][256*256];
+static EXT_RAM_BSS_ATTR uint16_t full[LARGE*LARGE], inset[SMALL*SMALL], tile[TILE*TILE], mark[MARK*MARK], frame[LARGE*LARGE];
+static EXT_RAM_BSS_ATTR uint16_t strands[THEMES][256*256];
 static const float TAU = 6.283185307f;
 static struct {
-    bool pending, compact, muted, news;
+    bool pending, muted, news;
+    int side, theme;
     uint32_t now;
     ph_motion_t motion;
     int energy;
 } ring;
 
+// A scene has one light, or identical small copies of it next to each decision.
+// Rasterize once outside the model lock and share that frame across the list.
+static void light(ht_scene_t *s, int x, int y, int side, int theme, bool news, uint32_t now, ph_motion_t motion, int energy)
+{
+    ring.pending=true;
+    ring.side=side;
+    ring.theme=theme;
+    ring.muted=theme==SILVER;
+    ring.news=news;
+    ring.now=now;
+    ring.motion=motion;
+    ring.energy=energy;
+    const unsigned revision = (now&0xfffff) | ((unsigned)motion<<20) |
+        ((unsigned)theme<<22) | ((unsigned)news<<24) | ((unsigned)energy<<25);
+    const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
+    ht_pro_image(s,x-side/2,y-side/2,&image);
+}
+
 void ph_light(ht_scene_t *s, uint32_t now, bool compact, bool muted, bool news, ph_motion_t motion, int energy)
 {
-    ring.pending = true;
-    ring.compact = compact;
-    ring.muted = muted;
-    ring.news = news;
-    ring.now = now;
-    ring.motion = motion;
-    ring.energy = energy;
-    const int side = compact ? SMALL : LARGE;
-    // Only the previous scene's bounds and revision survive until the next paint.
-    const unsigned revision = (now&0x1fffff) | ((unsigned)motion<<21) |
-        ((unsigned)muted<<23) | ((unsigned)news<<24) | ((unsigned)energy<<25);
-    const ht_pro_bitmap_t image = { frame, NULL, side, side, revision, NULL };
-    ht_pro_image(s,360-side/2,(compact ? 194 : 356)-side/2,&image);
+    light(s,360,compact ? 194 : 356,compact ? SMALL : LARGE,muted ? SILVER : news ? AMBER : BLUE,news,now,motion,energy);
+}
+
+void ph_note_light(ht_scene_t *s, int x, int y, int cols, uint32_t now, int energy)
+{
+    light(s,x,y,cols==3 ? TILE : cols==2 ? SMALL : LARGE,GREEN,false,now,PH_LIGHT_LISTEN,energy);
+}
+
+void ph_decision_light(ht_scene_t *s, int x, int y, uint32_t now)
+{
+    light(s,x,y,MARK,AMBER,true,now,PH_LIGHT_IDLE,0);
 }
 
 static void map_ring(uint16_t *map, int side)
 {
-    static bool ready[2];
-    if (ready[side==SMALL]) return;
+    // The rightmost point of the ring is always a populated map entry.
+    if (map[side/2*side+side*7/8]) return;
     for (int y=0; y<side; y++) for (int x=0; x<side; x++) {
         const float dx=x-side*.5f, dy=y-side*.5f;
         const int distance = (int)(sqrtf(dx*dx+dy*dy) * (256.f/(side*.365f)) - 127.5f);
@@ -48,7 +65,6 @@ static void map_ring(uint16_t *map, int side)
         const int angle = (int)(atan2f(dy,dx)*(256.f/TAU)+256.5f)&255;
         map[y*side+x]=(uint16_t)(angle*256+distance);
     }
-    ready[side==SMALL]=true;
 }
 
 static unsigned channel(float x) { return x<=0 ? 0 : x>=255 ? 255 : (unsigned)x; }
@@ -56,7 +72,7 @@ static float glow(float d) { return 1.f/(1.f+d*d); }
 
 static void bake(int theme)
 {
-    static bool ready[3];
+    static bool ready[THEMES];
     if (ready[theme]) return;
     for (int i=0; i<256; i++) {
         const float a = i*(TAU/256.f), dx=cosf(a), dy=sinf(a);
@@ -76,6 +92,7 @@ static void bake(int theme)
             const float fade=j<28 ? j/28.f : j>183 ? (j>=216 ? 0.f : (216-j)/33.f) : 1.f;
             float r=8+91*shift, g=248-195*shift, b=264;
             if (theme==AMBER) { r=295; g=201-98*shift; b=48+40*shift; }
+            if (theme==GREEN) { r=24+70*shift; g=304; b=126+108*shift; }
             if (theme==SILVER) { r=116+32*shift; g=r+6; b=r+14; }
             strands[theme][i*256+j] = ht_rgb((channel(3+fade*(light*r+white))<<16) |
                 (channel(6+fade*(light*g+white))<<8) | channel(11+fade*(light*b+white)));
@@ -138,14 +155,13 @@ void ph_light_paint(void)
 {
     if (!ring.pending) return;
     ring.pending=false;
-    const int theme=ring.muted ? SILVER : ring.news ? AMBER : BLUE;
-    const int side=ring.compact ? SMALL : LARGE;
-    uint16_t *map=ring.compact ? inset : full;
+    const int theme=ring.theme, side=ring.side;
+    uint16_t *map=side==LARGE ? full : side==SMALL ? inset : side==TILE ? tile : mark;
     map_ring(map,side);
     bake(theme);
     motion();
     const uint16_t ground=ht_rgb(NIGHT);
-    const uint16_t glint=ht_rgb(ring.muted && ring.news ? 0xFFB462 : ring.news ? 0xFFF4CB : 0xD4FAFF);
+    const uint16_t glint=ht_rgb(theme==GREEN ? 0xC2FFE4 : ring.muted && ring.news ? 0xFFB462 : ring.news ? 0xFFF4CB : 0xD4FAFF);
     const uint16_t *texture=strands[theme];
     for (int i=0; i<side*side; i++) {
         const unsigned word=map[i];

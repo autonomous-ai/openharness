@@ -22,23 +22,25 @@ When the Mac puts Chief to sleep, a physical touch on its paired Pro can request
 ## Using it
 
 - Blue is ready. Amber signals attention. Double-tap amber to hear the actual question or update. Hold for 550 ms to mute or unmute. When muted, the light is silver with amber sparks for a waiting request. Double-tap to read and swipe vertically through the questions.
-- Swipe left for **Live**. Tap a worker to start a voice note. Its tile turns violet and the mic becomes a send arrow. Pause freely, tap the same tile or its arrow to send, or swipe up to discard. The recorder has a ten-minute cap. Only Chief speaks. The icon before All cycles through 3×3, 2×2 and 1×1.
-- Swipe right from Chief to **Today**. Tap **Listen** to hear the question and answer it, or **Read** when muted. Without a waiting question, Listen plays a briefing. With a matching failure across available agents, “What would you do?” can suggest a worker and a reviewer. “Do it” opens the two-step preview for two minutes. Tap **Send plan** once to authorize both steps. The review message asks for read-only work. Each agent keeps its usual permissions. For instance, ask “Which decision frees the most work?” or “Do we have enough storage on this Mac?”
+- Swipe left for **Live**. Tap a worker to start a voice note. The worker’s tile becomes a green ring. Take your time, then tap it again to send or swipe up to discard. The recorder has a ten-minute cap. Only Chief speaks. The pinned grid icon sets one size across all tabs, including All. Swipe right to leave. Live remembers your tab.
+- Swipe right for **Decisions**. Tap a question to discuss it with Chief. Swipe up for more questions. With speech muted, read the question on screen.
+- Ask “What changed overnight?” or “How is Desk OS doing?” Then ask “What's blocking it?” Switch projects with “And Garden?”
+- Say “Good night” to silence Chief until you start the next conversation. Work continues in the background.
 - Tap the light once and talk. The ring moves with your voice. Pause for about a second and Chief answers. Tap the light to finish a question in a noisy room.
 - A spoken priority can start the conversation. The Pro opens a 20-second listening window after playback of the alert and again after each spoken answer. The light stays clear. A sideways swipe closes the mic and leaves Chief. Silence ends the turn without submission. Say “That’s all” or swipe up from the bottom to finish early. A greeting, a silent alert and a read-only briefing do not start a recording. Muted mode takes one question on a tap. A draft pauses the mic until **Send**.
 - Say “Tell me when Atlas finishes.” Chief brings back the result of a watched turn. Work you send automatically gets the same follow-up. A stopped turn or reported test failure takes priority. Swipe up from the bottom to clear a result. Watch by name again for another turn.
 - Ask “Who needs me?” to hear one replyable question at a time. Say “Next” to skip, “Repeat” to hear it again, “What would you do?” for a suggested answer or “Reply, …” to dictate. Short decisions like “Go ahead” also open a draft. Confirm each reply with **Send**. Chief follows its next result. Say “Stop reading” to end the round.
-- **Today** shows remaining usage and linked GitHub checks. Say “Watch CI” to follow open checks for up to 30 minutes and “Stop watching CI” to finish early. Locking the Mac or disconnecting stops the watch.
+- Ask Chief about remaining usage and linked GitHub checks. Say “Watch CI” to follow open checks for up to 30 minutes and “Stop watching CI” to finish early. Locking the Mac or disconnecting stops the watch.
 - Tap an answer to interrupt and talk. Chief remembers up to four exchanges while connected and unlocked.
 - Say “Tell Delta to isolate the first failing check.” Or, after discussing one waiting question, say “Reply to Atlas. Wait for CI to pass.” Check the recipients and the entire message, then tap **Send**. Cancel to discard. A draft expires after two minutes.
-- A message can go to one to three uniquely named workers. One replyable card can take a reply. A changed or answered card cannot turn into a new task. A permission prompt, usage menu, ambiguous recipient or question with no voice route needs the original controls. Double-tap the light or open the worker’s question in **Live**.
+- A message can go to one to three uniquely named workers. One replyable card can take a reply. A changed or answered card cannot turn into a new task. A permission prompt, usage menu, ambiguous recipient or question with no voice route needs the original controls. Double-tap the light or open the question in **Decisions**.
 - Holding the light controls speech for this boot, separate from the alert sound. New requests are grouped over 3.5 seconds, with at least a minute between unsolicited spoken prompts. After a long lock, Harness can announce waiting decisions and flag less than 15 GB free on this Mac. No names, questions or answers in those announcements.
 
 ## Pairing and scope
 
 The prototype requires the USB Pro V3 and the matching local development CLI on a signed-in Mac. The host reads the owner-only file `~/.config/harness/pro-relay.key` containing the paired device MAC and relay credential. This file stays out of the checkout and the firmware. A staging relay credential is for this prototype only. A release build needs per-owner provisioning, rotation and authorization. The development CLI stays pinned until replaced. Removing the credential and reconnecting the dial returns it to Team mode.
 
-The existing Harness service handles speech recognition through its Deepgram-first path. Qwen 3.6 35B answers on the Autonomous relay. ElevenLabs Turbo v4 uses Jade and returns 16 kHz mono PCM. The host checks one acknowledged 4 KiB chunk at a time and retries a missing acknowledgment once. The device holds up to 16 seconds in PSRAM. A touch interrupts playback. The screen retains the answer when speech is unavailable.
+The existing Harness service handles speech recognition through its Deepgram-first path. Qwen4 35B A3B answers on the Autonomous relay. ElevenLabs Turbo v4 uses Jade and returns 16 kHz mono PCM. The host checks one acknowledged 4 KiB chunk at a time and retries a missing acknowledgment once. The device holds up to 16 seconds in PSRAM. A touch interrupts playback. The screen retains the answer when speech is unavailable.
 
 On demand, the brief counts the visible roster and prioritizes 100 workers, 20 waiting items, six other notices and 12 recent results. Disk space comes from the connected Mac. Chief reads the tightest reported account window in use and checks linked GitHub pull requests through Harness. Live reports the coverage. Merged counts only include confirmed merges today in the observed set. A missing source remains unknown. The model proposes text only. The host checks eligibility, device capabilities and the original card again on confirmation. A message is limited to 104 characters and a combined recipient label to 56 characters and 79 bytes. A single rewrite can shorten a draft. A tapped reply can only use its original card. The glass withholds **Send** if the full draft cannot be shown.
 
@@ -49,10 +51,10 @@ Use a signed-in Harness Mac with its own provisioned Pro and relay access. The p
 From the repository root with CLI dependencies installed and ESP-IDF 5.5.4 active, build both halves together. The flash script checks the attached board against its V3 allowlist and restarts Harness. A different test unit needs its own verified board entry. For a port other than the default, set `FLASH_PORT` to the device shown by `harness hardware list --json`.
 
 ```sh
-(cd cli && ADAPTER_VERSION=0.7.99-dev.chief17 npm run bundle)
+(cd cli && ADAPTER_VERSION=0.7.99-dev.chief20 npm run bundle)
 make install-cli ARGS='--no-build --no-restart'
 cd devices/harness-pro/firmware
-idf.py -B build-chief -DPROJECT_VER=0.1.63-chief15 build
+idf.py -B build-chief -DPROJECT_VER=0.1.63-chief16 build
 bash scripts/flash.sh --build-dir build-chief
 ```
 
@@ -63,6 +65,17 @@ To try the gestures without credentials or hardware, run `PRO_REVIEW_DIR=/tmp/pr
 From `cli/`, use `npm test -- src/cable/chief*.spec.ts src/cable/cableHost.spec.ts src/cable/cableSession.spec.ts src/cable/voiceSegments.spec.ts src/cable/voiceStream.spec.ts src/architecture.spec.ts`, `npm run typecheck` and `npm run test:e2e -- e2e/dialChief.e2e.ts`. The isolated daemon negotiates the paired Pro with a disposable credential. Cable tests replace network traffic and recipients.
 
 From `devices/harness-pro/firmware/`, run `bash test/run.sh` with the ESP-IDF host test dependencies. The Pro simulator drives the same C code as the glass, including touch, the speech meter, pause detection, packet acknowledgments, lock and wake, and a double tap on **Send**. The speaker tests exercise the shared codec and interrupt path. Run the two font baselines with `test/golden.sh --check` as in the firmware guide.
+
+## Pro check · CLI chief20 and firmware chief16
+
+- The cold start replay first showed the old header. The Pro now shows the light during pairing. It also passed the reconnect, fixed grid sizes, return to a tab, green recording ring, single send and multi-page Decisions replays.
+- The overnight tests first lost the reports after a restart, confused an unacknowledged blocker with later progress and spoke after reconnect. The final run passed 1,546 checks across nine focused suites, TypeScript checks and the isolated Pro handshake.
+- A synthetic 100-worker replay used Qwen4 and ElevenLabs. The owner asked about overnight work, one project and a possible release. Both runs reported the blocker and withheld the release claim. The first audio chunk was ready in 1.37 to 2.09 seconds after text input. No messages were sent to workers and no device played the test audio.
+- On macOS and the ESP32-P4 V3, the four firmware writes verified. The host reported the Pro attached after installation. The quiet-night test checked that reports arrived without starting speech. Physical wake and speech recognition on this last build remain untested.
+
+## Earlier prototypes
+
+The notes below record experiments and earlier builds. Follow **Using it** and **Try the branch on a test Mac** above for the current Pro.
 
 ## Design for the second prototype
 
@@ -86,7 +99,7 @@ The Chief follows one live issue and returns when a delegated turn ends. This is
 
 ## Design for the third prototype
 
-The paired Pro gets a Today view. Its Mac owns the record for the physical device. Work from every computer visible to the signed-in device service contributes to the same view. Another owner's Pro must never inherit this person's preferences.
+This earlier design used Today. Decisions has since replaced that screen. Its Mac owns the record for the physical device. Work from every computer visible to the signed-in device service contributes to the same view. Another owner's Pro must never inherit this person's preferences.
 
 1. Keep one current priority, one communication preference, a daily token warning threshold and today's aggregate counters. A spoken “forget my preferences” erases the preferences. Replace the counters at local midnight. Keep no audio, transcripts, recipient list, messages or raw usage events on disk. A short in-memory window compares recent turns. Clear private content and pending instructions on lock or disconnect.
 2. The paired component writes one versioned, owner-only file next to its private pairing file. Serialize atomic replacements. Only persist explicit choices, and debounce numeric totals. On failure show a local warning. Never report a failed save as remembered.
@@ -258,11 +271,9 @@ The single action on an answerable card is **Reply**. A tap on the light remains
 - On macOS the broader 15-suite run passed 2,522 tests. A final change kept the focus ID through transcription. The 283 focused tests, final type check, bundled end-to-end test and the two voice replays passed after that change.
 - Installed CLI `0.7.99-dev.chief13` and Pro V3 firmware `0.1.63-chief10` on the paired Mac and board. All four writes passed their hash checks. The Mac reported the Pro attached with 20 agents available. The Pro reported two complete audio playbacks after restart. The new Reply touch flow was exercised in the simulator.
 
-### Design for Home, Today and Live
+### Design for navigation
 
-The paired Pro navigates Today, Chief and Live horizontally. Vertical motion scrolls the grid. All, Harness tabs and app names scroll together under a pinned grid control. Each new filter fits one worker in 1×1, two to four in 2×2, and larger teams in 3×3. Tap the grid to override the size until switching filters. App picks wait for the matching list in the grid. Clearing a filter restores the previous grid position. Membership and delivery use existing IDs. One delivery tag goes to ElevenLabs at synthesis. The screen, memory, agent messages and previews never receive that tag.
-
-Today puts the first question above a single line of progress. Tap Listen to hear that decision on Chief and answer it. With no waiting item, Listen requests a spoken brief. Scroll vertically for more accounts. Each row shows the remaining allowance for one account.
+Swipe horizontally between Decisions, Chief and Live. Vertical motion scrolls the current list. The tabs scroll together under a pinned grid control. The layout is shared across all filters on this Pro. App picks wait for the matching list in the grid. Membership and delivery use existing IDs. The voice uses one delivery tag at synthesis. The screen, memory, agent messages and previews never receive that tag.
 
 On Home the first tap starts talking immediately unless a pending message can take a double tap. In that case allow 250 ms for a second tap before opening the mic. A hold takes priority and consumes the lift. The active alert must finish playing while Home is visible and the priority still matches. Wait 180 ms after playback before starting capture. Interrupting speech, muting, switching away or locking cancels the invitation. A spoken follow-up goes to Chief with the existing context. An unanswered 20-second window discards the recording. Sound and speech use the existing paired voice path, with no new storage or permissions.
 
@@ -280,7 +291,7 @@ On macOS the simulator passed with address and undefined behavior sanitizers usi
 
 Double tapping amber asks the paired Chief for the current question or update. The host uses the same owner-scoped, unlocked sources and speech service as a spoken request. A reply stays attached to the question that was spoken and still needs a separate send. Muted mode reads locally on the display. Leaving Home discards an open recording.
 
-Live orders the first nine places by the last submitted prompt or successful voice send. A missing local session ID may use a unique match between an active agent's working directory and a submitted prompt since registration. Codex's existing read-only index supplies up to 200 thread directories. Claude's history supplies its project path. Exact identities take precedence. Ambiguous matches are skipped. The match affects ordering only. No paths, prompt text or session bindings enter the device frame, desk file or logs.
+Live orders the roster by the last submitted prompt or successful voice send. A missing local session ID may use a unique match between an active agent's working directory and a submitted prompt since registration. Codex's existing read-only index supplies up to 200 thread directories. Claude's history supplies its project path. Exact identities take precedence. Ambiguous matches are skipped. The match affects ordering only. No paths, prompt text or session bindings enter the device frame, desk file or logs.
 
 Use the same owner-scoped reads. Count each enabled account on each reporting computer once, choosing its tightest current window. Do not identify people or infer shared subscriptions from identical labels. Only counts, percentages, window type and the earliest relevant reset cross the cable. An account with an old reading contributes to the unknown count. The device receives no account name, login, new identifier or history. The top decision opens the actual request by ID. After unlock or reconnect the host refreshes the data.
 
@@ -294,12 +305,30 @@ The host tests use synthetic conversations. They do not measure real speech accu
 
 ### Design for project questions
 
-When the owner asks about a named project, the paired device service matches its Harness tab or a named worker in the current fleet. It reads up to two recent masked result headlines per worker and the latest assistant update if available. Existing pending decisions explain blockers. These are short reports, never raw terminal contents, full chat, prompts, code or files. A work-in-progress update is distinct from a completed result. The owner gets an explicit gap when a report is missing.
+When the owner asks about a named project, the paired device service matches its Harness tab or a named worker in the current fleet. It reads up to two recent masked result headlines per worker and the latest assistant update if available. A follow-up refreshes the matching workers and can include the latest short, masked card body (at most 250 characters) for details missing from a headline. Existing pending decisions explain blockers. These are short reports, never raw terminal contents, full chat, prompts, code or files. A work-in-progress update is distinct from a completed result. The owner gets an explicit gap when a report is missing.
 
 Chief keeps the last update and last recap per worker in two in-memory maps of up to 256 entries each. They use existing events. No new background requests or model calls. An explicit overview uses these events and waiting decisions from up to 24 visible projects, prioritizing questions and failures. A named project takes precedence over general shipping statistics. A short follow-up uses the same topic for up to a minute. “Here” means the selected Harness tab.
 
-On a named question, fill gaps for up to six visible workers, three at a time, with a shared 1.1 second deadline. Prefer an exact worker, project lead, blocked workers and recent activity. Use the same authorized local or cross-computer summary read as agent details. An offline computer can be counted without reading it. Send only the matched team's short, masked reports to the existing staging relay on the owner's explicit question. Keep the topic in memory for the conversation and forget it on navigation, lock or disconnect. No new device or persistent data. A project answer cannot send, approve or watch anything. Count sources and read time without logging names, content or identifiers.
+On a named question, fill gaps for up to six visible workers, three at a time, with a shared 1.1 second deadline. Prefer an exact worker, project lead, blocked workers and recent activity. Use the same authorized local or cross-computer summary read as agent details. An offline computer can be counted without reading it. Send only the matched team's short, masked reports to the existing staging relay on the owner's explicit question. Keep the topic in memory for the conversation and forget it on navigation, lock or disconnect. The rolling time index below stores no report text. A project answer cannot send, approve or watch anything. Count sources and read time without logging names, content or identifiers.
 
-### Design for individual allowances and spoken decisions
+### Earlier allowance prototype
 
-Use the same account reads for Today. In the paired USB frame include one remaining percentage per enabled account, in provider and computer order. Use the tighter current limit and mark a missing reading as unknown. Only ordinals and percentages appear. No account names, emails, identifiers or credentials leave the host. At most 12 computers with 32 accounts per provider per computer contribute. The existing spoken quota summary remains separate. A tap on a decision passes the chosen row ID through the paired control channel and checks it again before speaking. A changed decision cannot receive an answer to the prior one.
+Only older prototypes use the Today view. In the paired USB frame include one remaining percentage per enabled account, in provider and computer order. Use the tighter current limit and mark a missing reading as unknown. Only ordinals and percentages appear. No account names, emails, identifiers or credentials leave the host. At most 12 computers with 32 accounts per provider per computer contribute. The existing spoken quota summary remains separate. A tap on a decision passes the chosen row ID through the paired control channel and checks it again before speaking. A changed decision cannot receive an answer to the prior one.
+
+### Design for Decisions and the Live layout
+
+Decisions uses the existing question rows and their IDs. Show only requests waiting for the owner. A tap carries the ID from touch down back to Chief. The list never asks for account data. Voice questions and proactive alerts still use account readings on the Mac.
+
+All and every team on one Pro share one layout choice. Store only the column count, one byte from 1 to 3, with the display settings in local NVS. Default to 3 for missing or invalid data. Save only changes, after releasing the display lock. A layout is a screen preference. Each Pro keeps its own. The current tab and scroll position stay in memory during navigation so a swipe home never writes a name or ID to persistent storage.
+
+### Design for the morning briefing
+
+Keep a rolling index of the most recent report per worker on the paired computer. Record only a worker digest, a digest of the normalized headline and the time the device service received it. Keep up to 256 entries for 12 hours. Expire before reading or writing and clear with “Forget everything”. Reuse the private per-device file and its batched atomic writes. Nothing new goes into the daemon core, firmware storage or cloud history.
+
+The host already receives turn events. No idle inference or background transcript reads. Lock clears the words in memory. On demand, resolve the current fleet and tab membership across machines and match the latest masked summaries against that index. Only matching reports count as observed in the window. Unmatched reports may describe current context but cannot establish overnight work. State the limit of coverage when evidence is missing. A disconnected computer cannot contribute a live report. Each screen’s observation window is local to its paired host.
+
+Read at most eight missing project summaries for a briefing or six workers for a named question, in three lanes with one shared time limit. Send only bounded, cleaned excerpts from the selected reports, questions and live work to the existing voice model. Ignore any proposed action from that response. Measure sources and time without logging content or identifiers.
+
+### Design for a quiet night
+
+“Good night” ends the conversation without a spoken reply. Hold unsolicited speech until the next deliberate conversation on this Pro. Reconnecting, unlocking, a clock change and background reports cannot start speech. Keep one Boolean in the same private per-device state, independent of the speaker mute and notification chime. The Mac keeps collecting report times. The next tap to speak or to hear a decision ends this pause. No schedule, new screen or audio recording.

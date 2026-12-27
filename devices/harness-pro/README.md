@@ -11,7 +11,7 @@ Chief lives on the light. Blue is ready, amber means something needs you, and si
 - **Speak back** after a spoken alert or an answer. Chief listens for 20 seconds after playback. Silence closes the mic. Say “That’s all” to finish early. Swipe sideways to leave and discard the open recording.
 - **Double-tap** amber to hear the current question or update. Speak after Chief finishes. When muted, double-tap to read and swipe vertically through the questions.
 - **Hold** the light for just over half a second to mute or restore Chief's voice. Muted alerts stay silent and leave the microphone off. Tap to ask one question and read the reply.
-- Swipe left for **Live** or right for **Today**. If the paired Mac display is asleep, the first touch requests a wake.
+- Swipe left for **Live** or right for **Decisions**. If the paired Mac display is asleep, the first touch requests a wake.
 
 ### Clear a round of questions
 
@@ -25,7 +25,11 @@ Try “What's holding up the release?” and “Tell Delta to find the first fai
 
 Ask “What’s happening across my projects?” for an overview. For one project, say its tab or agent name. “How’s Desk OS going?” can be followed by “What’s holding it up?” Ask “What are we working on here?” for the selected Harness tab. Chief uses existing updates and checks for missing reports on demand. A report alone cannot verify a release.
 
-Double-tap amber or tap a waiting decision in Today. Chief speaks the question and listens for your reply. While muted, double-tap to read.
+Double-tap amber or tap a question in Decisions. Chief speaks the question and listens for your reply. While muted, double-tap to read.
+
+### In the morning
+
+Say “Good night” to pause speech until you start a conversation. A reconnect stays silent. Tap the light and ask “What changed overnight?” Chief looks for decisions, blockers and results heard in the past 12 hours. Ask “And Desk OS?” to narrow it down, then “Did it ship?” Chief can tell you when the reports are insufficient.
 
 ### After a meeting
 
@@ -37,14 +41,14 @@ For a failed run, ask “What failed?” If Chief offers a fix, say “Do it.”
 
 When several agents report the same failing check, Chief can offer a fix and a review in one alert. Say “Do it” or “Show me the plan.” You can also ask “What would you do?” Read both steps and tap **Send plan**. Or name both agents yourself. “Tell Atlas to fix the Linux build. After tests pass, have Delta review.”
 
-Chief watches the next turn and asks for review only if the worker reports at least one passing test and zero failures. **Today** shows the handoff. Ask “Where did we land?” or “Did the review start?” to hear the last reported step. A queued review is still waiting to start. Tap **Cancel** there to stop a pending review. A lock, disconnect or one hour without a result ends the plan.
+Chief watches the next turn and asks for review only if the worker reports at least one passing test and zero failures. Ask “Where did we land?” or “Did the review start?” to hear the last reported step. A queued review is still waiting to start. Say “Cancel my review” to stop a pending review. A lock, disconnect or one hour without a result ends the plan.
 
-### Today
+### Decisions
 
-- Tap **Listen** on a decision to hear it and answer Chief. When muted, tap **Read** for the question. With no decision waiting, **Listen** plays a brief.
+- Tap a question to return to Chief and discuss it. Swipe up for more. When the last one is resolved, Chief comes back.
 - “My priority is checkout.” “Remember I prefer short updates.” “Forget my preferences.”
 - “Warn me at 100,000 tokens a day.” A warning appears at 80% of the target. Reported commits and tests describe local work.
-- Scroll through Claude and Codex accounts. Each row shows the lower remaining allowance across its current windows. A missing reading stays unknown. Ask “What merged today?” for linked checks.
+- Ask “How much Codex do I have left?” for usage or “What merged today?” for linked checks.
 - Say “Watch CI” to hear when pending or failing checks change. It stops after 30 minutes, on lock or disconnect, or when you say “Stop watching CI.”
 - Say “Let me focus for 25 minutes” for quiet and a catch-up when you return. Putting two requests aside within two minutes quiets speech for 15 minutes.
 
@@ -52,11 +56,11 @@ Chief watches the next turn and asks for review only if the worker reports at le
 
 ## Live
 
-Swipe left from Chief. Tap a worker to start a voice note. The tile turns violet and the microphone changes to a send arrow. Pause as long as you need within the ten-minute recording limit. Tap the same tile to send the transcript or swipe up to discard. Only Chief speaks.
+Swipe left from Chief. Tap a worker to start a voice note. A green ring fills the tile and moves with your voice. Pause as long as you need within the ten-minute recording limit. Tap the same tile to send the transcript or swipe up to discard. Only Chief speaks.
 
-- **All** shows the roster. Tap a team or app name to filter. One agent fills the view, two to four use 2×2, and five or more use 3×3. The pinned grid icon cycles through those sizes until you switch filters. Scroll the agents vertically. Swipe right for Chief.
+- **All** shows the roster. Tap a team or app name to filter. The pinned grid icon cycles through 3×3, 2×2 and 1×1. All tabs keep that size, even after a restart. Scroll the agents vertically. Live remembers the last tab when you swipe away and return. Swipe right for Chief.
 - The latest matched prompt comes first, typed on the paired Mac or delivered through Pro. Opening a chat and automated work do not count. At the top, new prompts update the order. Scrolling, a touch or a recording holds the grid still.
-- Hold a tile to inspect the agent. A tile showing a question opens the original request. **Reply** keeps it visible while you dictate. **Send** confirms and **Cancel** returns to the question.
+- Hold a tile for a closer look. Tap there to record a note. Swipe right to return to the grid. Decisions live on their own page.
 
 Without the paired Chief, the board is home. Tapping an ordinary tile opens the chat on the computer.
 

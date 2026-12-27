@@ -330,6 +330,9 @@ static void rec_pcm(const uint8_t *pcm, size_t n)
 static uint8_t g_brightness = 220;   // config_store.c's factory defaults
 static bool g_muted = true;
 static char g_voicelang[CFG_VLANG_MAX] = "en";
+static uint8_t g_columns=3;
+uint8_t config_load_columns(void) { return g_columns; }
+bool config_save_columns(uint8_t n) { g_columns=n; return true; }
 uint8_t config_load_brightness(void) { return g_brightness; }
 void config_save_brightness(uint8_t level) { g_brightness = level; }
 bool config_load_muted(void) { return g_muted; }

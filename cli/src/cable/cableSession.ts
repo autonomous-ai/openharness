@@ -1139,7 +1139,9 @@ export class CableSession {
       projects: {
         tabs: () => this.host.listSwarms().swarms,
         selected: () => this.host.listSwarms().selected,
-        reports: async id => (await this.host.recentSummaries(id)).slice(0, 2).map(r => r.recap).filter(Boolean),
+        reports: async id => (await this.host.recentSummaries(id)).slice(0, 2).map(({ recap, text }) => ({
+          recap: extendShortRecap(recap, text), text,
+        })),
         update: async id => (await this.host.activitySnapshot?.(id))?.action,
       },
       name: id => this.host.describe(id)?.name,
