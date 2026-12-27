@@ -556,11 +556,20 @@ class AccountsController extends ChangeNotifier {
   /// Reads [machineId]'s list. [id]: that account's sign-in and usage afresh, not as last known.
   Future<void> refresh(String machineId, {String? id}) {
     if (!_canAsk(machineId)) return Future.value();
-    final machine = _machines.putIfAbsent(machineId, _Machine.new);
+    final machine = _machineAt(machineId);
     if (machine.status == AccountsStatus.unsupported) return Future.value();
     if (id == null) return machine.reading ??= _read(machineId, machine, null);
     return _read(machineId, machine, id);
   }
+
+  /// [machineId]'s entry, made now where there is none: as it was when it went, while it has one, so that its accounts
+  /// stay shown while its list is read again.
+  _Machine _machineAt(String machineId) => _machines.putIfAbsent(machineId, () {
+    final connect = _connects[machineId];
+    final last = connect?.last;
+    connect?.last = null;
+    return last == null ? _Machine() : _Machine.back(last);
+  });
 
   Future<void> refreshAll() =>
       Future.wait([for (final computer in computers) refresh(computer.id)]);
@@ -1155,17 +1164,13 @@ class AccountsController extends ChangeNotifier {
     // One list at a time: the one on its way is answered over a line that came back, or fails; the next comes after.
     connect.again = connect.reading != null && !waits;
     if (waits || connect.reading != null) {
-      final last = connect.last;
-      if (last == null) return;
-      connect.last = null;
-      _machines.putIfAbsent(machineId, () => _Machine.back(last));
+      if (connect.last == null) return;
+      _machineAt(machineId);
       _changed();
       return;
     }
     final reading = connect.reading = refresh(machineId);
-    connect
-      ..askedAt = now
-      ..last = null;
+    connect.askedAt = now;
     unawaited(
       reading.whenComplete(() {
         connect.reading = null;
@@ -1418,7 +1423,7 @@ class AccountsController extends ChangeNotifier {
       return updateError(_unreachable, _nameOf(machineId));
     }
     final asked = ++_asked;
-    final machine = _machines.putIfAbsent(machineId, _Machine.new);
+    final machine = _machineAt(machineId);
     final change = shown?.call(asked);
     if (change != null) {
       // A later one of the same says it all.
@@ -1585,7 +1590,7 @@ class _Connect {
   /// One has to be read once the window is in sight.
   bool owed = false;
 
-  /// The computer as it was when it went: shown again when it is back before the next one may be read.
+  /// The computer as it was when it went: shown again when it is back, until its next list is read.
   _Machine? last;
 
   void isAnswered() {
