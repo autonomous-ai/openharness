@@ -2065,8 +2065,9 @@ checked, but signed in on another of their computers has its figure from there; 
 does, and `Sign in to see usage` is also for one signed in on none. One email
 is one figure, the account new agents use here, else the most used; its tooltip names each account by its name and its
 organization or plan, never the email, each with its line, so `Limited` is never hidden. A tooltip also says where an
-account is, `On: Mac Studio, MacBook Pro`, by each computer's own name, and where it is System default:
-`System default on MacBook Pro`. An account on this computer alone has neither line. Nothing more is read for it: the
+account is, in one line, `On: Mac Studio, MacBook Pro`, by each computer's own name, also where it is System default on
+one of them. Only one called System default and only on other computers says `System default on MacBook Pro` in its
+place. An account on this computer alone has neither line. Nothing more is read for it: the
 lists the app holds already.
 
 Where the person has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
@@ -2102,7 +2103,10 @@ engine's accounts on this computer, `+N` every engine's. It behaves as a titleba
 points wide, its foot above the footer. The one in use has an accent `●` before its name and is not a
 button; another reads `Use Work on this machine`, and a click picks it for new agents, with the menu
 still open. Under each is its account row's line. One that is signed out, but for System default, or
-whose folder is gone only says so. `Sign in to Studio on Mac Studio`, an account only other computers have, has the
+whose folder is gone only says so. One signed out here but in on another of the person's computers says so with the
+footer's figure of it, `Signed out here · 37% used`, `Signed out here · Limited`, or `Signed out here` with no reading,
+and no reset, so it fits one line; the one new agents use here, and one signed in nowhere, say `Sign in to see usage`.
+`Sign in to Studio on Mac Studio`, an account only other computers have, has the
 footer's line of it under it, `37% used · resets in 3h 11m`. A pick that was not kept says why under its engine, or on the workspace's line once the menu
 has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
 says what each reported account has used.

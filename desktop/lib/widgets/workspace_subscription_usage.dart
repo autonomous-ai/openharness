@@ -397,11 +397,13 @@ class WorkspaceSubscriptionUsage {
         (plan == null ? null : plan[0].toUpperCase() + plan.substring(1));
   }
 
-  /// Where [account] is: the computers it is signed in on, where one is not this one, and where it is System default.
+  /// Where [account] is, in one line: the computers it is signed in on, where one is not this one. One only other
+  /// computers have, named System default as each of them has it, says so of them, as its name alone would say this one.
   static List<String> _where(JoinedAccount account) => [
-    if (account.onElsewhere) 'On: ${account.on.join(', ')}',
-    if (account.defaultOn.isNotEmpty)
-      '$kSystemDefault on ${account.defaultOn.join(', ')}',
+    if (account.onElsewhere)
+      !account.here && account.name == kSystemDefault
+          ? '$kSystemDefault on ${account.on.join(', ')}'
+          : 'On: ${account.on.join(', ')}',
   ];
 
   factory WorkspaceSubscriptionUsage.fromRows(List<Map<String, Object?>> rows) {

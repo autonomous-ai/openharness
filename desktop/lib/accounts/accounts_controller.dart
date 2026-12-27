@@ -56,7 +56,7 @@ class JoinedAccount {
     this.inUse = false,
     this.on = const [],
     this.onElsewhere = false,
-    this.defaultOn = const [],
+    this.here = false,
   });
 
   /// The row it reads as: this computer's where it is one of its accounts, but that of another computer it is signed in
@@ -78,8 +78,8 @@ class JoinedAccount {
   /// It is signed in on a computer other than this one.
   final bool onElsewhere;
 
-  /// The names of the other computers where it is System default: there it is another account than here.
-  final List<String> defaultOn;
+  /// It is one of this computer's accounts.
+  final bool here;
 }
 
 /// One engine's accounts on the person's own computers: the one new agents use here first, then this computer's others
@@ -200,9 +200,7 @@ List<List<JoinedAccount>> _join(
       onElsewhere: same.any(
         (each) => !each.computer.here && each.account.hasLogin,
       ),
-      defaultOn: names(
-        (computer, each) => !computer.here && each.isDefault && each.hasLogin,
-      ),
+      here: isHere,
     );
   }
 

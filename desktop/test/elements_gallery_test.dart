@@ -1805,7 +1805,8 @@ class _Gallery extends StatelessWidget {
                 'and what a removal left in its folder; '
                 'the status bar\'s subscriptions, each account\'s percent with the MacBook Pro\'s too, '
                 'one person\'s two accounts as one, and the tooltips of one also on the MacBook Pro and '
-                'of one there alone; the menu a click opens; the account of the focused pane in its '
+                'of one there alone; the menu a click opens, with one signed out here but in on the '
+                'MacBook Pro; the account of the focused pane in its '
                 'context, at its limit, and narrow',
             [
               ListenableBuilder(
@@ -2667,7 +2668,8 @@ class _AccountsDaemon extends WsConn {
           ],
         },
       ],
-      // The MacBook Pro: Work, read there an hour before, as its System default, and Studio, signed in there alone.
+      // The MacBook Pro: Work, read there an hour before, as its System default; Lab, signed out here; and Studio, signed
+      // in there alone.
       if (type.startsWith('accounts_') && machineId == 'm2')
         {
           'engine': 'claude',
@@ -2679,6 +2681,14 @@ class _AccountsDaemon extends WsConn {
               email: 'grace',
               used: 58,
               read: const Duration(hours: 1),
+            ),
+            _account(
+              'lab2',
+              key: 'lab-',
+              number: 2,
+              name: 'Lab',
+              email: 'lin',
+              used: 23,
             ),
             _account(
               'studio',
