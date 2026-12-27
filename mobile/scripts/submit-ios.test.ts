@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -1608,6 +1608,44 @@ test('a picture or a text file larger than its bound is refused by its size befo
   const res = await go(r, [...args(r).map((a) => (a === r.texts ? blank : a)), '--dry-run']);
   assert.equal(res.code, 0, res.out);
   assert.match(res.out, /keywords, 14 of 100 bytes/);
+});
+
+test('a countries, text or picture file that is no plain file, or a countries file past its bound, is refused before it is read, naming it, in a dry run too', async (t) => {
+  const r = await rig(t);
+  // A device says it holds 0 bytes, and one like /dev/zero never ends: /dev/null stands in for it.
+  const linked = (file: string) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    symlinkSync('/dev/null', file);
+    return file;
+  };
+  const countries = linked(path.join(r.work, 'countries-device.txt'));
+  const texts = path.join(r.work, 'texts-device');
+  linked(path.join(texts, 'keywords.txt'));
+  const pictures = path.join(r.work, 'pictures-device');
+  linked(path.join(pictures, 'APP_IPHONE_67', '01-home.png'));
+  // About 200 rows fit with room; this is far past them.
+  const long = path.join(r.work, 'countries-long.txt');
+  writeFileSync(long, `${'# a comment line\n'.repeat(1000)}XAA true\n`);
+  const cases: [string, string, RegExp][] = [
+    [r.countries, countries, /stopped at 1 countries: the countries file is not a plain file; not read/],
+    [r.countries, '/dev/null', /stopped at 1 countries: the countries file is not a plain file; not read/],
+    [r.countries, long, /stopped at 1 countries: the countries file is 17009 bytes; one of about 200 territories is at most 16 KB; not read/],
+    [r.texts, texts, /stopped at 8 texts: keywords\.txt is not a plain file; not read/],
+    [r.pictures, pictures, /stopped at 9 pictures: APP_IPHONE_67\/01-home\.png is not a plain file; not read/],
+  ];
+  for (const [given, instead, why] of cases) {
+    for (const extra of [['--dry-run'], []]) {
+      const res = await go(r, [...args(r).map((a) => (a === given ? instead : a)), ...extra]);
+      assert.equal(res.code, 1, `${instead} ${extra}:\n${res.out}`);
+      assert.match(res.out, why);
+      assert.equal(res.reqs.length, 0);
+    }
+  }
+  // A link to a plain file is read as the file.
+  const link = path.join(r.work, 'countries-link.txt');
+  symlinkSync(r.countries, link);
+  const res = await go(r, [...args(r).map((a) => (a === r.countries ? link : a)), '--dry-run']);
+  assert.equal(res.code, 0, res.out);
 });
 
 test('a file in the texts folder whose name the script does not know is refused before the store is asked, naming the names it knows', async (t) => {
