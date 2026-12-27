@@ -351,7 +351,16 @@ describe('remote-password link + relay session crypto (interop with the real E2e
       expect(result.mutual).toBe(true)
       expect(linked).toEqual([{ pub: C.b64e(joiner.pub), machineId: JOINER_ID, kind: 'machine', label: 'studio-mac' }])
       const paired = manager.pairedPeers().find((p) => p.identityPub === C.b64e(joiner.pub))
-      expect(paired).toMatchObject({ machineId: JOINER_ID, kind: 'machine', label: 'studio-mac', role: 'web' })
+      expect(paired).toMatchObject({ machineId: JOINER_ID, kind: 'machine', label: 'studio-mac', role: 'web', byPerson: true })
+      expect(paired!.linkedAt).toBe(paired!.pairedAt)
+      manager.trustPeer({ pub: C.b64e(joiner.pub), machineId: JOINER_ID, kind: 'machine', label: 'renamed' })
+      expect(manager.pairedPeers()).toEqual([expect.objectContaining({ label: 'renamed', byPerson: true })])
+      // Its entry's stamp is kept beside when it was paired here, and only a later one replaces it.
+      const { pairedAt } = manager.pairedPeers()[0]
+      for (const [at, kept] of [[5, pairedAt], [pairedAt + 9, pairedAt + 9], [pairedAt + 7, pairedAt + 9]]) {
+        manager.trustPeer({ pub: C.b64e(joiner.pub), machineId: JOINER_ID, kind: 'machine', label: 'renamed' }, at)
+        expect(manager.pairedPeers()[0]).toMatchObject({ pairedAt, linkedAt: kept })
+      }
     } finally {
       await close()
     }

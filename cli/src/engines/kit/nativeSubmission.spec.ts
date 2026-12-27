@@ -1,8 +1,12 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { submission as claude } from '../claude/submission.js'
+import { composerRows as codexRows } from '../codex/composer.js'
 import { submission as codex } from '../codex/submission.js'
+import type { SubmissionReading } from '../facets/submission.js'
+import { submissionReading } from '../worker/submissionProtocol.js'
+import { splitPictures, withPictures } from './submission.js'
 import { scrolledBack } from '../../testing/paneShapes.js'
 
 const fixture = (engine: string, name: string): string => readFileSync(new URL(`../${engine}/__fixtures__/${name}`, import.meta.url), 'utf8')
@@ -14,6 +18,91 @@ const codexBox = (...rows: string[]): string => ['• Done.', '', rule, `\u001b[
 const boxes = { claude: claudeBox, codex: codexBox }
 const holding = (reading: { draft: boolean, nativeDraft: string, box: string }) => ({ draft: reading.draft, nativeDraft: reading.nativeDraft, box: reading.box })
 const engines = { claude, codex }
+
+/**
+ * Claude Code's box wraps a prompt at its words, its rows two columns in from either edge of the pane (2.1.339's capped
+ * drafts: 56 columns at 60, 96 at 100), the space it breaks at not drawn. Read to the letter only where every row break is a
+ * newline of the prompt's or a wrap its own words make at that width (#6252).
+ */
+describe('claude: a prompt its box wraps, to the letter', () => {
+  const exact = (capture: string, prompt: string) => claude.read(capture, prompt).exact === true
+  const drawn = (width: number, ...rows: string[]): string => {
+    const edge = '─'.repeat(width)
+    return ['● Done.', '', edge, `❯ ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), edge, '  ? for shortcuts'].join('\n')
+  }
+  const short = 'Zorvel plinth quaddle mest ombrin flarnish vetch?'
+  const long = 'Plimber the quaddle of zorvel, then fennick every ombrin vetch and tarble the mest; snorvel which flarnish gribbets plinth and quorm the dribble back.'
+
+  it('at 42 columns, a phone\'s', () => {
+    expect(exact(drawn(42, 'Zorvel plinth quaddle mest ombrin', 'flarnish vetch?'), short)).toBe(true)
+    // With a newline of its own too.
+    expect(exact(drawn(42, 'Zorvel plinth', 'quaddle mest ombrin flarnish vetch?'), 'Zorvel plinth\nquaddle mest ombrin flarnish vetch?')).toBe(true)
+  })
+
+  it('at 100 columns', () => {
+    expect(exact(drawn(100, 'Plimber the quaddle of zorvel, then fennick every ombrin vetch and tarble the mest; snorvel',
+      'which flarnish gribbets plinth and quorm the dribble back.'), long)).toBe(true)
+  })
+
+  it('a word longer than a row, broken where the row is full', () => {
+    const word = 'z'.repeat(50)
+    expect(exact(drawn(42, 'z'.repeat(38), 'z'.repeat(12)), word)).toBe(true)
+    expect(exact(drawn(42, 'z'.repeat(37), 'z'.repeat(13)), word)).toBe(false)
+  })
+
+  it('is not them where a row breaks short of its width, at a space or inside a word', () => {
+    // A newline where the prompt has a space, its next word fitting the row.
+    expect(exact(drawn(42, 'Zorvel plinth quaddle mest', 'ombrin flarnish vetch?'), short)).toBe(false)
+    expect(exact(drawn(42, 'Zorvel plinth quaddle mest omb', 'rin flarnish vetch?'), short)).toBe(false)
+    // Drawn at a width its words would wrap elsewhere at.
+    expect(exact(drawn(60, 'Zorvel plinth quaddle mest ombrin', 'flarnish vetch?'), short)).toBe(false)
+    // A letter more, or one less, or a space lost at the break.
+    expect(exact(drawn(42, 'Zorvel plinth quaddle mest ombrin', 'flarnish vetch?x'), short)).toBe(false)
+    expect(exact(drawn(42, 'Zorvel plinth quaddle mest ombrin', 'flarnish vetch'), short)).toBe(false)
+    expect(exact(drawn(42, 'Zorvel plinth quaddle mest ombrin', 'flarnish vetch?'), 'Zorvel plinth quaddle mest ombrinflarnish vetch?')).toBe(false)
+  })
+
+  // Only a box shown whole: rows hidden above a capped one may be anything, and its first shown row is indented as the rest.
+  it('is never them in a box capped above its rows', () => {
+    const edge = '─'.repeat(42)
+    const capture = ['● Done.', '', `─── ↑ 3 more ${'─'.repeat(29)}`, '  zorvel plinth', '  quaddle mest', edge, '  ? for shortcuts'].join('\n')
+    expect(claude.read(capture, '  zorvel plinth\nquaddle mest').exact).toBeUndefined()
+  })
+
+  // Only a letter a terminal may draw two columns wide is given a column more: one a row of `ể` fits is no reason to wrap.
+  it('is not them where a row of one-column letters had room for the next word', () => {
+    expect(exact(drawn(42, 'kiểm tra lại giúp em phần → rồi', 'báo'), 'kiểm tra lại giúp em phần → rồi báo')).toBe(false)
+    expect(exact(drawn(42, 'kiểm tra lại giúp em phần thử lại rồi', 'báo'), 'kiểm tra lại giúp em phần thử lại rồi báo')).toBe(true)
+  })
+
+  // Named limits: the box's rows as drawn are all there is. A space doubled at a wrap, a space after the last letter, and a
+  // newline typed where the words wrap anyway draw the very rows the prompt does, so the box reads as the prompt. Each needs a
+  // key typed in the pane outside Harness's windows, which Harness does not see.
+  it('reads as them, drawn the same: a space doubled at a wrap, a space at the end, a newline where they wrap', () => {
+    const rows = drawn(42, 'Zorvel plinth quaddle mest ombrin', 'flarnish vetch?')
+    for (const held of ['Zorvel plinth quaddle mest ombrin  flarnish vetch?', 'Zorvel plinth quaddle mest ombrin flarnish vetch? ',
+      'Zorvel plinth quaddle mest ombrin\nflarnish vetch?']) {
+      expect(held).not.toBe(short)
+      expect(exact(rows, short)).toBe(true)
+    }
+  })
+
+  // Real rows: 2.1.339's capped draft at 60 and 100 columns, its rule above them drawn as an uncapped box's, its first row the `❯`'s.
+  it.each(['60x40', '100x27'])('as Claude Code 2.1.339 wrapped them at %s', (size) => {
+    const lines = fixture('claude', `capped-draft-2.1.339-${size}.txt`).split('\n')
+    const top = lines.findIndex((line) => line.includes('↑'))
+    const width = Number(size.split('x')[0])
+    lines[top] = '─'.repeat(width)
+    lines[top + 1] = `❯ ${stripVTControlCharacters(lines[top + 1]).slice(2)}`
+    // The draft's end the box shows: as many letters from its end as its rows hold.
+    const bottom = lines.findIndex((line, i) => i > top && line.includes('─'))
+    let letters = stripVTControlCharacters(lines.slice(top + 1, bottom).join('')).replace(/[\s❯]+/g, '').length, from = capped.length
+    while (letters) if (!/\s/.test(capped[--from])) letters--
+    const shown = capped.slice(from)
+    expect(claude.read(lines.join('\n'), shown)).toMatchObject({ box: 'own', exact: true })
+    expect(exact(lines.join('\n'), `${shown}x`)).toBe(false)
+  })
+})
 
 /** What the box holds against the words Harness typed into it (#5716): its Enter is pressed later on `own` alone. */
 describe.each(['claude', 'codex'] as const)('%s: the box against the words typed', (engine) => {
@@ -34,6 +123,18 @@ describe.each(['claude', 'codex'] as const)('%s: the box against the words typed
 
   it('could be its own when it shows a part of them', () => {
     expect(read(box('then run every test'), 'fix the login bug, then run every test')).toBe('maybe')
+  })
+
+  // Only words read to the letter are cleared from the box (#6252): the reading above leaves every space out, as rows wrap anywhere.
+  it('is exactly them only to the letter, every space where it was typed', () => {
+    const exact = (capture: string, prompt: string) => engines[engine].read(capture, prompt).exact === true
+    expect(exact(box('fix the login bug'), 'fix the login bug')).toBe(true)
+    expect(exact(box('fix the login', 'bug'), 'fix the login\nbug')).toBe(true)
+    for (const shown of [box('fix the  login bug'), box(' fix the login bug'), box('fix the loginbug'), box('fix the login', 'bug'), box()]) {
+      expect(exact(shown, 'fix the login bug')).toBe(false)
+    }
+    expect(exact(box('fix the login bug'), 'fix the login bug ')).toBe(false)
+    expect(exact('no box here', 'no box here')).toBe(false)
   })
 
   it('is empty with nothing typed', () => {
@@ -347,6 +448,236 @@ describe('a box that cannot be read', () => {
     ['trust-2.1.351', 'claude', fixture('claude', 'trust-2.1.351-100x30.txt'), 'trust this folder', unsure],
   ])('covered by a dialog: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
 
+})
+
+/** Pictures in the box (#6162). The real screens are read in claude/pictures.spec.ts and codex/pictures.spec.ts. */
+describe.each(['claude', 'codex'] as const)('%s: pictures against the box', (engine) => {
+  const read = (capture: string, prompt: string) => engines[engine].read(capture, prompt)
+  const box = boxes[engine]
+
+  it('recognizes the literal quoted path alone across 43 columns', () => {
+    const path = String.raw`'/Users/Me/O'\''Brien/paste-drops/picture-12345678-a picture.png'`
+    const drawn = box(path.slice(0, 41), path.slice(41)).replaceAll(rule, '─'.repeat(43))
+    const literal = read(drawn, path)
+    expect(literal).toMatchObject({ box: 'own', draft: true, nativeDraft: 'pending', pictures: { marks: [], rest: expect.stringMatching(/^[0-9a-f]{16}$/) } })
+    expect(read(drawn, path.replace('a picture', 'another picture')).box).toBe('other')
+    expect(read(box(`my draft ${path}`), path).box).toBe('other')
+    expect(read(box(`[Image #1]${path}`), path)).toMatchObject({ box: 'other', pictures: { marks: [1], rest: literal.pictures!.rest } })
+  })
+
+  it('reads a command\'s box, its words before the marks of its pictures, as its own (#6162)', () => {
+    expect(read(box('/review this [Image #1]'), '/review this[Image #]')).toMatchObject({ box: 'own', draft: true, pictures: { marks: [1] } })
+    expect(read(box('/review [Image #1][Image #2]'), '/review[Image #][Image #]')).toMatchObject({ box: 'own', draft: true })
+    expect(read(box('/review this'), '/review this[Image #]').box).not.toBe('own')
+    expect(read(box('/review this [Image #1] and more'), '/review this[Image #]').box).toBe('other')
+    expect(read(box('[Image #1] /review this'), '/review this[Image #]').box).toBe('other')
+    // Words that are no command still need their pictures first.
+    expect(read(box('review this [Image #1]'), '[Image #]review this').box).toBe('other')
+  })
+
+  it('reads every recorded screen as an answer that may cross to the core', () => {
+    const names = readdirSync(new URL(`../${engine}/__fixtures__/`, import.meta.url)).filter((name) => name.endsWith('.txt'))
+    expect(names.length).toBeGreaterThan(100)
+    for (const name of names) expect(submissionReading(read(fixture(engine, name), 'hello')), name).toBe(true)
+  })
+
+  it('tells what else the box holds without a word of it, its spaces aside', () => {
+    const rest = (...rows: string[]) => read(box(...rows), '').pictures!.rest
+    expect(rest('my own draft')).toMatch(/^[0-9a-f]{16}$/)
+    expect(rest('my own', 'draft')).toBe(rest('my own draft'))
+    expect(rest('my own [Image #3] draft')).toBe(rest('my own draft'))
+    expect(rest('my own drafts')).not.toBe(rest('my own draft'))
+  })
+
+  it('counts 64 marks, and tells none where more stand: a part would be taken for all', () => {
+    const marks = (count: number) => Array.from({ length: count }, (_, n) => `[Image #${n + 1}]`).join('')
+    expect(read(box(marks(64)), '').pictures?.marks).toHaveLength(64)
+    expect(read(box(marks(65)), '').pictures).toBeNull()
+    expect(read(box(marks(65)), '[Image #]'.repeat(65))).toMatchObject({ box: 'other', draft: false })
+  })
+
+  it('is still a draft behind the person\'s words, which make the box theirs', () => {
+    expect(holding(read(box('my note [Image #1][Image #2]run it'), '[Image #][Image #]run it'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+    expect(holding(read(box('my note [Image #1][Image #2]run it'), '[Image #1][Image #3]run it'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    // One of the person's before ours: the last two and the words are ours, the box is not ours alone.
+    expect(holding(read(box('[Image #1][Image #2][Image #3]run it'), '[Image #][Image #]run it'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  it('could be its own while its words are not all there, and is not without its marks', () => {
+    expect(read(box('[Image #1][Image #2]'), '[Image #][Image #]run it').box).toBe('maybe')
+    expect(read(box('run it'), '[Image #][Image #]run it').box).toBe('other')
+    expect(read(box(), '[Image #][Image #]run it')).toMatchObject({ box: 'empty', pictures: { marks: [], rest: '' } })
+  })
+
+  it('reads a message without pictures as before where its words look like the end of a mark', () => {
+    expect(holding(read(box('3]'), 'see item 3] first'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'maybe' })
+  })
+
+  // Words copied from a conversation, no picture of ours: typed and compared as text, folded into one label with the rest.
+  it('reads a text that begins with a numbered mark as it did', () => {
+    const text = `[Image #1] ${'is what you sent me before. '.repeat(45)}end`, label = engine === 'codex' ? `[Pasted Content ${text.length} chars]` : '[Pasted text #1]'
+    expect(read(box(label), text).box).toBe(engine === 'codex' ? 'own' : 'maybe')
+    expect(read(box(label), text.replace('#1', '#')).box).toBe('other')
+    expect(holding(read(box('[Image #1] is what'), '[Image #1] is what'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+  })
+
+  // Ours has no number until the box gives it one; a person can write a mark so, or with a number no agent gives.
+  it.each(['[Image #] is how it looks', '[Image #1][Image #1234567890123456] is how it looks'])('reads a text that is in the box as typed as its own: %s', (text) => {
+    expect(holding(read(box(text), text))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+  })
+
+  // The box shows all it holds, so its mark alone is not the end of a longer text.
+  it('tells the mark a text begins with from its end', () => {
+    expect(holding(read(box('[Image #1]'), '[Image #1] is what'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'maybe' })
+  })
+
+  // Its Enter would send that picture too. Nor is it gone: it stands there, and is told neither sent nor out of the box.
+  it.each<[string, string, string[]]>([
+    ['alone', '[Image #1]', ['[Image #1][Image #2]']],
+    ['two of ours', '[Image #1][Image #2]', ['[Image #1][Image #2][Image #3]']],
+    ['not numbered yet', '[Image #]run it', ['[Image #1]run it[Image #2]']],
+    ['behind its words', '[Image #1]run it', ['[Image #1]run it [Image #2]']],
+    ['behind words added to its own', '[Image #1]run it', ['[Image #1]run it, and this: [Image #2] too']],
+    ['on the next row, broken inside', '[Image #1]run it', ['[Image #1]run it [Ima', 'ge #2]']],
+    ['with a draft before it', '[Image #2]run it', ['see [Image #1] and [Image #2]run it[Image #3]']],
+    ['behind a mark written in its words', '[Image #1]as in [Image #9]', ['[Image #1]as in [Image #9][Image #2]']],
+    ['behind a text that begins with a mark, as typed', '[Image #] is how it looks', ['[Image #] is how it looks[Image #2]']],
+  ])('is no draft to send with another picture behind it, nor gone: %s', (_what, prompt, rows) => {
+    expect(holding(read(box(...rows), prompt))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'other' })
+  })
+
+  // A command's words come first, its marks behind them (#6162): the last look before its Enter reads them so too.
+  it('is still a draft as a command\'s words, then its marks, behind what the box held, and no draft with another picture behind', () => {
+    expect(holding(read(box('[Image #1] /review this [Image #2]'), '/review this[Image #]'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+    expect(holding(read(box('[Image #1] /review [Image #2][Image #3]'), '/review[Image #][Image #]'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+    expect(holding(read(box('/review this [Image #1][Image #2]'), '/review this[Image #]'))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'other' })
+    expect(holding(read(box('/review this [Image #1] [Image #2]'), '/review this[Image #][Image #]'))).toMatchObject({ draft: true, nativeDraft: 'pending' })
+  })
+
+  it('is no draft as words that are no command, then the marks; a command without pictures reads as before', () => {
+    expect(read(box('[Image #1] review this [Image #2]'), '[Image #]review this')).toMatchObject({ draft: false, box: 'other' })
+    expect(read(box('review this [Image #1]'), '[Image #]review this')).toMatchObject({ draft: false, box: 'other' })
+    expect(holding(read(box('/review this [Image #1]'), '/review this'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+    expect(holding(read(box('/review this'), '/review this'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+  })
+
+  it.each<[string, string, string]>([
+    ['another picture before it', '[Image #1]run it', 'see [Image #7][Image #1]run it'],
+    ['a mark written in its words', '[Image #1]as in [Image #9]', 'see [Image #1]as in [Image #9]'],
+    ['words added behind it', '[Image #1]run it', '[Image #1]run it, please'],
+    ['a folded paste behind it', '[Image #1]run it', '[Image #1]run it[Pasted text #2 +5 lines]'],
+    ['no pictures of its own, one behind it', 'run it', 'run it[Image #1]'],
+    ['no pictures of its own but a mark in its words, one behind it', 'as in [Image #9]', 'as in [Image #9][Image #1]'],
+  ])('is still a draft: %s', (_what, prompt, row) => {
+    expect(holding(read(box(row), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+})
+
+// A box capped above shows a long message's end alone: Claude Code's `↑ 1 more` rule. Its end is never told sent on that alone.
+describe('Claude Code: the end of a message with pictures in a box capped above', () => {
+  const capped = (...rows: string[]) => ['● Done.', '', '─── ↑ 1 more ───────────────', ...rows.map((row) => `  ${row}`), '─'.repeat(28), '  ? for shortcuts'].join('\n')
+  const words = 'review the retry change in the uploader, then run the tests for the queue'
+  const read = (rows: string[], prompt: string) => holding(claude.read(capped(...rows), prompt))
+
+  it('is unreadable as a command\'s end, then its marks (#6162)', () => {
+    expect(read(['then run the tests for', 'the queue [Image #1]'], `/${words}[Image #]`)).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    expect(read(['the tests for the queue', '[Image #1][Image #2]'], `/${words}[Image #][Image #]`)).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    expect(read(['then run the tests for', 'the queue [Image #1] [Image #2]'], `/${words}[Image #]`)).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+
+  it('reads words that are no command, and a message without pictures, as before', () => {
+    expect(read(['then run the tests for', 'the queue [Image #1]'], `[Image #]${words}`)).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    expect(read(['then run the tests for', 'the queue'], `[Image #]${words}`)).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    expect(read(['then run the tests for', 'the queue'], `/${words}`)).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    expect(read(['then run the tests for', 'the queue [Image #1]'], `/${words}`)).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+})
+
+describe('Codex: another picture behind a message with pictures', () => {
+  const long = 'a made-up line of fifty letters, one after another. '.repeat(24).trim()
+  const label = (text: string) => `[Pasted Content ${text.length} chars]`
+  const waits = { draft: false, nativeDraft: 'unreadable', box: 'other' }
+
+  it('stands behind the label of its words, or of a text that begins with a mark', () => {
+    expect(holding(codex.read(codexBox(`[Image #1]${label(long)}`), `[Image #1]${long}`))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+    expect(holding(codex.read(codexBox(`[Image #1]${label(long)}[Image #2]`), `[Image #1]${long}`))).toEqual(waits)
+    const text = `[Image #1] ${long}`
+    expect(holding(codex.read(codexBox(`${label(text)}[Image #2]`), text))).toEqual(waits)
+    expect(holding(codex.read(codexBox(`${label(long)}[Image #2]`), long))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  it('stands in the rows under a box read in part', () => {
+    const words = 'Please do these:\n\n1. fix the login bug\n2. run the tests', drawn = fixture('codex', 'codex-0.172.0-draft-100x30.txt')
+    const shows = (text: string) => drawn.replace('fix the login bug', text.replaceAll('\n', '\n  '))
+    expect(codex.read(shows(`[Image #1]${words}`), `[Image #1]${words}`)).toMatchObject({ draft: true, nativeDraft: 'pending' })
+    expect(codex.read(shows(`[Image #1]${words}[Image #2]`), `[Image #1]${words}`)).toMatchObject({ draft: false, nativeDraft: 'unreadable' })
+    // A command's words, then its marks (#6162).
+    const command = `/review ${words}`
+    expect(codex.read(shows(`${command} [Image #1]`), `${command}[Image #]`)).toMatchObject({ draft: true, nativeDraft: 'pending' })
+    expect(codex.read(shows(`${command} [Image #1][Image #2]`), `${command}[Image #]`)).toMatchObject({ draft: false, nativeDraft: 'unreadable' })
+  })
+})
+
+// The words may speak of the pictures by their marks, and begin with one: Codex counts that one in its label.
+describe('Codex\'s label for words that begin with a mark of their own, behind the pictures', () => {
+  const words = `[Image #1] [Image #2] ${'are what I mean, one after another. '.repeat(40)}end`
+  const label = (count: number) => `[Pasted Content ${count} chars]`
+
+  it.each([['not numbered yet', '[Image #][Image #]' + words], ['by their numbers', `[Image #1][Image #2]${words}`]])('is its own: %s', (_how, prompt) => {
+    expect(holding(codex.read(codexBox(`[Image #1][Image #2]${label(words.length)}`), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
+    expect(holding(codex.read(codexBox(`my note [Image #1][Image #2]${label(words.length)}`), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  it('is not with a picture gone, or another count of letters', () => {
+    const prompt = `[Image #1][Image #2]${words}`
+    expect(holding(codex.read(codexBox(`[Image #1]${label(words.length)}`), prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+    expect(holding(codex.read(codexBox(`[Image #1][Image #2]${label(words.length + 1)}`), prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+})
+
+/** Codex gives no sign that its box goes on over the pane's top but the footer it no longer has room for (#6162). */
+describe('Codex\'s box taller than the pane', () => {
+  const LONG = 'a made-up line of fifty letters, one after another. '.repeat(24).trim().slice(0, 780).trim()
+  it('is read as before for a message without pictures', () => {
+    const tall = fixture('codex', 'pictures-two-tall-0.180.0-40x24.txt')
+    expect(holding(codex.read(tall, `${LONG} the last`))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    expect(holding(codex.read(tall, 'another message'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+
+  // Where the marks begin right over the pane's top, their last ones or the end of one are still in sight.
+  it.each<[string, string, SubmissionReading['box'], SubmissionReading['nativeDraft']]>([
+    ['the last mark', '[Image #2]', 'maybe', 'unreadable'], ['the end of one', 'ge #2]', 'maybe', 'unreadable'], ['its last sign', ']', 'maybe', 'unreadable'],
+    ['the end of one, then one', '#1][Image #2]', 'maybe', 'unreadable'], ['another mark', '[Image #3]', 'other', 'clear'],
+    ['all of it, behind a mark of the person\'s', '[Image #1][Image #1][Image #2]', 'other', 'pending'],
+  ])('reads a message with pictures by what is in sight: %s', (_what, first, reads, nativeDraft) => {
+    const tall = fixture('codex', 'pictures-two-tall-0.180.0-40x24.txt').split('\n')
+    const top = tall.findLastIndex((row) => stripVTControlCharacters(row).startsWith('› after another.'))
+    const words = stripVTControlCharacters(tall.slice(top).join('\n')).replace(/^› /, '').split('\n').map((row) => row.trim()).join(' ').trim()
+    const capture = tall.with(top, tall[top]!.replace('after another.', `${first}after another.`)).join('\n')
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(codex.read(capture, `[Image #1][Image #2]${words}`)).toMatchObject({ box: reads, draft: nativeDraft === 'pending', nativeDraft, pictures: null })
+  })
+
+  it('is told from any other by nothing drawn under it: no recorded box but that one', () => {
+    const shown = readdirSync(new URL('../codex/__fixtures__/', import.meta.url)).filter((name) => name.endsWith('.txt'))
+      .flatMap((name) => { const box = codexRows(fixture('codex', name)); return box ? [{ name, cut: box.cut }] : [] })
+    expect(shown.length).toBeGreaterThan(100)
+    expect(shown.filter(({ cut }) => cut).map(({ name }) => name)).toEqual(['pictures-two-tall-0.180.0-40x24.txt'])
+  })
+})
+
+describe('the words of a message with pictures', () => {
+  it('begin with a mark for each, and are split from them again', () => {
+    expect(withPictures(2, 'run it')).toBe('[Image #][Image #]run it')
+    expect(withPictures(0, 'run it')).toBe('run it')
+    // An engine reads a command only at the start of its box: its pictures go behind its words. A path is no command.
+    expect(withPictures(1, '/review this')).toBe('/review this[Image #]')
+    expect(withPictures(2, '$skill')).toBe('$skill[Image #][Image #]')
+    expect(withPictures(1, '/data/pasted/file-3f9a1c07-logo.png')).toBe('[Image #]/data/pasted/file-3f9a1c07-logo.png')
+    expect(splitPictures('[Image #][Image #]run it')).toEqual({ marks: ['[Image #]', '[Image #]'], words: 'run it' })
+    expect(splitPictures('[Image #3] [Image #12]\n run it')).toEqual({ marks: ['[Image #3]', '[Image #12]'], words: 'run it' })
+    expect(splitPictures(' see [Image #3]')).toEqual({ marks: [], words: ' see [Image #3]' })
+  })
 })
 
 /**

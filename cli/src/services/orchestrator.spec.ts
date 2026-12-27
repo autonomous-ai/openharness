@@ -167,7 +167,7 @@ describe('the orchestrator, as a service', () => {
     expect(() => deps.send('nobody', 'Go', 'm2')).toThrow('not available to receive a message')
     expect(deps.cancelDelivery!('m1')).toBe(true)
     deps.cancel('agent-1')
-    expect(stop).toHaveBeenCalledWith('agent-1')
+    expect(stop).toHaveBeenCalledWith('agent-1', 'program')
     expect(deps.agent('nobody')).toBeNull()
     expect(deps.agent('agent-1')).toEqual({ viewerUrl: undefined, viewerName: undefined, error: 'it would not start' })
     expect(deps.agent('agent-2')).toEqual({ viewerUrl: undefined, viewerName: undefined, error: 'E_ONLY' })

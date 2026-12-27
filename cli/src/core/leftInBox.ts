@@ -11,7 +11,7 @@ import { sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import { passingHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SubmissionReading } from '../engines/facets/submission.js'
-import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
+import { fingerprint, LEFT_IN_BOX, LEFT_PART, LEFT_UNKNOWN, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import type { ProcessIdentity } from '../lib/terminalTypes.js'
@@ -36,6 +36,8 @@ interface Left {
   session: RegisteredSession
   /** The person stopped the agent since: its Enter is never pressed, and what comes next waits for the box to let it go. */
   stopped: boolean
+  /** Part of a message, its pictures' (#6162): never sent either, the person told so; what comes next waits until the box is empty. */
+  partial?: boolean
   /** Harness pressed its Enter, never seen taken ([LeftInBox.keep]): only then can a sign from elsewhere say it left the box. */
   entered: boolean
   /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). Not so of words put [back]: the same text sent
@@ -74,10 +76,11 @@ export class LeftInBox {
   private over = false
   constructor(private readonly deps: LeftInBoxDeps) {}
 
-  /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
-  typed(session: RegisteredSession, text: string, { stopped = false, entered = false, back = false } = {}): void {
+  /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. [partial]:
+   *  it is part of a message. */
+  typed(session: RegisteredSession, text: string, { stopped = false, entered = false, back = false, partial = false } = {}): void {
     if (!this.deps.submission.policy(session.engine)) return
-    const entry: Left = { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered && !back, back }
+    const entry: Left = { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered && !back, back, partial }
     this.left.set(session.agentId, entry)
     this.mark(session.agentId, entry)
   }
@@ -248,7 +251,8 @@ export class LeftInBox {
     if (hold && !over) {
       // Nobody waits for a teammate's: the message that would follow them is told what holds it, as with nothing left there.
       if (entry.back) return this.waits(agentId, entry, hold, hold)
-      return passingHold(hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, LEFT_IN_BOX, hold)
+      const words = entry.partial ? LEFT_PART : entry.text === null ? LEFT_UNKNOWN : LEFT_IN_BOX
+      return passingHold(hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, words, hold)
     }
     const box = (await read(entry.text ?? ''))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
@@ -256,9 +260,11 @@ export class LeftInBox {
       return undrawn ? this.waits(agentId, entry, LEFT_IN_BOX, 'not drawn yet') : this.ended(agentId, entry, { end: 'gone' }, 'gone')
     }
     if (box === 'unreadable') return this.unread(agentId, entry, now)
-    if (box === 'other' && entry.text !== null) return this.ended(agentId, entry, { end: 'theirs' }, 'the person\'s')
+    // Part of a message, the person told so: changed or not, it is never "theirs" to press Enter on, and nothing is typed behind it.
+    if (box === 'other' && entry.text !== null && !entry.partial) return this.ended(agentId, entry, { end: 'theirs' }, 'the person\'s')
     this.found(agentId, entry)
-    if (entry.text === null) return this.waits(agentId, entry, LEFT_UNSURE, 'typed before a restart')
+    if (entry.partial) return this.waits(agentId, entry, LEFT_PART, 'part of a message')
+    if (entry.text === null) return this.waits(agentId, entry, LEFT_UNKNOWN, 'typed before a restart')
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
     const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going() && enters?.() !== false)
@@ -305,7 +311,8 @@ export class LeftInBox {
 
   private waits(agentId: string, entry: Left, reason: (LeftEnd & { end: 'waits' })['reason'], why: string): LeftEnd {
     // Words Harness knows and may send are sent once what is in their way is gone, however long that takes.
-    if ((entry.text === null || reason === LEFT_UNSURE) && Date.now() - entry.typedAt >= MARK_MAX_MS) return this.ended(agentId, entry, { end: 'gone' }, 'a day old')
+    const unsure = entry.text === null || reason === LEFT_UNSURE || reason === LEFT_PART
+    if (unsure && Date.now() - entry.typedAt >= MARK_MAX_MS) return this.ended(agentId, entry, { end: 'gone' }, 'a day old')
     if (reason !== LEFT_UNREAD) entry.unreadSince = undefined
     if (entry.said !== why) console.warn(`[inject] ${sid(agentId)} left in box · waits · ${why}`)
     entry.said = why

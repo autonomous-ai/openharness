@@ -185,7 +185,7 @@ describe('DeviceFleet', () => {
       const { fleet, sent, say } = make({ rows: [{}, { machineId: 'm2' }] })
       const presses = [1, 2, 3].map(() => fleet.stopTurn('m1', 'a1'))
       const [stopped, failed, refused] = asked(sent)
-      expect(sent[0]).toEqual({ type: 'cancel', machineId: 'm1', payload: { agentId: 'a1', requestId: expect.any(String) } })
+      expect(sent[0]).toEqual({ type: 'cancel', machineId: 'm1', payload: { agentId: 'a1', requestId: expect.any(String), source: 'device' } })
       expect(new Set(asked(sent)).size).toBe(3)
       // Another computer can't answer for it.
       say({ type: 'cancel_result', machineId: 'm2', payload: { requestId: stopped, ok: false } })
@@ -299,6 +299,13 @@ describe('DeviceFleet', () => {
     const { fleet, sent } = make()
     fleet.sendTurn('m1', 'a1', 'ship it')
     expect(sent[0]).toMatchObject({ type: 'message', payload: { content: 'ship it', agentId: 'a1', resumeLatest: true } })
+  })
+
+  // A routed Stop is a dial's, the person's own: the computer it reaches is told so (#6252).
+  it('sends a Stop with the source of its press', async () => {
+    const { fleet, sent } = make()
+    fleet.stopTurn('m1', 'a1')
+    expect(sent[0]).toMatchObject({ type: 'cancel', payload: { agentId: 'a1', source: 'device' } })
   })
 
   it('forwards a question answer keyed by the question keys', async () => {

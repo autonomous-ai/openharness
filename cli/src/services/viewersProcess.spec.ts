@@ -356,7 +356,7 @@ describe('the viewers in their own process', () => {
     api.agents.setRuntime('a1', 'opus')
     await expect(api.agents.fork('a1')).resolves.toEqual({ ok: false, error: 'UNSUPPORTED' })
     api.turns.send('a1', 'text')
-    api.turns.stop('a1')
+    api.turns.stop('a1', 'program')
     expect(await api.turns.recent('a1', 3)).toEqual([])
     expect(await api.turns.asks('a1')).toEqual([])
     api.questions.answer('a1', 'q', {})

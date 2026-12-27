@@ -29,8 +29,8 @@ function setup(stop: StopOver | 'unsure' = { read: true }, over: Partial<CancelD
   } satisfies CancelDeps
   const deps = { ...own, ...over } as typeof own
   const cancelAgent = createCancel(deps)
-  /** The Stop, given [ms] on the clock. */
-  const run = async (id = 'a1', confirmed = false, ms = 1_000) => { const done = cancelAgent(id, confirmed); await vi.advanceTimersByTimeAsync(ms); return done }
+  /** The Stop, given [ms] on the clock: the Wi-Fi dial's where [confirmed], else the app's. */
+  const run = async (id = 'a1', confirmed = false, ms = 1_000) => { const done = cancelAgent(id, confirmed ? 'device' : 'app', confirmed); await vi.advanceTimersByTimeAsync(ms); return done }
   return { deps, service, calls, cancelAgent, run }
 }
 /** What a Stop's [over] answered: whether the engine's record told the end. */
@@ -46,7 +46,7 @@ describe('cancelling a turn', () => {
   it('closes the turn everywhere and tells the device, the heartbeat, questions and the dial', async () => {
     const { deps, service, run } = setup()
     expect(await run()).toBe(true)
-    expect(deps.input.cancel).toHaveBeenCalledWith('a1', expect.any(Function))
+    expect(deps.input.cancel).toHaveBeenCalledWith('a1', expect.any(Function), 'app')
     expect(deps.input.cancelConfirmed).not.toHaveBeenCalled()
     expect(deps.normalizers.closeTurns).toHaveBeenCalledExactlyOnceWith('s1')
     expect(deps.stopHeartbeat).toHaveBeenCalledWith('s1')
@@ -174,9 +174,21 @@ describe('cancelling a turn', () => {
     expect(t.deps.normalizers.closeTurns).toHaveBeenCalledOnce()
   })
 
+  // Whose Stop it was says whether the person's next message may take the place of words it put back (#6252).
+  it('tells input whose Stop it is: the app\'s, a dial\'s that waits for no answer, or a program\'s', async () => {
+    const { deps, cancelAgent } = setup()
+    void cancelAgent('a1', 'program')
+    void cancelAgent('a1', 'device')
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(deps.input.cancel).toHaveBeenCalledTimes(2)
+    expect(deps.input.cancel).toHaveBeenNthCalledWith(1, 'a1', expect.any(Function), 'program')
+    expect(deps.input.cancel).toHaveBeenNthCalledWith(2, 'a1', expect.any(Function), 'device')
+    expect(deps.input.cancelConfirmed).not.toHaveBeenCalled()
+  })
+
   it('tells the end alone of a turn its Stop ended before its start was recorded', async () => {
     const { deps, cancelAgent } = setup()
-    const done = cancelAgent('a1', false, true)
+    const done = cancelAgent('a1', 'app', false, true)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(await done).toBe(true)
     expect(deps.input.cancel).not.toHaveBeenCalled()
@@ -210,7 +222,7 @@ describe('cancelling a turn', () => {
     const { deps, service, run } = setup()
     await run('s9')
     expect(deps.normalizers.closeTurns).toHaveBeenCalledWith('s9')
-    expect(deps.input.cancel).toHaveBeenCalledWith('s9', expect.any(Function))
+    expect(deps.input.cancel).toHaveBeenCalledWith('s9', expect.any(Function), 'app')
     expect(service.turnEnded).toHaveBeenCalledWith('s9', true)
     expect(await setup({ read: true }, { device: () => undefined }).run()).toBe(true)
   })
@@ -219,20 +231,35 @@ describe('cancelling a turn', () => {
 describe('a cancel frame', () => {
   it('interrupts the agent it names by agent id, or by session id, and takes a frame naming neither as nothing', () => {
     const cancel = vi.fn(async () => true), answer = vi.fn()
+    const request = createCancelRequest(cancel), app = { tool: false }
+    request({ agentId: 'a1', sessionId: 's1' }, app, answer)
+    request({ sessionId: 's2' }, app, answer)
+    request({ agentId: '' }, app, answer)
+    request({}, app, answer)
+    expect(cancel.mock.calls).toEqual([['a1', 'app'], ['s2', 'app']])
+  })
+
+  // Whose press it was (#6252): an app's, a phone's or a Desktop's, whichever of them; a dial's on another computer, which its
+  // routed frame says; a program's on this computer, whatever its frame says.
+  it('says whose Stop it is: an app\'s, a routed dial\'s, or a program\'s here', () => {
+    const cancel = vi.fn(async (_id: string, _source: string) => true), answer = vi.fn()
     const request = createCancelRequest(cancel)
-    request({ agentId: 'a1', sessionId: 's1' }, answer)
-    request({ sessionId: 's2' }, answer)
-    request({ agentId: '' }, answer)
-    request({}, answer)
-    expect(cancel.mock.calls).toEqual([['a1'], ['s2']])
+    request({ agentId: 'a1' }, { tool: false }, answer)
+    request({ agentId: 'a1', source: 'device' }, { tool: false }, answer)
+    request({ agentId: 'a1', source: 'program' }, { tool: false }, answer)
+    request({ agentId: 'a1', source: 'whatever' }, { tool: false }, answer)
+    request({ agentId: 'a1' }, { tool: true }, answer)
+    request({ agentId: 'a1', source: 'device' }, { tool: true }, answer)
+    request({ agentId: 'a1', source: 'app' }, { tool: true }, answer)
+    expect(cancel.mock.calls.map(([, source]) => source)).toEqual(['app', 'device', 'program', 'app', 'program', 'program', 'program'])
   })
 
   // The dial's Stop from another computer names its request (device/deviceFleet.ts); an app's, and an older computer's, names none.
   it('answers how it ended where the frame names its request, and nothing where it does not', async () => {
     const answer = vi.fn(), cancel = vi.fn(async (id: string) => { if (id === 'broke') throw new Error('x'); return id === 'a1' })
     const request = createCancelRequest(cancel)
-    for (const agentId of ['a1', 'a2', 'broke', '']) request({ agentId, requestId: 'r1' }, answer)
-    request({ agentId: 'a1' }, answer)
+    for (const agentId of ['a1', 'a2', 'broke', '']) request({ agentId, requestId: 'r1' }, { tool: false }, answer)
+    request({ agentId: 'a1' }, { tool: false }, answer)
     await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(4))
     expect(cancel).toHaveBeenCalledTimes(4)
     expect(answer.mock.calls.map(([said]) => said.ok).sort()).toEqual([false, false, false, true])

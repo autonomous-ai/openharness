@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { applySharedTrust, isSharedKey, sharedPeers, SHARED_TRUST_MAX, type SharedTrustDeps } from './sharedTrust.js'
+import { MachineKeys, type FormerKey } from '../lib/e2ee/machineKeys.js'
 import type { PairedClient } from '../lib/e2ee/store.js'
 import type { LinkedPeer } from '../lib/e2ee/manager.js'
 
@@ -9,6 +10,7 @@ type Pin = { machineId: string; pub: string; label: string; linkedAt: number; sh
 
 function stores(pins: Pin[] = [], paired: PairedClient[] = []) {
   const held = new Map(pins.map((p) => [p.machineId, p]))
+  const former = new Map<string, FormerKey>()
   const trusted = new Map(paired.map((p) => [p.identityPub, p]))
   const deps: SharedTrustDeps = {
     peers: {
@@ -17,6 +19,7 @@ function stores(pins: Pin[] = [], paired: PairedClient[] = []) {
         held.set(machineId, { machineId, pub, label, linkedAt: at, ...(shared ? { shared: true as const } : {}) })
       }),
       unlink: vi.fn((machineId: string) => held.delete(machineId)),
+      keys: () => new MachineKeys(new Map([...held.values()].map((p) => [p.machineId, p.pub])), former),
       list: () => [...held.values()].map((p) => ({ ...p, fingerprint: 'fp' })),
     },
     paired: () => [...trusted.values()],
@@ -28,7 +31,7 @@ function stores(pins: Pin[] = [], paired: PairedClient[] = []) {
     dropSessions: vi.fn(),
     selfPub: () => key(99),
   }
-  return { deps, held, trusted }
+  return { deps, held, former, trusted }
 }
 
 describe('sharedPeers', () => {
@@ -118,5 +121,14 @@ describe('applySharedTrust', () => {
     expect(isSharedKey(paired, key(1))).toBe(true)
     expect(isSharedKey(paired, key(2))).toBe(false)
     expect(isSharedKey(paired, key(3))).toBe(false)
+  })
+})
+
+describe('one of the account’s own machines whose key went', () => {
+  it('is not taken back as one shared with it', () => {
+    const { deps, held, former } = stores()
+    former.set(id('a'), { pub: key(1), letGo: true })
+    applySharedTrust(deps, { pins: [{ machineId: id('a'), pub: key(2), label: 'Mac' }, { machineId: id('b'), pub: key(3), label: 'Kim' }] })
+    expect([...held.keys()]).toEqual([id('b')])
   })
 })

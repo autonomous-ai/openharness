@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
-import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
-import { messageBehindText, messageHoldText, messageStillWaitsText, messageWaitsText } from '../lib/messageHolds.js'
+import { LEFT_IN_BOX, LEFT_UNKNOWN, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS, type MessageReceipt, type StopSource } from '../lib/sessionInput.js'
+import { messageBehindText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, partBehindText, picturesLeftText, wordsBehindText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import { terminalActionNotStarted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
+import { CLAUDE_REWIND_LIST } from '../lib/__fixtures__/rewindPickers.js'
 import { createInput, createKeyRequest, messageWriter, type InputDeps } from './input.js'
 import { LeftInBox, MARK_MAX_MS, MAX_STOPS } from './leftInBox.js'
 
@@ -36,8 +37,10 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     working: false, queue: [] as string[], began: undefined as ((text: string) => void) | undefined, stopped: undefined as ((key: string) => void) | undefined,
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
     enterLease: true, deaf: false, leased: undefined as (() => void) | undefined,
+    /** The transcript's lines not yet read, read now (Watcher.pollSession): the turn's record as the core sees it. */
+    drain: async (_sessionId: string): Promise<void> => {},
     /** A message's paste gets the pane's lease. `at`: told of each step on its way there. */
-    lease: true, at: undefined as ((step: 'checked' | 'read' | 'pasted') => void) | undefined }
+    lease: true, at: undefined as ((step: 'checked' | 'read' | 'pasted') => void) | undefined, /** Pictures it numbered. */ pictures: 0 }
   const press = (): void => {
     if (t.deaf) return
     const { box } = t
@@ -72,7 +75,8 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
         t.at?.('pasted')
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
         options?.at?.('pasting')
-        t.box += text
+        // Claude Code draws a picture's quoted path pasted alone as its next mark (#6162).
+        t.box += engine === 'claude' && /^'\/.*'$/.test(text) ? `[Image #${++t.pictures}]` : text
         options?.at?.('pasted')
         during?.()
         const why = await options?.beforeEnter?.()
@@ -496,13 +500,13 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     const b = restarted()
     b.t.box = box
     expect(b.left.has('a1')).toBe(true)
-    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNKNOWN })
     expect(await b.write('a1', 'go on')).toMatchObject({ dispatch: 'not_started' })
     // Neither a turn nor the same words sent again says whose they are.
     await b.left.turnStarted('a1', 'go on')
     expect(b.left.again('a1', 'go on')).toBe(false)
     b.left.keep('a1', 'go on')
-    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNKNOWN })
     expect(b.t).toMatchObject({ box, keys: [], sent: [] })
     expect(b.t.session.wordsInBox).toBeDefined()
   })
@@ -510,7 +514,7 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
   it('after a restart, a message given up does not pass for the words already there', async () => {
     const b = restarted()
     b.left.keep('a1', 'go on')
-    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNKNOWN })
     expect(b.t.keys).toEqual([])
   })
 
@@ -655,7 +659,7 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     a.left.forget('a1')
     expect(a.t.session.wordsInBox).toBeDefined()
     // Known by the mark alone from here, so not sent.
-    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNKNOWN })
   })
 
   it('an old look that ends late leaves the mark of words typed since', async () => {
@@ -919,18 +923,19 @@ it('keeps nothing for an engine whose box is not read', () => {
 const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a = agent(engine)) => {
   const said: string[] = [], events: string[] = [], outcomes: Array<{ messageId: string; state: string; message?: string }> = []
   const { input, deviceInput, messageRequest } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
-    byAgent: () => a.t.session, markWordsInBox: a.deps.mark, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
+    byAgent: () => a.t.session, markWordsInBox: a.deps.mark, drain: (sessionId: string) => a.t.drain(sessionId), deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
     device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
     clients: { send: (f: { type: string; payload: never }) => { f.type === 'message_outcome' ? outcomes.push(f.payload) : said.push((f.payload as { message: string }).message) }, sendCommander: () => {} },
   } as unknown as InputDeps)
-  /** A message as an app sends it, with its own id (#6057): what it is told of it, and what it is counted as. */
-  const ask = async (content: string) => {
+  /** A message as an app sends it, with its own id (#6057): what it is told of it, and what it is counted as. [marksPuts]: from
+   *  an app that marks its own puts (#6217), which alone a Stop's prompt is replaced for (#6252). */
+  const ask = async (content: string, marksPuts = false) => {
     const messageId = randomUUID(), counted: string[] = []
-    messageRequest({ agentId: 'a1', content, messageId }, (outcome) => { counted.push(outcome) })
+    messageRequest({ agentId: 'a1', content, messageId, ...marksPuts && { marksPuts } }, (outcome) => { counted.push(outcome) }, marksPuts ? 'identity-app' : null)
     await pass(1_000)
     return { messageId, counted, told: () => outcomes.filter((outcome) => outcome.messageId === messageId).map(({ state, message }) => message ? [state, message] : [state]) }
   }
-  return { ...a, input, deviceInput, said, events, outcomes, ask }
+  return { ...a, input, deviceInput, messageRequest, said, events, outcomes, ask }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
@@ -1221,7 +1226,16 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     else if (r.t.box) r.t.box = ''
     else replaces(r, key)
   }
-  const ways = { agy: replaces, claude: runs, codex }
+  /** Claude Code's keys (2.1.358): Esc stops a turn as [runs] says; at an idle box a second Esc right after the first (its double
+   *  press, within 0.8 s) clears the box whole, whatever it holds. */
+  const escaped = new WeakMap<object, number>()
+  const claude: StopKey = (r, key) => {
+    const last = escaped.get(r.t)
+    if (key === 'Escape') escaped.set(r.t, Date.now())
+    if (key !== 'Escape' || r.t.working) runs(r, key)
+    else if (last !== undefined && Date.now() - last < 800) r.t.box = ''
+  }
+  const ways = { agy: replaces, claude, codex }
   /** The key of a Stop that finds nothing the engine holds for later: the box is kept by it (#6069, #6216). */
   const aloneKey = 'Escape'
   /** With a message waiting: Codex's Ctrl-C gives it back to the box, which agy's Esc does. */
@@ -1233,11 +1247,14 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     const turn = (text: string): void => { r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text) }
     const send = async (text: string, from: From = 'teammate') => {
       if (from === 'dial') r.deviceInput.submit('a1', text, `d${++sent}`)
-      else r.input.submit('a1', text, from === 'app' ? undefined : `team:${from === 'reply' ? 'reply' : 'msg'}:${++sent}`)
+      // The app's marks its own puts (#6217): it is weighed against the box as such an app's is.
+      else if (from === 'app') r.input.submit('a1', text, undefined, undefined, { client: 'identity-app' })
+      else r.input.submit('a1', text, `team:${from === 'reply' ? 'reply' : 'msg'}:${++sent}`)
       await pass(1_000)
     }
     Object.assign(r.t, { began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) }, stopped: (key: string) => { stopped(r, key) } })
-    return { ...r, turn, send, stop: async () => { r.input.cancel('a1'); await pass(1_000) },
+    // [source]: whose Stop it is; a person's, by default (#6252).
+    return { ...r, turn, send, stop: async (source?: StopSource) => { r.input.cancel('a1', undefined, source); await pass(1_000) },
       done: () => { r.input.forget('a1'); r.deviceInput.forget('a1') } }
   }
   /** An agent in a turn. */
@@ -1329,6 +1346,53 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // #6217: what a Stop put back of the app's own lets the app's next message in with it, known exactly; anything else
+    // in the box since is a draft, which the next message waits for.
+    // Whatever key on the computer came since, the box read exactly as the app's own words is the proof (#6217).
+    it.each<[string, (r: ReturnType<typeof atWork>) => void]>([
+      ['alone', () => {}],
+      ['then a key on the computer, the words as they were', (r) => { r.input.personTyped('a1') }],
+    ])('the app\'s own put back %s: the next goes in with it, as before', async (_what, since) => {
+      const r = atWork(engine)
+      await r.send('from the app', 'app')
+      await r.stop()
+      since(r)
+      expect(r.t.box).toBe('from the app')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['from the appgo on'], keys: [queuedKey[engine]] })
+      r.done()
+    })
+
+    // Builder09's read: a second Stop forgot them at its key, and the next message waited behind the person's own words.
+    it('the app\'s own put back, then a second Stop: the next goes in with them', async () => {
+      const r = atWork(engine)
+      await r.send('from the app', 'app')
+      await r.stop()
+      await r.stop()
+      expect(r.t.box).toBe('from the app')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the appgo on'])
+      r.done()
+    })
+
+    it.each<[string, (r: ReturnType<typeof atWork>) => void]>([
+      ['a letter more', (r) => { r.t.box = 'from the app!' }],
+      ['a letter less', (r) => { r.t.box = 'from the ap' }],
+      ['a turn begun and ended', (r) => { r.input.onTurnStarted('a1', 'something else'); r.input.onTurnEnded('a1') }],
+    ])('the app\'s own put back, then %s: the next waits for the box', async (_what, since) => {
+      const r = atWork(engine)
+      await r.send('from the app', 'app')
+      await r.stop()
+      since(r)
+      const box = r.t.box
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box, sent: [], keys: [queuedKey[engine]] })
+      r.done()
+    })
+
     it.each(['app', 'dial', 'reply'] as const)('the person\'s own from the %s is never sent for them', async (from) => {
       const r = atWork(engine)
       await r.send('from the person', from)
@@ -1339,14 +1403,15 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it('the person changed them: they are the person\'s', async () => {
+    // A draft of the person's now: the app's message waits for it to be sent or cleared, where it was joined to it (#6217).
+    it('the person changed them: they are the person\'s, which the app\'s next message waits for', async () => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')
       await r.stop()
       r.t.box = 'review 3f2a9c1 later. '
       await r.send('go on', 'app')
       await pass(5_000)
-      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1 later. go on'], keys: [queuedKey[engine]] })
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1 later. ', sent: [], keys: [queuedKey[engine]] })
       r.done()
     })
 
@@ -1536,25 +1601,38 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         Object.assign(r.t.session, now)
         if (now === cleared) { r.input.rebound('a1'); r.deviceInput.rebound('a1') }
       }
-      it.each([['process', other], ['conversation', cleared]])('another %s since the Stop: the same words there are the person\'s', async (_what, now) => {
+      // A draft of the person's then, as no teammate's words are known there: the app's message waits for it (#6217).
+      it.each([['process', other], ['conversation', cleared]])('another %s since the Stop: the same words there are the person\'s, which the next waits for', async (_what, now) => {
         const r = atWork(engine)
         await r.send('review 3f2a9c1')
         await r.stop()
         become(r, now)
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: [queuedKey[engine]] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: [queuedKey[engine]] })
         r.done()
       })
 
-      it.each([['process', other], ['conversation', cleared]])('another %s before the Stop: so are they', async (_what, now) => {
+      it.each([['process', other], ['conversation', cleared]])('another %s before the Stop: so are they, waited for', async (_what, now) => {
         const r = atWork(engine)
         await r.send('review 3f2a9c1')
         become(r, now)
         await r.stop()
         await r.send('. go on', 'app')
         await pass(5_000)
-        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: [queuedKey[engine]] })
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: [queuedKey[engine]] })
+        r.done()
+      })
+
+      // The app's own put back are this process's and conversation's: in another, the same words are a draft (#6217).
+      it.each([['process', other], ['conversation', cleared]])('the app\'s own put back, then another %s: the next waits for the box', async (_what, now) => {
+        const r = atWork(engine)
+        await r.send('from the app', 'app')
+        await r.stop()
+        become(r, now)
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: [queuedKey[engine]] })
         r.done()
       })
 
@@ -1567,7 +1645,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         await r.send('. go on', 'app')
         await pass(5_000)
         expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: [queuedKey[engine]] })
-        expect(r.said).toEqual([messageBehindText(engine)])
+        expect(r.said).toEqual([wordsBehindText(engine)])
         r.done()
       })
     })
@@ -1596,7 +1674,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const b = await restarted(r), next = await b.ask('go on')
       await pass(60_000)
       expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: [queuedKey[engine]] })
-      expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
+      expect(next.told()).toEqual([['waiting', wordsBehindText(engine)]])
       b.t.box = ''
       await pass(2_000)
       expect(b.t).toMatchObject({ box: '', sent: ['go on'] })
@@ -1984,7 +2062,8 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     it('an Escape asked for by `agent_keys` takes none back: each is typed once after it', async () => {
       const r = atWork(engine)
       const press = createKeyRequest({ resolve: () => r.t.session, held: (id) => r.input.controlHeld(id), moveGate: new MoveGate(),
-        key: (id, key) => r.deps.terminal.keyTerminalAction(id, key), alone: (id, until, write) => r.deviceInput.exclusiveWrite(id, until, write) })
+        key: (id, key) => r.deps.terminal.keyTerminalAction(id, key), alone: (id, until, write) => r.deviceInput.exclusiveWrite(id, until, write),
+        typed: (id) => r.input.personTyped(id) })
       r.t.lease = false
       const asked = await Promise.all([r.ask('waits for its pane'), r.ask('behind it')])
       const answer = vi.fn()
@@ -1999,6 +2078,26 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(asked.map((app) => app.told())).toEqual([[['sent']], [['sent']]])
       expect(r.said).toEqual([])
       r.done()
+    })
+
+    // Another agent's keys into the box (`agent_keys`) are no app's put: the app's next message waits for what they typed.
+    it('words typed by harness keys make the next app message wait', async () => {
+      const r = build(engine)
+      const press = createKeyRequest({ resolve: () => r.t.session, held: (id) => r.input.controlHeld(id), moveGate: new MoveGate(),
+        key: (id, key) => r.deps.terminal.keyTerminalAction(id, key), alone: (id, until, write) => r.deviceInput.exclusiveWrite(id, until, write),
+        typed: (id) => r.input.personTyped(id) })
+      r.input.submit('a1', 'first', undefined, undefined, { client: 'identity-app' })
+      await pass(2_000)
+      expect(r.t.sent).toEqual(['first'])
+      // The app's own picture, then a digit another agent typed behind it.
+      r.input.appPut('a1', 'identity-app')
+      r.t.box = '[picture]'
+      press({ agentId: 'a1', keys: ['1'], engine }, () => { r.t.box += '1' })
+      await pass(1_000)
+      r.input.submit('a1', 'go on', undefined, undefined, { client: 'identity-app' })
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '[picture]1', sent: ['first'] })
+      r.input.forget('a1'); r.deviceInput.forget('a1')
     })
 
     it.each(places)('as %s, a teammate\'s: it goes back to its mailbox, nothing of it typed', async (_what, arrange) => {
@@ -2424,6 +2523,31 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     })
   })
 
+  describe.each(['agy', 'codex'] as const)('%s, which puts no prompt it stops back (#6252)', (engine) => {
+    it('the app\'s own began the turn, a Stop: the next goes in alone, and nothing clears the box', async () => {
+      const r = driven(engine, ways[engine])
+      await r.send('from the app', 'app')
+      await r.stop()
+      const keys = [...r.t.keys]
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys })
+      r.done()
+    })
+
+    it.each(['app', 'dial'] as const)('the app\'s own queued, put back by the %s\'s Stop: the next goes in with it', async (whose) => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1', 'app')
+      if (whose === 'app') await r.stop()
+      else { void r.input.cancelConfirmed('a1'); await pass(1_000) }
+      expect(r.t.box).toBe('review 3f2a9c1')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1go on'] })
+      r.done()
+    })
+  })
+
   describe('claude, which runs them itself', () => {
     it('lets them go: the next message is typed once, alone', async () => {
       const r = atWork('claude')
@@ -2437,16 +2561,820 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it('a second Stop, of the turn they began: the next message waits for nobody\'s hand', async () => {
+    // The person's own from an app began the turn, and a Stop before its first word put that prompt back in the box: the person's
+    // next message from an app takes its place (#6252), the box cleared by Claude Code's two Escapes right after a read of exactly
+    // those words, and read empty before the paste. The words stand in the chat, where the record of that turn holds them.
+    describe('the app\'s own began the turn, a Stop before its first word put it back (#6252)', () => {
+      /** Claude Code's agent whose keys ask [allowed] twice, as terminals/control.ts does, and its lease's write again. */
+      const asksTwice = () => {
+        const a = agent('claude'), { keyTerminalAction } = a.deps.terminal
+        a.deps.terminal.keyTerminalAction = (id, key, allowed) => keyTerminalAction(id, key, allowed && (() => allowed() && allowed()))
+        return a
+      }
+      const logged = (): string[] => vi.mocked(console.log).mock.calls.concat(vi.mocked(console.warn).mock.calls).map((call) => call.join(' '))
+      /** The second of the clear Escapes, after the Stop's own Escape (#6216). */
+      const clearedTwice = (r: ReturnType<typeof driven>): boolean => r.t.keys.filter((key) => key === 'Escape').length === 3
+      const stopped = async (stop?: (r: ReturnType<typeof driven>) => Promise<unknown>, keys = ways.claude) => {
+        const r = driven('claude', keys, asksTwice())
+        await r.send('from the app', 'app')
+        if (stop) { await stop(r); await pass(1_000) } else await r.stop()
+        expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app'] })
+        return r
+      }
+
+      it.each<[string, ((r: ReturnType<typeof driven>) => Promise<unknown>) | undefined]>([
+        ['the app\'s', undefined],
+        ['the dial\'s', (r) => r.input.cancelConfirmed('a1')],
+      ])('%s Stop: the next takes its place, alone, once, and the log says so without a word of either', async (_whose, stop) => {
+        const r = await stopped(stop)
+        const at: number[] = []
+        r.t.stopped = (key) => { if (key === 'Escape') at.push(Date.now()); ways.claude(r, key) }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(at[1] - at[0]).toBeGreaterThanOrEqual(150)
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/replaced · box empty$/)])
+        expect(logged().filter((line) => line.includes('from the app') || line.includes('go on'))).toEqual([])
+        expect(r.said).toEqual([])
+        r.done()
+      })
+
+      // Claude Code 2.1.283+ records a bracketed paste in an envelope of its own (engines/claude/submission.ts): its payload is the
+      // prompt, read as the delivery reads it.
+      it('their record holding them in Claude Code\'s paste envelope: the next takes their place', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        r.t.began = (text) => { r.t.working = true; setTimeout(r.turn, 50, `<pasted_content id="ab">\n${text}\n</pasted_content id="ab">`) }
+        await r.send('from the app', 'app')
+        await r.stop()
+        expect(r.t.box).toBe('from the app')
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        r.done()
+      })
+
+      // Their turn's start told out of order (Tester02's runs, Claude Code 2.1.358): each is of the very words the Stop put back, and
+      // they stay the app's, as when it is told in order. As recorded, and in Claude Code's paste envelope.
+      const records: Array<[string, (text: string) => string]> = [
+        ['as typed', (text) => text],
+        ['in its paste envelope', (text) => `<pasted_content id="ab">\n${text}\n</pasted_content id="ab">`],
+      ]
+      // A Stop of a turn whose start was told already: the next turn is another, though of the same words. The person sent them
+      // again on the computer and stopped that turn before its first word: they are the person's now, put back by the person.
+      it.each([['in Harness', 'lets the kept words go: the next app message waits', true], ['outside Harness', 'is never replaced', false]] as const)(
+        'a Stop after the turn started, then a turn of the same words, with keys typed %s, %s', async (_where, _what, seen) => {
+          const r = await stopped()
+          if (seen) r.input.personTyped('a1')
+          r.t.box = ''
+          r.t.sent.push('from the app')
+          r.t.working = true
+          r.turn('from the app')
+          await pass(300)
+          if (seen) r.input.personTyped('a1')
+          r.t.working = false
+          r.t.box = 'from the app'
+          r.input.onTurnEnded('a1', false, true)
+          await pass(1_000)
+          await r.send('go on', 'app')
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app', 'from the app'], keys: ['Escape'] })
+          expect(logged().filter((line) => line.includes('replaced') || line.includes('hold ·'))).toEqual([expect.stringMatching(/hold · typed$/)])
+          r.done()
+        })
+
+      // A Stop found its turn not started, and that start never came: a turn of the same words long after is the person's resend.
+      it.each([['in Harness', true], ['outside Harness', false]] as const)(
+        'a turn of the kept words that starts long after the Stop lets them go, with keys typed %s', async (_where, seen) => {
+          const r = driven('claude', ways.claude, asksTwice())
+          r.t.began = () => { r.t.working = true }
+          r.input.submit('a1', 'from the app', undefined, undefined, { client: 'identity-app' })
+          await pass(20)
+          void r.input.cancel('a1')
+          await pass(1_000)
+          expect([r.t.box, r.t.keys]).toEqual(['from the app', ['Escape']])
+          await pass(60_000)
+          if (seen) r.input.personTyped('a1')
+          r.t.box = ''
+          r.t.sent.push('from the app')
+          r.t.working = true
+          r.turn('from the app')
+          await pass(300)
+          if (seen) r.input.personTyped('a1')
+          r.t.working = false
+          r.t.box = 'from the app'
+          r.input.onTurnEnded('a1', false, true)
+          await pass(1_000)
+          await r.send('go on', 'app')
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app', 'from the app'], keys: ['Escape'] })
+          expect(logged().filter((line) => line.includes('replaced') || line.includes('hold ·'))).toEqual([expect.stringMatching(/hold · typed$/)])
+          r.done()
+        })
+
+      describe('a turn start told after the Stop for the words it kept', () => {
+        // A Stop within 150 ms of the Enter goes in before the start, which Claude Code tells about 0.2 s after the Enter.
+        const early = async (record: (text: string) => string, meanwhile?: (r: ReturnType<typeof driven>) => void) => {
+          const a = asksTwice(), restop = vi.fn(), order: string[] = []
+          let first = meanwhile
+          Object.assign(a.deps, { restop })
+          const r = driven('claude', ways.claude, a)
+          r.t.began = (text) => { r.t.working = true; setTimeout(() => { first?.(r); first = undefined; order.push('start'); r.turn(record(text)) }, 200) }
+          r.t.stopped = (key) => { order.push(key); ways.claude(r, key) }
+          r.input.submit('a1', 'from the app', undefined, undefined, { client: 'identity-app' })
+          await pass(20)
+          expect(r.t.sent).toEqual(['from the app'])
+          void r.input.cancel('a1')
+          await pass(1_000)
+          expect([order, r.t.box]).toEqual([['Escape', 'start'], meanwhile ? 'from the app[Image #1]' : 'from the app'])
+          r.t.stopped = (key) => { ways.claude(r, key) }
+          return { ...r, restop }
+        }
+
+        it.each(records)('%s, a turn start told after the Stop for the words it kept leaves them the person\'s app\'s: the next message replaces them',
+          async (_how, record) => {
+          const r = await early(record)
+          await r.send('go on', 'app')
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+          expect(logged().filter((line) => line.includes('replaced') || line.includes('hold ·'))).toEqual([expect.stringMatching(/replaced · box empty$/)])
+          // The late start's own Stop ([lateStop]) presses no key on words the Stop already ended: it tells that end alone.
+          expect(r.restop.mock.calls).toEqual([['a1', 'app', true]])
+          expect(r.said).toEqual([])
+          r.done()
+        })
+
+        // Its start says nothing of whose puts came since its Enter: the app's own picture, put in behind them before it, keeps them
+        // the app's, and the next goes in with both.
+        it.each(records)('%s, the app\'s own put behind them before that start: the next goes in with them', async (_how, record) => {
+          const r = await early(record, (at) => { at.input.appPut('a1', 'identity-app'); at.t.box += '[Image #1]' })
+          await r.send('go on', 'app')
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'from the app[Image #1]go on'], keys: ['Escape'] })
+          expect(logged().filter((line) => line.includes('hold ·'))).toEqual([expect.stringMatching(/hold · own$/)])
+          r.done()
+        })
+
+        it.each(records)('%s, that first turn of other words lets them go: the next waits for the box', async (_how, record) => {
+          const r = await early(() => record('typed by hand'))
+          await r.send('go on', 'app')
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app'], keys: ['Escape'] })
+          expect(logged().filter((line) => line.includes('replaced') || line.includes('hold ·'))).toEqual([expect.stringMatching(/hold · typed$/)])
+          r.done()
+        })
+
+        // The first turn since the Stop alone may be the one it ended.
+        const later = records.flatMap(([how, record]) => [['of other words', 'typed by hand'], ['of the same words again', 'from the app']]
+          .map(([what, words]) => [how, what, record, words] as const))
+        it.each(later)('%s, a later turn %s still lets them go: the next waits for the box', async (_how, _what, record, words) => {
+          const r = await early(record)
+          r.input.onTurnEnded('a1')
+          r.turn(record(words))
+          await pass(1_000)
+          await r.send('go on', 'app')
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app'], keys: ['Escape'] })
+          expect(logged().filter((line) => line.includes('replaced') || line.includes('hold ·'))).toEqual([expect.stringMatching(/hold · typed$/)])
+          r.done()
+        })
+      })
+
+      // With tmux's Enter slowed by 0.5 s, the start is told before the write returns: the turn is the message's own, not one it
+      // was typed into.
+      it.each(records)('%s, a turn start told before its write returned: a Stop, and the next message replaces them', async (_how, record) => {
+        const a = asksTwice(), { submitTerminalAction } = a.deps.terminal, order: string[] = []
+        a.deps.terminal.submitTerminalAction = async (...args) => {
+          const done = await submitTerminalAction(...args)
+          await new Promise((settle) => { setTimeout(settle, 500) })
+          order.push('returned')
+          return done
+        }
+        const r = driven('claude', ways.claude, a)
+        r.t.began = (text) => { r.t.working = true; setTimeout(() => { order.push('start'); r.turn(record(text)) }, 200) }
+        await r.send('from the app', 'app')
+        expect(order).toEqual(['start', 'returned'])
+        await r.stop()
+        expect(r.t.box).toBe('from the app')
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(logged().filter((line) => line.includes('replaced') || line.includes('hold ·'))).toEqual([expect.stringMatching(/replaced · box empty$/)])
+        r.done()
+      })
+
+      // Claude Code 2.1.358 draws its box empty a while after the second Escape: 3 ms after it the box held them still, 54 ms
+      // after it was empty (Tester02's runs). The box is read again until it is, for 0.5 s at most.
+      // Each key only on a box read as exactly them, nothing typed since: one Escape leaves it as it was, and the second on an
+      // empty box opens Claude Code's rewind list.
+      it.each<[string, (r: ReturnType<typeof driven>) => void]>([
+        ['a key on the computer', (r) => { r.input.personTyped('a1') }],
+        ['a letter in the box', (r) => { r.t.box += 'y' }],
+      ])('%s between the Escapes: no Escape more, and nothing is typed', async (_what, between) => {
+        const r = await stopped()
+        r.t.stopped = (key) => { if (key === 'Escape') between(r) }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ sent: ['from the app'], keys: ['Escape', 'Escape'] })
+        expect(r.t.box.startsWith('from the app')).toBe(true)
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · (typed|box changed) between keys$/)])
+        r.done()
+      })
+
+      // A local tool's message (no client key) is no person's next message: what a Stop put back stays as #6217 has it.
+      it('a tool\'s message never replaces a prompt a Stop put back', async () => {
+        const r = await stopped()
+        r.input.submit('a1', 'go on', undefined, undefined, { client: null })
+        await pass(5_000)
+        // No clear key: it goes in with the words, as #6217 has it.
+        expect(r.t).toMatchObject({ sent: ['from the app', 'from the appgo on'], keys: ['Escape'] })
+        expect(logged().filter((line) => line.includes('replaced · box empty'))).toEqual([])
+        r.done()
+      })
+
+      it('another app\'s put between the exact read and a clear key stops the replacement', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => { if (key === 'Escape') r.input.appPut('a1', 'another-app') }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ sent: ['from the app'], keys: ['Escape', 'Escape'] })
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · typed between keys$/)])
+        r.done()
+      })
+
+      it('the box not read between the Escapes: no Escape more, and the message waits for a screen it can read', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => { if (key === 'Escape') r.t.readable = false }
+        await r.send('go on', 'app')
+        await pass(100)
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · box unread between keys$/)])
+        // Not held as a prompt in the box, which nothing read.
+        expect(logged().filter((line) => line.includes('held · a prompt in its box'))).toEqual([])
+        expect(r.t).toMatchObject({ sent: ['from the app'], keys: ['Escape', 'Escape'] })
+        r.done()
+      })
+
+      it('the box drawn empty by the first Escape: no Escape more, and the next goes in alone', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => { if (key === 'Escape') r.t.box = '' }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape'] })
+        r.done()
+      })
+
+      // The box read then is not the one the paste would go into: it waits for the key, as for the pane's lease, told nothing of a
+      // draft that is not there, and goes in alone on the empty box.
+      it('a key on the computer as the box is drawn empty: nothing is typed then, and nothing is said of a draft', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => {
+          if (key === 'Escape' && clearedTwice(r)) setTimeout(() => { r.t.box = ''; r.input.personTyped('a1') }, 30)
+        }
+        const typed: number[] = [], from = Date.now()
+        r.t.at = (step) => { if (step === 'pasted') typed.push(Date.now() - from) }
+        const next = await r.ask('go on', true)
+        await pass(5_000)
+        expect(typed).toEqual([expect.any(Number)])
+        expect(typed[0]).toBeGreaterThan(180)
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · typed after clear$/)])
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(next.told()).toEqual([['sent']])
+        r.done()
+      })
+
+      // A Stop as the box is drawn empty stops the message that waited for it, as anywhere.
+      it('a Stop as the box is drawn empty: nothing is typed, and the person is told they stopped it', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => {
+          if (key === 'Escape' && clearedTwice(r)) setTimeout(() => { r.t.box = ''; void r.input.cancel('a1') }, 30)
+        }
+        const next = await r.ask('go on', true)
+        await pass(5_000)
+        expect(r.t.sent).toEqual(['from the app'])
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · stopped after clear$/)])
+        expect(next.told()).toEqual([['refused', 'Not sent: you pressed Stop while it waited.']])
+        r.done()
+      })
+
+      // Drawn empty after the read before the second, that Escape opens Claude Code's rewind list: the message's own read finds it,
+      // and the person is told what holds the message there, as for any dialog (lib/messageHolds.ts).
+      it('the rewind list open after the Escapes: nothing is typed, and the person is told it is open', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => { if (key === 'Escape' && clearedTwice(r)) { r.t.box = ''; r.t.dialog = CLAUDE_REWIND_LIST } }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ sent: ['from the app'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(r.said).toEqual([messageHoldText('claude', 'rewind_picker_open')])
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · dialog open after clear$/)])
+        r.done()
+      })
+
+      // Past that the message waits, as for a draft, and goes in alone once the box reads empty.
+      it.each([[3, 'replaced · box empty'], [60, 'replaced · box empty'], [480, 'replaced · box empty'], [600, 'not replaced · box not empty after clear']])('a box drawn empty %i ms after the Escapes: %s', async (ms, said) => {
+        const r = await stopped()
+        let typed = 0
+        r.t.stopped = (key) => { if (key === 'Escape' && clearedTwice(r)) setTimeout(() => { typed = r.t.sent.length; r.t.box = '' }, ms) }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(typed).toBe(1)
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(new RegExp(`\\[inject\\] a1 ${said}$`))])
+        r.done()
+      })
+
+      // A letter is the person's, as a list Claude Code opened is: nothing waits for the box to change from it.
+      it('a letter in the box as it is read after the Escapes: it is not read again, and nothing is typed on it', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => { if (key === 'Escape' && clearedTwice(r)) { r.t.box = 'y'; setTimeout(() => { r.t.box = '' }, 50) } }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t.keys).toEqual(['Escape', 'Escape', 'Escape'])
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · box not empty after clear$/)])
+        r.done()
+      })
+
+      // The stopped message's bubble says Stopped from the first day: once its words are cleared, its app is told so, with no
+      // word of it (an older app takes a state it does not know as nothing: mobile/desktop lib/state/sent_messages.dart).
+      it('cleared, the stopped message is told it is stopped, once and without words; one let go with the next, never', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        const first = await r.ask('from the app', true)
+        await r.stop()
+        const next = await r.ask('go on', true)
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(first.told()).toEqual([['sent'], ['stopped']])
+        expect(next.told()).toEqual([['sent']])
+        r.done()
+        const u = driven('claude', ways.claude, asksTwice())
+        const kept = await u.ask('from the app', true)
+        u.input.cancel('a1', undefined, 'program')
+        await pass(1_000)
+        await u.ask('go on', true)
+        await pass(5_000)
+        expect(u.t.sent).toEqual(['from the app', 'from the appgo on'])
+        expect(kept.told()).toEqual([['sent']])
+        u.done()
+      })
+
+      // The second finds no turn, and presses nothing on an idle box (#6216).
+      it('two Stops: the next takes its place once', async () => {
+        const r = await stopped()
+        await r.stop()
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        r.done()
+      })
+
+      it('another into it, two Stops: the next takes the second\'s place', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        await r.send('from the app', 'app')
+        await r.send('and this', 'app')
+        await r.stop()
+        await r.stop()
+        expect(r.t).toMatchObject({ box: 'and this', sent: ['from the app', 'and this'] })
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'and this', 'go on'], keys: ['Escape', 'Escape', 'Escape', 'Escape'] })
+        r.done()
+      })
+
+      // Each of these leaves the box as it is, presses nothing, and the next message waits for the box, as for a draft (#6217).
+      it.each<[string, (r: ReturnType<typeof driven>) => unknown]>([
+        ['a letter before them', (r) => { r.t.box = `x${r.t.box}` }],
+        ['a letter behind them', (r) => { r.t.box += 'x' }],
+      ])('%s: the next waits, and nothing is pressed', async (_what, since) => {
+        const r = await stopped()
+        await since(r)
+        const box = r.t.box
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box, sent: ['from the app'], keys: ['Escape'] })
+        r.done()
+      })
+
+      // Each of these clears nothing and presses nothing: the next goes in with them, as #6217 has it, its words read as
+      // the app's own with every space left out, whatever key came since.
+      it.each<[string, (r: ReturnType<typeof driven>) => unknown]>([
+        ['a space between them', (r) => { r.t.box = 'from  the app' }],
+        ['a key on the computer since', (r) => { r.input.personTyped('a1') }],
+        ['their record holding an answer or a tool call after them', (r) => { r.input.onTurnOutput('a1') }],
+        ['their record\'s answer read only as the message comes', (r) => { r.t.drain = async () => { r.input.onTurnOutput('a1') } }],
+        ['their record not read', (r) => { r.t.drain = async () => { throw new Error('EACCES') } }],
+        ['their record never read in time', (r) => { r.t.drain = () => new Promise(() => {}) }],
+      ])('%s: the next goes in with them, and nothing is pressed', async (_what, since) => {
+        const r = await stopped()
+        await since(r)
+        const box = r.t.box
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', `${box}go on`], keys: ['Escape'] })
+        r.done()
+      })
+
+      // Why nothing was cleared, once a Stop, and without a word of the box (#6252).
+      it.each<[string, string, (r: ReturnType<typeof driven>) => Promise<unknown>]>([
+        ['a program\'s Stop', 'not a person\'s Stop', async (r) => { r.input.cancel('a1', undefined, 'program'); await pass(1_000) }],
+        ['a key on the computer since', 'typed since', async (r) => { await r.stop(); r.input.personTyped('a1') }],
+        ['their record holding an answer', 'record answered', async (r) => { await r.stop(); r.input.onTurnOutput('a1') }],
+        ['their record not read', 'record unread', async (r) => { await r.stop(); r.t.drain = async () => { throw new Error('EACCES') } }],
+        ['a letter behind them', 'not exact', async (r) => { await r.stop(); r.t.box += 'x' }],
+        ['their record without them', 'record differs', async (r) => { await r.stop() }],
+      ])('%s: the log says %s, once', async (what, why, stop) => {
+        const r = driven('claude', ways.claude, asksTwice())
+        if (what === 'their record without them') r.t.began = () => { r.t.working = true }
+        await r.send('from the app', 'app')
+        await stop(r)
+        await r.send('go on', 'app')
+        await r.send('and more', 'app')
+        await pass(5_000)
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(new RegExp(`\\[inject\\] a1 not replaced · ${why}$`))])
+        expect(logged().filter((line) => /from the app|go on|and more/.test(line))).toEqual([])
+        r.done()
+      })
+
+      // Wrapped at its words, as Claude Code wraps a prompt at the pane's width (56 columns at 60), it is them to the letter.
+      it('a prompt its box wraps: the next takes its place', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        const long = 'Plimber the quaddle of zorvel, then fennick the ombrin vetch'
+        await r.send(long, 'app')
+        await r.stop()
+        r.t.box = 'Plimber the quaddle of zorvel, then fennick the ombrin\nvetch'
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: [long, 'go on'], keys: ['Escape', 'Escape', 'Escape'] })
+        r.done()
+      })
+
+      // A row broken where its next word would fit is not how Claude Code draws them: the next goes in with them, as #6217 has it.
+      it('a prompt its box breaks short of its width: never cleared, and the next goes in with it', async () => {
+        const r = await stopped()
+        r.t.box = 'from the\napp'
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'from the\nappgo on'], keys: ['Escape'] })
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · not exact$/)])
+        r.done()
+      })
+
+      it('a Stop as the first word came: its record holds the answer, and the next goes in with them', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        await r.send('from the app', 'app')
+        r.input.onTurnOutput('a1')
+        await r.stop()
+        expect(r.t.box).toBe('from the app')
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'from the appgo on'], keys: ['Escape'] })
+        r.done()
+      })
+
+      it('their record never had them: the next goes in with them, and nothing is pressed', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        r.t.began = () => { r.t.working = true }
+        await r.send('from the app', 'app')
+        await r.stop()
+        expect(r.t.box).toBe('from the app')
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'from the appgo on'], keys: ['Escape'] })
+        r.done()
+      })
+
+      it('shown as `[Pasted text]`: the next waits, and nothing is pressed', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        const long = 'one\ntwo\nthree\nfour'
+        await r.send(long, 'app')
+        await r.stop()
+        r.t.box = '[Pasted text #1 +3 lines]'
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '[Pasted text #1 +3 lines]', sent: [long], keys: ['Escape'] })
+        r.done()
+      })
+
+      it('a program\'s Stop: the next goes in with them, as #6217 has it, and nothing is pressed', async () => {
+        const r = await stopped((r) => r.input.cancel('a1', undefined, 'program'))
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'from the appgo on'], keys: ['Escape'] })
+        r.done()
+      })
+
+      // An Escape typed in the terminal reaches the engine past Harness: no Stop of Harness's put the words back, and nothing
+      // clears them. Read exactly as the app's own, the next goes in with them, whatever key put them back (#6217).
+      it('a Stop typed in the terminal: the next goes in with them, and nothing is pressed', async () => {
+        const r = driven('claude', ways.claude, asksTwice())
+        await r.send('from the app', 'app')
+        r.input.personTyped('a1')
+        r.t.working = false
+        r.t.box = 'from the app'
+        r.input.onTurnEnded('a1', false, true)
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: ['from the app', 'from the appgo on'], keys: [] })
+        r.done()
+      })
+
+      it('a teammate\'s message: it waits, and nothing is pressed', async () => {
+        const r = await stopped()
+        await r.send('go on', 'teammate')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app'], keys: ['Escape'] })
+        r.done()
+      })
+
+      it('the box not empty after the Escapes: nothing is typed, the next waits, and no key is pressed again', async () => {
+        const r = await stopped(undefined, runs)
+        await r.send('go on', 'app')
+        await pass(10_000)
+        expect(r.t).toMatchObject({ box: 'from the app', sent: ['from the app'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · box not empty after clear$/)])
+        expect(logged().filter((line) => line.includes('from the app') || line.includes('go on'))).toEqual([])
+        r.done()
+      })
+
+      it('a letter typed between the Escapes and the paste: nothing is typed, and the log says the box is not empty', async () => {
+        const r = await stopped()
+        r.t.stopped = (key) => { ways.claude(r, key); if (key === 'Escape' && !r.t.box) r.t.box = 'y' }
+        await r.send('go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: 'y', sent: ['from the app'], keys: ['Escape', 'Escape', 'Escape'] })
+        expect(logged().filter((line) => line.includes('replaced'))).toEqual([expect.stringMatching(/not replaced · box not empty after clear$/)])
+        r.done()
+      })
+    })
+
+    it('the app\'s own began the turn, a Stop, then a key on the computer, the words as they were: the next goes in with it', async () => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      await r.stop()
+      r.input.personTyped('a1')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the app', 'from the appgo on'])
+      r.done()
+    })
+
+    it.each<[string, (r: ReturnType<typeof driven>) => void]>([
+      ['a letter more', (r) => { r.t.box += '!' }],
+    ])('the app\'s own began the turn, a Stop, then %s: the next waits for the box', async (_what, since) => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      await r.stop()
+      since(r)
+      const box = r.t.box
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box, sent: ['from the app'] })
+      r.done()
+    })
+
+    // A teammate's words, which Claude Code ran as a turn of their own at the first Stop: the second puts that turn's prompt
+    // back in the box. No Stop put them back from the queue, so nothing says they are Harness's as they stand: the app's
+    // next message waits for the box, as for a draft (#6217), and nothing is typed onto them.
+    it('a second Stop, of the turn they began: the app\'s next message waits for the box', async () => {
       const r = atWork('claude')
       await r.send('review 3f2a9c1')
       await r.stop()
       await r.stop()
       await r.send('. go on', 'app')
       await pass(5_000)
-      expect(r.t.sent).toEqual(['review 3f2a9c1', 'review 3f2a9c1. go on'])
+      expect(r.t.sent).toEqual(['review 3f2a9c1'])
+      expect(r.t.box).toBe('review 3f2a9c1')
       expect(r.said).toEqual([])
       r.done()
     })
+  })
+  // #6217: words the box reads as exactly the app's own unsent or put-back words are the app's, whatever key put them back: a
+  // No to an approval, an Escape typed on the computer or the phone, the app's own Stop. One letter changed, they are a draft.
+  describe('the app\'s own words, put back by any key', () => {
+    const logged = () => vi.mocked(console.log).mock.calls.map((line) => line.join(' ')).filter((line) => line.includes('hold · ')).map((line) => line.slice(line.indexOf('hold · ')))
+
+    it('codex: the app\'s own queued, back in the box by a No to its approval: the next goes in with it', async () => {
+      const r = atWork('codex')
+      await r.send('from the app', 'app')
+      expect(r.t.queue).toEqual(['from the app'])
+      r.t.dialog = permissionOf('codex')
+      // No, pressed on the computer: Codex ends the turn and gives what it queued back to the box.
+      r.input.personTyped('a1')
+      r.t.dialog = null
+      replaces(r, 'C-c')
+      r.input.onTurnEnded('a1')
+      expect(r.t.box).toBe('from the app')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: ['from the appgo on'] })
+      expect(logged()).toContain('hold · own')
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('claude: the app\'s own begun, back in the box by an Escape typed on the computer: the next goes in with it', async () => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      expect(r.t.sent).toEqual(['from the app'])
+      // Escape before its first word, typed in the terminal: Claude Code puts the prompt back in its box.
+      r.input.personTyped('a1')
+      runs(r, 'Escape')
+      r.input.onTurnEnded('a1')
+      expect(r.t.box).toBe('from the app')
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the app', 'from the appgo on'])
+      expect(logged()).toEqual(['hold · own'])
+      r.done()
+    })
+
+    // Builder's review: the joined message's record held its own words alone, so a second Stop's put-back "AB" was nobody's.
+    // A program's Stops: a person's lets the next take the prompt's place instead (#6252).
+    it('the app\'s own put back, joined by the next, stopped again before its first word: the one after goes in with them', async () => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      await r.stop('program')
+      expect(r.t.box).toBe('from the app')
+      await r.send(' and more', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the app', 'from the app and more'])
+      await r.stop('program')
+      expect(r.t.box).toBe('from the app and more')
+      await r.send(' go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['from the app', 'from the app and more', 'from the app and more go on'])
+      r.done()
+    })
+
+    // Each join tells the messages whose words it took in that they were sent, and keeps only its own receipt with the joined
+    // words: the next join tells none of them again, however many Stops come. A copy of one sent again still hears sent, by the
+    // id it was taken under (lib/sessionInput.ts `take`). A program's Stops, as above (#6252).
+    it('three Stop-and-join cycles keep one receipt each, and each earlier message hears sent once', async () => {
+      const r = driven('claude', ways.claude)
+      const take = r.input.take.bind(r.input)
+      // Each kept receipt told sent, and at which message's write: the message's own index, or a later one's join.
+      const told: Array<[id: string, at: number]> = []
+      let at = 0
+      vi.spyOn(r.input, 'take').mockImplementation((agentId, receipt) => {
+        const taken = take(agentId, receipt)
+        const became = taken?.became, id = receipt?.id
+        if (taken && became && id) taken.became = (state, words) => { if (state === 'sent') told.push([id, at]); became(state, words) }
+        return taken
+      })
+      const app = (id: string) => Object.assign(vi.fn(), { id, became: vi.fn() })
+      const receipts = ['m0', 'm1', 'm2', 'm3'].map(app)
+      const words = ['from the app', ' and more', ' go on', ' and done']
+      for (const [i, text] of words.entries()) {
+        at = i
+        if (i > 0) await r.stop('program')
+        r.input.submit('a1', text, undefined, receipts[i], { client: 'identity-app' })
+        await pass(5_000)
+      }
+      expect(r.t.sent.at(-1)).toBe(words.join(''))
+      expect(told.filter(([id, when]) => when > Number(id.slice(1)))).toEqual([['m0', 1], ['m1', 2], ['m2', 3]])
+      // Each app hears one ending: its own turn started, which it is told as sent.
+      for (const receipt of receipts) expect([receipt.mock.calls, receipt.became.mock.calls]).toEqual([[['started']], []])
+      const copy: MessageReceipt = app('m0')
+      expect(take('a1', copy)).toBeNull()
+      expect(vi.mocked(copy.became!).mock.calls.map(([state]) => state)).toEqual(['sent'])
+      r.done()
+    })
+
+    it('the app\'s own put back, one letter changed: the next waits', async () => {
+      const r = driven('claude', ways.claude)
+      await r.send('from the app', 'app')
+      r.input.personTyped('a1')
+      runs(r, 'Escape')
+      r.input.onTurnEnded('a1')
+      r.t.box = 'from the apq'
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: 'from the apq', sent: ['from the app'] })
+      expect(logged()).toEqual(['hold · typed'])
+      r.done()
+    })
+  })
+})
+
+// Restarted, the row's mark is all that is left of words in the box: whether they are a whole message nobody knows (#6058).
+describe.each(['claude', 'codex'] as const)('%s: a mark from before a restart', (engine) => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('after a restart a left mark with no text is never told to press Enter', async () => {
+    const a = agent(engine)
+    a.t.box = 'words from before'
+    a.t.session.wordsInBox = { process: structuredClone(a.t.session.processIdentity!), at: Date.now() }
+    const r = build(engine, a)
+    r.input.submit('a1', 'the next one')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.said).toEqual([wordsBehindText(engine)])
+    expect(r.t).toMatchObject({ box: 'words from before', sent: [], keys: [] })
+    r.t.dialog = permission
+    r.input.submit('a1', 'one more')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.said.filter((text) => /Enter/.test(text))).toEqual([])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+})
+
+/** A message's pictures that left part of it in Claude Code's box (#6162): an Enter there sends that part alone, so Harness never
+ *  presses it, and the person is told once, at once, that part of the message is left. */
+describe('part of a message with pictures left in the box', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const pictures = ['/kept/picture-a.png', '/kept/picture-b.jpg']
+  /** The person's message with [pictures], as an app sends it: what it is told. [after]: run after each paste, by its count. */
+  const send = async (r: ReturnType<typeof build>, content: string, after: (pastes: number) => void) => {
+    let pastes = 0
+    r.whileTyping(() => after(++pastes))
+    const messageId = randomUUID()
+    r.messageRequest({ agentId: 'a1', content, messageId, pictures }, () => {}, null)
+    await pass(60_000)
+    r.whileTyping()
+    return () => r.outcomes.filter((outcome) => outcome.messageId === messageId && outcome.message).map(({ message }) => message)
+  }
+  const pressEnter = /Press Enter|press Enter/
+
+  it('pictures left in the box are never sent by Harness: no Enter, the person is told part of the message is left', async () => {
+    const r = build('claude')
+    const told = await send(r, 'hi', (pastes) => { if (pastes === 2) r.t.dialog = permission })
+    expect(told()).toEqual([picturesLeftText('claude', 'permission_open')])
+    r.input.submit('a1', 'the next one')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    r.t.dialog = null
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.t).toMatchObject({ box: '[Image #1][Image #2]', sent: [], keys: [] })
+    expect(r.said.filter((text) => pressEnter.test(text))).toEqual([])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a command\'s words and some pictures left in the box are never sent by Harness', async () => {
+    const r = build('claude')
+    const told = await send(r, '/review hi', (pastes) => { if (pastes === 2) r.t.lease = false })
+    expect(told()).toEqual([picturesLeftText('claude', null)])
+    r.t.lease = true
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.t).toMatchObject({ box: '/review hi[Image #1]', sent: [], keys: [] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('the next message waits while a partial pictures box holds anything, and goes once it is empty', async () => {
+    const r = build('claude')
+    await send(r, 'hi', (pastes) => { if (pastes === 2) r.t.lease = false })
+    r.t.lease = true
+    r.input.submit('a1', 'the next one')
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '[Image #1][Image #2]', sent: [], keys: [] })
+    // The person cleared it in the terminal.
+    r.t.box = ''
+    await pass(5_000)
+    expect(r.t.sent).toEqual(['the next one'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a partial pictures box that reads changed is held, never sent, never told press Enter', async () => {
+    const r = build('claude')
+    const told = await send(r, 'hi', (pastes) => { if (pastes === 2) r.t.lease = false })
+    r.t.lease = true
+    // The person typed behind the marks: still part of a message, never sent, and nothing is typed behind it.
+    r.t.box += ' and mine'
+    r.input.submit('a1', 'the next one')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(told()).toEqual([picturesLeftText('claude', null)])
+    expect(r.said.filter((text) => pressEnter.test(text))).toEqual([])
+    expect(r.t).toMatchObject({ box: '[Image #1][Image #2] and mine', sent: [], keys: [] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a message behind part of an earlier one is told it waits, with no Enter in the words', async () => {
+    const r = build('claude')
+    await send(r, 'hi', (pastes) => { if (pastes === 2) r.t.lease = false })
+    r.t.lease = true
+    r.input.submit('a1', 'the next one')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.said).toEqual([picturesLeftText('claude', null), partBehindText('claude')])
+    expect(r.said.filter((text) => /Enter/.test(text))).toEqual([])
+    expect(r.t).toMatchObject({ sent: [], keys: [] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a partial box that cannot be read ends at the unread bound, not a day', async () => {
+    const r = build('claude')
+    await send(r, 'hi', (pastes) => { if (pastes === 2) r.t.lease = false })
+    r.t.lease = true
+    r.t.readable = false
+    r.input.submit('a1', 'the next one')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.said).toEqual([picturesLeftText('claude', null), messageUnreadableText('claude', false)])
+    r.t.readable = true
+    expect(r.t).toMatchObject({ box: '[Image #1][Image #2]', sent: [], keys: [] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a lease lost after the marks went in is told as part of the message left, not press Enter', async () => {
+    const r = build('claude')
+    const told = await send(r, 'hi', (pastes) => { if (pastes === 2) r.t.lease = false })
+    expect(told()).toEqual([picturesLeftText('claude', null)])
+    expect(r.said.filter((text) => pressEnter.test(text))).toEqual([])
+    expect(r.t).toMatchObject({ box: '[Image #1][Image #2]', sent: [], keys: [] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 })

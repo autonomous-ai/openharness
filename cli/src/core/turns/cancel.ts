@@ -10,7 +10,7 @@ import type { QuestionWatcher } from '../../lib/questionController.js'
 import type { WifiFeed } from '../wifi.js'
 import type { TurnRecaps } from './recaps.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import type { SessionInputController, StopOver } from '../../lib/sessionInput.js'
+import type { SessionInputController, StopOver, StopSource } from '../../lib/sessionInput.js'
 import type { TurnActivity } from '../../lib/turnActivity.js'
 import type { SessionNormalizers } from '../transcripts/normalizers.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
@@ -54,8 +54,9 @@ export function createCancel({
     while (open() && Date.now() < until) await pause(OWN_END_LOOK_MS)
     if (open()) await read(OWN_END_READ_MS)
   }
-  // [ended]: a Stop ended the turn before its start was recorded, so its end alone is told, with no key.
-  return (id: string, confirmed = false, ended = false): Promise<boolean> => {
+  // [source]: whose Stop (lib/sessionInput.ts `StopSource`). [confirmed]: the Wi-Fi dial's, which waits for input to confirm
+  // it. [ended]: a Stop ended the turn before its start was recorded, so its end alone is told, with no key.
+  return (id: string, source: StopSource = 'app', confirmed = false, ended = false): Promise<boolean> => {
     const record = resolve(id)
     const known = record?.sessionId ?? id
     const target = record?.agentId ?? known
@@ -97,7 +98,7 @@ export function createCancel({
       return open === undefined && (met || started !== undefined)
     }
     if (ended) return over({ read: true }).then(() => true)
-    return confirmed ? input.cancelConfirmed(target, over).catch(() => false) : input.cancel(target, over)
+    return confirmed ? input.cancelConfirmed(target, over).catch(() => false) : input.cancel(target, over, source)
   }
 }
 
@@ -108,10 +109,13 @@ const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeo
  * agent id or session id. Every window reads the agent as idle once it is; how it ended is answered only to who names its
  * request, as the dial's Stop from another computer does (device/deviceFleet.ts).
  */
-export function createCancelRequest(cancel: (id: string) => Promise<boolean>) {
-  return (payload: Record<string, unknown>, answer: (result: { ok: boolean }) => void): void => {
+export function createCancelRequest(cancel: (id: string, source: StopSource) => Promise<boolean>) {
+  return (payload: Record<string, unknown>, { tool }: { tool: boolean }, answer: (result: { ok: boolean }) => void): void => {
     const target = (payload.agentId as string | undefined) || (payload.sessionId as string | undefined)
-    const ended = target ? cancel(target).catch(() => false) : Promise.resolve(false)
+    // Whose press (#6252): a process on this computer is a program, whatever it says; a dial's routed from another computer
+    // says so (device/deviceFleet.ts), and may only say it, or a program's; any other frame is an app's.
+    const said = payload.source === 'device' || payload.source === 'program' ? payload.source : 'app'
+    const ended = target ? cancel(target, tool ? 'program' : said).catch(() => false) : Promise.resolve(false)
     if (payload.requestId !== undefined) void ended.then((ok) => answer({ ok }))
   }
 }

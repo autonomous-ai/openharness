@@ -9,8 +9,13 @@ import type { StopPolicy, SubmissionPolicy } from '../facets/submission.js'
  */
 export const policy: SubmissionPolicy = {
   typesWhileBusy: true,
+  pictures: { quote: path => `'${path.replaceAll("'", "'\\''")}'` },
   verifyMs: 3_000,
   busyInput: { mode: 'native_queue' },
+  // Two Escapes clear its box whole, `[Pasted text]` too; on an empty box they open its rewind list (2.1.358, #6252).
+  clearKeys: ['Escape', 'Escape'],
+  // It takes two Escapes 0.15 s apart as one clear (2.1.358, #6252).
+  clearKeyGapMs: 150,
 }
 
 /**

@@ -210,11 +210,13 @@ export class E2eeManager {
   /** Trust `pub` as a client of this machine (idempotent; keeps the original pairedAt). Used for the
    *  mutual half of a password link — the machine whose password the joiner proved is trusted back — and
    *  for members learned from a trust-group sync. */
-  trustPeer(peer: LinkedPeer, at = this.now()): void {
+  trustPeer(peer: LinkedPeer, linkedAt = 0): void {
     const existing = this.store.pairedPeer(peer.pub)
+    const newest = Math.max(existing?.linkedAt ?? 0, linkedAt)
     if (existing && existing.label === peer.label && existing.machineId === peer.machineId && existing.kind === peer.kind
-      && !!existing.shared === !!peer.shared && existing.sharedWith === peer.sharedWith) return
-    this.store.addPaired(peer.pub, peer.label, existing?.pairedAt ?? at, existing?.role ?? 'web', { machineId: peer.machineId, kind: peer.kind, shared: peer.shared, sharedWith: peer.sharedWith })
+      && !!existing.shared === !!peer.shared && existing.sharedWith === peer.sharedWith && (existing.linkedAt ?? 0) === newest) return
+    this.store.addPaired(peer.pub, peer.label, existing?.pairedAt ?? this.now(), existing?.role ?? 'web',
+      { machineId: peer.machineId, kind: peer.kind, shared: peer.shared, sharedWith: peer.sharedWith, byPerson: existing?.byPerson, linkedAt: newest })
   }
   /** Stop trusting `pub` (a no-op when it is not paired): the same path as `harness unpair`. */
   untrustPeer(pub: string): boolean {
@@ -728,7 +730,8 @@ export class E2eeManager {
         const webId = JSON.parse(new TextDecoder().decode(opened)) as { id: string; sig: string }
         if (!C.pairBindVerify(C.b64d(webId.id), slot.active.th, C.b64d(webId.sig))) { this.failPair('CODE_MISMATCH'); return true }
         // pin the paired client identity
-        this.store.addPaired(webId.id, slot.label, this.now(), slot.role)
+        const at = this.now()
+        this.store.addPaired(webId.id, slot.label, at, slot.role, { linkedAt: at })
         this.deps.onIdentityPaired?.(connId, webId.id)
         const fp = this.fingerprint()
         this.deps.sendTo(connId, { type: 'e2e_pake', payload: { pairId: slot.pairIdB64, round: 5, ok: true, fingerprint: fp } })
@@ -822,7 +825,8 @@ export class E2eeManager {
         // A newer joiner also says what it is: a machine gets pinned back (mutual link — it can be dialed
         // from here without its own password).
         const joiner = parseJoiner(joinerId)
-        this.store.addPaired(joinerId.id, joiner.label, this.now(), 'web', { machineId: joiner.machineId, kind: joiner.kind })
+        const at = this.now()
+        this.store.addPaired(joinerId.id, joiner.label, at, 'web', { machineId: joiner.machineId, kind: joiner.kind, byPerson: true, linkedAt: at })
         this.store.notePwSuccess()
         try { this.deps.onPeerLinked?.({ pub: joinerId.id, ...joiner }) } catch { /* the link itself stands */ }
         const fp = this.fingerprint()

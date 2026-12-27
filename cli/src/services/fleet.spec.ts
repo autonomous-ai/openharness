@@ -423,8 +423,9 @@ describe('this computer’s side of every route', () => {
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
     expect(fleet.routeSend('a1', 'from cmd-k')).toEqual({ ok: true })
     expect(core.turns.send).toHaveBeenLastCalledWith('a1', 'from cmd-k')
+    // The router takes a dial's presses, here or from another computer: the person's own (#6252).
     fleet.stopTurn('a1')
-    expect(core.turns.stop).toHaveBeenCalledWith('a1')
+    expect(core.turns.stop).toHaveBeenCalledWith('a1', 'device')
     fleet.answer('a1', 'q', { scope: 'File' })
     expect(core.questions.answer).toHaveBeenCalledWith('a1', 'q', { scope: 'File' })
     const reviewed = { agentId: 'a1', requestId: 'q', questions: [], answers: {}, selections: {} }

@@ -35,6 +35,12 @@ describe('core submission evidence', () => {
     expect([submissions.policy('opencode'), submissions.policy('kilo')]).toEqual([undefined, undefined])
   })
 
+  it('quotes a picture\'s path for a shell\'s word, a quote in it too, for the engines that take one', () => {
+    for (const engine of ['claude', 'codex'] as const) {
+      expect(submissionPolicy(engine)?.pictures?.quote("/data/O'Brien/a b.png")).toBe(String.raw`'/data/O'\''Brien/a b.png'`)
+    }
+  })
+
   it('asks the bound worker, or the inline reader only in explicit inline mode, and keeps nothing', async () => {
     const t = setup()
     expect(t.submissions.policy('claude')).toEqual(submissionFor('claude')!.policy)
@@ -45,7 +51,7 @@ describe('core submission evidence', () => {
     expect(t.transport.echo).toHaveBeenCalledWith('claude', 'hello')
     expect(t.inline).not.toHaveBeenCalled()
     t.handles.mockReturnValue(false)
-    expect(await t.submissions.read(t.row, capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
+    expect(await t.submissions.read(t.row, capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending', box: 'own', pictures: { marks: [], rest: '2cf24dba5fb0a30e' }, exact: true })
     const recorded = '<pasted_content id="ab">\nhello\n</pasted_content id="ab">'
     expect(await t.submissions.echo(t.row, recorded)).toEqual({ start: 25, end: 30 })
     expect(t.inline).toHaveBeenCalledWith('claude')
