@@ -575,14 +575,14 @@ void main() {
         expect(
           await info(
             'p2p',
-            'gave up · reason=$text X after=9ms — terminals stay on the ws relay · machine=0f8fad5b',
+            'gave up · reason=$text after=9ms — terminals stay on the ws relay · machine=0f8fad5b',
           ),
           'gave up · reason=<…> · machine=0f8fad5b',
         );
         expect(
           await info(
             'p2p',
-            'upgrade failed · attempt=2 +9ms reason=$text X · machine=0f8fad5b',
+            'upgrade failed · attempt=2 +9ms reason=$text · machine=0f8fad5b',
           ),
           'upgrade failed · attempt=2 +9ms reason=<…> · machine=0f8fad5b',
         );
@@ -644,6 +644,7 @@ void main() {
         'p2p',
         'renew failed · attempt=1 +9ms reason=peer_aborted · machine=0f8fad5b',
       );
+      log.info('p2p', 'demoted · reason=closed streams=1 · machine=0f8fad5b');
       StartupTrace.mark('launch: dialling 0f8fad5b from the launch hint');
       log.info(
         'share',
