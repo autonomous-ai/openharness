@@ -1731,6 +1731,30 @@ void main() {
     );
 
     testWidgets(
+      'the account new agents use here, signed out here, says sign in though another computer has it signed in',
+      (tester) async {
+        final here = studio()
+          ..claude = [
+            _account('default', usage: [_read(73)]),
+            _account(
+              'work',
+              number: 1,
+              name: 'Work',
+              state: 'out',
+              inUse: true,
+            ),
+          ];
+        final f = _Fixture(tester, [here, book()]);
+        await f.show();
+        expect(f.figures('claude'), '— · 73% · 20% · 55%');
+        expect(
+          tooltips(f).first,
+          'Claude Code\nWork · Sign in to see usage\nOn: book',
+        );
+      },
+    );
+
+    testWidgets(
       'a computer back again keeps its accounts while its list is read',
       (tester) async {
         final there = book();
