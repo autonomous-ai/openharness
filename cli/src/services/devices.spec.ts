@@ -21296,6 +21296,57 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
   })
 })
 
+describe('an agent in CTerm (#6259)', () => {
+  const SESSION = '5A1B2C3D-0000-4000-8000-00000000000A'
+  const BUNDLE = 'net.doubletapsoftware.cterm'
+  const ID = observedAgentId('claude', 'sess-1')
+  const onMac = { ...orca, platform: 'darwin' as const }
+  const link: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE, `cterm://session/${SESSION}`], 10_000]
+  const forward: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE], 10_000]
+  const host = () => seen.dial as unknown as DaemonCableHost
+  /** The devices with a dial on the cable and one hooked agent, in the terminal those hints name. */
+  const hooked = async (hostHints: Record<string, string>) => {
+    const { port } = start({ orca: onMac, tty: async () => undefined, faults: ['fleet'] })
+    port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'session-start', cwd: '/work/api', callerPid: 4242,
+      transcriptPath: '/t/sess-1.jsonl', hostHints })
+    seen.host.watching!(true)
+    port.swarms(null)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  /** What a tap or a rest opened, less the scan's reads of the processes. */
+  const opens = () => orcaRuns.filter(([file]) => file === '/usr/bin/open')
+  beforeEach(() => { vi.useFakeTimers() })
+
+  it("is on CTerm's page, and its tap is one open of its tab's link", async () => {
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    expect(host().hostOf(ID)).toBe('cterm')
+    expect(host().appOf(ID)).toBe('cterm')
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link])
+  })
+
+  it('a rest shows its tab with CTerm in front, and nothing with another app in front', async () => {
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    host().front('cterm')
+    expect(host().swipeSwitches(ID)).toBe(true)
+    host().swipeEnded(ID, 'rest')
+    await eventually(() => expect(logs).toContain('[device] swipe · ok'))
+    expect(opens()).toEqual([link])
+    host().front('ghostty')
+    expect(host().swipeSwitches(ID)).toBe(false)
+  })
+
+  // An older CTerm, or a value that is no UUID: the agent keeps its page, and no link is ever made of it.
+  it.each([undefined, 'x', `${SESSION}/../x`, `${SESSION}?run=ls`])('with the session %j a tap only brings CTerm forward', async (session) => {
+    await hooked({ TERM_PROGRAM: 'CTerm', ...(session !== undefined && { CTERM_SESSION: session }) })
+    expect(host().appOf(ID)).toBe('cterm')
+    host().front('cterm')
+    expect(host().swipeSwitches(ID)).toBe(false)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([forward])
+  })
+})
+
 describe('cmux\'s agents, from cmux\'s own stores (docs/plans/2026-11-17-dial-cmux-design.md)', () => {
   // cmux prints its ids in upper case; a store or a link may hold lower.
   const W = '5A1B2C3D-0000-4000-8000-00000000000A'
