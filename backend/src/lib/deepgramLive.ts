@@ -79,12 +79,13 @@ export function cutUtf8(text: string, max: number): string {
   return bytes.subarray(0, end).toString('utf8')
 }
 
-/** A word as two answers can be compared by it: no case, no marks. */
-const bare = (word: string | undefined): string => (word ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')
+/** A word as two answers can be compared by it: no case, and no marks around it. */
+const bare = (word: string | undefined): string =>
+  (word ?? '').normalize('NFC').toLowerCase().replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
 
 interface ResultsFrame {
   type?: unknown; start?: unknown; duration?: unknown; is_final?: unknown; from_finalize?: unknown
-  channel?: { alternatives?: Array<{ transcript?: unknown; words?: Array<{ start?: unknown; end?: unknown }> }> }
+  channel?: { alternatives?: Array<{ transcript?: unknown; words?: unknown }> }
 }
 
 const num = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) ? n : 0)
@@ -172,7 +173,8 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
     dueSince = performance.now()
     clearTimeout(silentTimer)
     silentTimer = undefined
-    const { transcript, words } = frame.channel?.alternatives?.[0] ?? {}
+    const { transcript, words: timed } = frame.channel?.alternatives?.[0] ?? {}
+    const words: Array<{ start?: unknown; end?: unknown } | null> = Array.isArray(timed) ? timed : []
     let text = typeof transcript === 'string' ? cutUtf8(transcript.trim(), RESULT_TEXT_MAX_BYTES) : ''
     const final = frame.is_final === true
     const start = num(frame.start)
@@ -185,18 +187,19 @@ export function openDeepgramLive(opts: DeepgramLiveOptions, on: LiveHandlers): D
       }
       // Audio in between that no answer covers: the client asks for it again.
       if (start * 1000 > heardMs + FINALIZE_SHORT_MS) { finish(true); return }
-      // The finalize cuts inside a word too, which Deepgram then hears on both sides: once is enough.
-      const nearCut = (ms: number) => Math.abs(ms - cutMs) <= FINALIZE_SHORT_MS
+      // The finalize cuts inside a word too, which Deepgram then hears on both sides: the last one ends up to 0.07 s before
+      // the cut, the next starts on it. Once is enough. Not in Japanese: with no spaces, the word would be the whole answer.
+      const onCut = (at: number) => Math.abs(at * 1000 - cutMs) <= ANSWER_ROUNDING_MS
       const [first] = text.split(/\s/, 1)
-      if (bare(first) && bare(first) === bare(finals.at(-1)?.split(/\s/).at(-1)) && nearCut(lastWordMs) &&
-        nearCut(num(words?.[0]?.start) * 1000)) text = text.slice(first.length).trim()
+      if (opts.lang !== 'ja' && onCut(start) && words[0] && onCut(num(words[0].start)) && cutMs - lastWordMs <= FINALIZE_SHORT_MS &&
+        bare(first) && bare(first) === bare(finals.at(-1)?.split(/\s/).at(-1))) text = text.slice(first.length).trim()
     }
     if (final) heardMs = Math.max(heardMs, end * 1000)
     if (text) {
       if (final) {
         finals.push(text)
         wordsMs = end * 1000
-        lastWordMs = num(words?.at(-1)?.end) * 1000
+        lastWordMs = num(words.at(-1)?.end) * 1000
       }
       on.result({ text, final, start, end })
     }
