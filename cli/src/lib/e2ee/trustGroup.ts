@@ -2,11 +2,10 @@
  * The trust group: every machine and viewer app of one account that has linked, directly or through
  * another member, so each can reach every other without typing a remote password again.
  *
- * Deliberately simple, by product decision (UX over strictness): any two devices that already share an
- * E2EE session exchange their whole roster, and whatever an authenticated peer sends is taken as-is —
- * no signed introductions, no confirmation step. So A links B, A links C ⇒ A tells B about C and C
- * about B, and B↔C work. The cost: compromising ANY member lets it add keys the whole group trusts.
- * The backend still cannot, since rosters only cross sealed E2EE sessions between the devices.
+ * Any two devices that already share an E2EE session exchange their whole roster. So A links B, A links
+ * C ⇒ A tells B about C and C about B, and B↔C work, with no confirmation step. A computer known here
+ * keeps its key whatever a roster says (machineKeys.ts). The backend cannot add anyone, since rosters
+ * only cross sealed E2EE sessions between the devices.
  *
  * Removal propagates as a tombstone that beats any entry for that key it is not older than; linking
  * again stamps a newer entry, which beats the tombstone.
@@ -22,6 +21,7 @@ import { env } from '../../config/env.js'
 import { StateFileUnreadable, atomicWriteFile, atomicWriteJson, jsonArray, jsonObject, readState, requireState, type TrustFile } from '../secureState.js'
 import { b64d, b64e, fingerprint } from './core.js'
 import type { PeerKind } from './store.js'
+import { DEVLOG_MAX_ACTIVE } from './deviceLog.js'
 
 export interface GroupMember {
   pub: string           // base64 Ed25519 identity — the key every member pins/trusts
@@ -35,13 +35,27 @@ export interface GroupTombstone {
   pub: string
   at: number
   /** The member whose session told this one of the removal: the key that session proved. Kept here only, never sent
-   *  and never taken from a message; absent for a removal made here. */
+   *  and never taken from a message; empty when it was told and by whom is not known, absent for a removal made here. */
   teller?: string
+  /** In a message: the member that sends it was itself told, by whom it does not say. In no digest. */
+  told?: true
+  /** The key was linked here when it was taken out. Kept here only, as `teller` is. */
+  known?: true
 }
 
 export interface Roster {
   members: GroupMember[]
   removed: GroupTombstone[]
+  /** The latest removal of a key once linked here that has no more place among the tombstones: an entry no later than this
+   *  may be of one taken out. Kept here only, in no digest. */
+  floor?: number
+}
+
+/** Whose place in a full roster comes first. */
+export interface Places {
+  byPerson: ReadonlySet<string>
+  /** By the device log. */
+  named: ReadonlySet<string>
 }
 
 export interface MergeResult {
@@ -52,7 +66,8 @@ export interface MergeResult {
   dropped: GroupMember[]
 }
 
-export const MAX_MEMBERS = 256
+/** As many as the device log names. */
+export const MAX_MEMBERS = DEVLOG_MAX_ACTIVE
 export const MAX_TOMBSTONES = 256
 const MACHINE_ID_RE = /^[a-f0-9]{32}$/
 /** An entry stamped further in the future than this is refused — it would outlive every later removal. */
@@ -101,7 +116,7 @@ export function parseTombstone(raw: unknown, now = Date.now()): GroupTombstone |
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
   if (!isPub(r.pub) || !isStamp(r.at, now)) return null
-  return { pub: r.pub, at: r.at }
+  return { pub: r.pub, at: r.at, ...(r.told === undefined || r.told === false ? {} : { told: true as const }) }
 }
 
 /** A roster as received from a peer: malformed entries are dropped, and the lists are capped. */
@@ -120,9 +135,14 @@ function sameMember(a: GroupMember, b: GroupMember): boolean {
  * Fold `incoming` into `local`. Pure. `selfPub` is this device's own identity: it is never taken in as
  * a member (a device does not trust itself through the group) and a tombstone for it is ignored — once
  * removed, the other members stop trusting it, which is what removal has to achieve. `teller` is the member
- * `incoming` came from; a removal in force here keeps the one it has.
+ * `incoming` came from, empty when it is not known, null for this machine's own; a removal in force here keeps the one it
+ * has, but for the person's own word. Past MAX_MEMBERS the person's
+ * links come first, then the ones the device log names (`places`), then the rest: of each, the ones there before new ones
+ * and the newest before the oldest.
  */
-export function mergeRoster(local: Roster, incoming: Roster, selfPub: string, teller?: string): MergeResult {
+export function mergeRoster(
+  local: Roster, incoming: Roster, selfPub: string, teller: string | null = null, places: () => Places = () => ({ byPerson: new Set(), named: new Set() }),
+): MergeResult {
   const tombs = new Map<string, number>()
   for (const t of [...local.removed, ...incoming.removed]) {
     if (t.pub === selfPub) continue
@@ -145,16 +165,38 @@ export function mergeRoster(local: Roster, incoming: Roster, selfPub: string, te
       if (before.has(pub)) dropped.push(before.get(pub)!)
     }
   }
-  // A tombstone only matters while some entry it beats could still be around; keep the newest ones.
+  // A tombstone only matters while some entry it beats could still be around: the newest ones are kept. First those made
+  // here, which nothing told pushes out, then those of a key the device log names, then of one that was linked here.
   const held = new Map(local.removed.map((t) => [t.pub, t.teller]))
-  const told = new Set(incoming.removed.map((t) => t.pub))
+  const heard = tellersOf(incoming, teller)
+  const known = new Set([...local.removed, ...incoming.removed].filter((t) => t.known).map((t) => t.pub))
   const removed = [...tombs].map(([pub, at]): GroupTombstone => {
-    const from = told.has(pub) && !(held.has(pub) && !before.has(pub)) ? teller : held.get(pub)
-    return { pub, at, ...(from ? { teller: b64e(b64d(from)) } : {}) }
-  }).sort((a, b) => b.at - a.at).slice(0, MAX_TOMBSTONES)
-  const kept = [...members.values()].sort((a, b) => b.at - a.at).slice(0, MAX_MEMBERS)
+    // One a newer entry beat is over: what is told of the key from here on is not its word.
+    if (members.has(pub)) return { pub, at, teller: '' }
+    const from = heard.has(pub) && !(teller !== null && held.has(pub) && !before.has(pub)) ? heard.get(pub) : held.get(pub)
+    return { pub, at, ...(from !== undefined ? { teller: b64e(b64d(from)) } : {}), ...(known.has(pub) || before.has(pub) ? { known: true as const } : {}) }
+  }).sort((a, b) => b.at - a.at)
+  let floor = local.floor ?? 0
+  if (removed.length > MAX_TOMBSTONES) {
+    const { named } = places()
+    const rank = (t: GroupTombstone): number => t.teller === undefined ? 0 : (named.has(t.pub) ? 1 : 3) + (t.known ? 0 : 1)
+    for (const t of removed.sort((a, b) => rank(a) - rank(b)).splice(MAX_TOMBSTONES)) if (t.known) floor = Math.max(floor, t.at)
+  }
+  const newest = (a: GroupMember, b: GroupMember): number => b.at - a.at
+  let kept = [...members.values()].sort(newest)
+  if (kept.length > MAX_MEMBERS) {
+    const { byPerson, named } = places()
+    const rank = (m: GroupMember): number => (byPerson.has(m.pub) ? 0 : named.has(m.pub) ? 2 : 4) + (before.has(m.pub) ? 0 : 1)
+    kept = kept.sort((a, b) => rank(a) - rank(b)).slice(0, MAX_MEMBERS).sort(newest)
+  }
   const upserted = kept.filter((m) => { const prev = before.get(m.pub); return !prev || !sameMember(prev, m) })
-  return { roster: { members: kept, removed }, upserted, dropped }
+  return { roster: { members: kept, removed, ...(floor ? { floor } : {}) }, upserted, dropped }
+}
+
+/** Whose word each removal in `incoming` is, sent by `teller` (null: this machine's own): empty for one it was told itself. */
+export function tellersOf(incoming: Roster, teller: string | null): Map<string, string | undefined> {
+  const told = new Set(incoming.removed.filter((t) => t.told).map((t) => t.pub))
+  return new Map(incoming.removed.map((t) => [t.pub, teller === null ? undefined : told.has(t.pub) ? '' : teller]))
 }
 
 /** Order-independent digest, so two members can tell in one message whether they already agree. */
@@ -164,17 +206,21 @@ export function rosterDigest(roster: Roster): string {
   return createHash('sha256').update(JSON.stringify({ members, removed })).digest('base64')
 }
 
-/** What a peer is sent of a roster: everything but who told this machine of each removal. */
+/** What a peer is sent of a roster: of each removal whether this machine was told of it, never by whom. */
 export function wireRoster(roster: Roster): Roster {
-  return { members: roster.members, removed: roster.removed.map(({ pub, at }) => ({ pub, at })) }
+  return { members: roster.members, removed: roster.removed.map(({ pub, at, teller }) => ({ pub, at, ...(teller === undefined ? {} : { told: true as const }) })) }
 }
 
 function parseGroup(text: string): Roster {
   const raw = jsonObject(text)
-  const roster = parseRoster(raw)
-  const tellers = new Map((Array.isArray(raw.removed) ? raw.removed as Array<Partial<GroupTombstone> | null> : [])
-    .map((t) => [t?.pub, t?.teller]))
-  return { ...roster, removed: roster.removed.map((t) => { const teller = tellers.get(t.pub); return isPub(teller) ? { ...t, teller } : t }) }
+  // A removal stands though the clock was set back behind it since.
+  const removed = (Array.isArray(raw.removed) ? raw.removed as Array<Partial<GroupTombstone> | null> : []).flatMap((t) => {
+    const own = parseTombstone(t, Infinity)
+    if (!own) return []
+    const { teller, known } = t!
+    return [{ pub: own.pub, at: own.at, ...(teller === undefined ? {} : { teller: isPub(teller) ? teller : '' }), ...(known ? { known: true as const } : {}) }]
+  })
+  return { ...parseRoster(raw), removed, ...(typeof raw.floor === 'number' ? { floor: raw.floor } : {}) }
 }
 const parseBlocked = (text: string): Set<string> => new Set(jsonArray(text).filter(isPub))
 
@@ -198,23 +244,37 @@ export class TrustGroupStore {
   /** Merge and persist; returns what changed so the caller can pin/trust or unpin/untrust. Throws
    *  StateFileUnreadable while group.json cannot be read. A block list that cannot be read does not stop it: the roster
    *  holds no block, so a removal still lands, and GroupSyncer pins and trusts nobody new meanwhile. */
-  merge(incoming: Roster, selfPub: string, teller?: string): MergeResult {
+  merge(incoming: Roster, selfPub: string, teller: string | null = null, places?: () => Places): MergeResult {
     const local = this.read()
     if (this.unreadable) throw this.unreadable
-    const result = mergeRoster(local, incoming, selfPub, teller)
-    if (result.upserted.length || result.dropped.length || rosterDigest(local) !== rosterDigest(result.roster)) this.write(result.roster)
+    const result = mergeRoster(local, incoming, selfPub, teller, places)
+    // Who told of a removal is in no digest, and changes here alone.
+    const same = rosterDigest(local) === rosterDigest(result.roster) && JSON.stringify([local.removed, local.floor]) === JSON.stringify([result.roster.removed, result.roster.floor])
+    if (result.upserted.length || result.dropped.length || !same) this.write(result.roster)
     return result
   }
 
-  /** Stamp a member (a fresh link, or one learned outside a sync) with `at`. */
-  add(member: GroupMember, selfPub: string): MergeResult {
-    return this.merge({ members: [member], removed: [] }, selfPub)
+  /** The stamp of a link the person makes now: past any removal of `pub`, also one stamped ahead of the clock here. One too
+   *  far ahead for any entry to pass goes. */
+  linkStamp(pub: string, now = Date.now()): number {
+    const roster = this.read()
+    const past = (roster.removed.find((t) => t.pub === pub)?.at ?? 0) + 1
+    if (isStamp(past, now)) return Math.max(now, past)
+    this.write({ ...roster, removed: roster.removed.filter((t) => t.pub !== pub) })
+    return now
   }
 
   /** Remove a member everywhere: a tombstone newer than its current entry. */
-  remove(pub: string, selfPub: string, at = Date.now(), teller?: string): MergeResult {
+  remove(pub: string, selfPub: string, at = Date.now(), teller: string | null = null, places?: () => Places): MergeResult {
     const current = this.read().members.find((m) => m.pub === pub)
-    return this.merge({ members: [], removed: [{ pub, at: Math.max(at, (current?.at ?? 0) + 1) }] }, selfPub, teller)
+    return this.merge({ members: [], removed: [{ pub, at: Math.max(at, (current?.at ?? 0) + 1), known: true }] }, selfPub, teller, places)
+  }
+
+  /** `pubs` leave this machine's roster, and no other's: no tombstone is written. */
+  leave(pubs: ReadonlySet<string>): void {
+    const roster = this.read()
+    const members = roster.members.filter((m) => !pubs.has(m.pub))
+    if (members.length < roster.members.length) this.write({ ...roster, members })
   }
 
   /** Throws StateFileUnreadable when the list cannot be read: an empty one would un-block every key on it. */

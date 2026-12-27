@@ -547,8 +547,11 @@ class _GridModelPickerState extends State<GridModelPicker> {
     if (widget.paneHeader) {
       return PaneHeaderTextButton(
         text: label,
-        // Short of room, the effort goes before the name is cut (#6271).
-        shortText: _expecting ? null : model,
+        // Short of room, the effort goes, then the name to its family, before that is cut (#6271). A local model's name
+        // is its own: it has no family.
+        shorter: _expecting
+            ? const []
+            : [model, if (widget.currentModel == null) ?modelFamily(model)],
         fullText: current,
         label: 'Model: $current',
         tooltip: [

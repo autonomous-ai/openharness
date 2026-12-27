@@ -695,7 +695,8 @@ function attachUserClient(ws: WebSocket, user: AuthUser, surface: 'mobile' | 'we
         else browserRefused()
         return
       }
-      const rateKey = parsed?.kind === TerminalBinaryKind.input ? 'terminal_input' : 'terminal_paste'
+      // An app's own keys (#6217) are keys: the input budget, not the paste one.
+      const rateKey = parsed?.kind === TerminalBinaryKind.input || parsed?.kind === TerminalBinaryKind.appInput ? 'terminal_input' : 'terminal_paste'
       if (!client || !currentBinding || !parsed || !TERMINAL_BINARY_CLIENT_UP_KINDS.has(parsed.kind)
         || !terminalRate.allow(rateKey, parsed.bytes.length)) {
         send({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } })
@@ -777,7 +778,8 @@ function attachWebClient(ws: WebSocket, machineId: string, declared: ReturnType<
         else browserRefused()
         return
       }
-      const rateKey = parsed?.kind === TerminalBinaryKind.input ? 'terminal_input' : 'terminal_paste'
+      // An app's own keys (#6217) are keys: the input budget, not the paste one.
+      const rateKey = parsed?.kind === TerminalBinaryKind.input || parsed?.kind === TerminalBinaryKind.appInput ? 'terminal_input' : 'terminal_paste'
       if (parsed && TERMINAL_BINARY_CLIENT_UP_KINDS.has(parsed.kind) && terminalRate.allow(rateKey, parsed.bytes.length)) {
         client.sendTerminalDown(parsed.bytes)
       }

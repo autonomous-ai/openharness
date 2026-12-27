@@ -143,7 +143,7 @@ describe('search in its own process', () => {
     api.agents.setRuntime('live', 'opus')
     await expect(api.agents.fork('live')).resolves.toEqual({ ok: false, error: 'UNSUPPORTED' })
     api.turns.send('live', 'text')
-    api.turns.stop('live')
+    api.turns.stop('live', 'program')
     expect(await api.turns.recent('live', 3)).toEqual([])
     expect(await api.turns.asks('live')).toEqual([])
     api.questions.answer('live', 'q', {})

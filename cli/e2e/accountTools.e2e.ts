@@ -308,7 +308,9 @@ it('the person closes an agent whose switch still waits: harness wait says that 
 })
 
 it('an agent asks the person something while its switch waits: harness wait says that it needs them', async () => {
-  const { waiting } = await waitedWhileItWaits('!ask')
+  // It asks only once the switch waits: one asked for while the question is open is answered with that question.
+  const { waiting } = await waitedWhileItWaits('!until asks-later')
+  writeFileSync(join(on.d.root, 'asks-later.permit'), 'printf hi')
   expect(await waiting.end()).toMatchObject({ code: 3, out: expect.stringMatching(/^reviewer: needs the person/) })
 })
 

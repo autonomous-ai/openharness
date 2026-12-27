@@ -238,7 +238,8 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     runtimeProfile: (session) => core.agents.runtimeProfile(session),
     desk: () => deps.desk(),
     sendTurn: (agentId, text) => core.turns.send(agentId, text),
-    stopTurn: (agentId) => core.turns.stop(agentId),
+    // The router takes the dials' presses alone (#6252).
+    stopTurn: (agentId) => core.turns.stop(agentId, 'device'),
     answer: (agentId, requestId, answers) => core.questions.answer(agentId, requestId, answers),
     answerReviewed: (answer) => core.questions.answerReviewed(answer),
     recent: (agentId, n) => core.turns.recent(agentId, n),

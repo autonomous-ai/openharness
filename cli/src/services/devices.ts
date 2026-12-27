@@ -1832,7 +1832,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return outcome
       }) : sent
     },
-    stopTurn: (agentId) => core.turns.stop(agentId),
+    // The USB dial's press (#6252).
+    stopTurn: (agentId) => core.turns.stop(agentId, 'device'),
     answer: (agentId, requestId, answers) => core.questions.answer(agentId, requestId, answers),
     answerReviewed: (answer) => core.questions.answerReviewed(answer),
     // Told by the host for each answer on the dial, the fleet's route too, which never reaches the doors above.

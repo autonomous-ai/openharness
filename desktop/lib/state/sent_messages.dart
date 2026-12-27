@@ -39,7 +39,44 @@ ConversationEnd? conversationEnd(
 
 typedef SentLine = ({String text, bool error});
 
+/// [text] as two of the same are compared: its words, whatever the space between them.
+String _folded(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ');
+
 typedef _Key = ({String machineId, String agentId});
+
+/// The messages of [among], in the order sent, that [line] is two or more of: one under the other, as Codex sends what
+/// an Esc gave back, or one right behind the other's words, as the computer types a message behind the app's own words
+/// it finds in the agent's box, and both go as one turn (#6217). None for a line that is one message whole.
+List<_Message> _joinedIn(String line, List<_Message> among) {
+  final said = _folded(line);
+  // One message's words whole are that message, never shorter ones joined: "fix" and "it" are not "fix it".
+  if (said.isEmpty || among.any((message) => message.folded == said)) {
+    return const [];
+  }
+  for (var first = 0; first < among.length; first++) {
+    // How much of [said] the messages from [first] on are, so far.
+    var at = 0;
+    for (var last = first; last < among.length; last++) {
+      final words = among[last].folded;
+      if (words.isEmpty) break;
+      if (last > first) {
+        if (said.startsWith(' ', at)) {
+          at++;
+        } else if (!among[last - 1].sent) {
+          // Right behind another's words only where the computer may have left those in the box: told sent, and with
+          // no line yet.
+          break;
+        }
+      }
+      if (!said.startsWith(words, at)) break;
+      at += words.length;
+      if (at == said.length) {
+        return last > first ? among.sublist(first, last + 1) : const [];
+      }
+    }
+  }
+  return const [];
+}
 
 /// What a message was refused for: the question the app heard under this id. With no id, only the turn's end closes it.
 typedef _Question = ({String? id});
@@ -86,6 +123,10 @@ class _Message {
   /// Its ending was heard, or an older computer says none.
   bool heard;
 
+  /// Told sent, and no line of it read yet: its words may stand in the agent's box still, and the computer types the next
+  /// message right behind them (#6217).
+  bool sent = false;
+
   /// It has waited [SentMessages.waitShownAfter].
   bool late = false;
 
@@ -102,11 +143,12 @@ class _Message {
   bool get gone => place == _Place.gone;
   bool get unanswered => !gone && (!heard || look != _Look.no);
 
+  late final folded = _folded(text);
+
   /// Whether [ask], from the conversation, is this message.
   bool isLine(String ask) {
-    String folded(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ');
-    final sent = folded(text);
-    var said = folded(ask);
+    final sent = folded;
+    var said = _folded(ask);
     if (attached) {
       // What was attached stands before the text: `[Image #1] this row`.
       final start = RegExp.escape(sent.substring(0, math.min(99, sent.length)));
@@ -292,7 +334,9 @@ class SentMessages extends ChangeNotifier {
           ..given = theirs
           ..words = words;
       case 'sent' || 'cancelled' || 'in_prompt':
-        message.heard = true;
+        message
+          ..heard = true
+          ..sent = state == 'sent';
         _gone(agent, message);
         if (state == 'in_prompt') agent.beforeLeft = agent.last;
         agent.last = message;
@@ -537,8 +581,10 @@ class SentMessages extends ChangeNotifier {
     agent.reading = false;
   }
 
-  /// Each line answers one message: first those that went, which have one for sure, then in the order they were sent.
+  /// Each line answers one message, or several it has as one turn ([_joinedIn]): first those that went, which have
+  /// one for sure, then in the order they were sent.
   void _compare(_Agent agent, ConversationEnd end) {
+    final joined = _joined(agent, end);
     final went = agent.messages.where((message) => message.gone);
     final others = agent.messages.where((message) => !message.gone);
     for (final message in [...went, ...agent.left, ...others]) {
@@ -550,16 +596,21 @@ class SentMessages extends ChangeNotifier {
           : left
           ? agent.beforeLeft
           : null;
-      final line = end.indexWhere(
-        (row) =>
-            !row.at.isBefore(message.since) &&
-            message.isLine(row.ask) &&
-            (row.dated || last?.isLine(row.ask) != true),
-      );
-      if (line >= 0) end.removeAt(line);
+      final line = joined.contains(message)
+          ? -1
+          : end.indexWhere(
+              (row) =>
+                  !row.at.isBefore(message.since) &&
+                  message.isLine(row.ask) &&
+                  (row.dated || last?.isLine(row.ask) != true),
+            );
+      if (line >= 0) {
+        end.removeAt(line);
+        message.sent = false;
+      }
       if (!asked) continue;
       message.look = _Look.no;
-      if (line >= 0) {
+      if (line >= 0 || joined.contains(message)) {
         _gone(agent, message);
         agent.last = message;
       } else if (!left && (message.place != _Place.back || message.heard)) {
@@ -567,6 +618,48 @@ class SentMessages extends ChangeNotifier {
         _giveBack(agent, message, message.heard ? message.words : null);
       }
     }
+  }
+
+  /// The messages [end] has two or more of in one line, which it then no longer has. A line with no date only for one
+  /// asked about: as a turn ends, it may be the one that began it. One told sent is done with here and may be gone from
+  /// the list: the last is still known ([_Agent.last]), whose words may lead the next one's line.
+  Set<_Message> _joined(_Agent agent, ConversationEnd end) {
+    final told = agent.last;
+    // Its own line read, its words no longer stand in the box: none leads another's line now.
+    if (told != null &&
+        told.sent &&
+        end.any(
+          (row) => !row.at.isBefore(told.since) && told.isLine(row.ask),
+        )) {
+      told.sent = false;
+    }
+    final among = {
+      if (told != null && told.sent) told,
+      // Not one given back: it stands in the message box, not the agent's.
+      ...agent.messages.where(
+        (message) =>
+            (!message.gone || message.sent) && message.place != _Place.back,
+      ),
+      ...agent.left,
+    }.toList()..sort((a, b) => a.at.compareTo(b.at));
+    final joined = <_Message>{};
+    for (final row in [...end]) {
+      final several = _joinedIn(row.ask, [
+        for (final message in among)
+          if (!joined.contains(message) && !row.at.isBefore(message.since))
+            message,
+      ]);
+      if (several.isEmpty ||
+          !row.dated && !several.any((one) => one.look == _Look.now)) {
+        continue;
+      }
+      end.remove(row);
+      for (final message in several) {
+        message.sent = false;
+      }
+      joined.addAll(several);
+    }
+    return joined;
   }
 
   /// It is in the agent's hands: neither its text nor an error line has a place here.

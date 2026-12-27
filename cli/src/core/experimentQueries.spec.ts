@@ -76,7 +76,7 @@ describe('what an experiment in its own process may ask of the core', () => {
     const core = fakeCore({ turns: { stop }, clients: { windows } })
     expect(await answerExperimentQuery(core, experiments, 'orchestrator', 'stop_turn', { agentId: 'a1' })).toEqual({ ok: true })
     expect(await answerExperimentQuery(core, experiments, 'orchestrator', 'stop_turn', {})).toEqual({ ok: false })
-    expect(stop.mock.calls).toEqual([['a1']])
+    expect(stop.mock.calls).toEqual([['a1', 'program']])
     expect(await answerExperimentQuery(core, experiments, 'orchestrator', 'windows', { frame: { type: 'orchestrator_changed', payload: { id: 'p', revision: 2 } } })).toEqual({})
     expect(windows).toHaveBeenCalledWith({ type: 'orchestrator_changed', payload: { id: 'p', revision: 2 } })
     for (const frame of [undefined, { type: 'agents_list', payload: {} }, { type: 'orchestrator_changed' }, { type: 'orchestrator_changed', payload: 'x' }]) {

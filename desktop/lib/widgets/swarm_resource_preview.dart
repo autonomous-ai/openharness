@@ -203,7 +203,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     await devices.remove(device);
   }
 
-  void _mine(AccountDevice device) => _devices?.mine(device);
+  void _mine(AccountDevice device) => unawaited(_devices?.mine(device));
   bool get _editingMachine =>
       (_machineForm != null || _sharing) && _formResource == row?.id;
 

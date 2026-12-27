@@ -537,6 +537,14 @@ describe('E2eeManager revoke', () => {
     } finally { warn.mockRestore() }
   })
 
+  it('a pairing by code is dated as it is made, and an earlier entry of the group does not date it back', async () => {
+    const h = machine()
+    const pub = C.b64e((await fullPair(h, 'cd')).identity.pub)
+    const [{ pairedAt }] = h.mgr.pairedPeers()
+    h.mgr.trustPeer({ pub, kind: 'viewer', label: 'phone' }, pairedAt - 9)
+    expect(h.mgr.pairedPeers()).toEqual([expect.objectContaining({ label: 'phone', pairedAt, linkedAt: pairedAt })])
+  })
+
   it('a reconnect hello from a revoked identity is answered with e2e_denied (unpaired)', async () => {
     const h = machine()
     const web = await fullPair(h, 'cr')

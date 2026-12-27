@@ -140,11 +140,40 @@ describe('TerminalStreamManager', () => {
     expect(sent.at(-1)?.payload.features).not.toHaveProperty('agentInstructions')
   })
 
+  // #6210: a client that only watches may send, answer and stop, as a message waits for a half-typed prompt (#6217) and a
+  // Stop does one thing (#6216). Not where the stream is read-only, which takes none of them.
+  it('says a client that only watches may send, answer and stop, unless it takes none', async () => {
+    for (const readOnly of [false, true]) {
+      manager = newManager({ readOnly })
+      await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+      expect(sent.at(-1)?.payload.features).toMatchObject({ watchingChat: !readOnly })
+    }
+  })
+
+  // Phone 106 watches on `chatWatches`, which no released computer said; the phone after it reads only `watchingChat`.
+  // So 106 keeps taking the terminal on L's computer, whose messages it was never built for.
+  it("L's computer says nothing phone 106 reads as watching: 106 takes the terminal", async () => {
+    await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+    const features = sent.at(-1)?.payload.features
+    expect(features).toMatchObject({ watchingChat: true })
+    expect(features).not.toHaveProperty('chatWatches')
+  })
+
   it('says it tells what became of a message, unless it takes none', async () => {
     for (const readOnly of [false, true]) {
       manager = newManager({ readOnly })
       await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
       expect(sent.at(-1)?.payload.features).toMatchObject({ messageOutcome: !readOnly })
+    }
+  })
+
+  // #6217: an app that marks its own puts (appPaste, appInput, an upload's `put: "app"`) sends `marksPuts` on its message
+  // only to a computer that reads the marks. Not where the stream is read-only, which takes no put.
+  it('says it reads the app\'s marks, unless it takes none', async () => {
+    for (const readOnly of [false, true]) {
+      manager = newManager({ readOnly })
+      await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+      expect(sent.at(-1)?.payload.features).toMatchObject({ marksPuts: !readOnly })
     }
   })
 
@@ -386,6 +415,32 @@ describe('TerminalStreamManager', () => {
     expect(person).toEqual([true, true, false])
     // Who typed: the controller's connection (core/terminals/browser.ts sends a page to the phone typing).
     expect(from[0]?.connId).toBe('web-1')
+  })
+
+  // #6217: what an app puts in the box itself (a file's path, the space after it, clear keys) goes as a person's paste and
+  // keys go, in one line of seqs with them, and is told as that app's put: never as typed, which would make it the
+  // person's draft a message waits for.
+  it('appPaste and appInput go into the pane as paste and input do, told as the app\'s put, never as typed', async () => {
+    const typed: boolean[] = [], puts: unknown[] = []
+    await manager.stop()
+    manager = newManager({
+      onInput: (_agentId, byPerson) => { typed.push(byPerson) },
+      onPut: (agentId, from) => { puts.push([agentId, from]) },
+      clientKey: (connId) => connId === 'phone-1' ? 'identity-a' : null,
+    })
+    await manager.handleFrame('phone-1', 'terminal_open', { requestId: 'open-1', protocolVersion: 3, agentId: 'agent-1', cols: 40, rows: 30 })
+    const streamId = sent.find((frame) => frame.type === 'terminal_ready' && frame.connId === 'phone-1')!.payload.streamId as string
+    const frame = (kind: TerminalBinaryKind, seq: number, text: string) =>
+      manager.handleBinary('phone-1', { kind, streamId, seq, compressed: false, bytes: Buffer.from(text) })
+    await frame(TerminalBinaryKind.input, 0, 'a')
+    await frame(TerminalBinaryKind.appInput, 1, '\x15')
+    await frame(TerminalBinaryKind.appPaste, 0, '/fixture/notes.txt')
+    // Ahead of the keystroke it follows, it waits for it, and is still the app's when it goes.
+    await frame(TerminalBinaryKind.appInput, 3, ' ')
+    await frame(TerminalBinaryKind.input, 2, 'b')
+    expect(stream.order).toEqual(['raw:a', 'raw:\x15', 'paste:/fixture/notes.txt', 'raw:b', 'raw: '])
+    expect(typed).toEqual([true, true])
+    expect(puts).toEqual(Array(3).fill(['agent-1', { connId: 'phone-1', client: 'identity-a' }]))
   })
 
   it('opens with a keyframe, streams coalesced output, and writes ordered raw input', async () => {
@@ -1074,6 +1129,64 @@ describe('TerminalStreamManager', () => {
       // And a fresh begin afterwards works normally — cancel actually cleared the slot.
       await begin(streamId, { uploadKind: 'file', filename: 'retry.pdf', totalBytes: fileContent.length })
       expect(lastResult().payload).toMatchObject({ streamId, accepted: true })
+    })
+
+    // An app's picture or file is its put once pasted, told by the paired identity, never the connection: the link
+    // drops between the picture and the words, and the same phone comes back on a new one (#6217).
+    it('an arrow is told as one alone, and each write once it landed, held by a move or not; a listener that throws holds nothing up', async () => {
+      const onInput = vi.fn(), onUnmarkedPut = vi.fn(), told: string[] = [], moveGate = new MoveGate()
+      manager = newManager({ moveGate, onInput, onUnmarkedPut, onArrow: () => { told.push('arrow'); throw new Error('x') }, onLanded: () => { told.push('landed'); throw new Error('x') } })
+      const streamId = await openStream()
+      let seq = 0
+      const key = (text: string) => manager.handleBinary('web-1', { kind: TerminalBinaryKind.input, streamId, seq: seq++, compressed: false, bytes: Buffer.from(text) })
+      for (const text of ['\x1b[A', '\x1b[D', 'a\x1b[A']) { await key(text); await vi.advanceTimersByTimeAsync(0) }
+      expect(told).toEqual(['arrow', 'landed', 'landed', 'landed'])
+      expect(onInput.mock.calls.map(([, typed]) => typed)).toEqual([false, false, true])
+      expect(onUnmarkedPut).not.toHaveBeenCalled()
+      moveGate.hold('agent-1')
+      await key('b')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(told).toHaveLength(4)
+      await moveGate.release('agent-1')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(told).toHaveLength(5)
+    })
+
+    it('an upload begun as the app\'s is told as its client\'s put, the same client over a new connection', async () => {
+      const puts: unknown[] = [], onInput = vi.fn(), onUnmarkedPut = vi.fn()
+      manager = newManager({ onInput, onPut: (agentId, from) => { puts.push([agentId, from]) }, onUnmarkedPut, clientKey: () => 'identity-a' })
+      const first = await openStream()
+      await begin(first, { uploadKind: 'image', totalBytes: pngBytes.length, put: 'app' })
+      expect(puts).toEqual([])
+      await chunk(first, TerminalBinaryKind.imagePaste, 0, pngBytes)
+      expect(stream.order).toEqual(['raw:\u0016'])
+      expect(puts).toEqual([['agent-1', { connId: 'web-1', client: 'identity-a' }]])
+      await manager.handleFrame('web-3', 'terminal_open', { requestId: 'again', protocolVersion: 3, agentId: 'agent-1', cols: 120, rows: 40 })
+      const second = sent.findLast((f) => f.type === 'terminal_ready' && f.connId === 'web-3')!.payload.streamId as string
+      await manager.handleFrame('web-3', 'terminal_chunked_upload_begin', { streamId: second, uploadKind: 'file', filename: 'notes.txt', totalBytes: fileContent.length, put: 'app' })
+      await manager.handleBinary('web-3', { kind: TerminalBinaryKind.pasteFile, streamId: second, seq: 0, compressed: false, bytes: fileContent })
+      expect(stream.pastes).toEqual(['/fake/paste-drops/id-notes.txt'])
+      expect(puts.at(-1)).toEqual(['agent-1', { connId: 'web-3', client: 'identity-a' }])
+      expect(onInput).not.toHaveBeenCalled()
+      expect(onUnmarkedPut).not.toHaveBeenCalled()
+    })
+
+    // A person's Cmd-V image in a Desktop tile, a write guest's or an older phone's picture is an upload with no mark: what
+    // they put in the box is a person's in its record, so the app's next message waits for it. Only `put: "app"` marks one.
+    // It is told to the record alone: never as typed, which would wake a grid or claim a question's answer.
+    it('an upload with no mark counts in the box\'s record as a person\'s, not as the app\'s put', async () => {
+      const onPut = vi.fn(), onInput = vi.fn(), unmarked: string[] = []
+      manager = newManager({ onInput, onPut, onUnmarkedPut: (agentId) => { unmarked.push(agentId) }, clientKey: () => 'identity-a' })
+      const streamId = await openStream()
+      for (const put of [undefined, 'person', true]) {
+        await begin(streamId, { uploadKind: 'image', totalBytes: pngBytes.length, ...(put === undefined ? {} : { put }) })
+        expect(unmarked).toHaveLength([undefined, 'person', true].indexOf(put))
+        await chunk(streamId, TerminalBinaryKind.imagePaste, 0, pngBytes)
+      }
+      expect(stream.order).toEqual(['raw:\u0016', 'raw:\u0016', 'raw:\u0016'])
+      expect(unmarked).toEqual(['agent-1', 'agent-1', 'agent-1'])
+      expect(onPut).not.toHaveBeenCalled()
+      expect(onInput).not.toHaveBeenCalled()
     })
   })
 

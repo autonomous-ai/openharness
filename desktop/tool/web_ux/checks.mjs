@@ -29,7 +29,7 @@ const TAP_FLOWS = [
   'account-menu', 'tab-switcher',
   'footer-menu', 'notifications', 'open-harness', 'machines',
   'appearance', 'split-pane', 'store', 'settings', 'settings-notifications',
-  'settings-keyboard-shortcuts', 'new-tab', 'error-banner', 'new-device', 'link-password',
+  'settings-keyboard-shortcuts', 'new-tab', 'error-banner', 'link-password',
   'taken-over', 'view-only',
   'shared-link', 'shared-link-private', 'shared-link-refused', 'shared-link-offline',
   'shared-link-failed', 'settings-account',

@@ -7,6 +7,7 @@ import { env } from '../config/env.js'
 import { RemoteRelayPool } from './remoteRelay.js'
 import { TerminalP2pInitiator } from './terminalP2p.js'
 import { b64e, newIdentity } from './e2ee/core.js'
+import { RelayConnectError } from './relayFrames.js'
 import { E2eeManager } from './e2ee/manager.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 import { E2eeStore } from './e2ee/store.js'
@@ -59,7 +60,7 @@ describe('RemoteRelayPool reports terminal_link_mode to the local sink', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     noteTerminalResponse: (entry: ReturnType<typeof fakeEntry>, frame: Record<string, unknown>, transport: 'p2p' | 'relay') => void
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
@@ -174,7 +175,7 @@ describe('RemoteRelayPool p2p retry policy', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     scheduleP2pRetry: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
@@ -304,7 +305,7 @@ describe('RemoteRelayPool live-migration of already-open streams onto p2p', () =
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     promoteOpenStreams: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     commitMigration: (machineId: string, entry: ReturnType<typeof fakeEntry>, streamId: string) => void
@@ -392,7 +393,7 @@ describe('RemoteRelayPool TURN-to-direct upgrade', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     scheduleUpgradeAttempt: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
     finishUpgradeAttempt: (machineId: string, entry: ReturnType<typeof fakeEntry>) => void
@@ -543,7 +544,7 @@ describe('RemoteRelayPool sendBinary backpressure handling', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     sessionFor: (machineId: string, entry: ReturnType<typeof fakeEntry>) => { sendBinary: (clear: { streamId: string }) => Promise<void> }
     demoteP2p: (machineId: string, entry: ReturnType<typeof fakeEntry>, reason: string) => void
@@ -597,7 +598,7 @@ function poolWithEntry() {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   )
   const entry = fakeEntry({ attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } }) as unknown as {
     attached: Set<unknown>
@@ -892,7 +893,7 @@ describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ] as const
   const sink = () => ({ sendFrame: vi.fn(() => true), sendBinary: vi.fn(() => true) })
   const select = { type: 'machine_select', payload: { relayIsolation: true } }
@@ -1007,6 +1008,115 @@ describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
     }
   })
 
+  it.each(([
+    ['taken out', null, 'MACHINE_REMOVED', [4404, 'MACHINE_REMOVED']],
+    ['unlinked', null, null, [4404, 'NO_PEER_LINK']],
+    ['linked with another key', 'next', null, [1012, 'RELAY_CLOSED']],
+    ['marked gone, its pin still there', 'gone', null, [4404, 'NO_PEER_LINK']],
+  ] as Array<[string, string | null, string | null, [number, string]]>).flatMap((row) => [[...row, true], [...row, false]] as Array<[...typeof row, boolean]>))('a machine %s: every session with its old key ends, in use too, and the windows on them hear why (%#)', async (_name, pinned, why, said, byKey) => {
+    let pub: string | null = 'old'
+    let unreadable = false
+    const pinnedKey = (machineId: string) => {
+      if (unreadable) throw new Error('unreadable')
+      return machineId === 'm2' ? 'other' : pub === 'gone' ? 'old' : pub ?? undefined
+    }
+    const peers = { get: (machineId: string) => { const key = pinnedKey(machineId); return key ? { pub: key } : null }, pinnedKey, gone: () => new Set(pub === 'gone' ? ['m1'] : []) }
+    const pool = new RemoteRelayPool(ctorArgs[0], ctorArgs[1], ctorArgs[2], peers as never, { unlinkedWhy: () => why })
+    const made: Array<{ machineId: string; ws: { terminate: ReturnType<typeof vi.fn> }; lingerTimer: ReturnType<typeof setTimeout> | null }> = []
+    const dialSpy = vi.spyOn(RemoteRelayPool.prototype as unknown as { connect: (machineId: string) => Promise<unknown> }, 'connect')
+      .mockImplementation(async function (this: unknown, machineId: string) {
+        const entry = fakeEntry({ pub: machineId === 'm2' ? 'other' : pub, attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
+        made.push(Object.assign(entry, { machineId }) as unknown as typeof made[number])
+        ;(this as { entries: Map<string, unknown> }).entries.set(machineId, entry)
+        return entry
+      })
+    const ended = () => made.filter((entry) => entry.ws.terminate.mock.calls.length > 0).map((entry) => entry.machineId)
+    try {
+      const [shared, second, busy, left, other] = [vi.fn(), vi.fn(), vi.fn(), vi.fn(), vi.fn()]
+      await pool.acquire('m1', 'env', select, sink(), shared)
+      await pool.acquire('m1', 'env', select, sink(), second)
+      const using = await pool.acquireIsolated('m1', 'env', select, sink(), busy)
+      ;(await pool.acquireIsolated('m1', 'env', select, sink(), left)).detach()
+      await pool.acquireIsolated('m2', 'env', select, sink(), other)
+      await pool.acquire('m2', 'env', select, sink(), other)
+      pool.cut('m1')
+      expect(ended()).toEqual([]) // its key is still the one pinned
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      unreadable = true
+      pool.cut('m1')
+      expect(ended()).toEqual([]) // which key it has is not known: not the same as none
+      unreadable = false
+
+      // A window that fails as it is told does not keep the others from it.
+      shared.mockImplementationOnce(() => { throw new Error('gone') })
+      pub = pinned
+      if (byKey) pool.cutKey('old')
+      else pool.cut('m1')
+      expect(ended()).toEqual(['m1', 'm1', 'm1'])
+      pool.cut('m1')
+      for (const told of [shared, second, busy]) expect(told.mock.calls).toEqual([said])
+      warn.mockRestore()
+      expect(left).not.toHaveBeenCalled()
+      expect(other).not.toHaveBeenCalled()
+      expect(ended()).toEqual(['m1', 'm1', 'm1'])
+      using.detach()
+      dialSpy.mockRejectedValueOnce(new Error('refused'))
+      await expect(pool.acquireIsolated('m3', 'env', select, sink(), vi.fn())).rejects.toThrow('refused')
+      const inUse = () => [...(pool as unknown as { busyIsolated: Map<string, unknown> }).busyIsolated.keys()]
+      expect(inUse()).toEqual(['m2'])
+      made.filter((entry) => entry.machineId === 'm2').forEach((entry) => (entry as unknown as { onClosed(code: number, reason: string): void }).onClosed(1006, ''))
+      expect(inUse()).toEqual([]) // one its machine closed is not kept, though its window never lets go of it
+    } finally {
+      for (const entry of made) if (entry.lingerTimer) clearTimeout(entry.lingerTimer)
+      dialSpy.mockRestore()
+    }
+  })
+
+  it('a machine that refuses a background session for good ends the window\'s too; a session whose key went is not handed out again', async () => {
+    let pub: string | null = 'old'
+    const peers = { get: () => (pub ? { pub } : null), pinnedKey: () => pub ?? undefined, gone: () => new Set(), unlink: () => { pub = null; return true }, markGone: () => { pub = null } }
+    const pool = new RemoteRelayPool(ctorArgs[0], ctorArgs[1], ctorArgs[2], peers as never)
+    const dialSpy = vi.spyOn(RemoteRelayPool.prototype as unknown as { connect: (machineId: string) => Promise<unknown> }, 'connect')
+      .mockImplementation(async function (this: unknown, machineId: string) {
+        const entry = fakeEntry({ machineId, pub, attached: new Set(), sink: null, ws: { send: vi.fn(), close: vi.fn(), terminate: vi.fn() }, viewers: { reset: vi.fn(), close: vi.fn() } })
+        ;(this as { entries: Map<string, unknown> }).entries.set(machineId, entry)
+        return entry
+      })
+    try {
+      const [shared, busy] = [vi.fn(), vi.fn()]
+      await pool.acquire('m1', 'env', select, sink(), shared)
+      await pool.acquireIsolated('m1', 'env', select, sink(), busy)
+      const [background] = [...(pool as unknown as { busyIsolated: Map<string, Set<{ denied(id: string): void }>> }).busyIsolated.get('m1')!]
+      background.denied('m1')
+      expect(shared.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+      expect(busy.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+
+      // Nor does the window's outlive the backend's word that the machine was deleted.
+      pub = 'old'
+      const open = vi.fn()
+      await pool.acquire('m1', 'env', select, sink(), open)
+      ;(background as unknown as { backOff(id: string, error: unknown): void }).backOff('m1', new RelayConnectError('NOT_YOUR_MACHINE', undefined, undefined, 'deleted'))
+      expect(open.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+
+      // Nor a key taken out here whose pin could not be removed; another machine's stays.
+      pub = 'old'
+      const kept = vi.fn()
+      await pool.acquire('m1', 'env', select, sink(), kept)
+      pool.cutKey('other')
+      expect(kept).not.toHaveBeenCalled()
+      pool.cutKey('old')
+      expect(kept.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+
+      pub = 'next'
+      await pool.acquire('m1', 'env', select, sink(), shared)
+      pub = 'another'
+      const dials = dialSpy.mock.calls.length
+      await pool.acquire('m1', 'env', select, sink(), vi.fn())
+      expect(dialSpy).toHaveBeenCalledTimes(dials + 1)
+      expect(shared).toHaveBeenLastCalledWith(1012, 'RELAY_CLOSED')
+    } finally { dialSpy.mockRestore() }
+  })
+
   // WebSocket roadmap Phase 1 item 6. The shelf held 4 per machine, and one more was torn down with no close frame, so
   // the backend logged it as a dropped connection (1006) like any network failure, and nothing counted overflows.
   it('the shelf keeps 8 warm background sessions per machine, and closes one more cleanly saying why', async () => {
@@ -1105,7 +1215,7 @@ describe('RemoteRelayPool carries agent browser streams on the route they opened
     { accessToken: async () => 'unused' } as never,
     'ws://unused',
     { pub: new Uint8Array(), priv: new Uint8Array() } as never,
-    { pin: () => {}, get: () => null } as never,
+    { pin: () => {}, get: () => null, pinnedKey: () => undefined, gone: () => new Set() } as never,
   ) as unknown as {
     sessionFor: (machineId: string, entry: ReturnType<typeof fakeEntry>) => { send: (frame: Record<string, unknown>) => Promise<void>; sendBinary: (clear: Record<string, unknown>) => Promise<void> }
     noteBrowserResponse: (entry: ReturnType<typeof fakeEntry>, frame: Record<string, unknown>) => void
@@ -1302,6 +1412,26 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
   })
 })
 
+describe('RemoteRelayPool and a machine that is not linked', () => {
+  it('says why when the account’s list does, at each select and without a wait', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let why: string | null = 'MACHINE_REMOVED'
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never, 'ws://127.0.0.1:1', newIdentity(),
+      new MachinePeerStore(), { p2p: false, unlinkedWhy: () => { if (why === 'unreadable') throw new Error(why); return why } })
+    const machineId = 'd'.repeat(32)
+    const select = { type: 'machine_select', payload: { machineId } }
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    await expect(pool.acquire(machineId, 'prod', select, sink, () => {})).rejects.toMatchObject({ message: 'MACHINE_REMOVED', closeCode: 4404 })
+    why = 'MACHINE_SET_UP_AGAIN'
+    await expect(pool.acquire(machineId, 'prod', select, sink, () => {})).rejects.toMatchObject({ message: 'MACHINE_SET_UP_AGAIN', closeCode: 4404 })
+    await expect(pool.acquireIsolated(machineId, 'prod', select, sink, () => {})).rejects.toMatchObject({ message: 'MACHINE_SET_UP_AGAIN', closeCode: 4404 })
+    for (const none of [null, 'unreadable']) {
+      why = none
+      await expect(pool.acquire(machineId, 'prod', select, sink, () => {})).rejects.toThrow('NO_PEER_LINK')
+    }
+  })
+})
+
 describe('RemoteRelayPool when a machine denies this one', () => {
   const machineId = 'cdefcdefcdefcdefcdefcdefcdefcdef'
   const pins = join(env.ADAPTER_DATA_DIR, 'e2e', 'machinePeers.json')
@@ -1332,6 +1462,63 @@ describe('RemoteRelayPool when a machine denies this one', () => {
       await new Promise<void>(resolve => wss.close(() => resolve()))
     }
   }
+
+  it.each([['MACHINE_SET_UP_AGAIN', [4404, 'MACHINE_SET_UP_AGAIN']], [null, [undefined, 'E2EE_WELCOME_INVALID']]])('a machine that answers with another key than its pin, the log saying %s', async (why, said) => {
+    const peers = new MachinePeerStore()
+    peers.pin(machineId, b64e(newIdentity().pub), 'box')
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>((resolve) => wss.once('listening', resolve))
+    wss.on('connection', (ws) => ws.on('message', (raw) => {
+      const { type } = JSON.parse(raw.toString()) as { type: string }
+      if (type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: { machineId } }))
+      else if (type === 'e2e_hello') ws.send(JSON.stringify({ type: 'e2e_welcome', payload: {} }))
+    }))
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never,
+      `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, newIdentity(), peers, { p2p: false, unlinkedWhy: () => why as 'MACHINE_SET_UP_AGAIN' | null })
+    try {
+      const failed = await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } },
+        { sendFrame: () => true, sendBinary: () => true }, () => {}).catch((e: unknown) => e as RelayConnectError)
+      expect([(failed as RelayConnectError).closeCode, (failed as RelayConnectError).message]).toEqual(said)
+    } finally {
+      for (const ws of wss.clients) ws.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+    }
+  })
+
+  // The daemon's half of the handshake is the real one, so the session does come up.
+  it.each([['unlinked while it is dialled gets no session', false, 'NO_PEER_LINK', 1], ['linked with another key while it is dialled is dialled again by that one', true, 'E2EE_WELCOME_INVALID', 2]])('a machine %s', async (_name, relinked, said, dials) => {
+    const manager = new E2eeManager({ machineId, isConnected: () => true, sendTo: (_id: string, frame: unknown) => socket?.send(JSON.stringify(frame)) })
+    const selfIdentity = newIdentity()
+    manager.trustPeer({ pub: b64e(selfIdentity.pub), kind: 'machine', machineId: '12341234123412341234123412341234', label: 'self' })
+    const store = new E2eeStore(); store.init()
+    let socket: WebSocket | null = null
+    let hellos = 0
+    const peers = new MachinePeerStore()
+    const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+    await new Promise<void>((resolve) => wss.once('listening', resolve))
+    wss.on('connection', (ws) => { socket = ws; ws.on('message', (raw) => {
+      const frame = JSON.parse(raw.toString()) as { type: string }
+      if (frame.type === 'machine_select') ws.send(JSON.stringify({ type: 'connected', payload: { machineId } }))
+      else if (frame.type === 'e2e_hello') {
+        hellos++
+        if (relinked) peers.pin(machineId, b64e(newIdentity().pub), 'box'); else peers.unlink(machineId)
+        manager.handleFrame('c1', frame)
+      }
+    }) })
+    peers.pin(machineId, b64e(store.getIdentity().pub), 'box')
+    const pool = new RemoteRelayPool({ accessToken: async () => 'fixture-token' } as never,
+      `ws://127.0.0.1:${(wss.address() as AddressInfo).port}`, selfIdentity, peers, { p2p: false })
+    try {
+      await expect(pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } },
+        { sendFrame: () => true, sendBinary: () => true }, () => {})).rejects.toThrow(said)
+      expect(hellos).toBe(dials)
+      await vi.waitFor(() => expect(wss.clients.size).toBe(0)) // no socket is left behind
+    } finally {
+      for (const ws of wss.clients) ws.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+    }
+  })
+
   const pinned = (): MachinePeerStore => {
     const peers = new MachinePeerStore()
     peers.pin(machineId, b64e(newIdentity().pub), 'test remote')

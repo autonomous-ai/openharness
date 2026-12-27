@@ -52,7 +52,7 @@ import {
   terminalFrameBytes,
   TerminalRateGuard,
 } from './terminalRelay.js'
-import { decodeTerminalHop, TerminalBinaryKind, TerminalHopDirection } from './terminalBinary.js'
+import { decodeTerminalHop, TERMINAL_BINARY_MACHINE_KINDS, TerminalBinaryKind, TerminalHopDirection } from './terminalBinary.js'
 import {
   isEncryptedP2pFrame,
   P2P_SIGNAL_MAX_BYTES,
@@ -423,9 +423,7 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
         routes.hop(Buffer.from(raw as Buffer), hop.connId)
         return
       }
-      if (!hop || hop.direction !== TerminalHopDirection.up
-        || (hop.kind !== TerminalBinaryKind.output && hop.kind !== TerminalBinaryKind.keyframe
-          && hop.kind !== TerminalBinaryKind.sync)
+      if (!hop || hop.direction !== TerminalHopDirection.up || !TERMINAL_BINARY_MACHINE_KINDS.has(hop.kind)
         || !terminalRate.allow(
           hop.kind === TerminalBinaryKind.output
             ? 'terminal_output'

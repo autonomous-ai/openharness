@@ -38,51 +38,13 @@ class FakeDevicesApp extends AppNotifier {
     return history ?? (throw StateError('no history'));
   }
 
-  /// What the list asked to be written back as seen, each time it was opened.
-  final seenPending = <List<String>>[];
-
-  /// The listing's departed keys each open handed over.
-  final seenDeparted = <List<String>>[];
-
-  /// The banner set each open handed over (null: none given).
-  final seenShown = <List<String>?>[];
-
-  /// Called by [loadDevices] with the banner's pubs as [bannerAtRead] has them (the real app reads
-  /// them when the listing returns).
-  List<String> Function()? bannerAtRead;
-
-  // The real ones also write to the daemon, which a screen test has none of.
   @override
-  void seenNewDevices({
-    Iterable<String> pending = const [],
-    Iterable<String>? shown,
-    Iterable<String> departed = const [],
-  }) {
-    seenPending.add(pending.toList());
-    seenShown.add(shown?.toList());
-    seenDeparted.add(departed.toList());
-    if (newDevices.isEmpty) return;
-    final gone = shown?.toSet();
-    newDevices.removeWhere((d) => gone == null || gone.contains(d.pub));
-    notifyListeners();
-  }
-
-  /// The departed keys "Got it" was pressed for.
-  final dismissedDeparted = <String>[];
-
-  @override
-  void dismissDepartedAll(Iterable<String> pubs) {
-    final cleared = pubs.toSet();
-    dismissedDeparted.addAll(cleared);
-    departedDevices.removeWhere((d) => cleared.contains(d.pub));
-    notifyListeners();
-  }
-
-  @override
-  void dismissNewDevice(String pub, {bool liftSuspension = false}) {
+  Future<bool> dismissNewDevice(
+    String pub, {
+    bool liftSuspension = false,
+  }) async {
     dismissCalls.add((pub, liftSuspension));
-    newDevices.removeWhere((d) => d.pub == pub);
-    notifyListeners();
+    return true;
   }
 
   /// What Trust again reads: each preview answer in turn, and what a confirm answers (the heads it
@@ -111,11 +73,8 @@ class FakeDevicesApp extends AppNotifier {
   bool get accountDevicesReadable => true;
 
   @override
-  Future<AccountDevices?> loadDevices({
-    void Function(List<String> banner)? onListed,
-  }) async {
+  Future<AccountDevices?> loadDevices() async {
     loads++;
-    onListed?.call(bannerAtRead?.call() ?? [for (final d in newDevices) d.pub]);
     await loadGate?.future;
     if (loadError case final error?) throw error;
     return devices;
@@ -125,7 +84,6 @@ class FakeDevicesApp extends AppNotifier {
   Future<String?> removeDevice(String pub) async {
     removed.add(pub);
     if (removeError == null) {
-      newDevices.removeWhere((d) => d.pub == pub);
       devices = AccountDevices(
         devices: [
           for (final d in devices?.devices ?? const <AccountDevice>[])

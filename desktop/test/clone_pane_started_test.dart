@@ -40,7 +40,11 @@ class _Terminal extends TerminalSession {
   final calls = <String>[];
 
   @override
-  Future<bool> pasteFile(String filename, Uint8List content) async {
+  Future<bool> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     calls.add('file:$filename');
     return true;
   }

@@ -10,12 +10,7 @@ import 'group_sync.dart';
 import 'viewer_key_store.dart';
 
 export 'device_history.dart'
-    show
-        DeviceDepartedCopy,
-        DeviceLogDeparted,
-        DeviceRemovalCopy,
-        DeviceRemovalNotice,
-        historySentence;
+    show DeviceLogDeparted, DeviceRemovalNotice, historySentence;
 
 /// The account's device key log, on a device with no harness CLI — the viewer's half of
 /// cli/src/lib/e2ee/deviceLogSyncer.ts.

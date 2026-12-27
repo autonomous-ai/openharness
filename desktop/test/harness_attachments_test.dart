@@ -70,18 +70,33 @@ class _RecordingSession extends TerminalSession {
 
   final calls = <String>[];
 
+  /// Those of [calls] the app put in itself, not a person (#6217).
+  final apps = <String>[];
+
   /// Files this terminal fails to take.
   final Set<String> refuse;
 
   @override
-  Future<bool> pasteFile(String filename, Uint8List content) async {
+  Future<bool> pasteFile(
+    String filename,
+    Uint8List content, {
+    bool app = false,
+  }) async {
     calls.add('file:$filename');
+    if (app) apps.add('file:$filename');
     return !refuse.contains(filename);
   }
 
   @override
   Future<bool> pasteText(String text) async {
     calls.add('paste:$text');
+    return true;
+  }
+
+  @override
+  Future<bool> appPaste(String text) async {
+    calls.add('paste:$text');
+    apps.add('paste:$text');
     return true;
   }
 
@@ -464,6 +479,29 @@ void main() {
         'file:notes.md',
         'paste: ',
         'send:Summarise these',
+      ]);
+    });
+
+    // The files and the space after each are the app's own puts: the task goes in with them, and waits for anyone
+    // else's words in the box (#6217).
+    test("New Agent with files: each space is the app's", () async {
+      final app = _app();
+      addTearDown(app.dispose);
+      final session = _RecordingSession();
+      app.adoptSessionForTest(session);
+      final problem = await deliverAttachedTask(
+        app,
+        machineId: 'box',
+        agentId: 'a1',
+        files: [_file('shot.png'), _file('notes.md')],
+        task: 'Summarise these',
+      );
+      expect(problem, isNull);
+      expect(session.apps, [
+        'file:shot.png',
+        'paste: ',
+        'file:notes.md',
+        'paste: ',
       ]);
     });
 

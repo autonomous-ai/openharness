@@ -11,7 +11,7 @@ import { appMessage } from '../testing/appMessage.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { MoveGate } from './hostMove/gate.js'
-import { messageStillWaitsText } from './messageHolds.js'
+import { messageStillWaitsText, picturesLeftText } from './messageHolds.js'
 import type { RegisteredSession } from './registry.js'
 import { ANSWER_WITHIN_MS, BOX_NOT_EMPTY, LEFT_IN_BOX, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, STOPPED_FIRST, TYPED_MID_TURN, type LeftEnd, type SessionInputDeps, type Typing } from './sessionInput.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
@@ -43,7 +43,7 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     /** What each delivery was told since it was taken: `queued` says nothing of its end. */
     ends: () => t.deliveries.filter((event) => (event as { state: string }).state !== 'queued'),
   }
-  const inject = async (agentId: string, text: string, _delivery?: true, typing?: Typing): Promise<Paste> => {
+  const inject = async (agentId: string, text: string, _holds?: 'delivery' | 'person', typing?: Typing): Promise<Paste> => {
     typing?.at('pasting')
     const result = await t.paste(agentId, text)
     if (typeof result === 'boolean' ? result : result.state !== 'failed') t.typed.push(text)
@@ -349,6 +349,22 @@ describe('a person\'s message with neither an id nor a receipt', () => {
     await answered
     expect(t.errors).toEqual([words])
     await after(t)
+  })
+
+  // An Enter there would send the part of it the box holds alone: never asked for (#6162).
+  it.each([
+    ['part of it left in the box', 'pictures_terminal lease refused', picturesLeftText('codex', null)],
+    ['a dialog after a picture went in', 'pictures_permission_open', picturesLeftText('codex', 'permission_open')],
+    ['cut short with its words or pictures pasted', null, picturesLeftText('codex', null)],
+  ] as const)('a message with pictures, %s as Harness stops: told part of it is left, never to press Enter', async (_how, reason, words) => {
+    const t = setup('codex', reason ? {} : { inject: async (_id, _text, _holds, typing) => { typing?.at('pasted'); return never() } })
+    if (reason) t.paste.mockImplementationOnce(() => new Promise<Paste>((resolve) => setTimeout(resolve, 100, terminalEnterWithheld(reason))))
+    t.controller.submit('a1', '[Image #]go on', undefined, undefined, undefined, { files: ['/kept/a.png'], words: 'go on' })
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(t.errors).toEqual([words])
   })
 
   it('a Stop came before the step: told that, once', async () => {
@@ -1399,5 +1415,32 @@ describe('the step itself', () => {
     await t.controller.answerWaiting()
     expect(said.join('\n')).not.toMatch(/nobody may log|id-nobody-may-log/)
     expect(said).toContain('[inject] stopping · refused=1 · in_prompt=1 · unknown=1')
+  })
+})
+
+// #6217: whose marked puts are in a box is kept in memory only. After a restart nothing knows what is there, and a message
+// from an app that marks its puts goes, as before the first design: holding it on a box nobody can weigh would hold it on
+// the app's own picture.
+describe('the app\'s marked puts over a restart (#6217)', () => {
+  it('after a restart of Harness, a marked message over a box nothing knows of goes, logged unknown', async () => {
+    let box = '[Image #1] '
+    const holds: unknown[] = []
+    // The core's write (core/input.ts `personHold`): a draft is weighed by the record.
+    const t: Rig = setup('claude', { inject: async (_agentId, text, hold, typing, puts) => {
+      holds.push(hold)
+      if (hold === 'person' && box && !await puts?.verdict(async () => false)) return terminalActionNotStarted(BOX_NOT_EMPTY)
+      typing?.at('pasting')
+      t.typed.push(box + text)
+      box = ''
+      return ok
+    } })
+    const receipts: unknown[][] = []
+    t.controller.submit('a1', 'describe this', undefined, (...heard: unknown[]) => { receipts.push(heard) }, { client: 'identity-phone' })
+    await pass(0)
+    expect(t.typed).toEqual(['[Image #1] describe this'])
+    expect(holds).toEqual(['person'])
+    expect(said.filter((line) => line.includes('hold · ')).map((line) => line.slice(line.indexOf('hold · ')))).toEqual(['hold · unknown'])
+    expect(receipts).toEqual([])
+    t.controller.forget('a1')
   })
 })

@@ -65,11 +65,44 @@ export function messageBehindText(engine: string, open = false): string {
   return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. ${byHand('that one', open)}`
 }
 
+/** The same behind part of an earlier message with pictures, which an Enter would send alone, so it is not asked for (#6162). */
+export const partBehindText = (engine: string): string => `Waiting: part of an earlier message is in ${engineName(engine)}'s prompt. Clear it there.`
+
+/** The same behind words a daemon before this one left there, known by the row's mark alone: whether they are whole, and so
+ *  whether an Enter would send what was meant, nobody knows (#6058). */
+export const wordsBehindText = (engine: string): string =>
+  `Waiting: words are still in ${engineName(engine)}'s prompt. Clear them there, or send them if they are whole.`
+
+/** Where a prompt is half typed: on the computer by the name the person knows it by, else on the computer. */
+const typedOn = (computer: string | null): string => `A prompt is half typed on ${computer || 'the computer'}.`
+
+/** A person's message from an app waits for the box on the computer to be emptied, sent or cleared there (#6217). */
+export function boxWaitText(computer: string | null): string {
+  return `Waiting: ${typedOn(computer).replace(/^A/, 'a')}`
+}
+
+/** A person's message from an app was never typed: the box on the computer held a prompt for as long as it waits (#6217). */
+export function boxNotSentText(computer: string | null): string {
+  return `Not sent. ${typedOn(computer)}`
+}
+
 /** Their message was never typed: the prompt may still hold an earlier one, and has gone unread for too long to wait on.
  *  [enterHelps]: the person's Enter there lets the next through (core/leftInBox.ts `entered`). */
 export function messageUnreadableText(engine: string, enterHelps: boolean): string {
   const name = engineName(engine)
   return `Not sent: ${name}'s prompt can't be read and may hold an earlier message. ${enterHelps ? 'Press Enter in its terminal or restart' : 'Restart'} ${name}, then send again.`
+}
+
+/** Their message with pictures was not sent, none of it: the engine, or Harness on its behalf, took no picture (#6162). */
+export const pictureNotTakenText = (engine: string): string => `Not sent: ${engineName(engine)} didn't take the picture.`
+
+/** Part of their message with pictures went in, never its Enter: an Enter there would send that part alone, so it is not
+ *  asked for (#6162). [hold]: the screen that opened first, when it is one. */
+export function picturesLeftText(engine: string, hold: string | null): string {
+  const name = engineName(engine)
+  if (!hold) return `Not sent: part of your message is left in ${name}'s prompt. Clear it in its terminal, then send again.`
+  const what = hold === 'permission_open' ? 'asked for permission' : hold === 'question_open' ? 'asked you a question' : 'opened another screen'
+  return `Not sent: ${name} ${what} first, and part of your message is left in its prompt. ${what === 'opened another screen' ? 'Finish' : 'Answer'} it, clear the prompt, then send again.`
 }
 
 /** Their message was changed in the box before it was sent: it is theirs now. */

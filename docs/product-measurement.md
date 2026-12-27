@@ -239,6 +239,20 @@ keyring prompt nobody answers. Claude Code's status run is never ended, so it ha
 ended by itself, or one Harness could not signal, which is logged `left running`. It carries no pid, account, path or
 output, and goes by the same report as the counts above.
 
+## Pictures a phone sends with a message
+
+The gateway's process counts the pictures a phone sends with a message (#6162), in its own report:
+
+- `message_pictures_<claude|codex>_<sent|refused|cancelled|unknown|in_prompt>`: each held message with pictures, once,
+  by the message's engine and the state it ended in. A message of another engine counts nothing.
+- `message_pictures_<claude|codex>_left_in_box`: such a message left in the agent's box.
+- `paste_drops_refused_full`: a picture's upload refused, before any bytes, because the kept files are full.
+- `paste_drops_kept_<png|jpeg|file>`: a picture kept, by its kind.
+- `paste_drops_message_gone`: a message whose kept pictures were gone, refused and not passed on.
+
+The finer reason a message ended goes only in the gateway's log line, never in a count. Each is a name and a day's
+total, with no picture, file name, path, words, account or id, and goes by the same report as the counts above.
+
 ## Runtime and storage budget
 
 Desktop/CLI health adds separate marginal totals for the numeric public release and broad OS

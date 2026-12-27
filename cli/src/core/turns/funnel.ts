@@ -55,7 +55,7 @@ export interface FunnelDeps {
   /** The prompt of each agent's last turn start, by agent, for the one-line summary of what it does (turns/summaries.ts).
    *  Not cleared when the turn ends: an idle agent with no recap is summarised by its last prompt. */
   prompts?: Map<string, string>
-  input: Pick<SessionInputController, 'onTurnStarted' | 'onTurnEnded'>
+  input: Pick<SessionInputController, 'onTurnStarted' | 'onTurnEnded' | 'onTurnOutput'>
   deviceInput: Pick<AutonomousDeviceInput, 'onTurnStarted' | 'onTurnEnded'>
   /** Which engines take a message typed mid-turn into their own queue (their declared submission policy). */
   submission: Pick<SubmissionReader, 'policy'>
@@ -197,6 +197,9 @@ export function funnelFor({
         // Do NOT stop the heartbeat here: the turn is closed but its recap is just being cut (the recaps
         // hear the batch below and say its card is busy). The timer keeps beating for the device's card and
         // stops once mirror.heartbeat() reads it idle, which is at once while the recaps are off.
+      } else {
+        // The turn's record holds more than its prompt: a prompt a Stop put back is no longer one nothing answered (#6252).
+        input.onTurnOutput(agentIdFor(sessionId))
       }
     }
     mirror.ingest(events, sessionId, { replay: !!(opts?.resumed || opts?.replay) })

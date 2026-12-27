@@ -9,6 +9,7 @@ import { createSubmissions } from '../../core/engines/submissions.js'
 import { createInput, type InputDeps } from '../../core/input.js'
 import { messageBehindText, messageHoldText, messageWaitsText, type MessageHold } from '../../lib/messageHolds.js'
 import type { RegisteredSession } from '../../lib/registry.js'
+import type { PutsFrom } from '../../lib/sessionInput.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
 import { stopPolicy, submissionPolicy } from '../submissionPolicies.js'
@@ -75,7 +76,8 @@ function agy(screen: string, ...next: string[]) {
   return {
     t, input,
     team: (text: string, id = 'A') => input.submit('h1', text, `team:service:messages:${id}`),
-    app: (text: string) => input.submit('h1', text, undefined, (outcome) => { t.said.push(outcome) }),
+    /** [from]: the app that sent it, when it marks its own puts (#6217). */
+    app: (text: string, from?: PutsFrom) => input.submit('h1', text, undefined, (outcome) => { t.said.push(outcome) }, from),
     /** What a teammate's mailbox heard of its message. */
     heard: (id = 'A') => settled.mock.calls.map(([event]) => event).filter(({ deliveryId }) => deliveryId === `team:service:messages:${id}`)
       .map(({ state, reason }) => reason ? `${state} ${reason}` : state),
@@ -166,14 +168,21 @@ describe('a message to a working agy', () => {
     expect(t).toMatchObject({ said: ['held'], told: [messageHoldText('agy', hold)] })
   })
 
-  it('waits for the person\'s draft when it is a teammate\'s; the app\'s is sent behind that draft, with no key', async () => {
-    const { t, team, app, heard } = agy('working-draft-60x24', SHORT_ROW)
+  // The app's was once typed onto that draft, sent as one with it (#6217): from an app that marks its own puts, over a draft
+  // none of them made, it waits for the box as a teammate's does, and goes once the person has sent theirs.
+  it('waits for the person\'s draft, a teammate\'s and the app\'s alike; the app\'s goes once the box is empty', async () => {
+    const { t, input, team, app, heard } = agy('working-draft-60x24', SHORT_ROW)
+    // The turn at work began with an earlier ask: the box was known empty then.
+    input.onTurnStarted('h1', 'an earlier ask')
     team(HEADED)
     await pass(LONG)
     expect(t.pane).toEqual([])
     expect(heard()).toEqual(['queued', 'rejected team_waiting_draft'])
-    app('the app\'s')
+    app('the app\'s', { client: 'identity-phone' })
     await pass(LONG)
+    expect(t).toMatchObject({ pane: [], told: [] })
+    t.screen = fixture(WORKING)
+    await pass(10_000)
     expect(t).toMatchObject({ pane: ['the app\'s', 'Enter'], told: [] })
   })
 

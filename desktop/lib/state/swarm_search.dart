@@ -2050,20 +2050,6 @@ class SwarmSearchController extends ChangeNotifier {
       ? MachineSearchSection.phones
       : MachineSearchSection.computers;
 
-  /// Selects the device row for [pub] — a deep link to one device (a new one to review). False when
-  /// the list holds no such row (yet).
-  bool selectDevice(String pub) {
-    final index = rows.indexWhere(
-      (row) =>
-          row.devicePub == pub ||
-          (row.isMachine &&
-              _machineDevices?.forMachine(row.machineId!)?.pub == pub),
-    );
-    if (index < 0) return false;
-    if (index != cursor) move(index - cursor);
-    return true;
-  }
-
   /// Selects the first phone or app, for a way in that is about them (Add Phone's Manage devices…).
   bool selectFirstPhone() {
     final index = rows.indexWhere(

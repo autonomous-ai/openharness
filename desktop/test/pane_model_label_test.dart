@@ -1,6 +1,7 @@
 // A pane's header names its model's version and effort (#6271): "Opus 5.6 · High", "GPT-6.2 Sol · High". The name comes
 // from the agent frame's `modelId`, else from `selectedModel` as before; the effort is the one the engine said, never
-// "Auto". A local model shows its name alone, and a narrow pane drops the effort before it shortens the name.
+// "Auto". A local model shows its name alone, and a narrow pane drops the effort, then the name to its family, before it
+// cuts.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -8,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/workspace_status.dart';
-import 'package:harness/widgets/grid_model_picker.dart';
 
 import 'support/real_fonts.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
@@ -123,48 +123,89 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a narrow pane drops the effort first, then shortens the name', (
+  testWidgets('a narrow pane cuts a local model\'s name, never to a family', (
     tester,
   ) async {
     await _pane(tester, 'claude', {
       'selectedModel': 'runtime-v1:a0:claude:opus@high',
       'modelId': 'claude-opus-5-6',
+      'grid': {'model': 'Opus 5'},
     });
     final seen = <String>[];
-    var cut = false;
-    for (var width = 1280.0; width >= 160; width -= 20) {
+    for (var width = 1280.0; width >= 160; width -= 10) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pump();
-      expect(tester.takeException(), isNull);
+      expect(tester.takeException(), isNull, reason: '$width');
       final shown = _shown(tester);
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: _header, matching: find.byType(RichText)),
-      );
-      // The effort is never cut: it shows whole, or not at all.
-      if (shown == 'Opus 5.6 · High') {
-        expect(paragraph.didExceedMaxLines, isFalse, reason: '$width');
-      }
-      // Only the name is ever cut.
-      if (paragraph.didExceedMaxLines) {
-        expect(shown, 'Opus 5.6', reason: '$width');
-        cut = true;
-      }
-      if (seen.isEmpty || seen.last != shown) {
-        seen.add(shown);
-        await captureControls(
-          tester,
-          'pane-model-narrow-${seen.length}',
-          height: 120,
-        );
-      }
+      if (seen.isEmpty || seen.last != shown) seen.add(shown);
     }
-    expect(seen, ['Opus 5.6 · High', 'Opus 5.6']);
-    expect(cut, isTrue, reason: 'the name is cut once even it has no room');
-    // Its tooltip still says it all once the effort is gone.
-    expect(tester.widget<GridModelPicker>(_header).subscriptionEffort, 'high');
-    expect(find.byTooltip(RegExp('Opus 5.6 · High')), findsOneWidget);
+    expect(seen, ['Opus 5']);
     await tester.pumpWidget(const SizedBox());
-    // A width change settles the terminal's size after a quiet moment.
     await tester.pump(const Duration(seconds: 1));
   });
+
+  for (final (engine, frame, steps)
+      in <(String, Map<String, Object?>, List<String>)>[
+        (
+          'claude',
+          {
+            'selectedModel': 'runtime-v1:a0:claude:opus@high',
+            'modelId': 'claude-opus-5-6',
+          },
+          ['Opus 5.6 · High', 'Opus 5.6', 'Opus'],
+        ),
+        (
+          'codex',
+          {
+            'selectedModel': 'runtime-v1:a0:codex:gpt-6.2-sol@auto',
+            'modelEffort': 'high',
+          },
+          ['GPT-6.2 Sol · High', 'GPT-6.2 Sol', 'GPT-6.2'],
+        ),
+      ]) {
+    testWidgets(
+      'a narrow pane drops the effort first, then the name to its family, before it cuts (${steps.first})',
+      (tester) async {
+        await _pane(tester, engine, frame);
+        final seen = <String>[];
+        var cut = false;
+        for (var width = 1280.0; width >= 160; width -= 10) {
+          tester.view.physicalSize = Size(width, 800);
+          await tester.pump();
+          expect(tester.takeException(), isNull, reason: '$width');
+          final shown = _shown(tester);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: _header, matching: find.byType(RichText)),
+          );
+          // Only the family is ever cut: the effort and the name show whole, or not at all.
+          if (paragraph.didExceedMaxLines) {
+            expect(shown, steps.last, reason: '$width');
+            cut = true;
+          }
+          if (seen.isEmpty || seen.last != shown) {
+            seen.add(shown);
+            await captureControls(
+              tester,
+              'pane-model-narrow-$engine-${seen.length}',
+              height: 120,
+            );
+          }
+        }
+        expect(seen, steps);
+        expect(
+          cut,
+          isTrue,
+          reason: 'the family is cut once even it has no room',
+        );
+        // Its tooltip still says it all once the effort and the name are gone.
+        expect(
+          find.byTooltip(RegExp(RegExp.escape(steps.first))),
+          findsOneWidget,
+        );
+        await tester.pumpWidget(const SizedBox());
+        // A width change settles the terminal's size after a quiet moment.
+        await tester.pump(const Duration(seconds: 1));
+      },
+    );
+  }
 }
