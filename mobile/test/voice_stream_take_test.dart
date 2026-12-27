@@ -99,6 +99,68 @@ void main() {
     });
   });
 
+  /// A second spoken, `một hai` confirmed to 0.25 s, the stream lost, half a second more spoken, and
+  /// the stream open again.
+  void loseAndReopen(FakeAsync async) {
+    start(async);
+    recorder.speak(1000);
+    backend.socket
+      ..partial('một hai', isFinal: true, end: 0.25)
+      ..drop();
+    async.flushMicrotasks();
+    recorder.speak(500);
+    async.elapse(const Duration(seconds: 1));
+    expect(backend.sockets, hasLength(2));
+    expect(backend.socket.audioBytes, (1500 - 250) * 32);
+  }
+
+  test('a stream lost and opened again while the take is spoken: the words of '
+      'both are sent once, with no upload', () {
+    fakeAsync((async) {
+      loseAndReopen(async);
+      backend.socket.partial('ba', isFinal: true, end: 0.5);
+      unawaited(voice.submit(deliver));
+      async.flushMicrotasks();
+      expect(backend.socket.said, ['finalize']);
+      backend.socket.done('ba bốn');
+      async.flushMicrotasks();
+
+      expect(delivered, ['một hai ba bốn']);
+      expect(batch.calls, isEmpty);
+    });
+  });
+
+  test('a stream opened again that is done only in part: the audio after the '
+      'last word either confirmed goes to the batch path', () {
+    fakeAsync((async) {
+      loseAndReopen(async);
+      backend.socket.partial('ba', isFinal: true, end: 0.5);
+      batch.replies.add('bốn năm');
+      unawaited(voice.submit(deliver));
+      async.flushMicrotasks();
+      backend.socket.done('ba bốn', partial: true);
+      async.flushMicrotasks();
+
+      // 1.5 s spoken; the second stream began at 0.25 s and confirmed half a second more.
+      expect(batch.calls.single.bytes, 44 + (1500 - 750) * 32);
+      expect(delivered, ['một hai ba bốn năm']);
+    });
+  });
+
+  test('signing out while a lost stream waits to open again dials nothing', () {
+    fakeAsync((async) {
+      loseAndReopen(async);
+      backend.socket.drop();
+      async.flushMicrotasks();
+
+      VoiceInputController.forgetKeptTakes();
+      expect(async.pendingTimers, isEmpty);
+      async.elapse(const Duration(minutes: 1));
+      expect(backend.sockets, hasLength(2));
+      expect(batch.calls, isEmpty);
+    });
+  });
+
   test('an empty batch answer the backend offers again goes to the second '
       'transcriber, once', () {
     fakeAsync((async) {

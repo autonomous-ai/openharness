@@ -233,7 +233,10 @@ class FakeVoiceSocket implements VoiceSocket {
     if (!_ready.isCompleted) _ready.completeError(VoiceSocketRefused(status));
   }
 
-  void say(Map<String, Object?> frame) => _frames.add(jsonEncode(frame));
+  void say(Map<String, Object?> frame) => sayRaw(jsonEncode(frame));
+
+  /// A text frame as it is, readable or not.
+  void sayRaw(String frame) => _frames.add(frame);
 
   void partial(String text, {bool isFinal = false, double end = 0}) => say({
     'type': 'partial',
