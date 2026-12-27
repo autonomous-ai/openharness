@@ -3,18 +3,22 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/find_row.dart';
+import 'package:harness_mobile/phone/new_agent_page.dart';
 import 'package:harness_mobile/phone/phone_navigation.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
+import 'package:harness_mobile/phone/tty_controls.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/phone/voice_mic_action.dart';
 import 'package:harness_mobile/phone/voice_notice.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/sent_message_words.dart' show Attached;
 import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
@@ -52,6 +56,9 @@ void main() {
 
   VoiceInputController shown(WidgetTester tester) =>
       tester.widget<TerminalPage>(find.byType(TerminalPage)).voice;
+
+  String shownId(WidgetTester tester) =>
+      tester.widget<TerminalPage>(find.byType(TerminalPage)).agentId;
 
   FakeVoiceRecorder recorderOf(VoiceInputController voice) =>
       made.firstWhere((one) => one.$1 == voice).$2;
@@ -156,6 +163,46 @@ void main() {
     batch
       ..error = null
       ..replies.add('chạy lại các test');
+  }
+
+  /// `a` listed as running [engine], or stopped.
+  void aRuns(String engine, {bool stopped = false}) {
+    final machine = app.stateOf('m')!;
+    machine.agents = [
+      for (final agent in machine.agents)
+        agent.id == 'a'
+            ? Agent(
+                id: 'a',
+                name: agent.name,
+                engine: engine,
+                project: agent.project,
+                status: stopped ? 'stopped' : 'active',
+                terminalAvailable: !stopped,
+              )
+            : agent,
+    ];
+  }
+
+  /// The new-agent page pushed over the agent on screen, with its voice.
+  Future<void> openForm(WidgetTester tester) async {
+    unawaited(
+      Navigator.of(tester.element(find.byType(TerminalPage))).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              NewAgentPage(notifier: app, machineId: 'm', voice: shown(tester)),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tester.ensureVisible(find.byType(TtyFieldMic));
+    await settle(tester);
+  }
+
+  /// As the form's Start does: the form goes, and the shell opens [id].
+  Future<void> closeFormOn(WidgetTester tester, String id) async {
+    Navigator.of(tester.element(find.byType(NewAgentPage))).pop();
+    await settle(tester);
+    if (shownId(tester) != id) await open(tester, id);
   }
 
   Future<void> end(WidgetTester tester) async {
@@ -319,6 +366,8 @@ void main() {
         },
       )!,
     ),
+    ('its agent is stopped', () => aRuns('claude', stopped: true)),
+    ('its agent ended, a terminal in its place', () => aRuns('terminal')),
     (
       'its computer could not say a message was refused',
       () => app.stateOf('m')!.messageOutcomeAvailable = false,
@@ -335,6 +384,7 @@ void main() {
       app.stateOf('m')!
         ..blockedAgents.clear()
         ..messageOutcomeAvailable = true;
+      aRuns('claude');
       await open(tester, 'a');
       expect(shown(tester).transcript, 'chạy lại các test');
       await tester.tap(mic);
@@ -370,7 +420,10 @@ void main() {
     await tester.tap(mic);
     await tester.pump();
     recorderOf(onA).speak(800);
+    var told = 0;
+    onA.addListener(() => told++);
     await open(tester, 'b');
+    expect(told, 0, reason: 'not while the page is torn down');
     expect(recorderOf(onA).cancels, 1);
     await tester.pump(allTries);
     expect(batch.calls, isEmpty);
@@ -440,6 +493,142 @@ void main() {
     expect(batch.calls.single.cancel.isCancelled, isTrue);
     batch.pending!.complete('chạy lại các test');
     await settle(tester);
+    expect(messages(), isEmpty);
+    await end(tester);
+  });
+
+  for (final (what, reply, line) in <(String, void Function(), String)>[
+    (
+      'no words heard',
+      () => batch
+        ..error = null
+        ..replies.add(''),
+      VoiceNotice.nothingHeard,
+    ),
+    (
+      'a voice limit',
+      () => batch.error = VoiceLimitException('a server message', daily: false),
+      VoiceNotice.tooManyTakes,
+    ),
+  ]) {
+    testWidgets('$what while another agent is open: its line shows once when '
+        'its agent is opened again', (tester) async {
+      await tryingOnAWithBOpen(tester);
+      batch.replies.clear();
+      reply();
+      await tester.pump(allTries);
+      expect(shown(tester).notice, isNull);
+      await open(tester, 'a');
+      expect(shown(tester).notice, line);
+      await open(tester, 'b');
+      await open(tester, 'a');
+      expect(shown(tester).notice, isNull);
+      await end(tester);
+    });
+  }
+
+  testWidgets('words sent off screen take the pictures in the prompt with '
+      'them', (tester) async {
+    await tryingOnAWithBOpen(tester);
+    final box = app.sentMessages.attachments('m', 'a')
+      ..add(
+        Attached.values.first,
+        path: '/tmp/one.png',
+        name: 'one.png',
+        paste: () async => UploadEnd.pasted,
+      );
+    await settle(tester);
+    expect(box.inPrompt, hasLength(1));
+    await tester.pump(allTries);
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
+    expect(box.inPrompt, isEmpty);
+    await end(tester);
+  });
+
+  testWidgets("a kept task said in the form, sent by the agent's mic, is the "
+      "agent's: it goes there after another is opened", (tester) async {
+    await home(tester);
+    await openForm(tester);
+    final onA = tester.widget<NewAgentPage>(find.byType(NewAgentPage)).voice!;
+    await tester.tap(find.byType(TtyFieldMic));
+    await tester.pump();
+    recorderOf(onA).speak(800);
+    batch.error = offline;
+    await tester.tap(find.byType(TtyFieldMic));
+    await tester.pump(allTries);
+    expect(onA.kept, isNotNull);
+    await closeFormOn(tester, 'a');
+
+    batch
+      ..error = null
+      ..pending = Completer<String>();
+    await tester.tap(mic);
+    await settle(tester);
+    await open(tester, 'b');
+    batch.pending!.complete('chạy lại các test');
+    await settle(tester);
+    expect(messages(), [('a', 'chạy lại các test')]);
+    await end(tester);
+  });
+
+  testWidgets("an agent's kept take tapped into the form, which then starts "
+      'another: it does not go to the agent', (tester) async {
+    await home(tester);
+    batch.error = offline;
+    await speak(tester);
+    await tester.pump(allTries);
+    expect(shown(tester).kept, isNotNull);
+    await openForm(tester);
+    batch
+      ..error = null
+      ..pending = Completer<String>();
+    await tester.tap(find.byType(TtyFieldMic));
+    await settle(tester);
+    await closeFormOn(tester, 'b');
+    batch.pending!.complete('chạy lại các test');
+    await tester.pump(allTries);
+    await settle(tester);
+    expect(messages(), isEmpty);
+    await end(tester);
+  });
+
+  testWidgets("the keyboard of a page over the terminal stops nothing said to "
+      'the agent', (tester) async {
+    await home(tester);
+    batch.error = offline;
+    await speak(tester);
+    final onA = shown(tester);
+    await openForm(tester);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 900);
+    addTearDown(tester.view.resetViewInsets);
+    await settle(tester);
+    expect(onA.tryingAgain, isTrue);
+    tester.view.resetViewInsets();
+    await closeFormOn(tester, 'a');
+    await end(tester);
+  });
+
+  testWidgets('the session ends by itself: a take tried again and a kept one '
+      'go, and nothing more goes up', (tester) async {
+    await home(tester);
+    batch.error = offline;
+    await speak(tester);
+    await tester.pump(allTries);
+    final kept = shown(tester);
+    expect(kept.kept, isNotNull);
+    await open(tester, 'b');
+    await speak(tester);
+    final trying = shown(tester);
+    expect(trying.tryingAgain, isTrue);
+    final calls = batch.calls.length;
+
+    app.authFailureForTest('Your sign-in expired. Sign in again.');
+    batch.error = null;
+    await tester.pump(allTries);
+    expect(batch.calls, hasLength(calls));
+    expect(kept.kept, isNull);
+    expect(trying.kept, isNull);
     expect(messages(), isEmpty);
     await end(tester);
   });
