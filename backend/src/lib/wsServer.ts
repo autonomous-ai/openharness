@@ -115,7 +115,7 @@ export const KEEP_ALIVE_MS = 72_000
  *  to close, which would else be kept for the whole keep-alive. */
 export async function drainServers(servers: Server[], graceMs?: number): Promise<void> {
   await drainAllSockets(graceMs)
-  servers[0]?.closeIdleConnections()
+  for (const server of servers) server.closeIdleConnections()
 }
 
 const UPGRADE_STATUS_TEXT: Record<number, string> = {
