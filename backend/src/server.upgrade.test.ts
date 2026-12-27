@@ -126,6 +126,10 @@ afterEach(() => {
   for (const socket of open.values()) socket.destroy()
 })
 
+it('keeps an idle connection for 72 s, for a gateway that uses it again', () => {
+  expect(server.keepAliveTimeout).toBe(72_000)
+})
+
 const signInsAsked = () => m.auth.mock.calls.length + m.manager.mock.calls.length
 
 function upgrade(path: string): net.Socket {
