@@ -516,6 +516,65 @@ void main() {
       );
     });
 
+    test('an id a phone or a computer makes stays', () async {
+      for (final id in [
+        _id,
+        _machine,
+        // This phone's requests (`WsConn._newRequestId`).
+        'dsk_$_machine',
+        // The computer's questions and dialogs (cli/src/lib/questionController.ts), and a cloud agent and its question
+        // (cli/src/cloud/service.ts).
+        'q_0f8fad5b',
+        'd_0f8fad5b',
+        'qu_0f8fad5b',
+        'cloud_0f8fad5bd9cb469f',
+        'cloud_q_0f8fad5bd9cb',
+        null,
+      ]) {
+        expect(
+          await frame('commander_question', {'agentId': id, 'requestId': id}),
+          '↓ commander_question {agentId: $id, requestId: $id}',
+        );
+        expect(
+          await frame('agent_updated', {'id': id, 'machineId': id}),
+          '↓ agent_updated {id: $id, machineId: $id}',
+        );
+      }
+    });
+
+    test('an id is never a number or a word', () async {
+      for (final id in [
+        4155550123,
+        41555501,
+        '41555501',
+        -7,
+        1.5,
+        '4' * 32,
+        'SOME_NAME',
+        'running',
+        'claude',
+        'q_zorblat',
+      ]) {
+        expect(
+          await frame('agent_updated', {'id': id, 'machineId': id}),
+          '↓ agent_updated {id: <…>, machineId: <…>}',
+        );
+      }
+      expect(
+        await frame('agent_updated', {'name': 'x, id: 4155550123', 'id': _id}),
+        '↓ agent_updated {id: <…>, id: $_id}',
+      );
+      expect(
+        await frame('accounts_remove', {'id': 'zorblat'}),
+        '↓ accounts_remove {id: <redacted>}',
+      );
+      // A number stays one where a state or a code is said.
+      expect(
+        await frame('agent_updated', {'status': 503}),
+        '↓ agent_updated {status: 503}',
+      );
+    });
+
     test('a value with a line break takes nothing below it along', () async {
       final filter = LogExportFilter();
       final out = await _exported((log) {
