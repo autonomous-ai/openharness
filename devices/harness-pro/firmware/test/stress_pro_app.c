@@ -128,6 +128,7 @@ void pro_voice_end(bool send) {
     V.open = V.pending = V.waiting = false;
 }
 bool pro_voice_open(void) { return V.open; }
+bool pro_rec_speaking(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }
 bool pro_voice_start_pending(void) { return V.pending; }
 bool pro_voice_waiting(void) { return V.waiting; }

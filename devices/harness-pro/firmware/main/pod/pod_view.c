@@ -1,5 +1,6 @@
 // pod_render: the one entry point. It draws the Pets screens (home/ph_view.c) and answers how the top screen scrolls and animates.
 
+#include <string.h>
 #include "pod_view.h"
 #include "pro_canvas.h"
 #include "pod/home/ph.h"
@@ -24,6 +25,53 @@ uint32_t pod_view_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t n
     }
 }
 
+// Harness tabs first, then the other apps. Skip empty tabs, including terminal-only work.
+int pod_teams(const pod_model_t *m, int *rows)
+{
+    int n = 0;
+    for (int i = 0; i < m->tab_count; i++) {
+        const pod_tab_t *t = &m->tabs[i];
+        for (int j = 0; j < t->count && j < POD_PANES_MAX; j++) {
+            const int k = t->agent[j];
+            if (k < 0 || k >= m->agent_count || !pod_home_key(m, &m->agents[k])) continue;
+            if (rows) rows[n] = i;
+            n++;
+            break;
+        }
+    }
+    for (int i = 0; i < m->app_count; i++) {
+        if (!m->apps[i].count || !strcmp(m->apps[i].id, POD_APP_HARNESS)) continue;
+        if (rows) rows[n] = POD_HOME_APP0 + i;
+        n++;
+    }
+    return n;
+}
+
+int pod_members(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t **out)
+{
+    if (nav->team_app) return pod_app_agents(m,nav->team_id,out,POD_AGENTS_MAX);
+    for (int i = 0; i < m->tab_count; i++) {
+        if (strcmp(nav->team_id,m->tabs[i].id)) continue;
+        const pod_agent_t *people[POD_PANES_MAX];
+        int count = pod_model_tab_agents(m,i,people,POD_PANES_MAX), n = 0;
+        for (int k = 0; k < count; k++) {
+            if (!pod_home_key(m,people[k])) continue;
+            if (out) {
+                int j = n;
+                const unsigned rank = people[k]->live_order;
+                while (j && rank && (!out[j-1]->live_order || out[j-1]->live_order > rank)) {
+                    out[j] = out[j-1];
+                    j--;
+                }
+                out[j] = people[k];
+            }
+            n++;
+        }
+        return n;
+    }
+    return 0;
+}
+
 bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
 {
     if (!m->has_window) return pod_home_app_cards(m, NULL, 0) > 0;
@@ -33,7 +81,7 @@ bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
 static int list_end(const pod_nav_t *nav, const pod_model_t *m, int *first)
 {
     if (!pod_home_apps(nav, m)) { *first = 0; return m->tab_count; }
-    *first = m->has_window ? POD_HOME_HARNESS : POD_HOME_APP0;
+    *first = m->has_window && (!m->chief.enabled || m->tab_count) ? POD_HOME_HARNESS : POD_HOME_APP0;
     return POD_HOME_APP0 + pod_home_app_cards(m, NULL, 0);
 }
 static void put(int16_t *out, int cap, int *n, int page) { if (out && *n < cap) out[*n] = (int16_t)page; (*n)++; }
@@ -45,7 +93,9 @@ int pod_home_pages(const pod_nav_t *nav, const pod_model_t *m, int16_t *out, int
     int n = 0, first;
     const int end = list_end(nav, m, &first);
     if (pod_notice_count(m) > 0) put(out, cap, &n, POD_HOME_NOTICES);
-    if (pod_home_working(m) > 0) put(out, cap, &n, POD_HOME_WORKING);
+    // Live stays pinned when the last worker finishes. An empty team browser still offers its Apps switch.
+    if ((nav->depth && nav->stack[0].scroll == POD_HOME_WORKING) || pod_home_working(m))
+        put(out, cap, &n, POD_HOME_WORKING);
     for (int p = first; p < end; p++) put(out, cap, &n, p);
     return n;
 }

@@ -4,6 +4,12 @@
 #include "pod/pod_view.h"
 
 // The card while nav->card.up, else the top frame's view, then the Needs you band over it (ph_band).
+void ph_chief_sleep(ht_scene_t *s);
+typedef enum { PH_LIGHT_IDLE, PH_LIGHT_LISTEN, PH_LIGHT_THINK, PH_LIGHT_SPEAK } ph_motion_t;
+void ph_light(ht_scene_t *, uint32_t now, bool compact, bool muted, bool news, ph_motion_t, int energy);
+void ph_light_paint(void);   // render task only, after the scene releases the model lock
+void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now);
+void ph_voice_reply(pod_out_frame_t *f, const char *name, const char *question, bool sending, uint32_t now);
 void ph_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms);
 
 // ---- chrome (ph_chrome.c): the Update screen's bar and the equaliser ------------------------------------
@@ -55,6 +61,9 @@ void ph_band(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *);
 // Whether the agent has recap text (a non-empty line).
 bool ph_has_recap(const pod_agent_t *);
 // Text on one line, vertically centred on cy (the lowercase band), cut with an ellipsis at w px.
+enum { CHIEF_TALK, CHIEF_SEND, CHIEF_BRIEF, CHIEF_TEAM, CHIEF_HOME, CHIEF_QUIET,
+       CHIEF_DISMISS, CHIEF_CONFIRM, CHIEF_CANCEL, CHIEF_STOP, CHIEF_LATER, CHIEF_REVIEW, CHIEF_REPLY,
+       CHIEF_TODAY, CHIEF_BACK, CHIEF_CANCEL_REVIEW };
 void ph_text(ht_scene_t *, int x, int cy, int w, const ht_pro_font_t *, unsigned rgb, const char *);
 // The runs a frame has used so far (the budget tests).
 int ph_runs(const pod_out_frame_t *);
@@ -91,7 +100,7 @@ pod_scene_t ph_card_scene(const pod_model_t *, const pod_agent_t *);
 void ph_engine_logo(ht_scene_t *, int x, int y, int size, const char *engine, unsigned fill);
 // Home's Notices card (ph_overview.c header): while pod_notice_count > 0 it is the page before tab 0; the TABS frame's scroll is the tab index, POD_HOME_NOTICES (-2) the Notices card.
 // A tap on it is one POD_A_INBOX hit.
-// Home's Working card: the working agents newest turn first (the least pod_agent_secs, ties in model order); returns how many are listed (at most cap).
+// Live keys. Oldest turns first, or roster order once work ends. Returns the number listed (at most cap).
 int ph_working_list(const pod_model_t *, const pod_agent_t **out, int cap, uint32_t now_ms);
 // The card colours of an engine (the tab cards' mapping; NULL or an unknown engine: the grey pair), and the Working card's: Codex's blue.
 void ph_engine_tint(const char *engine, unsigned *c1, unsigned *c2);
@@ -112,8 +121,8 @@ void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 // POD_A_RECAP_TEXT hit over the bubble, arg the scroll end, id the wrap of the text drawn (a new text, or another agent's, is a new wrap).
 // A new text of the same agent sets the frame's scroll back to 0.
 void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// Talk, in the room: only the pet and the agent's name (centred on top). Listening = the LISTEN scene at 2x, sending = the SEND scene at 2x. No bubbles, dots or wave;
-// one full-screen POD_A_TALK hit while listening.
+// The recipient and animated pet stay in view. Listening shows the mic level, elapsed time and tap to send.
+// One full-screen POD_A_TALK hit while listening. Sending has no hit.
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to its next change (ph_talk_scene_next_ms): a pet's LISTEN scene wakes every 33 ms frame (POD_PET_STEP_MS: its waves move with the
 // clock, and a frame costs ~3 ms on the Pro); a name without a pet, its effect's own steps; anything else the pet's next step, never
@@ -123,12 +132,9 @@ uint32_t ph_talk_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms
 // full-screen POD_A_TALK hit while not sending, last. name NULL or "": the black ground (PH_AGENT_BG) alone. ph_view_talk and ph_talk_next_ms call these with the frame's agent.
 void ph_talk_scene(pod_out_frame_t *, const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
 uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sending, uint32_t started_ms, uint32_t now_ms);
-// Notices: "Notices" at the left with "N new" after it, then rows from y 120, 170 px apart, three visible, scrolled by rows: the asking agents
-// (model order, their question; POD_A_FOLLOW), then the unread entries newest first (the first sentence; POD_A_OPEN_NOTIF). With needs on, the
-// Needs you rows take the asking agents' place (frame order, the row's line; POD_A_NEED with the row's index and id), and an agent holding a row
-// has its entries wait. A row: a 110 px avatar box with the pet's REST frame (the logo or ">_" without a pet) and a speech bubble with a left
-// tail holding the name and the age (a question "asks", a row "asks · 4m") in ph_sb_22, then the text in ph_sb_32, one or two rows. Nothing:
-// "Nothing new".
+// Notices: waiting rows first, then updates and newest unread entries. Home uses the same order. The counts
+// describe the whole list held here. Three 170 px rows show the pet, name, available action or outcome, age
+// and two lines of text. A tap opens the original row by id. The empty list keeps only the title.
 void ph_view_inbox(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The software update, drawn by the glue instead of the stack: pct 0..100, restarting after the image is verified.
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
@@ -157,7 +163,7 @@ int ph_need_layout(const char *text, ht_need_line_t *out, int max);
 // that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
 // letter's top and bottom, all x 74..646 so the corners stay round), then the fades. Draw it before what sits within
 // 18 px above or below it. Returns its height.
-int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline);
+int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht_need_line_t *lines, int n, int scroll, bool offline, bool chief);
 
 // ---- The Needs you card screen (ph_need.c) ----
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
@@ -195,7 +201,7 @@ void ph_fit(char *out, size_t cap, const char *t, const ht_pro_font_t *f, int w)
 // card's height. At most 9 runs.
 int ph_toast(pod_out_frame_t *, const pod_model_t *, const pod_unread_t *u, uint32_t shown_ms, uint32_t now_ms);
 
-// ---- Bubbles (ph_bubble.c): the speech, thought and "you" bubbles of the pet's room (mockup .sp .th .yo, .td, .bell) ----
+// ---- Bubbles (ph_bubble.c): the speech, thought and "you" bubbles of the pet's room (mockup .sp .th .yo, .td) ----
 typedef enum { PH_SPEECH, PH_SPEECH_BAD, PH_THOUGHT, PH_YOU } ph_bubble_kind_t;
 // A bubble with its top-left at (x, y), w wide. SPEECH fill #F7F2EA / ink #1B1918 / muted #7B746C; SPEECH_BAD #F3D9DA / #9B5A5F;
 // THOUGHT fill #2C2826 with a 2 px #6A625B edge (3.5:1 on the room's black, #4900), ink #EFE7DE, muted #ADA6AD; YOU #C6AAEF / #1D1426. Corner radius 30 (THOUGHT 40),
@@ -226,8 +232,6 @@ void ph_thought_dots(ht_scene_t *, int x0, int y0, int x1, int y1);
 // One of the thought's discs, as a dot is drawn: d px across, centred on (cx, cy), its 2 px edge (THOUGHT's, or the
 // THOUGHT ink when `inked`) round the THOUGHT fill. Two runs.
 void ph_thought_disc(ht_scene_t *, int cx, int cy, int d, bool inked);
-// A bell glyph (18 x 22 px, top-left (x, y)) and `count` after it (ph_sb_26), both #006FFF.
-void ph_bell(ht_scene_t *, int x, int y, int count);
 
 // ---- The room (ph_chrome.c, ph_agent.c): one pet at a time, thinking or speaking in a bubble ---------------------
 // The scene the room plays for the agent: WORK while working, ASK while asking, RELAX when it has a recap (or an unread FINISHED entry) and did not fail, else REST (failed, offline, nothing to say).
@@ -238,7 +242,7 @@ pod_scene_t ph_work_scene(const pod_agent_t *);
 // The agent's pet in `scene`, 2x, its feet on `foot`, centred on cx (an engine with no pet: its 72 px logo or the ">_" outline). Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *, const pod_model_t *, const pod_agent_t *, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms);
 // The room's frame: the scene ground (PH_AGENT_BG), no glow (a flat block bands and shows its edge), the agent's name centred on x 360 (ph_title:
-// ph_sb_26, cut with an ellipsis at 640 px) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
+// ph_sb_26, cut to 364 px to leave room for Live) on y PH_NAME_CY, PH_NAME_CY_BAND while the band shows (ph_band_count). No dots.
 void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, const pod_agent_t *);
 // The room itself (the Agent screen): chrome, the pet (2x, feet on y = foot) and the state's bubble and line.
 void ph_room(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);

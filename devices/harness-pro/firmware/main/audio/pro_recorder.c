@@ -36,6 +36,7 @@ static uint8_t *s_storage;
 static voice_buffer_t s_buffer;
 static atomic_bool s_active, s_recording, s_stop, s_abort, s_quiet, s_capture_done, s_mic_tried, s_heard;
 static atomic_uint s_level;
+static atomic_bool s_speaking;
 static atomic_uint s_envelope;   // the meter's, beside its 0..4 level: one read, both published
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_agent[ID_MAX], s_upload[24], s_reply[16], s_lang[CFG_VLANG_MAX];   // s_reply: a Needs you row's id
@@ -53,6 +54,7 @@ static void capture(void *unused)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
         voice_gate_t gate = {0};
         voice_level_t meter = {0};
+        voice_activity_t activity = {0};
         unsigned failures = 0;
         const bool opened = audio_capture_start();
         atomic_store(&s_mic_tried, true);
@@ -77,6 +79,7 @@ static void capture(void *unused)
                 }
                 if (atomic_load(&s_abort)) break;
                 voice_gate_feed(&gate, pcm, (size_t)n / 2, AUDIO_SAMPLE_RATE);
+                atomic_store(&s_speaking, voice_activity_feed(&activity, pcm, (size_t)n / 2));
                 atomic_store_explicit(&s_level, voice_level_feed(&meter, pcm, (size_t)n / 2), memory_order_relaxed);
                 atomic_store_explicit(&s_envelope, meter.envelope, memory_order_relaxed);
                 atomic_store(&s_heard, gate.heard);
@@ -93,6 +96,7 @@ static void capture(void *unused)
             }
             audio_capture_stop();
         }
+        atomic_store(&s_speaking, false);
         atomic_store_explicit(&s_level, 0, memory_order_relaxed);
         atomic_store_explicit(&s_envelope, 0, memory_order_relaxed);
         atomic_store(&s_recording, false);
@@ -225,6 +229,7 @@ bool pro_rec_start(const char *agent_id, const char *lang, const char *upload_id
     s_produced = s_high_water = s_read_max_us = 0;
     voice_buffer_init(&s_buffer, s_storage, BUFFER_BYTES);
     atomic_store(&s_heard, false);
+    atomic_store(&s_speaking, false);
     atomic_store(&s_level, 0);
     atomic_store(&s_envelope, 0);
     atomic_store(&s_stop, false);
@@ -274,5 +279,6 @@ bool pro_rec_active(void) { return atomic_load_explicit(&s_active, memory_order_
 bool pro_rec_recording(void) { return atomic_load(&s_recording); }
 bool pro_rec_mic_tried(void) { return atomic_load(&s_mic_tried); }
 bool pro_rec_heard(void) { return atomic_load(&s_heard); }
+bool pro_rec_speaking(void) { return atomic_load(&s_speaking); }
 unsigned pro_rec_level(void) { return atomic_load_explicit(&s_level, memory_order_relaxed); }
 uint32_t pro_rec_envelope(void) { return atomic_load_explicit(&s_envelope, memory_order_relaxed); }

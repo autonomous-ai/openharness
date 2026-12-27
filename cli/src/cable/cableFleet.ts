@@ -10,6 +10,7 @@ import {
   watchDialArrivals, type DialPort,
 } from './serial.js'
 import { isUsbConsoleUser } from './usbConsoleUser.js'
+import { createDisplayWake } from './wakeDisplay.js'
 import { errorKind } from '../lib/log.js'
 import { askLine, glassLine, type AskKind, type CableSession, type CableHost, type CablePort, type DialStatus, type PortOpener } from './cableSession.js'
 import type { DialLog } from './dialLog.js'
@@ -164,6 +165,7 @@ export class CableFleet {
    *  lost and back may have missed a lock or an unlock. Held in memory only: a devices process that restarts starts with
    *  none, and the Desktop posts the state to it again (#5553 PR 3). */
   private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
+  private readonly wakeDisplay = createDisplayWake(() => this.canUseUsb(true), line => this.host.log(line))
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
               private readonly logs: string, private readonly Log: typeof DialLog,
@@ -403,6 +405,7 @@ export class CableFleet {
           if (key === 'onDialAttached') return attached
           if (key === 'onDialGone') return gone
           if (key === 'glassState') return () => this.glass.state
+          if (key === 'wakeDisplay') return this.wakeDisplay
           // Counts, untagged: the proxied log would name the dial by its chip's MAC.
           if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
           if (key === 'asked') return (ask: AskKind | undefined, outcome: 'sent' | 'refused') => this.host.log(askLine(ask, outcome))

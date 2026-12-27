@@ -95,6 +95,11 @@ size_t heap_caps_get_largest_free_block(unsigned c) { (void)c; return 0; }
 uint8_t config_load_brightness(void) { return 220; }
 bool config_load_muted(void) { return true; }
 bool pro_settings_muted(void) { return true; }
+bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
+void audio_silence(void) {}
+bool audio_speaking(void) { return false; }
+unsigned audio_speech_level(void) { return 0; }
+bool pro_cable_chief(const char *op, uint32_t id) { (void)op; (void)id; return true; }
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "vi"); }
@@ -189,6 +194,7 @@ bool pro_rec_active(void) { return REC.active; }
 bool pro_rec_recording(void) { return REC.recording; }
 bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_heard(void) { return false; }
+bool pro_rec_speaking(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
 static void mic_opens(void) { REC.mic_tried = true; }
@@ -318,6 +324,13 @@ static void library_only(void) {   // an agent only the library lists: no pane, 
     pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5}};
     pro_app_library(lib, 1, 0, 1);
     pro_app_focus("lib-7");
+    render();
+    CHECK(top() == POD_V_TABS && !strcmp(U.nav.selected_key, "lib-7"));
+    const pod_hit_t *key = hit(POD_A_FOLLOW, (int)(pod_model_find(&U.model, "lib-7") - U.model.agents));
+    CHECK(key && !strcmp(key->id, "lib-7"));
+    CHECK(pro_app_touch(true, key->x + 40, key->y + 40));
+    now += 600;
+    CHECK(pro_app_touch(false, key->x + 40, key->y + 40));
     render();
     CHECK(top() == POD_V_AGENT);
     press();
@@ -716,6 +729,10 @@ static void card_for(const char *agent) {
     r.act = HT_NEED_VOICE;
     r.take = true;
     pro_app_needs(&r, 1);
+    if (top() == POD_V_TABS && !pod_ui_card_up(&U)) {
+        render();
+        tap(POD_A_NEED, 0);
+    }
     CHECK(pod_ui_card_up(&U));
     now += HT_NEEDS_DEAD_MS;
     render();

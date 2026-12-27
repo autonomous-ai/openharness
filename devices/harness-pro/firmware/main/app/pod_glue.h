@@ -25,6 +25,10 @@ typedef struct { const char *id, *name, *engine, *machine, *host; uint8_t caps_o
 
 typedef struct {
     pod_model_t model;
+    const char *chief_op;   // one local action, taken on this touch after the app unlocks
+    uint32_t chief_id, down_proposal, down_focus;
+    uint32_t talk_after;   // allow a second tap on amber before opening the microphone
+    bool second_tap;
     pod_nav_t nav;
     pod_out_frame_t frame;       // the hits of the last rendered scene
     // The swarm frame the model was last built from. Tab membership holds roster indices, so a roster change
@@ -45,8 +49,6 @@ typedef struct {
     uint32_t seen_revision;
     uint32_t clock_stamp;
     bool started;                // the start (pod_ui_start) is over for this link: it ran, was disarmed, the person touched or pressed, or a host focus landed
-    bool fresh_swarms;           // swarms have arrived since this link came up (the start never acts on the previous link's retained roster)
-    bool room_lost;              // the last drop closed a room for Home: the next link does not start
     bool rows_moved;             // this contact scrolled at least one row (the Inbox's swipe up goes back only when it did not)
     bool dirty;                  // a change the model's revision does not show (the notice)
     // The one-line notice under the status bar (a refused start, say).
@@ -106,7 +108,7 @@ typedef struct {
     bool touched;
     uint32_t last_touch_ms;
     // The rest screen (#5465, #5553): until a change (pro_app's noticed()), a touch, the dark or a card in its place.
-    bool rest;
+    bool rest, waiting_for_host;
     char pending_focus[ID_MAX];
     uint32_t pending_focus_ms;
     // A pick (POD_A_PICK_APP), or an app the Mac brought to the front over another app's room (pod_ui_apps), whose ring is
@@ -174,7 +176,7 @@ pod_out_t pod_ui_recap(pod_ui_t *, const char *id, const char *recap, bool resto
 pod_out_t pod_ui_apps(pod_ui_t *, const pod_app_t *rows, int n, const char *shown, uint32_t now_ms);
 pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);
 
-// The host's focus moved to an agent (cable `focus`): show it (pod_nav_follow). Not while TALK is on top, nor within
+// A host focus highlights a Live key and leaves Notices in place. In a room, follow unless recording or within
 // POD_FOLLOW_QUIET_MS of the user's own touch (they are driving; that focus is dropped). An agent the model does not
 // know yet is kept for POD_FOLLOW_PENDING_MS and applied when it arrives. Never returns an effect (no AGENT_OPEN back).
 #define POD_FOLLOW_QUIET_MS 4000
@@ -182,15 +184,15 @@ pod_out_t pod_ui_apps_switch(pod_ui_t *, bool on);
 #define POD_FOLLOW_PENDING_MS 5000
 pod_out_t pod_ui_focus(pod_ui_t *, const char *agent_id, uint32_t now_ms);
 
-// The start, armed by a real link down -> up (pod_ui_link) unless that down closed a room: once swarms of this link have arrived, if the stack is at the
-// root (TABS) and tab 0 has agents, enter tab 0 on its first agent (POD_A_ENTER_TAB). It is device-local: no AGENT_OPEN
-// goes to the host (that message only moves the desktop's focused pane). Any other outcome ends the start for this link:
-// tab 0 empty, the person already elsewhere, a touch or the side button (pod_ui_navigated), or a host focus that landed.
-// True when it entered. Call after every model change. An update and a contact in progress: false.
+// Start on the live board immediately on link-up, independent of feed order.
+// A previous room, focus or user action wins. Starting is device-local and never moves desktop focus.
+// True when it entered. Call after every model change. An update and a contact in progress defer it.
 bool pod_ui_start(pod_ui_t *, uint32_t now_ms);
-// The person navigated (the side button): the start never runs over them, a pick's wait ends, and the press counts as a
+// The hardware input fired: the start never runs over them, a pick's wait ends, and the press counts as a
 // touch (a host focus and the next page wait out their quiet after it). Touches do this themselves.
 void pod_ui_navigated(pod_ui_t *, uint32_t now_ms);
+// Set a request aside or follow the board input after wake, cancel and update handling.
+pod_out_t pod_ui_back(pod_ui_t *, uint32_t now_ms);
 
 // The roster's second source, player.library. A sweep walks the pages: begin, one pod_ui_library_page per page
 // received (it feeds the rows and says where to go next), end. A sweep is due on link up, when the swarms change, and
@@ -302,6 +304,7 @@ bool pod_ui_take_changed(pod_ui_t *);
 // Where Recap drags are reported (NULL: nowhere) and which way the person's setting reads them. Cheap: call before each contact.
 void pod_ui_scroll_sink(pod_ui_t *, ht_scroll_emit_t emit, void *ctx, bool reversed);
 pod_out_t pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *changed);
+pod_out_t pod_ui_chief_tap(pod_ui_t *, uint32_t now_ms);
 pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
 
 // ---- the two asks (#5643): Status and Needs me, a hold on the pet away ------------------------------------------

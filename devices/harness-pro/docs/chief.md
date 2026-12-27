@@ -1,0 +1,293 @@
+# Harness Pro · Chief
+
+Talk to Harness to set priorities and brief the team. Chief signals a waiting decision in amber and speaks short answers. The computer runs the conversation in the existing device process. The session core stays unchanged.
+
+## Design
+
+For a voice reply on the leading question, the Pro passes the current numeric focus ID on the existing `@chief` recording. This ID is already shared with the Pro for the visible decision. Keeping the question and recipient in view lets the person dictate directly. The Mac verifies the selected question, previews an answer, and still requires **Send**. Only the normal accepted reply reaches the agent. No new storage or logging of questions.
+
+When the Mac puts Chief to sleep, a physical touch on its paired Pro can request a moment of display activity. The `wakeDisplay` control carries no user content. It is rate limited to one request per five seconds. Only the Mac session’s own return signal restores decisions and voice. The wake contact is consumed, so recording needs a fresh tap. Alerts never request a display wake. No new settings or saved data.
+
+1. The owner-provisioned relay key and device binding live outside the checkout in a private file on this Mac. The third prototype adds a separate private file for explicit preferences and daily totals, described below. A bounded conversation, draft, latest results and PCM buffers are volatile. A disconnect drops them. A lock stops playback and clears the conversation. Only accepted messages enter the recipient's normal transcript and retention rules.
+2. One conversation per connected Pro. Turn generation cancels outdated replies. A short-lived draft is bound to the actual recipient IDs and their displayed text. Only a fresh explicit touch can consume a proposal, once. No automatic retry of a send, no approval or keypress channel.
+3. Reuse the host's existing push for questions. The cross-machine library is read for a requested answer or confirmed delivery. Bound names, active and recent work, pending decisions and prior exchanges. No polling the model or reading terminal transcripts. Do not upload the entire team history.
+4. Exercise 100 workers, overlapping requests and reordered rosters. Measure first response, playback completion and transfer failures without text or names. Long replies fit in a bounded clip. The receiver acknowledges chunks. Speech must not monopolize the cable.
+5. Only a Pro advertising chief v1 or v2 can enter this path. Older firmware never receives these frames. The recorder uses its existing start, stop, discard and Deepgram path. The new destination cannot be submitted to another agent on an old host.
+6. Install the local CLI and firmware together. No database migration. Reinstalling a release CLI or removing the local credential removes model access. No credentials in the device. No changes to other computers.
+7. Only the configured Pro gets the chief on this signed-in computer. The existing fleet determines the visible agents and eligible actions. Provider requests use the configured Autonomous staging relay over HTTPS without redirects. On user turns the relay receives the spoken text, short masked context and recent conversation for Qwen, then just the spoken answer for ElevenLabs. Private context is never spoken proactively.
+8. The existing device service submits owner-confirmed text with its ordinary account, machine, capability and delivery checks. Agent output and model responses are data. A model does not get a shell, arbitrary endpoint or direct execution. No automatic approvals or group permission grants.
+9. Show a short error on transcription, connectivity or model failure. Keep text visible when audio fails. An ambiguous send is unconfirmed. Microphone input, changing the screen and locking the Mac interrupt speech.
+10. Target the USB Pro V3 and this Mac. All machines visible through the existing host are in scope. A second host needs its own provisioning. No listening in the background.
+
+## Using it
+
+- Blue is ready. Amber signals attention. Double-tap amber to hear the actual question or update. Hold for 550 ms to mute or unmute. When muted, the light is silver with amber sparks for a waiting request. Double-tap to read and swipe vertically through the questions.
+- Swipe left for **Live**. Tap a worker to start a voice note. Pause freely, tap the same tile or its arrow to send, or swipe up to discard. The recorder has a ten-minute cap. Only Chief speaks. The icon before All cycles through 3×3, 2×2 and 1×1.
+- Swipe right from Chief to **Today**. Tap Review for the first decision or Listen for a briefing. With a matching failure across available agents, “What would you do?” can suggest a worker and a reviewer. “Do it” opens the two-step preview for two minutes. Tap **Send plan** once to authorize both steps. The review message asks for read-only work. Each agent keeps its usual permissions. For instance, ask “Which decision frees the most work?” or “Do we have enough storage on this Mac?”
+- Tap the light once and talk. The ring moves with your voice. Pause for about a second and Chief answers. Tap the light to finish a question in a noisy room.
+- A spoken priority can start the conversation. The Pro opens a 20-second listening window after playback of the alert and again after each spoken answer. The light stays clear. A sideways swipe closes the mic and leaves Chief. Silence ends the turn without submission. Say “That’s all” or swipe up from the bottom to finish early. A greeting, a silent alert and a read-only briefing do not start a recording. Muted mode takes one question on a tap. A draft pauses the mic until **Send**.
+- Say “Tell me when Atlas finishes.” Chief brings back the result of a watched turn. Work you send automatically gets the same follow-up. A stopped turn or reported test failure takes priority. Swipe up from the bottom to clear a result. Watch by name again for another turn.
+- Ask “Who needs me?” to hear one replyable question at a time. Say “Next” to skip, “Repeat” to hear it again, “What would you do?” for a suggested answer or “Reply, …” to dictate. Short decisions like “Go ahead” also open a draft. Confirm each reply with **Send**. Chief follows its next result. Say “Stop reading” to end the round.
+- **Today** shows remaining usage and linked GitHub checks. Say “Watch CI” to follow open checks for up to 30 minutes and “Stop watching CI” to finish early. Locking the Mac or disconnecting stops the watch.
+- Tap an answer to interrupt and talk. Chief remembers up to four exchanges while connected and unlocked.
+- Say “Tell Delta to isolate the first failing check.” Or, after discussing one waiting question, say “Reply to Atlas. Wait for CI to pass.” Check the recipients and the entire message, then tap **Send**. Cancel to discard. A draft expires after two minutes.
+- A message can go to one to three uniquely named workers. One replyable card can take a reply. A changed or answered card cannot turn into a new task. A permission prompt, usage menu, ambiguous recipient or question with no voice route needs the original controls. Double-tap the light or open the worker’s question in **Live**.
+- Holding the light controls speech for this boot, separate from the alert sound. New requests are grouped over 3.5 seconds, with at least a minute between unsolicited spoken prompts. After a long lock, Harness can announce waiting decisions and flag less than 15 GB free on this Mac. No names, questions or answers in those announcements.
+
+## Pairing and scope
+
+The prototype requires the USB Pro V3 and the matching local development CLI on a signed-in Mac. The host reads the owner-only file `~/.config/harness/pro-relay.key` containing the paired device MAC and relay credential. This file stays out of the checkout and the firmware. A staging relay credential is for this prototype only. A release build needs per-owner provisioning, rotation and authorization. The development CLI stays pinned until replaced. Removing the credential and reconnecting the dial returns it to Team mode.
+
+The existing Harness service handles speech recognition through its Deepgram-first path. Qwen 3.6 35B answers on the Autonomous relay. ElevenLabs Turbo v4 uses Jade and returns 16 kHz mono PCM. The host checks one acknowledged 4 KiB chunk at a time and retries a missing acknowledgment once. The device holds up to 16 seconds in PSRAM. A touch interrupts playback. The screen retains the answer when speech is unavailable.
+
+On demand, the brief counts the visible roster and prioritizes 100 workers, 20 waiting items, six other notices and 12 recent results. Disk space comes from the connected Mac. Chief reads the tightest reported account window in use and checks linked GitHub pull requests through Harness. Live reports the coverage. Merged counts only include confirmed merges today in the observed set. A missing source remains unknown. The model proposes text only. The host checks eligibility, device capabilities and the original card again on confirmation. A message is limited to 104 characters and a combined recipient label to 56 characters and 79 bytes. A single rewrite can shorten a draft. A tapped reply can only use its original card. The glass withholds **Send** if the full draft cannot be shown.
+
+## Try the branch on a test Mac
+
+Use a signed-in Harness Mac with its own provisioned Pro and relay access. The private file above is a JSON object with string fields `mac` and `key`. Set permissions to 0600. Never add this file to the checkout or copy another tester's credential.
+
+From the repository root with CLI dependencies installed and ESP-IDF 5.5.4 active, build both halves together. The flash script checks the attached board against its V3 allowlist and restarts Harness. A different test unit needs its own verified board entry. For a port other than the default, set `FLASH_PORT` to the device shown by `harness hardware list --json`.
+
+```sh
+(cd cli && ADAPTER_VERSION=0.7.99-dev.chief16 npm run bundle)
+make install-cli ARGS='--no-build --no-restart'
+cd devices/harness-pro/firmware
+idf.py -B build-chief -DPROJECT_VER=0.1.63-chief14 build
+bash scripts/flash.sh --build-dir build-chief
+```
+
+To try the gestures without credentials or hardware, run `PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh` from the firmware directory. The replay uses synthetic messages and never sends a real prompt.
+
+## Local verification
+
+From `cli/`, use `npm test -- src/cable/chief*.spec.ts src/cable/cableHost.spec.ts src/cable/cableSession.spec.ts src/cable/voiceSegments.spec.ts src/cable/voiceStream.spec.ts src/architecture.spec.ts`, `npm run typecheck` and `npm run test:e2e -- e2e/dialChief.e2e.ts`. The isolated daemon negotiates the paired Pro with a disposable credential. Cable tests replace network traffic and recipients.
+
+From `devices/harness-pro/firmware/`, run `bash test/run.sh` with the ESP-IDF host test dependencies. The Pro simulator drives the same C code as the glass, including touch, the speech meter, pause detection, packet acknowledgments, lock and wake, and a double tap on **Send**. The speaker tests exercise the shared codec and interrupt path. Run the two font baselines with `test/golden.sh --check` as in the firmware guide.
+
+## Design for the second prototype
+
+The Chief follows one live issue and returns when a delegated turn ends. This is a Mac device component using the existing cross-computer notices, turn events and account library. No new service or core record.
+
+- Only the paired Pro can receive a focus card. Event changes carry a local version, a short masked preview and an optional existing notice ID. The card with the most urgent reported obstacle wins. An item under a finger cannot be exchanged for another. The original question opens on the Pro. A reply is a reviewable draft until the person taps Send.
+- Merge bursts. Speak brief, category-specific advice or a result count on a fresh event, independent of the ordinary chime. Do not read private text aloud spontaneously or send a background prompt to the language model. A new answer never covers a recording, pending confirmation or held touch. Silent keeps the visual feed.
+- A single timer handles reminders and a ten-minute Later. Work that is already unblocked retires the reminder. Only a deliberate question, brief or draft request sends masked work context for reasoning. Voice watches and successful sends follow named workers for the next result on this connection. Count a turn only once even if both a summary and a completion arrive. Show a failed last test run when the host supplies those counts. The count does not measure passing checks or merged changes.
+- The desk keeps bounded volatile state. Clear private previews and speech on lock. While locked, keep bounded watch IDs and numeric turn outcomes. Drop names, recaps, drafts and conversation text. Names are looked up on return. Rebuild current issues from Harness on wake and drop the session on disconnect. One person's changes on another computer retire stale questions through the normal needs feed.
+- Measure batches, delivery and latency without personal identifiers. Exercise a 100-worker burst, a stale card, an answer from elsewhere, a watch, a failed check, voice interruption, sleep and a physical speaker check. No permission or quota control is operated by model output.
+
+
+## Prototype verification · December 27
+
+- Paired build on macOS and ESP32-P4 v3.2, CLI `0.7.99-dev.chief2` with firmware `0.1.63-chief2`. The new priority frame uses the existing chief v1 link. All four flash segments passed readback verification.
+- A synthetic burst of 100 ordinary completions sent 100 priority frames before batching and one afterward. Immediate attention and watched results follow a separate path. Device notices keep working with the ordinary chime muted.
+- Host typecheck, 1,300 tests across Chief, cable sessions and architecture, and the isolated device daemon pairing test passed. Firmware host tests passed, including 1,100 recorder trials, the touchscreen simulator and both sets of 1,068 existing reference screens.
+- Test speech went through the configured recognition service, Qwen and ElevenLabs with a simulated Pro, 100 fictional agents and an in-memory recipient. Two voice inputs led to one reviewed delivery, then a failed test report and its spoken explanation. No live work was assigned.
+- On the physical unit the speaker driver reported all 35,840 samples of the greeting played, with no transfer retry. The Mac locked the screen after pairing. The microphone and room acoustics for this build were not measured on hardware.
+- The two hardware heartbeats at 61 and 121 seconds showed one corrupt packet in the first minute and no further increase across 645 more frames. There were no message errors, sequence gaps, dropped transmissions or app resets in that interval.
+
+## Design for the third prototype
+
+The paired Pro gets a Today view. Its Mac owns the record for the physical device. Work from every computer visible to the signed-in device service contributes to the same view. Another owner's Pro must never inherit this person's preferences.
+
+1. Keep one current priority, one communication preference, a daily token warning threshold and today's aggregate counters. A spoken “forget my preferences” erases the preferences. Replace the counters at local midnight. Keep no audio, transcripts, recipient list, messages or raw usage events on disk. A short in-memory window compares recent turns. Clear private content and pending instructions on lock or disconnect.
+2. The paired component writes one versioned, owner-only file next to its private pairing file. Serialize atomic replacements. Only persist explicit choices, and debounce numeric totals. On failure show a local warning. Never report a failed save as remembered.
+3. Read at attach. Reuse the existing per-turn test, successful commit and token counts. A passing test report, a commit and a deployment are different things. Never infer money, hosted checks, remaining provider quota or production delivery from local counts. Include a small masked preference and summary only with a requested answer. The language model cannot set a preference or approve an action.
+4. Keep at most 100 tracked workers, 20 current questions, 24 reports, one scheduled review and a bounded recent window. At 10x volume prioritize a shared blocker once. Record totals, latency and replay counts without names. No background model requests for triage.
+5. The Today frame is additive. Older companions keep the basic conversation. Restore visible state after a gap without replaying a send. An active microphone, human confirmation or focus interval inhibits unsolicited speech. A short focus interval ends in a grouped catch-up.
+6. No migration or core changes. Previous builds ignore the new file. Removing it resets this device’s preferences and counters.
+7. A person can explicitly name a worker and a reviewer. Show both steps and exact instructions before a tap authorizes them. One fresh worker turn with positive test evidence and zero failures can release one read-only review request. On uncertainty, cancellation, lock, timeout, stale identity, other pending questions or a failed test, withhold the review. No shell, merge, deployment, destructive action or permissions on this path.
+8. Existing host identity, visibility, send and reply checks apply. Device events carry no credential. Raw workspace content is never volunteered aloud.
+9. The display names the current condition and intervention, including when a review could not start. No retry of uncertain deliveries. A new priority can arrive during conversation without taking the current touch.
+10. Target this Mac and USB ESP32-P4 V3. Verify isolated host logic, turn ordering, simulated touch and audio, both font baselines, actual relay turns with fake recipients, flash integrity and post-boot telemetry.
+
+
+## Chief 3 verification · December 27
+
+On the paired Mac the local CLI is `0.7.99-dev.chief3`. The attached ESP32-P4 v3.2 reported `0.1.63-chief3` after the USB installer verified all four segments. The Mac retains the prior build. This is a local prototype.
+
+- The host typecheck, 1,396 tests across the five suites above and the isolated pairing test passed. The firmware suite passed, including the touchscreen simulator and 1,100 recorder trials. Both sets of 1,068 reference screens passed.
+- A 720 ms “Do it” recording used to end before reaching recognition. The new short-reply test passed, along with silence and tap rejection. The short recording also worked through both the streaming and fallback speech paths.
+- Two matching failures in a simulated team of 100 produced one recommendation. The Pro simulator showed both messages. One tap sent the first instruction. A passing report released the second. The reviewer's failed checks came back on the glass with a spoken explanation. This used generated speech, real providers and in-memory recipients. No live agents received test work.
+- A separate run deliberately dropped the frame for a scheduled review. The simulator requested a fresh snapshot, restored the pending review once and recorded exactly two actions, one to each intended recipient.
+- Before account attachment the Pro accepted 71,680 bytes of greeting audio without a retry. The driver reported 35,840 samples played. An isolated USB burst of 1,536 frames (391,530 bytes) returned all 64 receipts, the slowest after 13 ms. No resync during the burst.
+- During the live reconnect the Pro recorded three corrupt frames and four sequence gaps. The host saw three resyncs and one receipt timeout. From the 60 s heartbeat through 182 s, another 1,139 frames arrived with no further gaps or corruption. A longer working session, the room microphone and interrupt timing during real work remain unverified.
+
+## Design for Chief 4
+
+Make the next interruption a decision. Let the person ask what merged, where checks failed or which provider has capacity without a dashboard open.
+
+1. On a paired, awake Pro only, use the existing owner tool transport to read the active team’s account windows and linked pull requests from Harness. Only the machine that owns a working folder resolves its branch. Check a bounded set of links via its Projects service, which enforces ownership and reads GitHub as that person. Treat a merge and a production deploy separately.
+2. Start on wake or attachment, then coalesce work events. An explicit refresh or voice query can ask sooner. Bound hosts, candidates, pending checks and simultaneous reads. Coalesce concurrent reads. No timer polls an idle team. Age out stale readings. Cancel on lock, disconnect or timeout. Partial coverage is visible.
+3. Account labels, machine and worker identifiers, titles, URLs, folders, raw account reports and credentials stay out of new files, logs and speech. Only provider totals, a conservative remaining percentage for the tightest window in use, its reset, check counts and aggregate outcomes reach the glass. Local code answers direct status questions. Requested briefings can use the same compact facts. No new server, core request, analytics stream or write to GitHub.
+4. Deduplicate by PR URL for the team, separate counts for failures, pending checks and confirmed merges today. A PR lookup failure cannot count as passing, a commit cannot count as a merge, and a missing reading cannot count as spare quota. Use current status for each new answer. No approval, account change, merge or deployment follows from an observation.
+5. Record aggregate observation duration and partial reads without identifiers. Validate on macOS and the USB ESP32-P4. Test the live daemon read independently of generated speech and simulated recipients. Check stale answers, a dropped packet and an incoming interruption under lock.
+
+### Learning when to interrupt
+
+The existing private, per-Pro preferences file may keep small numeric scores for the routine categories result, pace and token target. A deliberate Later on a routine issue is a negative signal, a request to explain it is a positive one. Dismissing a completed result with Done is neutral. A sufficiently deferred category stays visible and stops interrupting by voice until engagement. Questions, CI, failures, disk space, account limits and direct replies are outside this learning. Forgetting preferences resets the scores. No individual action history, times, worker or project identities are saved for this feature. No learned preference grants authority to send, approve or modify work.
+
+### Following live checks
+
+“Watch CI” explicitly follows the pending or failing GitHub checks for up to twelve verified, open pull requests already linked to the visible team. The watch retains only the selected URLs and their check states in memory. Each change can produce one aggregate result, checked against the same URL on the owner machine. A vanished link, missing report or unreported test run cannot make a watch go green. It never sends instructions or alters GitHub. Voluntary checks stop on cancellation, lock, disconnect or after 30 minutes. While a watch is active, the device reuses work-event reads and checks in at most once every two minutes in their absence. A direct status question can refresh sooner. The status line and speech use counts only.
+
+### One conversation for a queue
+
+“Walk me through my questions” starts a short spoken session for up to 20 replyable cards. Only on this explicit request does Chief read the selected masked question through the configured speaker service. “Next” moves past it with no send. “Reply, …” puts just those words into a draft for that card. Recheck identity and the unchanged question at the physical Send tap. Follow a confirmed reply with the next question in the same conversation. No new permission or automatic recording. Discard the in-memory queue on lock, disconnect, dismissal or two minutes of inactivity. No content or new persistent records for this feature.
+
+### Design for a continuous round
+
+Keep the name and question in view until the person has answered. The authenticated USB answer carries the masked question, name and count described below. Only the volatile view holds them. A preview pauses the microphone. Each card needs one touch to send. After the result or next question plays, continue an existing conversation. A send outside a conversation never starts one. Check the firmware with two simulated recipients, voice and touch.
+
+## Chief 5 verification · December 27
+
+- The initial host test kept an old top card during the second answer. The initial firmware replay dropped the question when the mic opened, then ended Chat after Send. The new three-question test and held-chat replay cover those behaviors. Single-tap requests remain single turns.
+- On macOS, 1,993 host tests across 11 suites passed, along with the TypeScript checks and isolated daemon pairing test. Both font runs matched 1,068 screens each. New question, draft, listening and follow-up screens were also checked in the simulator.
+- Using Deepgram and ElevenLabs with a synthetic 100-worker roster, two waiting questions produced one spontaneous announcement 60.4 seconds after the greeting. No listening or send followed the alert. One hold started a round, two taps sent two separate replies and the mic closed. Seven audio clips used 180 acknowledgments. The first spoken question took 4.56 seconds, down from 6.4 seconds in the previous paired replay. Timing includes variation in synthesized speech.
+- A second pass used Qwen for a recommendation and a free-form decision. The preview showed the intended worker both times. A third pass mixed a successful result with a failing one. Chief put the failure first, announced one recommendation and never opened the mic. No test message went to a real worker.
+- An independent signed-in read found linked pull requests and account windows with partial coverage. The voice replay read simulated quota, began watching checks and surfaced a passing result without a model call. The two-step handoff replay released review after a passing test report and surfaced the reported failure in review.
+- This Pro V3.2 runs `0.1.63-chief5` with the local Mac CLI `0.7.99-dev.chief5`. Readback hashes matched on all four segments. Before account attachment the device accepted a 71,680-byte greeting over USB with no retries and reported 35,840 of 35,840 samples written in 2.51 seconds. An isolated 1,536-frame transfer returned all receipts, the slowest in 14 ms.
+- Live reconnect produced six receipt timeouts and 12 resync log entries in the first minute. The board counted 13 sequence gaps and six corrupt frames. From 61 to 122 seconds the same connection received another 428 frames without another gap, corrupt frame or timeout. Chief entered sleep on Mac lock. The test verified driver output. Room acoustics, a live voice through the physical microphones and full-day interruption timing remain unverified.
+
+### Design for an actionable shared failure
+
+When a fresh shared CI failure leads an alert, check the current Harness roster locally, once for the group. Use the same eligibility rules as the requested two-step recommendation. Only offer “Do it” if both roles are available. The public cue contains a count and the proposed roles. No worker name, check text, background model prompt, new persisted record or target change. The existing two-minute proposal is local and volatile. “Do it” shows both messages. Only the physical **Send plan** tap can start a fix, with review still dependent on a fresh passing test report. Interrupting or locking while looking up a pair cancels the announcement.
+
+## Chief 6 on the paired Mac
+
+The 100-agent speech replay took one “Do it” from the first alert to a two-step preview without a briefing or language-model call. Only the Send plan tap authorized work. The reviewer received a request after the first worker reported 50 passes. A review failure returned to the Pro. Shortening the spoken prompt and naming the tap brought the alert from 7.44 to 6.48 seconds in this replay. The combined run passed 2,026 tests across 12 suites, type checking and isolated pairing. Host 0.7.99-dev.chief6 reconnected to Pro firmware 0.1.63-chief5. No real tasks were sent.
+
+### Design for a spoken follow-up
+
+Answer questions about the latest authorized plan from observed delivery and turn events. The person should hear who is waiting on whom, whether the request was delivered and what happens next. Keep one bounded response and the current reviewer reference only in this connection, clear on lock or disconnect and replace on the next plan. Use only names and test counts already visible to this person. A direct question may send the short answer to speech synthesis. No roster, prior conversation or worker output goes to the language model for this answer. A request sent to review does not prove the review started, passed or shipped. No extra actions or polling.
+
+### Follow-up verification
+
+The 100-worker replay initially sent both status questions to the model and gave it identical inputs for sent, queued and unconfirmed reviews. With the new local response, both questions used zero model calls in all four states including a held review. The simulator also verified the running, finished and failed review text in **Today**, on reopen and in the spoken reply. A green test report alone never claims an approval. An end-to-end synthetic voice replay went from the grouped cue to “Do it”, confirmed both steps with one tap and asked “Where did we land?” The result identified the reviewer and two failing tests with no additional dispatch or model call. Only in-memory recipients received those requests.
+
+On this Mac the 0.7.99-dev.chief7 CLI reconnected to the same 0.1.63-chief5 Pro firmware. Type checks, 2,057 host tests and the isolated pairing exercise passed. No additional firmware flash was required. The on-device speaker driver and simulated conversation were exercised separately. The user's physical microphone and the sound in the room are still unverified.
+
+### Design for returning to work
+
+Use the same first card and one short spoken next step when Focus expires or the owner unlocks the Mac. Count turns finished during the break and decisions still open. A spoken question round starts only at the person's request. A ready shared fix keeps its two-step offer. Speak only counts, categories and actions, with a low-storage reminder when needed. Keep one temporary count on the Mac for the duration of Focus. Reuse local turn and question events and the existing speech connection. No new device fields, background model request, polling or stored records.
+
+### Design for one decision at a time
+
+An explicit Explain tap or “What would you do?” about one failed run can use its existing result and worker identity locally. Quote only observed test counts, never infer the cause. Offer the existing “Do it” preview to request a fix and retest from that same available worker. Recheck the issue and recipient at the preview and the tap. Start work only on physical Send. Use the existing temporary suggestion, review and result tracking. For an answerable question, “What would you do?” uses the same one-card draft path as a spoken walk. Keep unrelated workers and their questions out of that request. No new stored data or provider.
+
+### Design for reporting a result
+
+A completed watched turn can arrive behind a question Chief already announced. Use the latest observed test counts for that worker if the run reported positive passes and zero failures. Combine the result and the still-open decision in one spoken cue. No personal names, worker text or extra alert. Do not call a commit, release or approval complete. Answer a direct follow-up about an authorized solo fix from the same in-memory delivery, start and end signals already used for reviews. Discard the reference at lock or on replacement. No new storage, provider, listener or timer.
+
+### Chief 8 verification on the paired Mac
+
+- Two failing return tests reproduced a generic unlock and missing progress after Focus. The same 100-worker, 25-minute replay now announces four completed turns, one pending decision and the next action 3.5 seconds after either return. A test failure leads with Explain. A stopped turn leaves the question in front. The four tap and spoken paths reached the intended card.
+- The original advice test included 100 workers when one was on screen. The new spoken question trial used Deepgram, a single Qwen request containing one worker and one question, and ElevenLabs. The synthetic recipient accepted the message only after Send. The second question stayed open. The firmware replay used three clips and 71 acknowledgments.
+- In a separate live voice-service replay with 100 synthetic workers, Explain reported one failure and five passes. “Do it” opened one preview. A tap sent the fix. The original alert after a passing rerun only said another update was waiting. Now Chief reports six passing tests and offers the remaining decision together. “Where did we land?” named the worker and “Who needs me?” reached the other question. Seven clips, 261 acknowledgments, one simulated send, zero language-model calls. No unrequested recording or real recipient.
+- Fourteen follow-up simulations passed, including the four previously failing return paths. Missing counts, a failing run and a different worker's passing tests did not produce a false pass for the worker in question. On macOS, 2,071 tests across 12 suites passed, along with type checking and the isolated daemon pairing test. The installed host 0.7.99-dev.chief8 matched the build and reconnected to the attached 0.1.63-chief5 Pro. The firmware did not change. Full conversations used simulated mic input. The sound in the room is unverified.
+
+### Working count on large teams
+
+The Pro receives the roster six workers at a time. The end of a USB write used to reset the offset even after the next page request had arrived. The Mac replied with the first six workers again and the Pro ended the sweep. In the failing test, request 8 asked for offset 6 and got offset 0. The reply now begins at worker 7. An older write cannot rewind a newer request. No change to the message format, stored data or polling rate.
+
+In the same synthetic host and firmware replay with 100 workers, the header changed from a final six working to 100 working. The device requested 17 pages for the completed sweep. Five checks produced the correct final counts of 6/6, 20/20, 6/20, 24/100 and 100/100 active. During a slow transfer the display can still show a partial count until the other pages arrive.
+
+### Chief 9 verification on the paired Mac
+
+Type checking, 2,072 host tests in 12 suites and the isolated pairing test passed. The full fix, rerun, recall and next-question replay repeated with 260 audio acknowledgments, seven clips, one simulated recipient and no language-model calls. The Mac now runs 0.7.99-dev.chief9. The CLI and notification bundles matched the installed files. The attached 0.1.63-chief5 Pro appeared online and available after the restart.
+
+A separate firmware simulation with 30 simultaneous questions exposed a remaining display limit. The Pro retained 20 questions. In the partial and card-only feeds Today counted some waiting workers as working. The first retained question still opened and the cue did not start the mic. The five working-count checks above used working, idle and offline statuses. They do not cover a queue of 30 concurrent questions.
+
+### Design for the full spoken queue
+
+The 20 rows in the device inbox can be a small part of the team. Only when the owner asks “Who needs me?” on a Chief v2 Pro, read the existing account list of open questions before the dial's display limit. Keep the existing eligibility, priority, deferral and reply checks. Cover up to 100 distinct replyable questions, one per worker, oldest first within priority. Preserve that order for the round, skip resolved requests, and leave new arrivals for the next round.
+
+The Mac holds the round in memory. The Pro receives one question, one count and at most one preview as before. On v2 the remaining count may reach 100. The user still confirms each message individually. The original question and recipient must be current when a reply is drafted and confirmed, even when that question has left the tray. Only the named card is sent to the language model for a recommendation. Clearing, locking or disconnecting drops the conversation. No new storage, service, microphone triggers or polls. Ordinary notices, the 20-row tray and v1 devices keep their existing scope.
+
+### Design for a natural second turn
+
+One tap on the light starts the conversation. A brief clipped pulse when the mic opens can keep the visual meter high for a second. Detect speech separately. During the first 180 ms, reject heavily clipped blocks for pause detection and count clean speech immediately. Forward all original samples to the existing speech service during listening, including the quiet lead-in. Store no new audio. After sustained speech, allow a pause of 1.05 s plus the detector’s short release. Let playback finish before reopening the mic. Allow 20 seconds of quiet plus 150 ms for a word starting at the deadline. Abort a quiet turn without requesting a response. A complete spoken sign-off routes locally on the Mac after recognition and returns the Pro to the pending decision without a farewell or a new recording.
+
+### How to find friction on every pass
+
+Start with the person’s goal and both hands busy. Try it from the glass and the spoken prompts alone. Record taps, repeats, time from a pause to a reply, missed words and unexpected mic starts. Count a touch to authorize a send separately. The normal conversation needs one wake tap, zero follow-up taps and zero touches to leave. Never count a simulated opinion as user feedback.
+
+Replay the worst interruption in `firmware/test/test_pro_sim.sh` before fixing it. Keep that test, review the rendered screens and repeat with generated speech and simulated recipients. Compare against the previous build using only timing and counts. The local firmware suite runs the hands-busy replay on every pass. Check the installed pair separately. Never record a room for testing.
+
+### Conversation checks on the paired Mac
+
+- The original replay reproduced a blank follow-up after a clipped 80 ms pulse. With the new detector the same pulse alone discards the turn at 20.15 s. No utterance is submitted. The first version also lost an immediate 250 ms answer and speech starting at 19.95 s. Both are now submitted on the first and second turns in the firmware simulator. Five successive long pauses renew the window past 90 seconds with one wake tap.
+- With 100 simulated workers and generated speech through Deepgram and ElevenLabs, “Who needs me?”, “Next” and “That’s all, thanks” took one touch and sent no work. Both immediate and delayed follow-ups reached the second question. A separate replay used two deliberate Send touches for two simulated recipients and closed after silence. These tests bypass the physical mic and speaker.
+- On this Intel Mac the audio processing loop took 0.035 μs of CPU per 10 ms block before the detector and 0.120–0.126 μs with it, across 100,000 blocks per pass. This measures host code. The Pro capture task consumes the same blocks.
+- The original speech detector stayed open on a synthetic room with 20th and 90th percentile frame levels of 150 and 266, taken from numeric diagnostics. Raising the mean amplitude threshold to 275 kept both noise-only cases quiet and completed three speech cases in 100 runs each. A subsequent generated three-turn replay with the same background and an 80 ms clipped pulse before “Next” passed through the speech services. No room recording was used.
+- Type checking, 2,368 tests across 13 host suites and isolated pairing passed. Each font matched 1,068 baseline screens. The new Chief screens were examined separately in the simulator. The full firmware host suite passed, including 1,100 recorder clips.
+- The USB Pro reported `0.1.63-chief7` with local CLI `0.7.99-dev.chief10`. All four writes verified. Nine consecutive submitted Chief questions received nonempty transcripts and full spoken replies. The eight measured automatic mic starts were 214–265 ms after playback. Median time from the end of capture to the estimated start of playback was 2.315 s, excluding the pause detector. This uses completion timestamps and sample counts. It does not measure answer quality.
+
+### Design for Chief and Live
+
+The light stays centered while Chief listens, thinks and answers. The host keeps the recipient and question for a spoken follow-up. A spoken answer moves the light. Text is reserved for silent playback, a missing clip, an error or a message that needs review. The first tap on a Live tile records a voice note. The second sends it. Chief alone speaks and still previews assignments before sending.
+
+### First-use review for every Pro build
+
+From the firmware directory, run `PRO_REVIEW_DIR="$(mktemp -d)"` and then
+`PRO_REVIEW_DIR="$PRO_REVIEW_DIR" bash test/test_pro_sim.sh`. The replay writes unlabelled 720 × 720 frames to that directory. It uses synthetic conversations. These frames come from the firmware compositor. No device, provider access or real recipients are needed.
+
+Review the frames before reading the implementation. Give the second reviewer only a goal. Can they identify the first decision, answer the right person, find an idle favorite, send the next message, check remaining usage and get back to Chief? Compare the number of touches and page changes with the previous build. Flag every repeated instruction, uncertain recipient, hidden way back, competing choice or dead control. Fix the highest-cost hesitation, preserve its failing replay, then rerun the sequence. Test synthetic speech separately from physical interaction and record the difference.
+
+### Paired Pro review on December 27
+
+- The first independent review found that three dots hid the destinations. The chart and grid now double as shortcuts. A floating question looked like it belonged to the wrong tile. Each question now appears on the correct tile, and stays with the name during a voice reply. A second pass found a dead back arrow while recording. A live meter takes its place.
+- Live runs one direct message per tap. A simulated 100-worker team started with two recent opens at positions 77 and 92 in the input list. Both appeared first. One swipe and two taps delivered two real speech transcriptions to two simulated recipients. The order stayed fixed through both receipts and updated on the next visit. Zero worker windows opened.
+- One tap started a three-turn conversation with generated speech, simulated room noise and an 80 ms opening burst before the second utterance. Speech stopped the conversation on the third turn. A separate run confirmed two question replies with two deliberate approvals, then timed out in silence without a third submission. No test messages went to real workers.
+- On the Mac, three 50-frame passes of the same 100-worker fixture took a median of 479 µs per full raster on the unpaired grid and 433 µs on the paired grid. Median scene builds took 21 and 19 µs. Best 24-row strip runs took 359 and 369 µs respectively. Replacing the repeated circles of the back arrow with two triangles reduced paired drawing commands from 124 to 91.
+- Installed CLI `0.7.99-dev.chief11` on the paired Mac and firmware `0.1.63-chief8` on its USB Pro V3. The CLI type checks, 2,377 tests in 13 suites, the bundled Chief end-to-end test and the firmware host suite passed. Both fonts matched 1,068 golden frames each. The paired walkthrough adds the 30 separate frames above. The bundled device image passed all four write verifications.
+- The backend reconnected with 20 available agents. At 181 seconds the Pro reported 1,503 received frames with zero sequence gaps, corrupt frames or malformed messages. The display slept on lock. The microphone, speaker and physical touches after this installation have not been evaluated in person.
+
+### Returning to a decision
+
+- On the paired Mac, system sleep was off and display sleep was set to ten minutes. macOS still reported the session unavailable during display sleep. The old firmware could appear ready, collect speech, then show a connection error. After the change, the first touch on sleeping glass requests display activity. A separate tap starts voice after the computer reports that the session has returned. A touch held across that transition stays consumed. An incoming alert wakes only the Pro and reveals no agent text. The session keeps its Live ordering.
+- Five simulated turns with a 19-second pause kept the previous answer visible while the next sentence was spoken. Short spoken facts can use separate lines so a reset time stays together. A question being answered stays visible even if another question takes first place.
+- A 100-worker replay used generated speech and simulated room noise with live transcription and synthesis. After four completed turns away, “What did I miss?” yielded the count, the first agent and their question. A spoken answer opened the matching preview without a second tap. Another replay used two simulated confirmations and allowed the final 20-second window to expire without sending silence.
+- Three 50-frame passes on this Mac measured median scene build times of 5 µs for listening, 14 µs with a spoken answer visible and 10 µs with a question visible. Full rasters took 132, 174 and 170 µs respectively. These are host measurements. Touch, simulated display requests and room audio in these tests were programmatic. They do not exercise the physical panel or a real macOS wake.
+- Installed CLI `0.7.99-dev.chief12` with firmware `0.1.63-chief9`. The cable reconnected after all four flash hashes matched. At 181 seconds the Pro reported 1,565 incoming frames, two corrupt frames and two sequence gaps, unchanged since the first minute, with zero malformed messages and no crash.
+
+### Dictating a reply
+
+The single action on an answerable card is **Reply**. A tap on the light remains a general conversation. A tap on **Reply** starts the same microphone with the visible question pinned. The question and recipient stay on screen while talking. Chief can suggest a response on request. Plain dictation opens a preview with the transcribed wording. The current confirmation is still necessary. If another question becomes more urgent during dictation, it cannot take over the reply.
+
+- The old replay failed to keep the selected question on screen and did not open a microphone on the bottom action. The updated replay tested replacement during a tap, replacement during recording, dictation, cancellation, the general conversation, and the two-step plan. All 33 frames passed with both the simulator and the image’s font. The two font baselines each matched 1,068 screens. Both cable configurations passed 2,453 checks apiece. App, voice and screen tests passed.
+- In a synthetic 100-worker replay a full sentence initially went through the general model, which the test blocked. After the change it appeared verbatim on the preview without a general model call. The mock recipient received those words only after **Send**. A separate replay verified the count and question after returning to work. Only generated test voices and synthetic tasks were used for the provider checks.
+- On macOS the broader 15-suite run passed 2,522 tests. A final change kept the focus ID through transcription. The 283 focused tests, final type check, bundled end-to-end test and the two voice replays passed after that change.
+- Installed CLI `0.7.99-dev.chief13` and Pro V3 firmware `0.1.63-chief10` on the paired Mac and board. All four writes passed their hash checks. The Mac reported the Pro attached with 20 agents available. The Pro reported two complete audio playbacks after restart. The new Reply touch flow was exercised in the simulator.
+
+### Design for Home, Today and Live
+
+The paired Pro navigates Today, Chief and Live horizontally. Vertical motion scrolls the grid. All, Harness tabs and app names scroll together. The grid icon before All cycles through three, two and one column. It scrolls with the filters. A new filter keeps the chosen size. App picks wait for the matching list in the grid. Clearing a filter restores the previous grid position. Membership and delivery use existing IDs. One delivery tag goes to ElevenLabs at synthesis. The screen, memory, agent messages and previews never receive that tag.
+
+Today puts the first decision above a single line of progress. Review opens the exact question shown or the current priority. With no waiting item, Listen requests a spoken brief. For each provider Today shows remaining capacity for a single account or the number of available accounts and next reset for a pool.
+
+On Home the first tap starts talking immediately unless a pending message can take a double tap. In that case allow 250 ms for a second tap before opening the mic. A hold takes priority and consumes the lift. The active alert must finish playing while Home is visible and the priority still matches. Wait 180 ms after playback before starting capture. Interrupting speech, muting, switching away or locking cancels the invitation. A spoken follow-up goes to Chief with the existing context. An unanswered 20-second window discards the recording. Sound and speech use the existing paired voice path, with no new storage or permissions.
+
+Live sorts by the time a person last prompted each session. A newer prompt wins even over many earlier messages. A paired computer may supply Codex and Claude Code prompt times from the local accounts' input histories. Read only bounded tails on connection and changes, privately on this computer. Prefer an exact engine session or its observed ID. When the binding is missing, use the unique local directory match described below. Keep only identity, directory and time in memory. No prompt text is sent, logged or stored. Local input history only exists where the person prompted the agent. Successful direct sends and confirmed Chief messages to any connected machine use the existing private per-device history, capped at 64 recipients for 30 days, with a digest and timestamp only. No new service, core dependency or wire data. Send at most nine ranked IDs to this device. Without evidence, let the device put questions before working and idle agents. Update the top row on a new prompt. Leave keys in place during a touch, voice note or receipt and while scrolled away.
+
+### Paired Pro check, December 27
+
+The simulator reproduced the old app room, fixed All tab, changing tile sizes, spoken captions and duplicate Today counts before the changes. The new walkthrough replays a ChatGPT selection with the app list arriving before its threads. It checks a one-thread grid, a return to All, switching apps on the Mac, reselecting the loaded app and a single swipe home. A separate replay compares the exact positions of the first three tiles before and after filtering.
+
+The Today scenes cover a working agent, a shared failure, pending checks, an exhausted allowance, a missing reading, focus and a queued review. The headline either opens Review or plays a brief. Spoken answers, silent answers, fallback text and the remaining follow-up time after an empty transcript have separate checks.
+
+On macOS the simulator passed with address and undefined behavior sanitizers using both the bundled and release fonts. The app and voice replays passed 215 checks. Both font runs matched 1,068 reference screens each. The local build gallery contains 51 simulator screens and a 16-second sample of the firmware renderer driven by synthetic audio levels. These use sample data.
+
+### Design for a spoken update and a voice note
+
+Double tapping amber asks the paired Chief for the current question or update. The host uses the same owner-scoped, unlocked sources and speech service as a spoken request. A reply stays attached to the question that was spoken and still needs a separate send. Muted mode reads locally on the display. Leaving Home discards an open recording.
+
+Live orders the first nine places by the last submitted prompt or successful voice send. A missing local session ID may use a unique match between an active agent's working directory and a submitted prompt since registration. Codex's existing read-only index supplies up to 200 thread directories. Claude's history supplies its project path. Exact identities take precedence. Ambiguous matches are skipped. The match affects ordering only. No paths, prompt text or session bindings enter the device frame, desk file or logs.
+
+Use the same owner-scoped reads. Count each enabled account on each reporting computer once, choosing its tightest current window. Do not identify people or infer shared subscriptions from identical labels. Only counts, percentages, window type and the earliest relevant reset cross the cable. An account with an old reading contributes to the unknown count. The device receives no account name, login, new identifier or history. The top decision opens the actual request by ID. After unlock or reconnect the host refreshes the data.
+
+Keep tab membership in memory during a desktop window change on a paired Chief connection. Use only the existing IDs and show a tab only while a driveable session still belongs to it. A replacement list wins. Voice note delivery keeps its original destination until a deliberate second tap. Chief alone ends a spoken turn on silence.
+
+### Prototype checks for 0.1.63-chief14
+
+The paired build uses CLI 0.7.99-dev.chief16. The macOS gesture replay first reproduced a double tap opening a card, a blocked sideways swipe, an early Live send, a missing grid control and a stale top row. It now checks the spoken question, silent reading, a fresh mic after playback, swiping away without delivery, a long pause before a single send, and 3×3, 2×2 and 1×1 with team filters. Both font builds passed. The separate host tests exercise ranking without a bound session, ambiguous matches, account pools and a reply staying with its original question.
+
+The host tests use synthetic conversations. They do not measure real speech accuracy or speaker quality. The layout choice is local and resets on reboot. The firmware build target is ESP32-P4 V3.2.

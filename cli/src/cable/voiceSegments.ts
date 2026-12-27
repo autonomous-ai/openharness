@@ -111,6 +111,7 @@ export class VoiceSegments implements VoiceRecording {
   /** The rest of a recording whose words were heard (a stream's takeover, voiceStream.ts): a short quiet one is sent too,
    *  from AFTER_WORDS_MIN_MS. */
   private readonly afterWords: boolean
+  private readonly shortCommand: boolean
   private readonly afterWordsBytes: number
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
@@ -136,7 +137,7 @@ export class VoiceSegments implements VoiceRecording {
   /** Its answer offered the backend's fallback transcriber. */
   private offered = false
 
-  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean }) {
+  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean; shortCommand?: boolean }) {
     const rate = recordingRate(options.rate)
     this.rate = rate
     this.segmentSamples = SEGMENT_SECONDS * rate
@@ -146,6 +147,7 @@ export class VoiceSegments implements VoiceRecording {
     this.frameLevels = new FrameLevels(this.frameSamples)
     this.lang = options.lang
     this.afterWords = options.afterWords === true
+    this.shortCommand = options.shortCommand === true
     this.afterWordsBytes = Math.floor(rate * AFTER_WORDS_MIN_MS / 1000) * 2
     this.transcribe = options.transcribe
     this.timer = options.timer
@@ -226,10 +228,12 @@ export class VoiceSegments implements VoiceRecording {
     const levels = new FrameLevels(this.frameSamples)
     levels.add(pcm)
     this.frameLevels.merge(levels)
-    // The tail of a recording no segment was cut from is all of it: under a second with no speech by the dial's gate, it
-    // is a press with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
+    // A short Chief reply like “do it” can have a pause between two syllables. Require six 20 ms frames
+    // above both the room floor and an absolute threshold so a tap or steady hum still goes nowhere.
+    const phrase = this.shortCommand && pcm.length >= this.afterWordsBytes &&
+      levels.at(1 - 6 / levels.count) >= Math.max(600, levels.at(.2) * 2)
     if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard &&
-      !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
+      !phrase && !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
       return this.next()
     }
     const gain = gainFor(levels)

@@ -65,6 +65,41 @@ void voice_gate_feed(voice_gate_t *gate, const int16_t *pcm, size_t samples, uns
         gate->heard = true;
 }
 
+// The codec can emit a clipped pulse as the mic takes over from the speaker. Keep the PCM intact for
+// transcription and count clean speech immediately, including a short "yes" at mic open.
+bool voice_activity_feed(voice_activity_t *state, const int16_t *pcm, size_t samples)
+{
+    if (!samples || samples > 160) return false;
+    // Centred mean absolute amplitude rejects a DC offset. Require 100 ms of activity, allowing
+    // brief gaps within a word. The release on this signal is at most 100 ms.
+    int sum = 0;
+    unsigned clipped = 0;
+    for (size_t i = 0; i < samples; i++) {
+        sum += pcm[i];
+        if (pcm[i] >= 32000 || pcm[i] <= -32000) clipped++;
+    }
+    if (state->warm < 16 * 180) {
+        state->warm += (unsigned)samples;
+        if (clipped * 8 >= samples) {
+            state->energy = 0;
+            return false;
+        }
+    }
+    int mean = sum / (int)samples;
+    unsigned amplitude = 0;
+    for (size_t i = 0; i < samples; i++) {
+        int d = pcm[i] - mean;
+        amplitude += (unsigned)(d < 0 ? -d : d);
+    }
+    // The Pro's room floor can sustain 190 units. Leave margin for fan noise
+    // while retaining a close, quiet reply around 320.
+    if (amplitude >= 275 * samples) {
+        state->energy += (unsigned)samples;
+        if (state->energy > 16 * 200) state->energy = 16 * 200;
+    } else state->energy = state->energy > samples ? state->energy - (unsigned)samples : 0;
+    return state->energy >= 16 * 100;
+}
+
 unsigned voice_level_feed(voice_level_t *meter, const int16_t *pcm, size_t samples)
 {
     if (!samples) return 0;

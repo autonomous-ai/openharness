@@ -14,7 +14,9 @@ typedef cable_app_t pod_app_t;                      // { char id[16]; char name[
 // F open it, A answer its questions. An agent the daemon says nothing about can do all four, as on the round dial.
 enum { POD_CAP_S = 1, POD_CAP_V = 2, POD_CAP_F = 4, POD_CAP_A = 8, POD_CAPS_ALL = 15 };
 
-#define POD_AGENTS_MAX 32
+#define POD_FAMILIAR_MAX 9
+#define POD_AGENTS_MAX 100   // agent records live in PSRAM. Pane and ring positions use signed bytes.
+_Static_assert(POD_AGENTS_MAX <= INT8_MAX, "roster positions must fit the navigation frames");
 #define POD_TABS_MAX   24
 #define POD_PANES_MAX  24
 #define POD_RECENT_MAX 8     // agents the Recent list holds
@@ -81,7 +83,7 @@ typedef struct {
     char host[16];                       // the app the agent lives in ("codex", "vscode", ...), "" when not said
     // POD_CAP_* granted (pod_model_agent_app, from the agent's `agent` row); POD_CAPS_ALL when the daemon sent no caps,
     // and for every agent that came from the library or a tab's members (no `agent` row).
-    uint8_t caps;
+    uint8_t caps, live_order;   // frozen on entry to Live, 0 for new arrivals
 } pod_agent_t;
 
 typedef struct { int16_t x1, y1, x2, y2; } pod_rect_t;   // 0..1000
@@ -101,6 +103,7 @@ typedef struct {
 #define POD_UNREAD_TEXT 240
 #define POD_TOKEN_MAX   64
 #define POD_UNREAD_TTL_MS    (6u * 3600u * 1000u)   // an entry lives 6 h from receipt (the device's monotonic ms, uint32-wrap safe)
+#define POD_CHAT_WAIT_MS 20000u  // quiet time to start a question after each answer
 #define POD_BEEP_COALESCE_MS 30000                  // at most one beep per this long
 typedef enum { POD_UNREAD_FINISHED, POD_UNREAD_FAILED } pod_unread_kind_t;
 typedef struct {
@@ -130,6 +133,39 @@ typedef struct {
     pod_tab_t tabs[POD_TABS_MAX];
     uint8_t tab_count, selected;         // tabs holding no agent are left out; selected == tab_count: the window's tab is one of those
     bool linked;
+    // Stable for this connection, including across the Mac's sleep and return.
+    char familiar[POD_FAMILIAR_MAX][ID_MAX];
+    struct pod_chief {
+        bool enabled, team, quiet, recording, sending, thinking, speaking;
+        uint32_t audio, cue_focus, started, proposal, first_sound, last_sound;
+        bool chat, resume_window, voiced;
+        char direct[ID_MAX];
+        uint32_t sent_until;
+        uint8_t remaining;
+        char asker[212], question[648];
+        uint32_t again_at;
+        char text[768], target[172], first[420], reviewer[168], next[340];
+        struct pod_priority {
+            uint32_t id;
+            char kind[16], name[212], line[648], row[16];
+            bool draft;
+            int count, watched, finished, group;
+        } focus;
+        bool today, reading;
+        struct pod_live {
+            struct pod_pool {
+                int total, ready, limited, low;
+                char reset[24];
+            } claude_pool, codex_pool;
+            int claude_left, codex_left, merged, failing, pending;
+            char claude[48], codex[48], claude_reset[24], codex_reset[24], coverage[64];
+        } report;
+        struct pod_today {
+            int turns, commits, passed, failures, tokens, minutes;
+            bool armed;
+            char goal[450], review[200];
+        } day;
+    } chief;
     pod_link_hint_t hint;                // the first screen draws it only while unlinked
     uint32_t revision;                   // bumped by every feed that changes something
     uint32_t clock_ms;                   // the newest now_ms seen (pod_model_clock); the stale rule reads it
@@ -324,8 +360,12 @@ void pod_fmt_age(char *out, size_t n, uint32_t secs);
 // The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; a day past 99
 // days (they never change; a finite wake). The one turnover every age on the glass redraws at.
 uint32_t pod_age_next_ms(uint64_t age_ms);
-// The agents working now (pod_model_eff): Home's pill and its Working card's pages.
+// The clock counts workers. The keys also keep the agents that are waiting for a decision.
 int pod_home_working(const pod_model_t *);
+const ht_need_t *pod_home_request(const pod_model_t *, const pod_agent_t *);
+bool pod_home_key(const pod_model_t *, const pod_agent_t *);
+int pod_home_keys(const pod_model_t *);
+void pod_live_arrange(pod_model_t *m);
 // POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents
 // of the app shown (pod_app_agents), tab_id the app id.
 enum { POD_TAB_RECENT = -1, POD_TAB_APP = -3 };

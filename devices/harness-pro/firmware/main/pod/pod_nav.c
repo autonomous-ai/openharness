@@ -192,16 +192,23 @@ static void opened(const pod_nav_t *n, pod_model_t *m, const char *id)
 }
 
 
+// Keep the full ring out of the stack frame that also constructs the outgoing action.
+static __attribute__((noinline)) const pod_agent_t *neighbor(const pod_model_t *m, const pod_frame_t *f, int dir)
+{
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const int count = frame_list(m, f, list, POD_AGENTS_MAX);
+    for (int i = 0; i < count; i++)
+        if (!strcmp(list[i]->id, f->agent)) return list[(i + dir + count) % count];
+    return NULL;
+}
+
 static pod_out_t step(pod_nav_t *n, pod_model_t *m, int dir) {
     pod_frame_t *f = &n->stack[n->depth - 1];
-    const pod_agent_t *l[POD_AGENTS_MAX];
-    int cnt = frame_list(m, f, l, POD_AGENTS_MAX), at = -1;
-    for (int i = 0; i < cnt; i++) if (!strcmp(l[i]->id, f->agent)) { at = i; break; }
-    if (at < 0) return out_none();
+    const pod_agent_t *to = neighbor(m, f, dir);
+    if (!to) return out_none();
     bool talking = f->view == POD_V_TALK;
     n->sending = false;
     pod_out_t o = talking ? out_fx(POD_FX_VOICE_ABORT, f->agent) : out_none();
-    const pod_agent_t *to = l[(at + dir + cnt) % cnt];
     int8_t tab = f->tab;
     char tab_id[SWARM_ID_MAX];
     memcpy(tab_id, f->tab_id, sizeof tab_id);
@@ -223,6 +230,16 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     if (!n->depth) pod_nav_init(n);
     pod_frame_t *f = &n->stack[n->depth - 1];
     switch (a) {
+    case POD_A_LAYOUT: {
+        if (!m->chief.team || m->chief.recording) break;
+        const int cols = pod_live_cols(n), step = pod_live_step(n);
+        const int first = n->live_y / step * cols;
+        const int member = n->members_y / step * cols;
+        n->live_cols = cols == 1 ? 3 : cols - 1;
+        n->live_y = first / n->live_cols * pod_live_step(n);
+        n->members_y = member / n->live_cols * pod_live_step(n);
+        break;
+    }
     case POD_A_OPEN_TAB:
         if (f->view != POD_V_TABS) break;
         if (arg != POD_TAB_RECENT && (arg < 0 || arg >= m->tab_count)) break;
@@ -232,8 +249,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
         break;
     case POD_A_ENTER_TAB: {   // Home: a tab opens straight on its first agent, with the TAB frame below it (never drawn)
         if (f->view != POD_V_TABS || arg < 0 || arg >= m->tab_count || n->depth + 2 > 4) break;
-        const pod_agent_t *l[POD_AGENTS_MAX];
-        if (pod_model_tab_agents(m, arg, l, POD_AGENTS_MAX) < 1) break;
+        const pod_agent_t *l[1];
+        if (pod_model_tab_agents(m, arg, l, 1) < 1) break;
         pod_frame_t t, af;
         memset(&t, 0, sizeof t);
         t.view = POD_V_TAB;
@@ -250,8 +267,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     }
     case POD_A_OPEN_AGENT: {
         if (f->view != POD_V_TAB) break;
-        const pod_agent_t *l[POD_AGENTS_MAX];
-        int cnt = pod_model_tab_agents(m, f->tab, l, POD_AGENTS_MAX);
+        const pod_agent_t *l[POD_PANES_MAX];
+        int cnt = pod_model_tab_agents(m, f->tab, l, POD_PANES_MAX);
         if (arg < 0 || arg >= cnt) break;
         pod_frame_t t; memset(&t, 0, sizeof t);
         t.view = view_for(m, l[arg]);
@@ -298,7 +315,9 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_FOLLOW:
         if (arg >= 0 && arg < m->agent_count) {
             const bool card = n->depth == 1 && f->view == POD_V_TABS && f->scroll == POD_HOME_WORKING;
+            const uint8_t page = n->work_page;
             if (!pod_nav_follow(n, m, m->agents[arg].id, now_ms)) break;
+            if (card) n->work_page = page;
             if (card) { n->stack[1] = n->stack[2]; n->depth = 2; }   // a pet on the Working card: the room sits right over Home, so Back lands on the card, not a tab
             return out_fx(POD_FX_AGENT_OPEN, m->agents[arg].id);
         }
@@ -396,6 +415,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_RECAP_TEXT:
     case POD_A_NEED_BAND:
     case POD_A_PET:
+    case POD_A_CHIEF:
+    case POD_A_PAGES:
     case POD_A_ASK:
         break;
     }
@@ -486,8 +507,19 @@ pod_out_t pod_nav_sync(pod_nav_t *n, pod_model_t *m) {
         }
         h->scroll = (int16_t)pod_home_clamp(n, m, h->scroll);   // Home: the scroll is a page of the list
         home_app_follows(n, m);
-        const int pages = (pod_home_working(m) + 2) / 3;   // the Working card's pet pages: the stored page follows the working set down
-        if (n->depth != 1 || n->stack[0].scroll != POD_HOME_WORKING) n->work_page = 0;
+        const int keys = pod_home_keys(m);
+        if (n->live_y > pod_live_max(n,keys)) n->live_y = pod_live_max(n,keys);
+        if (n->team_id[0] && m->chief.team) {
+            const int count = pod_members(n,m,NULL);
+            // The apps list arrives before the matching agents. Keep the selected filter during that gap.
+            bool present = count > 0;
+            for (int i = 0; n->team_app && !present && i < m->app_count; i++)
+                present = m->apps[i].count && !strcmp(n->team_id,m->apps[i].id);
+            if (!present) { n->team_id[0] = 0; n->team_app = false; }
+            if (n->members_y > pod_live_max(n,count)) n->members_y = pod_live_max(n,count);
+        }
+        const int pages = (keys + POD_WORK_KEYS - 1) / POD_WORK_KEYS;   // the Working card's pet pages: the stored page follows the working set down
+        if (n->stack[0].scroll != POD_HOME_WORKING) n->work_page = 0;
         else if (n->work_page >= pages) n->work_page = (uint8_t)(pages > 0 ? pages - 1 : 0);
     }
     uint8_t keep = n->depth;
@@ -595,7 +627,7 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
     const int sel = m->selected;
     pod_frame_t *cur = &n->stack[n->depth - 1];
     if (cur->view == POD_V_TABS && n->depth == 1) {
-        if (cur->scroll == sel || pod_home_apps(n, m)) return false;   // Home listing apps has no tab card to move to
+        if (cur->scroll == sel || cur->scroll == POD_HOME_WORKING || pod_home_apps(n, m)) return false;   // Home listing apps has no tab card to move to
         cur->scroll = (int16_t)sel;
         n->work_page = 0;
         return true;
@@ -615,8 +647,8 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
         if (n->stack[0].scroll != POD_HOME_WORKING && !pod_home_apps(n, m)) n->stack[0].scroll = (int16_t)sel;
         return true;
     }
-    const pod_agent_t *l[POD_AGENTS_MAX];
-    if (pod_model_tab_agents(m, sel, l, POD_AGENTS_MAX) < 1) return false;
+    const pod_agent_t *l[1];
+    if (pod_model_tab_agents(m, sel, l, 1) < 1) return false;
     pod_frame_t tabs, tf, af;
     memset(&tabs, 0, sizeof tabs); memset(&tf, 0, sizeof tf);
     tabs.view = POD_V_TABS;
@@ -639,8 +671,8 @@ bool pod_nav_follow_tab(pod_nav_t *n, pod_model_t *m) {
 bool pod_nav_open_app(pod_nav_t *n, pod_model_t *m, const char *app_id) {
     if (!n->depth) pod_nav_init(n);
     if (n->stack[n->depth - 1].view == POD_V_TALK) return false;
-    const pod_agent_t *l[POD_AGENTS_MAX];
-    if (pod_app_agents(m, app_id, l, POD_AGENTS_MAX) < 1) return false;
+    const pod_agent_t *l[1];
+    if (pod_app_agents(m, app_id, l, 1) < 1) return false;
     pod_frame_t tabs, tf, af;
     memset(&tabs, 0, sizeof tabs); memset(&tf, 0, sizeof tf);
     tabs.view = POD_V_TABS;

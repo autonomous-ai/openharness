@@ -6,7 +6,7 @@
 //   · every `hello` is answered, but only an unfamiliar dial gets the whole state pushed again
 //   · silence reopens the port, because a dead handle keeps accepting writes
 //   · a voice turn with no agent named goes through the router before it goes anywhere
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
@@ -928,6 +928,210 @@ describe('cable session', () => {
       await session.questionClose('a1', 'first')
       port.say(submit); await settle()
       expect(answerReviewed).toHaveBeenCalledTimes(1)
+    } finally { await session.stop() }
+  })
+
+  it.each([
+    ['paired v2', 'v2', true, true],
+    ['unpaired v2', 'v2', false, true],
+    ['paired v1', 'v1', true, true],
+    ['without glass sleep', 'v2', true, false],
+  ] as const)('requests display wake only from a sleeping paired Pro and leaves Chief locked until OS unlock (%s)',
+    async (_, chief, paired, glass) => {
+      const home = mkdtempSync(join(tmpdir(), 'chief-display-'))
+      vi.stubEnv('HOME', home)
+      vi.stubEnv('USERPROFILE', home)
+      const mac = 'e2:e0:00:00:00:03'
+      const folder = join(home, '.config', 'harness')
+      mkdirSync(folder, { recursive: true, mode: 0o700 })
+      if (paired) writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({ mac, key: 'Lamp_' + 'x'.repeat(32) }), { mode: 0o600 })
+      const wakeDisplay = vi.fn()
+      const request = vi.fn(async () => { throw new Error('No provider in a lock test') })
+      vi.stubGlobal('fetch', request)
+      let state: 'wake' | 'sleep' = 'wake'
+      const host = makeHost({ playerLibrary: async () => [], glassState: () => state, wakeDisplay })
+      const { session, port } = await connect(host)
+      try {
+        port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'fixture', chief, wake: 'v1', ...(glass && { glass: 'v1' }) })
+        await vi.waitFor(() => expect(port.types()).toContain('player.library'))
+        const wake = () => port.say({ t: 'chief.control', op: 'wakeDisplay' })
+        wake()
+        expect(wakeDisplay).not.toHaveBeenCalled()
+        state = 'sleep'
+        expect(await session.sleep()).toBe(glass)
+        port.sent.length = 0
+        wake()
+        expect(wakeDisplay.mock.calls).toEqual(paired && glass && chief === 'v2' ? [[]] : [])
+        if (paired && glass) {
+          port.say({ t: 'chief.control', op: 'brief' })
+          await session.syncNeeds(true)
+          expect(port.types()).not.toContain('wake')
+          expect(port.types().some(t => t.startsWith('chief.'))).toBe(false)
+          state = 'wake'
+          expect(await session.wake()).toBe(true)
+          await vi.waitFor(() => expect(port.types()).toContain('chief.focus'))
+          expect(port.types().indexOf('wake')).toBeLessThan(port.types().indexOf('chief.focus'))
+        }
+        expect(request).not.toHaveBeenCalled()
+        expect(host.sendTurn).not.toHaveBeenCalled()
+      } finally {
+        await session.stop()
+        vi.unstubAllGlobals()
+        vi.unstubAllEnvs()
+        rmSync(home, { recursive: true, force: true })
+      }
+    })
+
+  it.each(['v1', 'v2'])('takes a spoken chief question through the cable, returns speech, then confirms exactly once (%s)', async chief => {
+    const mac = 'e2:e0:00:00:00:03'
+    const home = mkdtempSync(join(tmpdir(), 'chief-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    const folder = join(home, '.config', 'harness')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({mac, key: 'Lamp_' + 'x'.repeat(32)}), { mode: 0o600 })
+    const draft = { answer: 'For Sparrow.', to: [1], message: 'Check the tests.' }
+    const request = vi.fn(async (url: string) => url.includes('/elevenlabs/')
+      ? new Response(Buffer.alloc(320), { headers: { 'Content-Type': 'audio/pcm' } })
+      : Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] }))
+    vi.stubGlobal('fetch', request)
+    const chiefSessions = vi.fn(() => new Map([['a2', { session: 's2' }]]))
+    const ids = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7']
+    const host = makeHost({
+      listMachines: async () => ({ machines: [LOCAL_ROW, { id: 'away', name: 'Away', state: 'offline', local: false }], source: 'backend' }),
+      appFocus: () => ({ machineId: 'mac-local', agentId: 'a2' }),
+      transcribe: async () => transcription('Tell Sparrow to check the tests.'),
+      chiefSessions,
+      playerLibrary: async () => [...ids, 'held'].map(id => ({ id, name: id === 'a1' ? 'Sparrow' : id, engine: 'codex',
+        machineId: id === 'held' ? 'away' : 'mac-local', status: 'working', lastActivityAt: null })),
+    })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', chief })
+      await vi.waitFor(() => expect(port.types()).toContain('chief.ready'))
+      const keys = () => port.sent.filter(m => m.t === 'chief.keys')
+      await vi.waitFor(() => expect(port.types()).toContain('player.library'))
+      port.say({ t: 'player.library.get', offset: 6, request: 7 })
+      await vi.waitFor(() => expect(port.sent.some(m => m.t === 'player.library' && m.request === 7)).toBe(true))
+      expect(chiefSessions).toHaveBeenCalledTimes(chief === 'v2' ? 1 : 0)
+      expect(keys()).toEqual(chief === 'v2' ? [{ t: 'chief.keys', ids: [] }] : [])
+      port.say({ t: 'voice.begin', uploadId:'dial', agentId: '@chief' })
+      for (const frame of heardClip()) port.pcm(frame)
+      port.say({ t: 'voice.end', uploadId:'dial' })
+      const pcm = () => port.frames.find(frame => frame[3] === CableType.Pcm)
+      await vi.waitFor(() => expect(pcm()).toBeDefined(), NEXT_TICKS)
+      const answer = port.sent.find(m => m.t === 'chief.answer')!
+      expect(port.sent.find(m => m.t === 'voice.transcript')).toMatchObject({uploadId: 'dial', text: '', agentId: ''})
+      expect(answer).toMatchObject({target: 'Sparrow', text: draft.message})
+      expect(Buffer.from(pcm()!).readUInt32LE(6)).toBe(answer.id)
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      port.say({ t: 'chief.ack', id: answer.id, offset: 320 })
+      for (let i = 0; i < 2; i++) port.say({ t: 'chief.control', op: 'confirm', id: answer.id })
+      await vi.waitFor(() => expect(port.sent.filter(m => m.t === 'chief.answer')).toHaveLength(2))
+      expect(host.sendTurn).toHaveBeenCalledOnce()
+      expect(vi.mocked(host.sendTurn).mock.calls[0].slice(0,2)).toEqual(['a1',draft.message])
+      expect(keys()).toHaveLength(chief === 'v2' ? 2 : 0)
+      if (chief === 'v2') expect(keys().at(-1)?.ids).toEqual(['a1'])
+      port.say({ t: 'voice.begin', uploadId: 'live', agentId: 'a2' })
+      for (const frame of heardClip()) port.pcm(frame)
+      port.say({ t: 'voice.end', uploadId: 'live' })
+      await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalledTimes(2))
+      expect(keys()).toHaveLength(chief === 'v2' ? 3 : 0)
+      if (chief === 'v2') expect(keys().at(-1)?.ids).toEqual(['a2','a1'])
+    } finally {
+      await session.stop()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['v1', 'v2'])('pins a Chief voice.begin focusId only on a paired v2 Pro (%s)', async chief => {
+    const mac = 'e2:e0:00:00:00:03'
+    const home = mkdtempSync(join(tmpdir(), 'chief-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    const folder = join(home, '.config', 'harness')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({ mac, key: 'Lamp_' + 'x'.repeat(32) }), { mode: 0o600 })
+    const request = vi.fn(async () => new Response(Buffer.alloc(320), { headers: { 'Content-Type': 'audio/pcm' } }))
+    vi.stubGlobal('fetch', request)
+    const pin: ReplyPin = { id: '1b2c3d4e', agentId: 'a2', engine: 'codex', session: 'codex:t-2', line: 'Where first?', at: 10 }
+    const transcribe = vi.fn(async () => transcription('Use staging first.'))
+    const sendReply = vi.fn<NonNullable<CableHost['sendReply']>>(async () => ({ ok: true }))
+    const host = makeHost({
+      transcribe, sendReply, route: vi.fn(),
+      needRows: () => [{ ...pin, text: pin.line, kind: 'card', act: 'v', where: 'Mac', takes: true }],
+      playerLibrary: async () => AGENTS.map(a => ({ id: a.id, name: a.name, engine: a.engine!, machineId: 'mac-local',
+        status: 'working', lastActivityAt: null })),
+      replyPin: (id, to) => id === pin.id && to === pin.agentId
+        ? { ok: true, pin, name: AGENTS[1].name } : { ok: false, message: 'Gone.' },
+    })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', chief })
+      await vi.waitFor(() => expect(port.types()).toContain('chief.focus'))
+      const focus = port.sent.find(m => m.t === 'chief.focus')!
+      expect(focus).toMatchObject({ draft: true, row: pin.id })
+      const speak = async (uploadId: string, focusId: unknown, agentId = '@chief') => {
+        port.say({ t: 'voice.begin', uploadId, agentId, focusId })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId })
+        await vi.waitFor(() => expect(port.sent.some(m => m.uploadId === uploadId)).toBe(true))
+        return port.sent.find(m => m.uploadId === uploadId)!.t
+      }
+      expect(await speak('bad', String(focus.id))).toBe('voice.error')
+      expect(await speak('mixed', focus.id, 'a1')).toBe('voice.error')
+      expect(transcribe).not.toHaveBeenCalled()
+      expect(await speak('focused', focus.id)).toBe(chief === 'v2' ? 'voice.transcript' : 'voice.error')
+      expect(sendReply).not.toHaveBeenCalled()
+      if (chief === 'v2') {
+        await vi.waitFor(() => expect(port.frames.some(f => f[3] === CableType.Pcm)).toBe(true), NEXT_TICKS)
+        const preview = port.sent.find(m => m.t === 'chief.answer')!
+        expect(preview).toMatchObject({ target: AGENTS[1].name, text: 'Use staging first.', remaining: 1 })
+        expect(request).toHaveBeenCalledOnce()
+        expect(sendReply).not.toHaveBeenCalled()
+        port.say({ t: 'chief.ack', id: preview.id, offset: 320 })
+        for (let i = 0; i < 2; i++) port.say({ t: 'chief.control', op: 'confirm', id: preview.id })
+        await vi.waitFor(() => expect(sendReply).toHaveBeenCalledOnce())
+        expect(sendReply.mock.calls[0].slice(0, 2)).toEqual([pin, 'Use staging first.'])
+      } else {
+        expect(transcribe).not.toHaveBeenCalled()
+        expect(request).not.toHaveBeenCalled()
+      }
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(host.route).not.toHaveBeenCalled()
+    } finally {
+      await session.stop()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('never sends a chief question to the focused agent or Live keys to an unpaired Pro', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'chief-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    onTestFinished(() => {
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    })
+    const chiefSessions = vi.fn(() => new Map())
+    const host = makeHost({ chiefSessions, playerLibrary: async () => [], route: vi.fn(), appFocus: () => ({ machineId: 'mac-local', agentId: 'a1' }) })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', ...PRO, chief: 'v2', mac: 'e2:e0:00:00:00:04' })
+      await vi.waitFor(() => expect(port.types()).toContain('player.library'))
+      expect(port.types()).not.toContain('chief.keys')
+      expect(chiefSessions).not.toHaveBeenCalled()
+      port.say({ t: 'voice.begin', uploadId: 'question', agentId: '@chief' })
+      for (const frame of heardClip()) port.pcm(frame)
+      port.say({ t: 'voice.end' })
+      await vi.waitFor(() => expect(port.sent.some(m => m.uploadId === 'question')).toBe(true))
+      expect(host.sendTurn).not.toHaveBeenCalled()
+      expect(host.route).not.toHaveBeenCalled()
+      expect(port.sent.find(m => m.uploadId === 'question')).toMatchObject({ t: 'voice.error' })
     } finally { await session.stop() }
   })
 
@@ -9392,6 +9596,27 @@ describe('hello capabilities', () => {
       expect((page.rows as Array<{ id: string }>).map((r) => r.id)).toEqual(library.slice(65).map((r) => r.id))
       expect(ofType(port, 'agent')).not.toContainEqual(expect.objectContaining({ id: 'session-70' }))
       expect(Math.max(...port.frames.map((f) => f.length))).toBeLessThan(CABLE_MAX_FRAME)
+    } finally { await session.stop() }
+  })
+
+  it('keeps the next six workers when the Pro asks for them before the first page write returns', async () => {
+    const { session, port } = await connect(richHost())
+    try {
+      port.say(PRO_HELLO)
+      await vi.waitFor(() => expect(port.types()).toContain('player.library'))
+      const write = port.write.bind(port)
+      port.write = async bytes => {
+        await write(bytes)
+        const page = port.sent.at(-1)!
+        if (page.t === 'player.library' && page.request === 7) {
+          port.say({ t: 'player.library.get', offset: 6, request: 8 })
+        }
+      }
+      port.say({ t: 'player.library.get', offset: 0, request: 7 })
+      const next = () => ofType(port, 'player.library').find(page => page.request === 8)
+      await vi.waitFor(() => expect(next()).toBeDefined())
+      expect(next()).toMatchObject({ offset: 6 })
+      expect((next()!.rows as Array<{ id: string }>).map(row => row.id)).toEqual(library.slice(6, 12).map(row => row.id))
     } finally { await session.stop() }
   })
 

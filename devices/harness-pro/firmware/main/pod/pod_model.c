@@ -1217,6 +1217,57 @@ void pod_model_wall(pod_model_t *m, uint32_t epoch_s, int offset_min, uint32_t n
     m->revision++;
 }
 
+const ht_need_t *pod_home_request(const pod_model_t *m, const pod_agent_t *a)
+{
+    if (!m->needs_on) return NULL;
+    for (int i = 0; i < m->needs.count; i++) {
+        const ht_need_t *r = &m->needs.row[i];
+        if (!ht_need_proceeds(r) && !strcmp(r->agent, a->id)) return r;
+    }
+    return NULL;
+}
+
+bool pod_home_key(const pod_model_t *m, const pod_agent_t *a)
+{
+    const pod_state_t state = pod_model_eff(m, a);
+    if (m->chief.enabled && m->chief.team)
+        return state != POD_OFFLINE && strcmp(a->engine, "terminal") != 0;
+    return state == POD_WORKING || state == POD_ASKING || pod_home_request(m, a) != NULL;
+}
+
+int pod_home_keys(const pod_model_t *m)
+{
+    int n = 0;
+    for (int i = 0; i < m->agent_count; i++) n += pod_home_key(m, &m->agents[i]);
+    // When work stops, keep the same controls for resuming a conversation.
+    return n || (m->chief.enabled && m->chief.team) ? n : m->agent_count;
+}
+
+// Take a snapshot on entry or a new prompt. Agent activity alone never shuffles the keys.
+void pod_live_arrange(pod_model_t *m)
+{
+    unsigned pos = 0;
+    for (int i = 0; i < m->agent_count; i++) m->agents[i].live_order = 0;
+    for (int k = 0; k < POD_FAMILIAR_MAX && m->familiar[k][0]; k++) {
+        for (int i = 0; i < m->agent_count; i++) {
+            pod_agent_t *a = &m->agents[i];
+            if (!strcmp(a->id, m->familiar[k]) && !a->live_order && pod_home_key(m, a))
+                a->live_order = ++pos;
+        }
+    }
+    // Unranked agents with a decision come next, then running work, then the rest of the roster.
+    for (int group = 0; group < 3; group++) {
+        for (int i = 0; i < m->agent_count; i++) {
+            pod_agent_t *a = &m->agents[i];
+            if (a->live_order || !pod_home_key(m, a)) continue;
+            const pod_state_t state = pod_model_eff(m, a);
+            if (group == 0 && state != POD_ASKING && !pod_home_request(m, a)) continue;
+            if (group == 1 && state != POD_WORKING) continue;
+            a->live_order = ++pos;
+        }
+    }
+}
+
 int pod_home_working(const pod_model_t *m)
 {
     int n = 0;

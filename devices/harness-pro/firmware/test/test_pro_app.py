@@ -153,6 +153,11 @@ static char READ_AGENT[ID_MAX], READ_TOKEN[64];
 // needs.text return false.
 static bool UNSENT;
 bool pro_settings_muted(void) { return MUTED; }
+bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
+void audio_silence(void) {}
+bool audio_speaking(void) { return false; }
+unsigned audio_speech_level(void) { return 0; }
+bool pro_cable_chief(const char *op, uint32_t id) { (void)op; (void)id; return true; }
 void audio_beep(void) { CHECK(LOCK_DEPTH == 0); BEEPS++; }
 bool pro_cable_send_notif_read(const char *a, const char *t) { CHECK(LOCK_DEPTH == 0); READS++; snprintf(READ_AGENT, sizeof READ_AGENT, "%s", a); snprintf(READ_TOKEN, sizeof READ_TOKEN, "%s", t); return !UNSENT; }
 static bool WAS_UPDATED;   // fw_was_updated: this boot is the first of an update
@@ -294,6 +299,7 @@ void pro_voice_close(void) {
 }
 void pro_voice_link_lost(void) { CHECK(LOCK_DEPTH == 0); V.lost++; V.open = V.pending = V.waiting = false; }
 void pro_voice_tick(uint32_t t) { (void)t; }
+bool pro_rec_speaking(void) { return false; }
 unsigned pro_rec_level(void) { return 0; }
 
 static pro_touch_t TCH;
@@ -425,6 +431,9 @@ static void setup(void) {
     pod_ui_turn(&U, "a2", "done", "", 0, 500);
     pod_ui_recap(&U, "a2", "Fixed the parser. Added two tests.", false);
     pod_ui_recap(&U, "a1", "Earlier it renamed the module.", true);
+    render();
+    // The journeys below start in Teams with the first tab selected.
+    U.nav.stack[0].scroll = 0;
     render();
 }
 
@@ -742,9 +751,7 @@ static void panel_turn(void) {
     CHECK(top() != POD_V_TABS);
 }
 
-// Pets start: after the link comes up and the first roster and swarms arrive, the app enters tab 0 on its first agent. It is
-// device-local: no agent.open goes to the host (that only moves the desktop's pane). A second feed does not repeat it, and a
-// new link-up starts again from Home on that link's swarms.
+// The first feed paints the board without opening any agent on either screen.
 static void pets_start_on_link(void) {
     pro_app_test_reset();
     memset(&R, 0, sizeof R);
@@ -762,16 +769,31 @@ static void pets_start_on_link(void) {
     members.count[0] = 2; snprintf(members.id[0][0], ID_MAX, "a1"); snprintf(members.id[0][1], ID_MAX, "a2");
     members.count[1] = 1; snprintf(members.id[1][0], ID_MAX, "a3");
     pro_app_swarms(sw, 2, &members, "s0", NULL, 0);
-    CHECK(U.nav.depth == 3 && U.nav.stack[1].view == POD_V_TAB && U.nav.stack[1].tab == 0);
-    CHECK(!strcmp(U.nav.stack[2].agent, "a1") && R.opens == 0);
-    pro_app_swarms(sw, 2, &members, "s0", NULL, 0);     // every frame, changed or not
-    CHECK(R.opens == 0 && U.nav.depth == 3);
+    CHECK(U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_WORKING && R.opens == 0);
+    render();
+    CHECK(hit(POD_A_FOLLOW, 0));
+    pro_app_swarms(sw, 2, &members, "s0", NULL, 0);
+    CHECK(R.opens == 0 && U.nav.depth == 1);
     pod_nav_act(&U.nav, &U.model, POD_A_TABS, 0, 3000);  // the person goes Home; a new link-up starts again
     pro_app_link(false, "mac");
     pro_app_link(true, "mac");
     CHECK(U.nav.depth == 1);                            // the last link's roster is not acted on
     pro_app_swarms(sw, 2, &members, "s0", NULL, 0);
-    CHECK(U.nav.depth == 3 && R.opens == 0);
+    CHECK(U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_WORKING && R.opens == 0);
+    pro_app_turn("a2", "started", "Working", 0);
+    pro_app_host_sleep();
+    CHECK(pro_app_asleep());
+    pro_app_host_wake();
+    render();
+    CHECK(!pro_app_asleep() && !pod_ui_resting(&U) && !strcmp(pod_ui_screen_name(&U), "live"));
+    CHECK(hit(POD_A_FOLLOW, 1) && R.opens == 0);
+    // Unlocking after the last turn should still show the chat keys, with no clock to dismiss.
+    pro_app_host_sleep();
+    pro_app_turn("a2", "done", "", 0);
+    pro_app_host_wake();
+    render();
+    CHECK(!pro_app_asleep() && !pod_ui_resting(&U) && !strcmp(pod_ui_screen_name(&U), "live"));
+    CHECK(hit(POD_A_FOLLOW, 0) && hit(POD_A_FOLLOW, 2) && R.opens == 0);
 }
 
 static void pet_clock(void) {
@@ -798,7 +820,7 @@ static void pet_wakes_at_next_step(void) {
     pod_ui_roster(&U, rows, 3);
     pro_app_link(true, "mac");
     now = 5000;
-    pod_ui_focus(&U, "m1", now);
+    CHECK(tap_by_nav(POD_A_FOLLOW, 0).fx == POD_FX_AGENT_OPEN);
     CHECK(top() == POD_V_AGENT && pod_ui_pet_on_screen(&U));
     render();
     for (uint32_t t = now; t < now + 600; t += 7) {              // an idle muse rests: a step is 46-217 ms, not every frame
@@ -1092,6 +1114,8 @@ static void *cable_task(void *arg) {
         r->take = r->ring = true;
     }
     snprintf(CN[0].agent, sizeof CN[0].agent, "a2");
+    // Exercise the automatic card on the cable stack from an agent detail. Live shows its preview in place.
+    CHECK(pod_nav_act(&U.nav, &U.model, POD_A_ENTER_TAB, 0, now).fx == POD_FX_AGENT_OPEN);
     pro_app_needs(CN, HT_NEEDS_MAX);
     CHECK(pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, CN[0].id));
     memset(CNT, 'w', sizeof CNT - 1);
@@ -2090,7 +2114,7 @@ static void side_button(void) {
     pro_app_wake(PRO_WAKE_TOUCH);
 }
 
-// Pets: the side button goes Home from a room (the TAB frame below it is never drawn), and does nothing at the root. A recording is still discarded.
+// The side button steps out from a room to the keys, then toggles Notices. A recording is still discarded.
 static void side_button_console(void) {
     setup();
     render();
@@ -2099,7 +2123,9 @@ static void side_button_console(void) {
     pro_app_button_press();
     CHECK(top() == POD_V_TABS && U.nav.depth == 1 && LOCK_DEPTH == 0);
     pro_app_button_press();
-    CHECK(top() == POD_V_TABS && U.nav.depth == 1 && LOCK_DEPTH == 0 && U.started);
+    CHECK(top() == POD_V_INBOX && U.nav.depth == 2 && LOCK_DEPTH == 0 && U.started);
+    pro_app_button_press();
+    CHECK(top() == POD_V_TABS && U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_WORKING);
 }
 
 // Pets hands free: a tap opens the recording, a cancel keeps it, the side button discards it.
@@ -2531,10 +2557,11 @@ static void apps_click_through(void) {
     CHECK(!strcmp(cur(), "a6") && frame_tab() == POD_TAB_APP && R.opens == 1 && !strcmp(R.open_id, "a6") && R.picks == 0);
     swipe_next();
     CHECK(!strcmp(cur(), "a5") && R.picks == 0);
-    drag(360, 700, 360, 560, 8);   // up from the bottom edge: Home, on the app's card
-    CHECK(U.nav.depth == 1 && !U.nav.home_tabs && U.nav.stack[0].scroll == POD_HOME_APP0 && !strcmp(U.nav.home_app, "codex") && R.picks == 0);
+    drag(360, 700, 360, 560, 8);   // the same gesture from every app returns to Live
+    CHECK(U.nav.depth == 1 && !U.nav.home_tabs && U.nav.stack[0].scroll == POD_HOME_WORKING && R.picks == 0);
     U.model.selected = 1;   // the window's tab is Frontend (a swarms feed saying so would follow it into the tab)
-    swipe_prev();
+    render();
+    tap(POD_A_SCROLL, POD_HOME_HARNESS - POD_HOME_WORKING);
     CHECK(U.nav.stack[0].scroll == POD_HOME_HARNESS);
     tap(POD_A_HOME_TABS, 0);   // the Harness card: level 2, on the selected tab
     CHECK(U.nav.home_tabs && U.nav.stack[0].scroll == 1 && R.picks == 0);
@@ -2561,7 +2588,7 @@ static void apps_without_a_window(void) {
     pro_app_apps(APP_ROWS, 3, "harness");
     render();
     CHECK(!U.model.has_window && U.nav.stack[0].scroll == POD_HOME_WORKING);   // a1 works: Home stays on that card
-    swipe_next();
+    tap(POD_A_SCROLL, POD_HOME_APP0 - POD_HOME_WORKING);
     CHECK(U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_APP0 && hit(POD_A_PICK_APP, 0));
     CHECK(!hit(POD_A_HOME_TABS, 0) && !hit(POD_A_HOME_APPS, 0) && !text_in("Tabs", PH_INK) && !text_in("Tabs", PH_MUTED));
     CHECK(LOCK_DEPTH == 0);
@@ -2577,6 +2604,8 @@ static void window_shut_lists_apps_at_once(void) {
     feed_agents(false, false, true);
     pro_app_apps_switch(true);
     pro_app_apps(APP_ROWS, 3, "harness");
+    render();
+    if (U.nav.stack[0].scroll == POD_HOME_WORKING) tap(POD_A_SCROLL, POD_HOME_HARNESS - POD_HOME_WORKING);
     CHECK(U.model.has_window && U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_HARNESS);   // level 1 with the window
     feed_agents(false, false, false);
     CHECK(!U.model.has_window && U.nav.depth == 1 && U.nav.stack[0].scroll == POD_HOME_APP0 && !strcmp(U.nav.home_app, "harness"));
@@ -3131,7 +3160,9 @@ static void rows_resent_after_relink_are_quiet(void) {
     CHECK(LOCK_DEPTH == 0 && BEEPS == 1 && pro_app_asleep() && !pod_ui_card_up(&U) && U.model.needs.count == 1);
     ht_need_t c2 = need_row("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, true, true);
     pro_app_needs((ht_need_t[]){c2, c1}, 2);
-    CHECK(BEEPS == 2 && !pro_app_asleep() && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c2"));
+    CHECK(BEEPS == 2 && !pro_app_asleep() && !pod_ui_card_up(&U));
+    render();
+    CHECK(hit(POD_A_NEED, 0) && !strcmp(hit(POD_A_NEED, 0)->id, "c2"));
 }
 
 // The computer unlocked (#5553): the daemon's `wake` lights a dark glass with no beep, to the rest screen or the card
@@ -3291,6 +3322,10 @@ static void each_change_starts_the_ten_minutes_again(void) {
         CHECK(!pod_ui_resting(&U) && !pod_ui_card_up(&U) && !pro_app_asleep());
         now = changed + POD_REST_AFTER_MS;
         pro_app_glass_tick();
+        if (CHANGES[i].change == change_button) {   // the shortcut opened Live, which stays visible while work runs
+            CHECK(!pod_ui_resting(&U) && top() == POD_V_TABS && U.nav.stack[0].scroll == POD_HOME_WORKING);
+            continue;
+        }
         if (pod_ui_resting(&U) == CHANGES[i].waits) fprintf(stderr, "%s: the wrong rest\n", CHANGES[i].name);
         CHECK(LOCK_DEPTH == 0 && pod_ui_resting(&U) != CHANGES[i].waits && pod_ui_card_up(&U) == CHANGES[i].waits);
         CHECK(!pro_app_asleep());
@@ -4201,7 +4236,7 @@ static void toast_lines_fit(void) {
     CHECK(n > 0 && over == 0);
 }
 
-// The side button is a touch, as on the round: after it sets a card aside, the next page waits out the 2 s quiet as after ✕.
+// With a queue, putting a card aside goes to Notices. The next card waits for a tap even after the quiet.
 static void button_starts_quiet(void) {
     card_c1();
     ht_need_t c1 = need_row("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true, false);
@@ -4220,6 +4255,9 @@ static void button_starts_quiet(void) {
     CHECK(!pod_ui_card_up(&U));
     now = pressed + HT_NEEDS_QUIET_MS;
     pro_app_tick();
+    CHECK(LOCK_DEPTH == 0 && !pod_ui_card_up(&U) && top() == POD_V_INBOX && U.model.needs.count == 2);
+    render();
+    tap(POD_A_NEED, 0);
     CHECK(LOCK_DEPTH == 0 && pod_ui_card_up(&U) && !strcmp(ht_needs_page(&U.model.needs)->id, "c3"));
 }
 
@@ -4772,7 +4810,7 @@ static void field_measures(void) {
     now += POD_LOCKED_AWAKE_MS;
     pro_app_glass_tick();
     pro_app_field_measures(&m);
-    CHECK(pro_app_asleep() && m.sleeps_button == 3 && m.sleeps_lock == 1 && m.sleeps_locked == 1 && m.rests == 2);
+    CHECK(pro_app_asleep() && m.sleeps_button == 3 && m.sleeps_lock == 1 && m.sleeps_locked == 1 && m.rests == 1);   // unlock leaves the busy board visible
     CHECK(m.wakes_unlock == 1 && m.wakes_touch == 1 && LOCK_DEPTH == 0);
 }
 

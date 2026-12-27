@@ -54,6 +54,7 @@ export class VoiceStream implements VoiceRecording {
   private readonly lang: string
   private readonly joiner: string
   private readonly dial: VoiceStreamDial
+  private readonly shortCommand: boolean
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly now: () => number
@@ -102,12 +103,13 @@ export class VoiceStream implements VoiceRecording {
   private reported = false
 
   constructor(options: { rate: number; lang: string; dial: VoiceStreamDial; transcribe: SegmentTranscriber;
-    timer: SegmentTimer; now?: () => number; log(line: string): void }) {
+    timer: SegmentTimer; now?: () => number; shortCommand?: boolean; log(line: string): void }) {
     this.rate = recordingRate(options.rate)
     this.lang = options.lang
     // As VoiceSegments joins its texts: Japanese is written without spaces between words.
     this.joiner = options.lang === 'ja' ? '' : ' '
     this.dial = options.dial
+    this.shortCommand = options.shortCommand === true
     this.transcribe = options.transcribe
     this.timer = options.timer
     this.now = options.now ?? (() => performance.now())
@@ -266,7 +268,8 @@ export class VoiceStream implements VoiceRecording {
       // A quiet voice, which today's path would raise. Once: the takeover hears no later frame, and again() is for speech
       // the gate heard. It raises nothing under a second, and VoiceSegments sends no such recording the gate heard
       // nothing in. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
-      if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
+      if (!text && !this.level().heard && ((this.shortCommand && this.bytes < 2 * this.rate) ||
+        raisesAny(this.clip(), this.rate))) return this.takeOver('quiet')
       this.phase = 'done'
       this.emptyDone = !text
       this.end = 'done'
@@ -324,7 +327,7 @@ export class VoiceStream implements VoiceRecording {
     this.clearFinal()
     // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
     const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
-      afterWords: this.confirmed !== '' })
+      afterWords: this.confirmed !== '', shortCommand: this.shortCommand })
     this.batch = batch
     // Whole samples, so no sample is split.
     const from = Math.min(this.bytes, Math.floor(this.confirmedMs * this.rate / 1000) * 2)

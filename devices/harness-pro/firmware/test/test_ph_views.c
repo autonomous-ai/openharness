@@ -739,7 +739,7 @@ int main(void) {
         pod_model_link(&M, true);
         pod_nav_init(&N);
         // no notices: no card, the pages are the tabs, Home never rests on a card that is not there
-        N.stack[0].scroll = -1; fresh(); ph_view_home(&F, &N, &M, now);
+        N.stack[0].scroll = 0; fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(pod_notice_count(&M) == 0 && pod_tabs_pages_of(&N, &M) == 2 && !text_run("Notices") && text_run("Alpha") && hits_of(POD_A_ENTER_TAB) == 1);
         // one entry: the card first, 1 new, one row
         pod_model_unread_add(&M, "c", "claude-one", "Fixed the cable resync. Tests pass on the host.", 40, now - 5000);
@@ -1405,6 +1405,7 @@ int main(void) {
             N.sending = k == 1;
             N.send_started_ms = now - 500;
             ph_view_talk(&F, &N, &M, now);
+            CHECK(k ? text_run("Sending") && !text_run("Tap to send") : text_run("Tap to send") && text_run("0:03"));
             int bars = 0, bubbles = 0;
             for (int i = 0; i < S.count; i++) {
                 bars += S.runs[i].pro_kind == K_RECT && S.runs[i].w == 9;
@@ -1475,7 +1476,7 @@ int main(void) {
         }
         N.sending = false;
 
-        // Notices: asking agents first (model order), then unread entries newest first. A row = face, bubble, name + age, text.
+        // Notices: asking agents first (model order), then unread entries newest first. A row = face, name, next action and age, text.
         {
             pod_model_unread_clear(&M);
             pod_model_question(&M, "q", "Delete 14 old files?");
@@ -1488,22 +1489,21 @@ int main(void) {
             ph_view_inbox(&F, &N, &M, now);
             const ht_run_t *rq = text_prefix("Delete 14 old files?"), *rd = text_prefix("Fixed the checkout test."), *rf = text_prefix("Picked the blue hero");
             CHECK(rq && rd && rf && rq->y < rd->y && rd->y < rf->y);   // notices_order
-            CHECK(rq->pro_font == &ph_sb_32 && rq->x == 216);
-            CHECK(text_run("Notices") && text_run("Notices")->x == 60 && text_run("Notices")->y == 40 && text_run("Notices")->fg == ht_rgb(PH_ROOM_INK) && !centred_run(text_run("Notices")));
-            CHECK(text_run("3 new") && text_run("3 new")->fg == ht_rgb(PH_ROOM_MUTED) && text_run("3 new")->x > text_run("Notices")->x + text_run("Notices")->w);   // N = the rows on the list
-            CHECK(dot_runs() == 0 && text_run("asks") && text_run("2m") && text_run("5m"));
+            CHECK(rq->pro_font == &ph_sb_32 && rq->x == 152);
+            CHECK(text_run("Notices") && text_run("Notices")->x >= 174 && text_run("Notices")->fg == ht_rgb(PH_ROOM_INK));
+            const ht_run_t *pending = text_run("1 waiting"), *updates = text_run("2 updates");
+            CHECK(pending && updates && pending->fg == ht_rgb(PH_NOTICE1) && updates->fg == ht_rgb(PH_MUTED));
+            CHECK(pending->x > text_run("Notices")->x + text_run("Notices")->w && pending->x + pending->w < updates->x);
+            CHECK(dot_runs() == 0 && text_run("Question") && text_run("Done \xc2\xb7 2m") && text_run("Failed \xc2\xb7 5m"));
             CHECK(hits_of(POD_A_OPEN_NOTIF) == 2 && hits_of(POD_A_FOLLOW) == 1 && F.hit_count == 3);
             const pod_hit_t *h0 = &F.hits[0], *h1 = &F.hits[1], *h2 = &F.hits[2];
             CHECK(h0->action == POD_A_FOLLOW && !strcmp(h0->id, "q") && !strcmp(M.agents[h0->arg].id, "q"));
             CHECK(h1->action == POD_A_OPEN_NOTIF && !strcmp(h1->id, "d") && h2->action == POD_A_OPEN_NOTIF && !strcmp(h2->id, "f"));
             CHECK(h0->y < h1->y && h1->y < h2->y && h1->y - h0->y == 170 && h0->y <= 120);
-            int speech = 0, faces = 0, tails = 0;
-            for (int i = 0; i < S.count; i++) {
-                speech += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(PH_LETTER) && S.runs[i].w == 470;
-                faces += S.runs[i].pro_kind == K_RECT_AA && S.runs[i].fg == ht_rgb(BLACK) && S.runs[i].w == 110;   // the box melts into the black (#4949)
-                tails += S.runs[i].pro_kind != K_RECT_AA && S.runs[i].pro_kind != K_TEXT && S.runs[i].fg == ht_rgb(PH_LETTER);
-            }
-            CHECK(speech == 3 && faces == 3 && tails >= 3);   // a bubble, an avatar box and a tail each
+            int rules = 0;
+            for (int i = 0; i < S.count; i++)
+                rules += S.runs[i].pro_kind == K_RECT && S.runs[i].fg == ht_rgb(PH_RAISED) && S.runs[i].w == 640;
+            CHECK(rules == 3);
             CHECK(rq->y >= 120 && S.background == ht_rgb(BLACK));   // Notices is on black, as the agent room (#4949)
             CHECK(!text_run("NEEDS YOU") && !text_run("FINISHED") && !text_run("FAILED"));
             pod_nav_act(&N, &M, h0->action, h0->arg, now);   // an asking agent opens by FOLLOW
@@ -1519,7 +1519,7 @@ int main(void) {
             for (int i = 0; i < 4; i++) pod_model_unread_add(&M, eng[i], "someone", longmsg, 40, now - 60000u * (unsigned)(i + 1));
             fresh();
             ph_view_inbox(&F, &N, &M, now);
-            CHECK(hits_of(POD_A_OPEN_NOTIF) == 3 && ph_runs(&F) <= HT_RUNS && text_run("4 new"));
+            CHECK(hits_of(POD_A_OPEN_NOTIF) == 3 && ph_runs(&F) <= HT_RUNS && text_run("4 updates") && !text_prefix("0 waiting"));
             for (int i = 0; i < F.hit_count; i++) CHECK(F.hits[i].y + F.hits[i].h <= POD_W);
             {
                 int msgrows = 0, cut = 0;
@@ -1555,9 +1555,9 @@ int main(void) {
             N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             CHECK(pod_view_next_ms(&N, &M, now) == 50000u && ph_inbox_next_ms(&N, &M, now) == 50000u);   // the 3m mark
             fresh(); pod_model_clock(&M, now + 49999u); ph_view_inbox(&F, &N, &M, now + 49999u);
-            CHECK(text_run("2m") && !text_run("3m"));
+            CHECK(text_run("Failed \xc2\xb7 2m") && !text_run("Failed \xc2\xb7 3m"));
             fresh(); pod_model_clock(&M, now + 50000u); ph_view_inbox(&F, &N, &M, now + 50000u);
-            CHECK(text_run("3m") && !text_run("2m"));
+            CHECK(text_run("Failed \xc2\xb7 3m") && !text_run("Failed \xc2\xb7 2m"));
             pod_model_unread_clear(&M);
             pod_model_unread_add(&M, "f", "api-retry", "Picked the blue hero image.", 40, now - 20000u);   // "now" for 40 more seconds
             CHECK(ph_inbox_next_ms(&N, &M, now) == 40000u);
@@ -1577,17 +1577,17 @@ int main(void) {
                 pod_model_unread_add(&M, "f", "api-retry", "Picked the blue hero image.", 40, c);
                 ((pod_unread_t *)pod_model_unread_find(&M, "f"))->at_ms = c - 26u * 86400000u;
                 fresh(); ph_view_inbox(&F, &N, &M, c);
-                CHECK(text_run("26d") && !text_run("now"));
+                CHECK(text_run("Failed \xc2\xb7 26d") && !text_run("Failed \xc2\xb7 now"));
                 CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].age, "26d"));
                 ((pod_unread_t *)pod_model_unread_find(&M, "f"))->at_ms = c + 5u;
                 fresh(); ph_view_inbox(&F, &N, &M, c);
-                CHECK(text_run("now"));
+                CHECK(text_run("Failed \xc2\xb7 now"));
                 CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].age, "now"));
             }
             pod_model_unread_clear(&M);
             CHECK(ph_inbox_next_ms(&N, &M, now) == 60000u);   // nothing aged on screen: the model's own changes redraw it
             pod_model_question(&M, "q", "Delete 14 old files?");
-            CHECK(ph_inbox_next_ms(&N, &M, now) == 60000u);   // an asking row says "asks": no clock
+            CHECK(ph_inbox_next_ms(&N, &M, now) == 60000u);   // a question without an age has no clock
             pod_model_question_close(&M, "q");
             CHECK(pod_view_next_ms(&N, &M, now) == 60000u);
         }
@@ -1631,7 +1631,7 @@ int main(void) {
         pod_model_question_close(&M, "q");
         fresh();
         ph_view_inbox(&F, &N, &M, now);
-        CHECK(text_run("Nothing new") && text_run("Nothing new")->fg == ht_rgb(PH_ROOM_MUTED) && F.hit_count == 0 && text_run("Notices") && !text_prefix("0 new") && !strstr(S.runs[0].text, "new"));
+        CHECK(S.count == 1 && text_run("Notices") && F.hit_count == 0);
         pod_model_unread_add(&M, "d", "desktop", "The Relaxing chip now follows Rest.", 252, now - 1000u);
         pod_model_question(&M, "q", "Run the migration on the dev database now?");
         struct { const char *name; pod_view_t v; int tab; } scr[] = {
@@ -1746,9 +1746,7 @@ int main(void) {
         fresh();
         ph_thought_dots(&S, 100, 100, 130, 70);
         CHECK(S.count == 4 && rgb_runs(0x6A625B) == 2 && rgb_runs(0x2C2826) == 2);
-        fresh();
-        ph_bell(&S, 40, 40, 3);
-        CHECK(text_run("3") && text_run("3")->fg == ht_rgb(0x006FFF));        // newlines, returns and tabs read as spaces (ht_pro_text would stop at a newline)
+        // newlines, returns and tabs read as spaces (ht_pro_text would stop at a newline)
         fresh();
         ph_bubble(&S, PH_SPEECH, 20, 100, 640, 120, 0, &ph_sb_32, "line one\nline two\r\n\tline three", 2, "tab\there");
         CHECK(text_run("line one line two   line three") && text_run("tab here"));
@@ -1795,7 +1793,7 @@ int main(void) {
             CHECK(!strcmp(o, "A. B C."));
         }
     }
-    {   // Home's Working card (option D): the working agents newest first, three to a page, a tap on a pet, the colour of one engine
+    {   // Working keys: a new worker joins at the end, nine fit, every key opens its own agent
         static pod_model_t M;
         static pod_nav_t N;
         static cable_swarm_t sw[1];
@@ -1819,47 +1817,21 @@ int main(void) {
         CHECK(pod_home_working(&M) == 5 && pod_tabs_pages_of(&N, &M) == 2 && ph_home_moves(&N, &M));
         const pod_agent_t *list[8];
         CHECK(ph_working_list(&M, list, 8, now) == 5);
-        static const char *const order[5] = {"w2", "w4", "w3", "w5", "w1"};
+        static const char *const order[5] = {"w1", "w5", "w3", "w4", "w2"};
         for (int i = 0; i < 5; i++) CHECK(!strcmp(list[i]->id, order[i]));
         for (int i = 0; i < 5; i++) CHECK(pod_pet_ink_h(eng[i], POD_SCENE_WORK, 134, 8) <= 128);   // the card's square keeps every pet within 128 px
         N.work_page = 0; fresh(); ph_view_home(&F, &N, &M, now);
-        CHECK(text_run("Working") && text_run("5") && text_run("w2") && text_run("w4") && text_run("w3") && !text_run("w5"));
-        CHECK(text_run("Working")->x == 90 + 44 && text_run("5")->x + text_run("5")->w == 90 + 496);
-        CHECK(hits_of(POD_A_FOLLOW) == 3 && F.hit_count == 3);
-        for (int k = 0; k < 3; k++) {
+        CHECK(text_run("Live") && text_run("5") && text_run("w2") && text_run("w4") && text_run("w3") && text_run("w5"));
+        CHECK(hits_of(POD_A_FOLLOW) == 5 && hits_of(POD_A_INBOX) == 1);
+        CHECK(nth_hit(POD_A_INBOX, 0)->h >= 88);
+        for (int k = 0; k < 5; k++) {
             const pod_hit_t *h = nth_hit(POD_A_FOLLOW, k);
-            CHECK(h->x == 90 + 105 + k * 165 - 75 && h->y == 56 + 200 && h->w == 150 && h->h == 280);
+            CHECK(h->w >= 200 && h->h >= 150 && h->y >= 120 && h->y + h->h <= 624);
             CHECK(!strcmp(h->id, order[k]) && !strcmp(M.agents[h->arg].id, order[k]));
+            CHECK(text_run(order[k])->x >= h->x && text_run(order[k])->x + text_run(order[k])->w <= h->x + h->w);
         }
-        unsigned c1, c2, e1, e2;
-        ph_working_tint(&M, &c1, &c2);
-        ph_engine_tint("codex", &e1, &e2);
-        CHECK(c1 == e1 && c2 == e2);   // Codex's blue
-        {   // the card's gradient is that colour, and the same on every frame
-            unsigned d1 = 0, d2 = 0;
-            for (uint32_t t = 0; t < 3000; t += 700) {
-                fresh(); ph_view_home(&F, &N, &M, now + t);
-                for (int i = 0; i < S.count; i++)
-                    if (S.runs[i].pro_kind == POD_GRAD && S.runs[i].w == 540) {
-                        uint16_t g[2]; memcpy(g, S.runs[i].text, sizeof g);
-                        CHECK(!d1 || (d1 == g[0] && d2 == g[1]));
-                        d1 = g[0]; d2 = g[1];
-                    }
-                unsigned t1, t2; ph_working_tint(&M, &t1, &t2);
-                CHECK(t1 == c1 && t2 == c2);
-            }
-            CHECK(d1 == ht_rgb(c1) && d2 == ht_rgb(c2));
-        }
-        N.work_page = 1; fresh(); ph_view_home(&F, &N, &M, now);   // w5 (Cursor: no pet, its logo) and w1
-        CHECK(text_run("w5") && text_run("w1") && !text_run("w2") && hits_of(POD_A_FOLLOW) == 2 && F.hit_count == 2);
-        CHECK(!strcmp(nth_hit(POD_A_FOLLOW, 0)->id, "w5") && nth_hit(POD_A_FOLLOW, 0)->arg == 4 && !strcmp(nth_hit(POD_A_FOLLOW, 1)->id, "w1") && nth_hit(POD_A_FOLLOW, 1)->arg == 0);
-        CHECK(nth_hit(POD_A_FOLLOW, 0)->x == 90 + 188 - 75 && nth_hit(POD_A_FOLLOW, 1)->x == 90 + 352 - 75);   // two on a page sit in the middle
-        {
-            int logos = 0;
-            for (int i = 0; i < S.count; i++)
-                if (S.runs[i].pro_kind == K_IMAGE && S.runs[i].x >= 90 + 188 - 75 && S.runs[i].x + S.runs[i].w <= 90 + 188 + 75 && S.runs[i].y > 256 && S.runs[i].y < 456) logos++;   // two pets: centred, the first at 270 - 82
-            CHECK(logos >= 1);
-        }
+        CHECK(text_run("1:30") && text_run("0:50"));
+        CHECK(ph_runs(&F) <= HT_RUNS && !text_run("1/1"));
         {   // the worst case, two Codex pets and a Muse on page 0: every frame of a 2 s loop is baked once and the next loop bakes nothing, inside the arena
             static uint16_t shot[540 * 560];
             snprintf(M.agents[3].engine, sizeof M.agents[3].engine, "codex");   // w4
@@ -1873,14 +1845,14 @@ int main(void) {
             CHECK(made > 0 && pod_cell_bakes() == made && pod_cell_bake_px() <= 360u * 1024u);
         }
         N.work_page = 9; fresh(); ph_view_home(&F, &N, &M, now);   // past the last page: the last
-        CHECK(text_run("w5") && hits_of(POD_A_FOLLOW) == 2);
+        CHECK(text_run("w5") && hits_of(POD_A_FOLLOW) == 5);
         N.work_page = 0; N.stack[0].scroll = 0; fresh(); ph_view_home(&F, &N, &M, now);   // tab 0 with Working as its left neighbour: no hits of its own
         CHECK(!text_run("w2") && hits_of(POD_A_FOLLOW) == 0 && ph_home_moves(&N, &M));
-        for (int i = 0; i < 5; i++) pod_model_turn(&M, id[i], "done", NULL, 0, 200000);   // nobody works: no Working page, scroll -1 is tab 0
+        for (int i = 0; i < 5; i++) pod_model_turn(&M, id[i], "done", NULL, 0, 200000);   // stopping never closes the board
         N.stack[0].scroll = POD_HOME_WORKING;
-        CHECK(pod_home_working(&M) == 0 && !has_page(&N, &M, POD_HOME_WORKING) && pod_tabs_pages_of(&N, &M) == 1);
+        CHECK(pod_home_working(&M) == 0 && has_page(&N, &M, POD_HOME_WORKING) && pod_tabs_pages_of(&N, &M) == 2);
         fresh(); ph_view_home(&F, &N, &M, now);
-        CHECK(!text_run("Working") && text_run("Solo") && hits_of(POD_A_FOLLOW) == 0);
+        CHECK(text_run("Agents") && text_run("Teams") && hits_of(POD_A_FOLLOW) == 5);
     }
 
     // ---- Home's two levels (#4813): level 1 the Harness card then the other apps, no pill; level 2 Harness's tabs with the Tabs | Apps pill ----
@@ -1927,10 +1899,10 @@ int main(void) {
         fresh(); ph_view_home(&F, &N, &M, now);
         CHECK(text_run("3") && text_run("1 working") && text_run("1 asking") && ph_home_moves(&N, &M));
         CHECK(ph_runs(&F) + 2 <= HT_RUNS && F.hit_count <= 32);   // the Working card left, ChatGPT right, the glue's notice pill on top
-        // the Working card: the Harness card peeks right, its gradient and name
+        // The keys fill the glass, even with another app to the right.
         N.stack[0].scroll = POD_HOME_WORKING;
         fresh(); ph_view_home(&F, &N, &M, now);
-        CHECK(text_run("Tim") && text_run("Tim")->pro_font == &ph_sb_34 && text_run("Tim")->x >= 628);
+        CHECK(!text_run("Tim") && text_run("Live") && hits_of(POD_A_INBOX) == 1);
         // ChatGPT's card: the Harness card's gradient peeks left (its name is off the glass); no pill
         N.stack[0].scroll = POD_HOME_APP0;
         fresh(); ph_view_home(&F, &N, &M, now);
@@ -1952,9 +1924,13 @@ int main(void) {
             N.stack[0].scroll = pages[k];
             BASE();
             fresh(); ph_view_home(&F, &N, &M, now);
-            CHECK(S.count == base + 5 && F.hit_count == base_hits + 2);
-            CHECK(text_run(k ? "Working" : "Notices"));
-            check_pill();
+            if (k) {
+                CHECK(text_run("Live") && text_run("Teams"));
+                check_no_pill();
+            } else {
+                CHECK(S.count == base + 5 && F.hit_count == base_hits + 2 && text_run("Notices"));
+                check_pill();
+            }
         }
         pod_model_question_close(&M, "p3");
         pod_model_turn(&M, "p3", "done", NULL, 0, now);
@@ -2190,12 +2166,34 @@ int main(void) {
             pod_model_question(&M, "a2", "Which branch?");
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             fresh(); ph_view_inbox(&F, &N, &M, now);
-            CHECK(!M.needs_on && text_run("3 new") && text_run("Which branch?") && F.hit_count == 3);
+            CHECK(!M.needs_on && text_run("1 waiting") && text_run("2 updates") && text_run("Which branch?") && F.hit_count == 3);
             CHECK(hits_of(POD_A_NEED) == 0 && hits_of(POD_A_FOLLOW) == 1 && hits_of(POD_A_OPEN_NOTIF) == 2 && !strcmp(nth_hit(POD_A_FOLLOW, 0)->id, "a2"));
             pod_model_question_close(&M, "a2");
         }
 
         pod_model_needs_on(&M, true, true);
+        {   // An update arriving first must not bury a question. Each tap still addresses the original cable row.
+            ht_need_t mix[] = {
+                need_row("p1", "cur", "current", "codex", "Going ahead.", HT_NEED_CARD, 0),
+                need_row("r1", "a1", "alpha", "claude", "Keep both?", HT_NEED_CARD, HT_NEED_VOICE),
+                need_row("p2", "a1", "alpha", "claude", "Running tests.", HT_NEED_CARD, 0),
+                need_row("m1", "h3", "harness", "claude", "Limit reached.", HT_NEED_PANE, HT_NEED_PICK),
+                need_row("q1", "a2", "bravo", "codex", "Allow once?", HT_NEED_PANE, 0)};
+            pod_model_needs(&M, mix, 5, now);
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(!strcmp(F.hits[0].id, "r1") && !strcmp(F.hits[1].id, "m1") && !strcmp(F.hits[2].id, "q1"));
+            CHECK(F.hits[0].arg == 1 && F.hits[1].arg == 3 && F.hits[2].arg == 4);
+            CHECK(text_run("3 waiting") && text_run("2 updates"));
+            CHECK(text_prefix("Reply ") && text_prefix("Choose ") && text_prefix("Review "));
+            ph_notice_line_t lines[5];
+            CHECK(ph_notices_top(&M, 5, lines) == 5 && !strcmp(lines[0].text, "Keep both?") && !strcmp(lines[3].text, "Going ahead."));
+            N.stack[1].scroll = 2;
+            fresh(); ph_view_inbox(&F, &N, &M, now);
+            CHECK(!strcmp(F.hits[1].id, "p1") && !strcmp(F.hits[2].id, "p2") && text_prefix("Update "));
+            CHECK(text_run("3 waiting") && text_run("2 updates"));
+            pod_model_needs(&M, NULL, 0, now);
+            N.stack[1].scroll = 0;
+        }
         ht_need_t rows[] = {
             need_row("r1", "a1", "alpha", "codex", "Ship the release now?", HT_NEED_CARD, HT_NEED_VOICE),   // the row's engine, not its held agent's (claude)
             need_row("r2", "a2", "bravo", "codex", "Waiting on the deploy.", HT_NEED_WAIT, 0),
@@ -2207,20 +2205,20 @@ int main(void) {
         {   // inbox_rows: the rows first in the frame's order, then the entries of agents that hold no row (a1's waits)
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             fresh(); ph_view_inbox(&F, &N, &M, now);
-            CHECK(text_run("4 new") && pod_notice_count(&M) == 4);
+            CHECK(text_run("3 waiting") && text_run("1 update") && pod_notice_count(&M) == 4);
             CHECK(hits_of(POD_A_NEED) == 3 && F.hit_count == 3 && F.hits[1].y - F.hits[0].y == 170);
             for (int k = 0; k < 3; k++) CHECK(F.hits[k].action == POD_A_NEED && F.hits[k].arg == k && !strcmp(F.hits[k].id, rows[k].id));
             const ht_run_t *t1 = text_run("Ship the release now?"), *t2 = text_run("Waiting on the deploy."), *t3 = text_run("Allow edits to main.c?");
             CHECK(t1 && t2 && t3 && t1->y < t2->y && t2->y < t3->y && t1->pro_font == &ph_sb_32);
             CHECK(text_run("alpha") && text_run("bravo") && text_run("harness") && !text_run("Fixed the login."));
-            CHECK(text_run("asks \xc2\xb7 4m") && text_run("asks \xc2\xb7 2h") && text_run("asks \xc2\xb7 2d") && !text_run("asks"));   // how long ago (#5735)
+            CHECK(text_run("Reply \xc2\xb7 4m") && text_run("Review \xc2\xb7 2h") && text_run("Review \xc2\xb7 2d") && !text_run("asks"));   // how long ago (#5735)
             CHECK(ph_inbox_next_ms(&N, &M, now) == 50000u);   // a row's age counts: 4m turns in 50 s
             CHECK(pod_scroll_max(&N, &M) == 1);
             N.stack[1].scroll = 1;
             fresh(); ph_view_inbox(&F, &N, &M, now);
             CHECK(hits_of(POD_A_NEED) == 2 && nth_hit(POD_A_NEED, 0)->arg == 1 && hits_of(POD_A_OPEN_NOTIF) == 1 && !strcmp(nth_hit(POD_A_OPEN_NOTIF, 0)->id, "cur"));
             CHECK(text_run("Shipped the docs.") && !text_run("Fixed the login."));
-            // the widest ages whole in the row's 12 B: 59 minutes, and 99 days (the most it shows)
+            // the widest ages whole in the action label: 59 minutes, and 99 days (the most it shows)
             ht_need_t wide[] = {need_row("e1", "a1", "alpha", "codex", "Ship?", HT_NEED_CARD, HT_NEED_VOICE),
                                 need_row("e2", "a2", "bravo", "codex", "Wait?", HT_NEED_WAIT, 0)};
             wide[0].age_s = 3599;
@@ -2228,7 +2226,7 @@ int main(void) {
             pod_model_needs(&M, wide, 2, now);
             N.stack[1].scroll = 0;
             fresh(); ph_view_inbox(&F, &N, &M, now);
-            CHECK(text_run("asks \xc2\xb7 59m") && text_run("asks \xc2\xb7 99d"));
+            CHECK(text_run("Reply \xc2\xb7 59m") && text_run("Review \xc2\xb7 99d"));
             pod_model_needs(&M, rows, 3, now);
         }
         {   // home_lines_rows: Home's lines are Notices' order, and its count is Notices' N
@@ -2294,7 +2292,7 @@ int main(void) {
             pod_model_needs(&M, ghost, 1, now);
             pod_nav_init(&N); N.depth = 2; N.stack[0].view = POD_V_TABS; N.stack[1].view = POD_V_INBOX;
             fresh(); ph_view_inbox(&F, &N, &M, now);
-            CHECK(text_run("3 new") && text_run("ghost") && text_run("Pick a colour?") && hits_of(POD_A_NEED) == 1);
+            CHECK(text_run("1 waiting") && text_run("2 updates") && text_run("ghost") && text_run("Pick a colour?") && hits_of(POD_A_NEED) == 1);
             CHECK(nth_hit(POD_A_NEED, 0)->arg == 0 && !strcmp(nth_hit(POD_A_NEED, 0)->id, "r9"));
             ph_notice_line_t line[8];
             CHECK(ph_notices_top(&M, 1, line) == 1 && !strcmp(line[0].name, "ghost") && line[0].engine && !strcmp(line[0].engine, "codex"));

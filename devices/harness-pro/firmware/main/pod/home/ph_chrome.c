@@ -52,29 +52,29 @@ pod_scene_t ph_room_scene(const pod_model_t *m, const pod_agent_t *a)
 enum { NAME_MAX_W = 640 };
 
 // A title in rgb centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at NAME_MAX_W.
-static void title(ht_scene_t *s, const char *t, int cy, unsigned rgb)
+static void title(ht_scene_t *s, const char *t, int cy, unsigned rgb, int width)
 {
     char buf[sizeof((pod_agent_t *)0)->name + 4];
     snprintf(buf, sizeof buf, "%s", t);
     for (char *c = buf; *c; c++) if (*c == '\n' || *c == '\r' || *c == '\t') *c = ' ';
     const ht_pro_font_t *f = &ph_sb_26;
-    if (ht_pro_width(f, buf) > NAME_MAX_W) {
+    if (ht_pro_width(f, buf) > width) {
         size_t len = strlen(buf);
         do {
             do len--; while (len > 0 && ((unsigned char)buf[len] & 0xC0) == 0x80);
             snprintf(buf + len, sizeof buf - len, "\xe2\x80\xa6");
-        } while (len > 0 && ht_pro_width(f, buf) > NAME_MAX_W);
+        } while (len > 0 && ht_pro_width(f, buf) > width);
     }
     int w = ht_pro_width(f, buf);
     ph_text(s, (POD_W - w) / 2, cy, w + 2, f, rgb, buf);
 }
-void ph_title(ht_scene_t *s, const char *t, int cy) { title(s, t, cy, PH_ROOM_INK); }
+void ph_title(ht_scene_t *s, const char *t, int cy) { title(s, t, cy, PH_ROOM_INK, NAME_MAX_W); }
 
 void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
     f->scene->background = C(PH_AGENT_BG);
     const unsigned ink = f->asks >= POD_ASKS_OPEN ? ph_mix(PH_ROOM_INK, PH_AGENT_BG, PH_ASKS_DIM) : PH_ROOM_INK;   // behind the open asks
-    title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, ink);
+    title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, ink, 364);
 }
 
 // ---- The Needs you band ------------------------------------------------------------------------------------------------------

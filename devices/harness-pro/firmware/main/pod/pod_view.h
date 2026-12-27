@@ -20,6 +20,8 @@ typedef enum { POD_ASKS_OFF, POD_ASKS_ON, POD_ASKS_OPEN, POD_ASKS_STATUS, POD_AS
 // banner: set by the glue before pod_render when it will add the notice toast after it (the Update screen clears it).
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  bool banner;
+                 int filters_max;    // horizontal travel of the team names, in pixels
+                 int speech_level;   // 0..100 from the current speaker block
                  int mic_level;   // 0..4, pro_rec_level(): set by the app layer before rendering; the Pets voice wave reads it
                  pod_asks_t asks;   // set by the glue before pod_render; the Agent and Recap screens draw it
                } pod_out_frame_t;
@@ -42,9 +44,21 @@ int pod_scroll_max(const pod_nav_t *, const pod_model_t *);
 // ---- shared helpers (pod_shared.c) ------------------------------------------------------------------------
 bool pod_hit_add(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg);
 bool pod_hit_add_id(pod_out_frame_t *, int x, int y, int w, int h, pod_action_t action, int arg, const char *id);
-// Home's pages in order: the Notices card (POD_HOME_NOTICES) while there are notices, the Working card (POD_HOME_WORKING) while an agent works,
+// Home's pages in order: the Notices card (POD_HOME_NOTICES) while there are notices, Live (POD_HOME_WORKING) while selected or work runs,
 // then the list: the tabs 0..n-1, or the app cards POD_HOME_APP0 + k (pod_home_apps), led by the Harness card (POD_HOME_HARNESS) on
 // level 1. The TABS frame's scroll is one of these values.
+enum { POD_WORK_KEYS = 9, POD_WORK_TOP = 128, POD_WORK_BOTTOM = 614,
+       POD_LIVE_TOP = 84, POD_LIVE_HEIGHT = 630 };
+int pod_teams(const pod_model_t *, int *rows);
+int pod_members(const pod_nav_t *, const pod_model_t *, const pod_agent_t **out);
+static inline int pod_live_cols(const pod_nav_t *nav) { return nav->live_cols ? nav->live_cols : 3; }
+static inline int pod_live_step(const pod_nav_t *nav) { return POD_LIVE_HEIGHT / pod_live_cols(nav); }
+static inline int pod_live_max(const pod_nav_t *nav, int count)
+{
+    const int cols = pod_live_cols(nav);
+    const int rows = (count + cols - 1) / cols;
+    return rows > cols ? (rows - cols) * pod_live_step(nav) : 0;
+}
 enum { POD_HOME_NOTICES = -2, POD_HOME_WORKING = -1, POD_HOME_APP0 = 32, POD_HOME_HARNESS = POD_HOME_APP0 - 1,
        POD_HOME_PAGES_MAX = POD_TABS_MAX + 2 };
 _Static_assert(POD_HOME_HARNESS >= POD_TABS_MAX, "the Harness card and the app pages are never a tab index");

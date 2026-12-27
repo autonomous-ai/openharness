@@ -7,12 +7,8 @@
 // Notices card (the owner's mockup, option B): while there are notices (pod_notice_count: the list the Notices screen shows) one more card comes FIRST,
 // before every tab card, in the orange gradient #FF9A52 -> #9C3F10: "Notices", the count in ph_num_230 with "new" beside it and up to three rows (a 44 px engine
 // logo and the notice's text, one line cut with an ellipsis). One POD_A_INBOX hit over it. It peeks beside the first tab card like any neighbour.
-// Working card (the owner's mockup, option D): while an agent works one more card comes after Notices, before tab 0, in Codex's blue
-// (the owner's pick): "Working" and the count in ph_bd_84, then up to three pets (their work scene, ink at most 128 px, feet on y 384) with the name and the
-// elapsed time under each; the working agents newest first, three to a page (nav->work_page). One POD_A_FOLLOW hit over each pet.
-// Paging: the TABS frame's scroll is the tab index, POD_HOME_NOTICES the Notices card (only while notices exist) and POD_HOME_WORKING the Working card (only
-// while an agent works): the page list is pod_home_pages, so a card coming or going never moves the person to another tab: it only adds or drops a page before
-// tab 0 (and when the card shown goes, Home settles on the next page to its right).
+// Live is the entry point (POD_HOME_WORKING). Tap a key for a chat, hold for details, or slide along the page markers.
+// The board stays open when the last turn finishes. Teams opens the tab and app cards described here.
 // Two levels while a window and another app have agents (pod_home_switch): level 1 lists the Harness card then the other apps' cards, with no
 // pill; level 2 lists Harness's tabs with the Tabs | Apps pill (home_pill) under every page, the wordmark too, its Tabs cell filled.
 // App cards (the pages POD_HOME_APP0 + k, Home listing apps): the tab card's body, drawn from the same card description, filled from the app's
@@ -110,7 +106,7 @@ static int tab_asking(const pod_model_t *m, int t)
 }
 
 // The Harness card's numbers: the agents of every tab, each once (one agent can sit in two tabs), and how many of them work and ask.
-static int harness_agents(const pod_model_t *m, int *working, int *asking)
+static int harness_agents(const pod_model_t *m, int *working, int *asking, const pod_agent_t **members)
 {
     bool seen[POD_AGENTS_MAX] = {0};
     int n = 0, w = 0, q = 0;
@@ -119,6 +115,7 @@ static int harness_agents(const pod_model_t *m, int *working, int *asking)
             const int ai = m->tabs[t].agent[k];
             if (ai < 0 || ai >= m->agent_count || seen[ai]) continue;
             seen[ai] = true;
+            if (members) members[n] = &m->agents[ai];
             n++;
             const pod_state_t st = pod_model_eff(m, &m->agents[ai]);
             w += st == POD_WORKING;
@@ -136,10 +133,10 @@ bool ph_home_moves(const pod_nav_t *nav, const pod_model_t *m)
 {
     int t = home_at(nav, m), working = 0;
     if (t == HOME_NONE) return !m->linked;   // the first screen's shimmer and bar, only while waiting for the computer
-    if (t == POD_HOME_WORKING) return true;   // the pets
+    if (t == POD_HOME_WORKING) return m->chief.enabled || pod_home_working(m) > 0;
     if (t == POD_HOME_HARNESS) {
         int asking = 0;
-        harness_agents(m, &working, &asking);
+        harness_agents(m, &working, &asking, NULL);
         return working > 0 || asking > 0;
     }
     if (t >= POD_HOME_APP0) {   // an app card: its row's numbers drive the pills, its ring agents the marks (an older daemon's row has no `working`)
@@ -168,12 +165,24 @@ uint32_t ph_home_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
 int ph_working_list(const pod_model_t *m, const pod_agent_t **out, int cap, uint32_t now_ms)
 {
     int n = 0;
+    const bool live = m->chief.enabled && m->chief.team;
+    uint32_t score[POD_AGENTS_MAX];
     for (int i = 0; i < m->agent_count && n < cap; i++) {
         const pod_agent_t *a = &m->agents[i];
-        if (pod_model_eff(m, a) != POD_WORKING) continue;
+        if (!pod_home_key(m, a)) continue;
+        const uint32_t rank = live ? (a->live_order ? 256u - a->live_order : 0) : pod_agent_secs(a, now_ms);
         int k = n++;
-        while (k > 0 && pod_agent_secs(a, now_ms) < pod_agent_secs(out[k - 1], now_ms)) { out[k] = out[k - 1]; k--; }   // insertion: newest turn (the least elapsed) first, a tie stays after (model order)
+        while (k > 0 && rank > score[k - 1]) {
+            score[k] = score[k - 1];
+            out[k] = out[k - 1];
+            k--;
+        }
+        score[k] = rank;
         out[k] = a;
+    }
+    if (!n && !live) {
+        // The last active key stays useful when the team is quiet. The roster also covers never-started agents.
+        for (int i = 0; i < m->agent_count && n < cap; i++) out[n++] = &m->agents[i];
     }
     return n;
 }
@@ -376,7 +385,9 @@ static void notices_card(pod_out_frame_t *f, const pod_model_t *m, int x, int y,
         ph_text(s, tx, ry + (who || aw ? 74 : LT_ROW / 2), tw, &ph_rg_24, PH_LETTER_INK, line[k].text);
     }
     char foot[40];
-    if (count > n) snprintf(foot, sizeof foot, "+%d more \xc2\xb7 tap to read", count - n);
+    if (m->chief.enabled && count <= n) return;
+    if (m->chief.enabled) snprintf(foot,sizeof foot,"+%d more",count-n);
+    else if (count > n) snprintf(foot, sizeof foot, "+%d more \xc2\xb7 tap to read", count - n);
     else snprintf(foot, sizeof foot, "Tap to read");
     ph_text(s, x + NAME_X, y + LT_FOOT_CY, w - 2 * NAME_X, &ph_sb_22, PH_LETTER_MORE, foot);
 }
@@ -433,8 +444,9 @@ static void harness_card(const pod_model_t *m, card_t *d)
     memset(d, 0, sizeof *d);   // no "All done", no marks, no icon
     d->c1 = PH_RAISED;
     d->c2 = PH_GROUND;
-    d->name = "Tim";   // the Desktop app, whose agents are the tabs
-    d->count = harness_agents(m, &d->working, &d->asking);
+    d->name = m->chief.enabled ? "Harness" : "Tim";
+    d->count = harness_agents(m, &d->working, &d->asking, m->chief.enabled ? d->agent : NULL);
+    if (m->chief.enabled) d->agent_n = d->count;
 }
 
 // The card of Home page p (a tab, the Harness card, or an app while Home lists apps); false for any other page.
@@ -460,6 +472,7 @@ static void card(pod_out_frame_t *f, const pod_model_t *m, const card_t *d, int 
 {
     ht_scene_t *s = f->scene;
     unsigned c1 = d->c1, c2 = d->c2;
+    if (m->chief.enabled) { c1 = 0x152332; c2 = 0x0E1724; }
     if (fade) { c1 = ph_mix(c1, PH_HOME_BG, (unsigned)fade); c2 = ph_mix(c2, PH_HOME_BG, (unsigned)fade); }
     pod_grad_aa_dither(s, x, y, w, h, r, C(c1), C(c2));   // Pets only: no banding on the card
     char name[CABLE_NAME_MAX + 4];
@@ -477,6 +490,30 @@ static void card(pod_out_frame_t *f, const pod_model_t *m, const card_t *d, int 
     }
 
     const int working = d->working, count = d->count, asking = d->asking;
+    if (m->chief.enabled) {
+        char summary[80];
+        if (asking) snprintf(summary,sizeof summary,"%d waiting   ·   %d working",asking,working);
+        else if (working) snprintf(summary,sizeof summary,"%d working   ·   %d total",working,count);
+        else snprintf(summary,sizeof summary,"%d agent%s",count,count==1 ? "" : "s");
+        ph_text(s,nx,y+142,name_w,&ph_sb_26,asking ? 0xFFBD7C : working ? 0x84F5CF : 0x9EADBD,summary);
+        int shown=0;
+        for (int pass=0; pass<3 && shown<4; pass++) {
+            for (int i=0; i<d->agent_n && shown<4; i++) {
+                const pod_agent_t *a=d->agent[i];
+                if (st_of(m,a)!=pass) continue;
+                const int cy=y+222+shown++*86;
+                ph_card_art(s,nx+31,cy,62,m,a,c1,now_ms);
+                char who[CABLE_NAME_MAX+4];
+                ph_fit(who,sizeof who,a->name,&ph_sb_26,NAME_W-94);
+                ph_text(s,nx+86,cy,NAME_W-90,&ph_sb_26,pass ? 0xF2F7FF : 0xFFBD7C,who);
+            }
+        }
+        if (d->agent_n>shown) {
+            snprintf(summary,sizeof summary,"+%d more",d->agent_n-shown);
+            ph_text(s,nx+86,y+531,NAME_W-90,&ph_sb_22,0x9EADBD,summary);
+        }
+        return;
+    }
     char num[8];
     snprintf(num, sizeof num, "%d", count);
     const int nw2 = ht_pro_width(&ph_num_230, num);
@@ -518,71 +555,291 @@ static void card(pod_out_frame_t *f, const pod_model_t *m, const card_t *d, int 
     }
 }
 
-// The Working card (see the header). A neighbour (full false) is the faded gradient and "Working", like a tab's.
-enum { WK_TITLE_Y = 80, WK_SLOT_PITCH = 165, WK_FEET = 384, WK_INK = 128, WK_SIDE = WK_INK + 6, WK_NAME_Y = 422 - 7, WK_TIME_Y = 456 - 7,   // the mockup's tops are the glyphs' ink; a text run starts 7 px above that
-       WK_NAME_W = 158, WK_PER_PAGE = 3, WK_SHADOW_H = 14, WK_HIT_Y = 200, WK_HIT_W = 150, WK_HIT_H = 280 };
-// One row of up to three pets standing on a card, centred on it (one or two sit in the middle, not in the first slots), each with its shadow, feet on y + feet.
-// Claude's work scenes are wide and draw small in a `side` square, so its square is twice as big (the owner's pick). The scenes are played for `now_ms`; a
-// pet-less engine shows its logo on the same line. Each pet's centre is left in cx[k] for the text and the hit under it.
-static void pet_at(ht_scene_t *s, int y, int h, unsigned c1, unsigned c2, int feet, int side0, int cx, const char *engine, pod_scene_t scene, uint32_t now_ms)
+// Keep the project prefix and a distinguishing suffix ("mobile-re…-ios") on narrow keys.
+static void key_name(char *out, size_t cap, const char *name, int w, const ht_pro_font_t *face)
 {
-    const int side = !strcmp(engine, "claude") ? 2 * side0 : side0;
-    const int ink = pod_pet_ink_h(engine, scene, side, 8);
-    const int shw = (ink ? ink : LOGO) * 4 / 5;   // ponytail: the shadow follows the ink's height (the pets are about as wide as tall); a measured width if one ever looks off
-    ht_pro_rect_aa(s, cx - shw / 2, y + feet - 6, shw, WK_SHADOW_H, WK_SHADOW_H / 2, C(ph_mix(0x000000, c2, 35)));
-    const int cy = y + feet - (ink ? ink : LOGO) / 2;   // a pet-less engine: its logo, feet on the same line
-    if (pod_pet_for(engine))   // the gradient is slow: its colour at the pet's centre is the ground, so each frame is resampled once (baked) and then copied
-        pod_pet_draw_flat(s, cx - side / 2, cy - side / 2, side, engine, scene, now_ms, 0, ph_mix(c1, c2, (unsigned)((cy - y) * 100 / h)), 8);
-    else art_of(s, cx, cy, side0, engine, scene, ph_mix(c1, c2, 60), now_ms);
+    if (ht_pro_width(face, name) <= w) {
+        shown_name(out, cap, name, w, face);
+        return;
+    }
+    size_t end = strlen(name);
+    const char *tail = name + end;
+    for (int i = 0; i < 5 && tail > name; i++) {
+        do tail--; while (tail > name && ((unsigned char)*tail & 0xc0) == 0x80);
+    }
+    const int left = w - ht_pro_width(face, tail);
+    if (left < 62) { shown_name(out, cap, name, w, face); return; }
+    shown_name(out, cap, name, left, face);
+    const size_t n = strlen(out);
+    snprintf(out + n, cap - n, "%s", tail);
 }
-static void pet_row(ht_scene_t *s, int x, int y, int w, int h, unsigned c1, unsigned c2, int feet, int side0, int shown, const char *const *engine, const pod_scene_t *scene, int *cx, uint32_t now_ms)
+
+// Use the second line for the distinguishing part of a long project name.
+static bool live_name(ht_scene_t *s, const char *name, int cx, int y, int width)
 {
-    for (int k = 0; k < shown; k++) {
-        cx[k] = x + w / 2 + (2 * k - (shown - 1)) * WK_SLOT_PITCH / 2;
-        pet_at(s, y, h, c1, c2, feet, side0, cx[k], engine[k], scene[k], now_ms);
+    if (ht_pro_width(&ph_sb_22,name) <= width) return false;
+    char part[CABLE_NAME_MAX+4];
+    snprintf(part,sizeof part,"%s",name);
+    char *split = strrchr(part,' ');
+    while (split) {
+        *split = 0;
+        if (ht_pro_width(&ph_sb_22,part) <= width) break;
+        split = strrchr(part,' ');
+    }
+    if (!split || split == part) return false;
+    const int w = ht_pro_width(&ph_sb_22,part);
+    ph_text(s,cx-w/2,y-14,w+2,&ph_sb_22,0xF2F7FF,part);
+    key_name(part,sizeof part,name+(split-part)+1,width,&ph_sb_22);
+    const int tail = ht_pro_width(&ph_sb_22,part);
+    ph_text(s,cx-tail/2,y+11,tail+2,&ph_sb_22,0xF2F7FF,part);
+    return true;
+}
+
+static void filter_label(ht_scene_t *s, const char *name, int x, int width, bool selected)
+{
+    const int w = ht_pro_width(&ph_sb_26,name);
+    if (selected) ht_pro_rect_aa(s,x+4,12,width-8,60,30,C(0x19313F));
+    ph_text(s,x+(width-w)/2,42,w+2,&ph_sb_26,selected ? 0x88E7FF : 0xA3B0C2,name);
+}
+
+static void filters(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const int *rows, int n)
+{
+    ht_scene_t *s = f->scene;
+    const int layout_width = 84, all_width = n ? 108 : 0;
+    ht_pro_rect(s,0,0,POD_W,POD_LIVE_TOP,0,s->background);
+    int widths[POD_TABS_MAX+POD_APPS_MAX], total=layout_width+all_width;
+    for (int i=0; i<n; i++) {
+        const int k = rows[i];
+        const char *name = k < POD_HOME_APP0 ? m->tabs[k].name : m->apps[k-POD_HOME_APP0].name;
+        const int w = ht_pro_width(&ph_sb_26,name);
+        widths[i] = w > 256 ? 300 : w+44;
+        total += widths[i];
+    }
+    f->filters_max = total > POD_W ? total-POD_W+10 : 0;
+    const int offset = nav->filters_x > f->filters_max ? f->filters_max : nav->filters_x;
+    if (offset < layout_width) {
+        const int cols = pod_live_cols(nav), step = 36 / cols;
+        for (int i = 0; i < cols*cols; i++)
+            ht_pro_rect_aa(s,29-offset+i%cols*step,26+i/cols*step,step-3,step-3,3,C(0xA3B0C2));
+        if (cols == 1) ht_pro_rect_aa(s,33-offset,30,25,25,2,s->background);
+        pod_hit_add(f,0,0,layout_width-offset,POD_LIVE_TOP,POD_A_LAYOUT,0);
+    }
+    int x = layout_width + all_width - offset;
+    if (n && x > 0) {
+        filter_label(s,"All",x-all_width+14,all_width-18,!nav->team_id[0]);
+        const int left = x > all_width ? x-all_width : 0;
+        pod_hit_add(f,left,0,x-left,POD_LIVE_TOP,POD_A_OPEN_TAB,-1);
+    }
+    for (int i=0; i<n && x<POD_W; x+=widths[i++]) {
+        const int right = x + widths[i];
+        if (right <= 0) continue;
+        const bool app = rows[i] >= POD_HOME_APP0;
+        const int k = app ? rows[i]-POD_HOME_APP0 : rows[i];
+        const char *id = app ? m->apps[k].id : m->tabs[k].id;
+        char title[CABLE_NAME_MAX+4];
+        ph_fit(title,sizeof title,app ? m->apps[k].name : m->tabs[k].name,&ph_sb_26,256);
+        filter_label(s,title,x,widths[i],app == nav->team_app && !strcmp(id,nav->team_id));
+        const int left = x < 0 ? 0 : x;
+        pod_hit_add_id(f,left,0,(right>POD_W ? POD_W:right)-left,POD_LIVE_TOP,
+                       app ? POD_A_PICK_APP : POD_A_OPEN_TAB,k,id);
     }
 }
 
-static void working_card(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, int x, int y, int w, int h, int r, int fade, bool full, uint32_t now_ms)
+static void note_mic(ht_scene_t *s, int x, int y, unsigned ink, unsigned fill)
+{
+    ht_pro_rect_aa(s,x-10,y-6,20,15,8,C(ink));
+    ht_pro_rect_aa(s,x-7,y-9,14,15,7,C(fill));
+    ht_pro_rect(s,x-10,y-9,20,8,0,C(fill));
+    ht_pro_rect_aa(s,x-4,y-12,8,15,4,C(ink));
+    ht_pro_rect_aa(s,x-2,y+7,4,6,2,C(ink));
+}
+
+// A smaller team keeps the same tile size and the same gestures as All.
+static void working_keys(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
-    unsigned c1, c2;
-    ph_working_tint(m, &c1, &c2);
-    if (fade) { c1 = ph_mix(c1, PH_HOME_BG, (unsigned)fade); c2 = ph_mix(c2, PH_HOME_BG, (unsigned)fade); }
-    pod_grad_aa_dither(s, x, y, w, h, r, C(c1), C(c2));
-    if (!full) {
-        const int nx = x + NAME_X * PEEK_PCT / 100, nw = ht_pro_width(&ph_sb_34, "Working");
-        if (nx < POD_W && nx + nw > 0) ht_pro_text(s, nx, y + 40 * PEEK_PCT / 100, nw + 2, &ph_sb_34, C(ph_mix(PH_CARD_INK, c1, 80)), "Working");
+    s->background = C(PH_AGENT_BG);
+    const pod_agent_t *list[POD_AGENTS_MAX];
+    const bool members = m->chief.enabled && m->chief.team && nav->team_id[0];
+    const int n = members ? pod_members(nav,m,list) : ph_working_list(m, list, POD_AGENTS_MAX, now_ms);
+    const int pages = n ? (n + POD_WORK_KEYS - 1) / POD_WORK_KEYS : 1;
+    const int page = nav->work_page < pages ? nav->work_page : pages - 1;
+    const struct pod_chief *c = &m->chief;
+    const bool live = c->enabled && c->team;
+    const int cols = live ? pod_live_cols(nav) : n == 1 ? 1 : n <= 4 ? 2 : 3;
+    const int rows = live ? cols : n <= 2 ? 1 : n <= 6 ? 2 : 3;
+    const int offset = members ? nav->members_y : nav->live_y;
+    const int limit = pod_live_max(nav,n);
+    const int scroll = live ? (offset > limit ? limit : offset) : 0;
+    const int step = pod_live_step(nav);
+    const int start = live ? scroll / step * cols : page * POD_WORK_KEYS;
+    const int partial = scroll % step;
+    int groups[POD_TABS_MAX + POD_APPS_MAX];
+    const int group_count = live ? pod_teams(m,groups) : 0;
+    const int dx = 684 / cols;
+    const int dy = live ? step : (POD_WORK_BOTTOM - POD_WORK_TOP) / rows;
+    const int top = live ? POD_LIVE_TOP - partial : POD_WORK_TOP + (pages > 1 ? 14 : 0);
+    const int cy_title = pages > 1 ? 48 : 64;
+    char txt[CABLE_NAME_MAX + 4];
+    int first = -1;
+    const int waiting = m->needs_on ? ht_needs_waiting(&m->needs, &first) : 0;
+    if (live) s->background = C(0x03060B);
+    else {
+        const bool active = pod_home_working(m) > 0 || waiting > 0;
+        const char *title = active ? "Live" : "Agents";
+        for (int i = 0; i < 4; i++) {
+            const int h = active ? 16 + tri(now_ms + (uint32_t)i * 180, 1200) * 34 / 100 : 12;
+            ht_pro_rect_aa(s, 32 + i * 15, cy_title - h / 2, 10, h, 5, C(active ? PH_PILL_WORK : PH_MUTED));
+        }
+        ph_text(s, 110, cy_title, 195, &ph_sb_48, PH_INK, title);
+        snprintf(txt, sizeof txt, "%d", n);
+        ph_text(s, 128 + ht_pro_width(&ph_sb_48, title), cy_title, 110, &ph_sb_48, PH_PILL_WORK, txt);
+    }
+
+    // Only a moving grid needs the extra row. The panel clips the two partial rows at the glass.
+    const int visible = live ? cols * (rows + (partial ? 1 : 0)) : POD_WORK_KEYS;
+    for (int k = 0; k < visible && start + k < n; k++) {
+        const pod_agent_t *a = list[start + k];
+        const int x = 24 + dx * (k % cols), y = top + dy * (k / cols), w = dx - 12, h = dy - 12, cx = x + w / 2;
+        const int side = live ? (cols == 1 ? 225 : cols == 2 ? 119 : 81) : rows == 1 ? 166 : rows == 2 ? 96 : 62;
+        const int cy = y + (h - (rows == 1 ? 114 : rows == 2 ? 68 : 80)) / 2;
+        const bool pet = pod_pet_for(a->engine) != NULL;
+        const ht_need_t *request = pod_home_request(m, a);
+        const pod_state_t state = pod_model_eff(m, a);
+        const bool ask = request || state == POD_ASKING;
+        const bool direct = live && (c->recording || c->sent_until) && !strcmp(a->id,c->direct);
+        const bool listening = direct && c->recording && !c->sending;
+        const bool picked = live ? direct : !strcmp(a->id, nav->selected_key);
+        const unsigned accent = direct ? (c->sent_until ? 0x7DE6B0 : 0xC5A0FF) : PH_PILL_WORK;
+        unsigned tint, dark;
+        ph_engine_tint(a->engine, &tint, &dark);
+        const unsigned fill = live ? (direct ? 0x211D33 : ask ? 0x362516 : ph_mix(tint, 0x0E1724, state == POD_WORKING ? 10 : 4)) :
+                              ask ? 0x462305 : ph_mix(tint, 0x101116, state == POD_WORKING ? 19 : 6);
+        const int border = picked || ask ? 4 : 1;
+        const unsigned rim = direct ? accent : ask ? PH_NOTICE1 : picked ? PH_PILL_WORK : live ? fill : ph_mix(tint, fill, 29);
+        ht_pro_rect_aa(s, x, y, w, h, 26, C(rim));
+        ht_pro_rect_aa(s, x + border, y + border, w - 2 * border, h - 2 * border, 26 - border, C(fill));
+        if (ask && !direct) {
+            ht_pro_rect_aa(s, x + w - 46, y + 14, 32, 32, 16, C(PH_NOTICE1));
+            ph_text(s, x + w - 30 - ht_pro_width(&ph_sb_26, "?") / 2, y + 30, 22, &ph_sb_26, PH_LETTER_INK, "?");
+        } else if (live && !direct && state != POD_OFFLINE) {
+            note_mic(s,x+w-26,y+26,ph_mix(0xC8D7ED,fill,43),fill);
+        } else if (picked && !listening) {
+            ht_pro_rect_aa(s, x + w - 34, y + 20, 14, 14, 7, C(accent));
+        }
+        if (pet) {
+            const int size = !strcmp(a->engine, "claude") ? side * 2 : side;
+            pod_pet_draw_flat(s, cx - size / 2, cy - size / 2, size, a->engine, request ? POD_SCENE_ASK : ph_card_scene(m, a), now_ms, 0, fill, 8);
+        } else {
+            const int logo = live ? side * 2 / 3 : rows == 3 ? 44 : 72;
+            ph_engine_logo(s, cx - logo / 2, cy - logo / 2, logo, a->engine, fill);
+        }
+        const ht_pro_font_t *face = cols == 3 ? &ph_sb_22 : rows == 1 ? &ph_sb_34 : &ph_sb_26;
+        int tw;
+        const int label_y = y+h-(live ? (rows==1 ? 115 : rows==2 ? 78 : 59) : rows==1 ? 102 : 56);
+        if (!live || cols != 3 || !live_name(s,a->name,cx,label_y-2,w-14)) {
+            key_name(txt, sizeof txt, a->name, w - 14, face);
+            tw = ht_pro_width(face, txt);
+            ph_text(s,cx-tw/2,label_y,tw+2,face,live ? 0xF2F7FF : PH_INK,txt);
+        }
+        if (direct) snprintf(txt, sizeof txt, "%s", c->sent_until ? "Sent" : c->sending ? "Sending" : "Listening");
+        else if (live && request && request->text[0])
+            shown_name(txt,sizeof txt,request->text,w-18,rows==3 ? &ph_sb_22 : &ph_sb_26);
+        else if (ask) snprintf(txt, sizeof txt, "Needs you");
+        else if (state == POD_WORKING) pod_fmt_elapsed(txt, sizeof txt, pod_agent_secs(a, now_ms));
+        else snprintf(txt, sizeof txt, "%s", state == POD_OFFLINE ? "Offline" :
+                      pod_model_turn_failed(m, a) ? "Failed" : ph_has_recap(a) ? "Done" : "Ready");
+        const ht_pro_font_t *clock = rows == 3 ? &ph_sb_22 : &ph_sb_26;
+        tw = ht_pro_width(clock, txt);
+        const int clock_y = y + h - (rows == 1 ? 54 : live ? (rows==2 ? 36 : 22) : 25);
+        if (listening) {
+            note_mic(s,cx-tw/2-34,clock_y,accent,fill);
+            for (int i=0; i<4; i++) {
+                const int height = 6 + (i < f->mic_level ? 4*(i+1) : 0);
+                ht_pro_rect_aa(s,cx-tw/2-21+i*8,clock_y-height/2,5,height,2,C(accent));
+            }
+        }
+        ph_text(s, cx - tw / 2 + (listening ? 19 : 0), clock_y, tw + 2, clock,
+                direct ? accent : ask ? PH_NOTICE1 : state == POD_WORKING ? PH_PILL_WORK : PH_MUTED, txt);
+        if (partial) continue;
+        if (request && !listening) pod_hit_add_id(f, x, y, w, h, POD_A_NEED, (int)(request - m->needs.row), request->id);
+        else pod_hit_add_id(f, x, y, w, h, POD_A_FOLLOW, (int)(a - m->agents), a->id);
+        if (listening) {
+            const int right = x + w - 39;
+            ht_pro_rect_aa(s,right-27,y+12,54,54,27,C(accent));
+            const int arrow = ht_pro_width(&ph_sb_34,"↑");
+            ph_text(s,right-arrow/2,y+39,arrow+2,&ph_sb_34,PH_LETTER_INK,"↑");
+        }
+    }
+    if (live) {
+        filters(f,nav,m,groups,group_count);
         return;
     }
-    const pod_agent_t *list[POD_AGENTS_MAX];
-    const int n = ph_working_list(m, list, POD_AGENTS_MAX, now_ms), pages = (n + WK_PER_PAGE - 1) / WK_PER_PAGE;
-    const int page = nav->work_page < pages ? nav->work_page : pages > 0 ? pages - 1 : 0;   // the working set may have shrunk since the person swiped
-    char txt[CABLE_NAME_MAX + 4];
-    ph_text(s, x + NAME_X, y + WK_TITLE_Y, 260, &ph_sb_48, PH_CARD_INK, "Working");
-    snprintf(txt, sizeof txt, "%d", n);
-    ph_text(s, x + 496 - ht_pro_width(&ph_bd_84, txt), y + WK_TITLE_Y, ht_pro_width(&ph_bd_84, txt) + 2, &ph_bd_84, PH_CARD_INK, txt);   // the count in the bold face (its digits are baked)
-    const int shown = n - page * WK_PER_PAGE < WK_PER_PAGE ? n - page * WK_PER_PAGE : WK_PER_PAGE;
-    const char *engine[WK_PER_PAGE] = {0};
-    pod_scene_t scene[WK_PER_PAGE] = {0};
-    int cx[WK_PER_PAGE] = {0};
-    for (int k = 0; k < shown; k++) { engine[k] = list[page * WK_PER_PAGE + k]->engine; scene[k] = ph_card_scene(m, list[page * WK_PER_PAGE + k]); }
-    pet_row(s, x, y, w, h, c1, c2, WK_FEET, WK_SIDE, shown, engine, scene, cx, now_ms);
-    for (int k = 0; k < shown; k++) {
-        const pod_agent_t *a = list[page * WK_PER_PAGE + k];
-        shown_name(txt, sizeof txt, a->name, WK_NAME_W, &ph_sb_22);
-        ht_pro_text(s, cx[k] - ht_pro_width(&ph_sb_22, txt) / 2, y + WK_NAME_Y, ht_pro_width(&ph_sb_22, txt) + 2, &ph_sb_22, C(PH_CARD_INK), txt);
-        pod_fmt_elapsed(txt, sizeof txt, pod_agent_secs(a, now_ms));
-        ht_pro_text(s, cx[k] - ht_pro_width(&ph_sb_22, txt) / 2, y + WK_TIME_Y, ht_pro_width(&ph_sb_22, txt) + 2, &ph_sb_22, C(PH_PILL_WORK), txt);
-        pod_hit_add_id(f, cx[k] - WK_HIT_W / 2, y + WK_HIT_Y, WK_HIT_W, WK_HIT_H, POD_A_FOLLOW, (int)(a - m->agents), a->id);
+    {
+        const int notices = pod_notice_count(m);
+        if (waiting) snprintf(txt, sizeof txt, "%d waiting", waiting);
+        else if (notices) snprintf(txt, sizeof txt, "Notices  %d", notices);
+        else snprintf(txt, sizeof txt, "Notices");
+        const int tw = ht_pro_width(&ph_sb_32, txt);
+        const int ch = pages > 1 ? 72 : 82;
+        ht_pro_rect_aa(s, 440, cy_title - ch / 2, 250, ch, ch / 2, C(waiting ? PH_NOTICE1 : PH_RAISED));
+        ph_text(s, 565 - tw / 2, cy_title, tw + 2, &ph_sb_32, waiting ? PH_LETTER_INK : PH_INK, txt);
+        pod_hit_add(f, 425, 0, 280, pages > 1 ? 90 : 122, POD_A_INBOX, 0);
+    }
+    // Each segment is a page. The selected page is thicker, and amber marks pages with an actionable request.
+    if (pages > 1) {
+        bool ask[(POD_AGENTS_MAX + POD_WORK_KEYS - 1) / POD_WORK_KEYS] = {false};
+        for (int i = 0; waiting && i < m->needs.count; i++) {
+            const ht_need_t *r = &m->needs.row[i];
+            if (ht_need_proceeds(r)) continue;
+            for (int j = 0; j < n; j++) if (!strcmp(list[j]->id, r->agent)) { ask[j / POD_WORK_KEYS] = true; break; }
+        }
+        for (int i = 0; i < pages; i++) {
+            const int left = 672 * i / pages, right = 672 * (i + 1) / pages;
+            const int h = i == page ? 16 : 10;
+            ht_pro_rect_aa(s, 28 + left, 116 - h / 2, right - left - 8, h, h / 2,
+                           C(ask[i] ? PH_NOTICE1 : i == page ? PH_PILL_WORK : 0x41444E));
+        }
+        pod_hit_add(f, 24, 90, 672, 52, POD_A_PAGES, 0);
+    }
+    if (waiting && first >= 0) {
+        const ht_need_t *r = &m->needs.row[first];
+        char line[sizeof r->text + 4];
+        shown_name(line, sizeof line, r->text[0] ? r->text : "Next question", 355, &ph_sb_26);
+        ht_pro_rect_aa(s, 24, 627, 396, 72, 26, C(0x38200D));
+        ph_text(s, 44, 663, 360, &ph_sb_26, PH_PILL_ASK, line);
+        pod_hit_add_id(f, 10, 616, 410, 104, POD_A_NEED, first, r->id);
+    } else if (n) ph_text(s, 34, 662, 290, &ph_sb_26, 0xB5B5C2, "Hold for details");
+    if (pages > 1) {
+        snprintf(txt, sizeof txt, "%d/%d", page + 1, pages);
+        const int w = ht_pro_width(&ph_sb_26, txt);
+        ph_text(s, (waiting ? 482 : 360) - w / 2, 662, w + 2, &ph_sb_26, PH_INK, txt);
+    }
+    // Teams is always a deliberate tap. Swiping through agents stays on the board.
+    if (m->tab_count || pod_home_apps(nav, m)) {
+        const char *more = "Teams";
+        const int w = ht_pro_width(&ph_sb_26, more);
+        ph_text(s, 644 - w, 662, w + 2, &ph_sb_26, PH_INK, more);
+        ht_pro_rect(s, 664, 661, 20, 3, 0, C(PH_INK));
+        pod_tri(s, 679 * 16, 654 * 16, 688 * 16, 662 * 16, 679 * 16, 670 * 16, C(PH_INK));
+        const int to = pod_home_apps(nav, m) ? m->has_window ? POD_HOME_HARNESS : POD_HOME_APP0 : 0;
+        pod_hit_add(f, 546, 620, 174, 100, POD_A_SCROLL, to - POD_HOME_WORKING);
     }
 }
 
 // A neighbour page of Home: the faded card of page p.
-static void peek(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, int p, int x, int y, int w, int h, int r, uint32_t now_ms)
+static void peek(pod_out_frame_t *f, const pod_model_t *m, int p, int x, int y, int w, int h, int r, uint32_t now_ms)
 {
     if (p == POD_HOME_NOTICES) notices_card(f, m, x, y, w, h, r, PEEK_FADE, false);
-    else if (p == POD_HOME_WORKING) working_card(f, nav, m, x, y, w, h, r, PEEK_FADE, false, now_ms);
+    else if (p == POD_HOME_WORKING) {
+        unsigned c1, c2;
+        ph_working_tint(m, &c1, &c2);
+        c1 = ph_mix(c1, PH_HOME_BG, PEEK_FADE);
+        c2 = ph_mix(c2, PH_HOME_BG, PEEK_FADE);
+        pod_grad_aa_dither(f->scene, x, y, w, h, r, C(c1), C(c2));
+        const int nx = x + NAME_X * PEEK_PCT / 100, nw = ht_pro_width(&ph_sb_34, "Working");
+        if (nx < POD_W && nx + nw > 0) ht_pro_text(f->scene, nx, y + 40 * PEEK_PCT / 100, nw + 2, &ph_sb_34, C(ph_mix(PH_CARD_INK, c1, 80)), "Working");
+    }
     else {
         card_t d;
         if (card_of(m, p, &d)) card(f, m, &d, x, y, w, h, r, PEEK_FADE, false, now_ms);
@@ -612,6 +869,11 @@ static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, 
     ht_scene_t *s = f->scene;
     const int t = home_at(nav, m);
     if (t == HOME_NONE) { wordmark(s, !m->linked, m->hint, now_ms); return; }
+    if (t == POD_HOME_WORKING) {
+        if (m->chief.enabled && !m->chief.team) ph_chief(f, m, now_ms);
+        else working_keys(f, nav, m, now_ms);
+        return;
+    }
     const int pw = CARD_W * PEEK_PCT / 100, ph = CARD_H * PEEK_PCT / 100, py = CARD_Y + CARD_H / 2 - ph / 2;
     const int lx = CARD_X + CARD_W / 2 - PEEK_DX - pw / 2, rx = CARD_X + CARD_W / 2 + PEEK_DX - pw / 2, pr = CARD_R * PEEK_PCT / 100;
     // The page t's neighbours are the adjacent entries of the page list.
@@ -620,12 +882,9 @@ static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, 
     int at = 0;
     while (at < n - 1 && pg[at] < t) at++;
     const int prev = at > 0 ? pg[at - 1] : HOME_NONE, next = at + 1 < n ? pg[at + 1] : HOME_NONE;
-    peek(f, nav, m, prev, lx, py, pw, ph, pr, now_ms);
-    peek(f, nav, m, next, rx, py, pw, ph, pr, now_ms);
-    if (t == POD_HOME_WORKING) {
-        working_card(f, nav, m, CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R, 0, true, now_ms);
-        return;
-    }
+    peek(f, m, prev, lx, py, pw, ph, pr, now_ms);
+    peek(f, m, next, rx, py, pw, ph, pr, now_ms);
+
     if (t == POD_HOME_NOTICES) {
         notices_card(f, m, CARD_X, CARD_Y, CARD_W, CARD_H, CARD_R, 0, true);
         pod_hit_add(f, CARD_X, CARD_Y, CARD_W, CARD_H, POD_A_INBOX, 0);
@@ -643,7 +902,7 @@ static void home_page(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, 
 
 void ph_view_home(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
-    f->scene->background = C(PH_HOME_BG);
+    f->scene->background = C(m->chief.enabled ? 0x03060B : PH_HOME_BG);
     home_page(f, nav, m, now_ms);
-    if (pod_home_switch(m) && !pod_home_apps(nav, m)) home_pill(f);   // level 2, under every page, the wordmark too: Apps always leads back
+    if (home_at(nav, m) != POD_HOME_WORKING && pod_home_switch(m) && !pod_home_apps(nav, m)) home_pill(f);   // level 2, under every page, the wordmark too: Apps always leads back
 }

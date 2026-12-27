@@ -1,6 +1,6 @@
 // Microphone capture for the Pro. Taken from the round firmware's audio_capture.c (the Habitat/Pod build): the same
 // full-duplex I2S set-up, because the ES7210 and the ES8311 share BCLK and WS and an RX-only channel leaves the
-// shared clocks mis-configured (silence). The speech output is not part of the Pro; the notification beep is.
+// shared clocks mis-configured (silence). The speaker and the notification tone use the same bounded writes.
 #include "audio/audio_capture.h"
 #include "audio/beep_tone.h"
 
@@ -129,7 +129,26 @@ static int16_t s_tone[TONE_BLOCK_SAMPLES];
 // open and close.
 // Each step's crumb goes to RTC memory before the step runs (a few stores, no log line), so the next boot after a
 // hang names the step that never finished; "beep.done" afterwards keeps a later reset from being blamed on the beep.
-static void play_tone(void)
+static const int16_t *s_clip;
+static atomic_uint s_samples, s_speech_level;
+unsigned audio_speech_level(void) { return atomic_load(&s_speech_level); }
+static atomic_bool s_silenced;
+
+bool audio_speaking(void) { return atomic_load(&s_samples) != 0; }
+void audio_silence(void) { atomic_store(&s_silenced, true); }
+
+// Only the cable reader offers a clip. The last write releases the shared PSRAM buffer.
+bool audio_speak(const int16_t *samples, uint32_t count)
+{
+    if (!s_beep_task || s_open || !samples || !count || audio_speaking() || audio_beep_active()) return false;
+    s_clip = samples;
+    atomic_store(&s_silenced, false);
+    atomic_store(&s_samples, count);
+    xTaskNotifyGive(s_beep_task);
+    return true;
+}
+
+static void play_tone(unsigned speech)
 {
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
@@ -142,12 +161,26 @@ static void play_tone(void)
     last_words_phase(LW_VOICE, "beep.pa_on");
     gpio_set_level(BSP_PA_IO, 1);
     last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
-    const size_t total = beep_tone_samples();
-    for (size_t offset = 0; offset < total;) {
+    const size_t total = speech ? speech : beep_tone_samples();
+    size_t offset = 0;
+    while (offset < total) {
+        if (speech && atomic_load(&s_silenced)) break;
         if (s_open) break;   // a recording started: stop within one 20 ms write
         size_t count = total - offset;
         if (count > TONE_BLOCK_SAMPLES) count = TONE_BLOCK_SAMPLES;
-        beep_tone_render(s_tone, offset, count);
+        if (speech) {
+            // Keep the same volume ceiling as the shipped chime and some additional headroom.
+            unsigned energy = 0;
+            for (size_t i = 0; i < count; i++) {
+                const int sample = s_clip[offset+i] * 3 / 4;
+                s_tone[i] = (int16_t)sample;
+                energy += (unsigned)(sample<0 ? -sample : sample);
+            }
+            // Follow the words as they are played. Let peaks fall over several 20 ms blocks.
+            unsigned level = energy / (unsigned)count / 34;
+            const unsigned tail = audio_speech_level()*3/4;
+            atomic_store(&s_speech_level, level<tail ? tail : level>100 ? 100 : level);
+        } else beep_tone_render(s_tone, offset, count);
         if (esp_codec_dev_write(s_spk, s_tone, (int)(count * sizeof s_tone[0])) != ESP_CODEC_DEV_OK) { ESP_LOGW(TAG, "spk write failed"); break; }
         offset += count;
     }
@@ -156,7 +189,8 @@ static void play_tone(void)
     last_words_phase(LW_VOICE, "beep.close");
     esp_codec_dev_close(s_spk);
     last_words_phase(LW_VOICE, "beep.done");
-    ESP_LOGI(TAG, "beep");
+    if (speech) ESP_LOGI(TAG, "chief played=%u total=%u", (unsigned)offset, speech);
+    else ESP_LOGI(TAG, "beep");
 }
 
 // Set from before the speaker opens until after it closes, on every path (#5474).
@@ -166,9 +200,13 @@ bool audio_beep_active(void) { return atomic_load(&s_beep_active); }
 
 static void play_beep(void)
 {
-    if (s_open) return;   // a recording is open
     atomic_store(&s_beep_active, true);
-    play_tone();
+    const unsigned speech = atomic_load(&s_samples);
+    if (!s_open && (!speech || !atomic_load(&s_silenced))) play_tone(speech);
+    if (speech) {
+        atomic_store(&s_speech_level, 0);
+        atomic_store(&s_samples, 0);
+    }
     atomic_store(&s_beep_active, false);
 }
 
@@ -226,7 +264,7 @@ void audio_beep(void)
     static atomic_uint_least32_t last;
     const uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
     uint32_t was = atomic_load(&last);
-    if (!s_beep_task || s_open || (was && now - was < 1000) || !atomic_compare_exchange_strong(&last, &was, now ? now : 1)) return;
+    if (!s_beep_task || s_open || audio_speaking() || (was && now - was < 1000) || !atomic_compare_exchange_strong(&last, &was, now ? now : 1)) return;
     xTaskNotifyGive(s_beep_task);
 }
 

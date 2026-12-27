@@ -27,6 +27,9 @@ import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
 import { VoiceStream, type VoiceStreamDial } from './voiceStream.js'
+import { ChiefWindow } from './chiefWindow.js'
+import { accountHome } from '../lib/accountHome.js'
+import { configuredChief, type Chief } from './chief.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
@@ -602,6 +605,9 @@ export interface CableHost {
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
   /** Every session the library can page through, in the order to show them. Absent: no library. */
   playerLibrary?(): Promise<PlayerSession[]>
+  /** Local session bindings stay on the host. Never use an open or engine activity as a prompt. */
+  chiefSessions?(): ReadonlyMap<string, import('./chiefKeys.js').PromptSource>
+  chiefRead?: typeof import('./chiefLive.js').readTeam
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
@@ -729,7 +735,7 @@ export interface CableHost {
    *  in. A round dial's drawer marks or adds their rows. Absent: none. */
   failedRows?(opts?: { needs?: boolean }): Array<{ agentId: string; text: string }>
   /** The Needs you rows, oldest first, read for a dial that says `needs` alone. Absent: no dial is sent any. */
-  needRows?(): NeedRow[]
+  needRows?(scope?: 'walk'): NeedRow[]
   /** Which Harness pane request rang on which dial, kept over a restart of the devices (dial-rang.json, #6157). Absent:
    *  nothing is kept, and a restart rings again. */
   readonly rang?: DialRang
@@ -769,6 +775,8 @@ export interface CableHost {
   onDialGone?(): void
   /** The last glass state sent to the dials (the fleet's): `sleep` after a lock, `wake` after an unlock. Absent: none. */
   glassState?(): 'wake' | 'sleep' | undefined
+  /** A request for the computer's lock screen. Only the desktop's unlock can wake Chief. */
+  wakeDisplay?(): void | Promise<void>
   /** This dial was sent the last glass state as its session started: counted by the fleet with no dial's id. */
   glassReplayed?(state: 'wake' | 'sleep'): void
   /** A Pro's ask was typed to its agent or refused (a refused one told a second at most): counted by the fleet with no
@@ -953,6 +961,7 @@ const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 /** Voice capture in flight: how many PCM bytes arrived, plus what `voice.begin` said about them. The audio itself goes to
  *  `voiceSegments`. */
 type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
+  focusId?: number;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
   reply?: { pin: ReplyPin; name: string };
@@ -1119,6 +1128,43 @@ export class CableSession {
   private glassOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
+  private chief?: Chief
+  private pairedV2 = false
+  private get liveKeys() { return this.pairedV2 ? this.chief?.keys : undefined }
+  private chiefWindow?: ChiefWindow
+
+  private connectChief(mac: string, fullWalk: boolean) {
+    return configuredChief(mac, {
+      observe: this.host.chiefRead,
+      name: id => this.host.describe(id)?.name,
+      recap: async id => (await this.host.recentSummaries(id))[0]?.recap,
+      agents: async () => (await this.host.playerLibrary!()).map(a => ({
+        ...a, status: this.liveTurns.get(a.id) ?? a.status,
+      })),
+      needs: scope => this.host.needRows?.(fullWalk ? scope : undefined) ?? [],
+      pin: row => {
+        const pinned = this.host.replyPin?.(row.id, row.agentId)
+        if (!pinned?.ok || !this.host.sendReply || pinned.pin.quota) return
+        return async words => {
+          const answer = await this.host.sendReply!(pinned.pin, words, this.tell)
+          await this.rowsFirst()
+          return answer
+        }
+      },
+      send: async (id, text) => {
+        if (this.lacks(id, 'v') || this.outsideHarness(id) || this.host.voiceRefusal?.(id, this.asItself))
+          return { ok: false }
+        return this.host.sendTurn(id, text, undefined, this.tell)
+      },
+      frame: msg => this.send(msg),
+      audio: async bytes => {
+        const link = this.link
+        if (!link?.isOpen || this.transfer) throw new Error('unavailable')
+        await this.put(link, encodeCableFrame(CableType.Pcm, bytes))
+      },
+      log: event => this.log(event),
+    })
+  }
   /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
    *  way: a repeat is dropped. */
   private readonly askedAt = new Map<string, number>()
@@ -1159,6 +1205,11 @@ export class CableSession {
   }
 
   private resetCapabilities(): void {
+    this.chiefWindow?.close()
+    this.chiefWindow = undefined
+    this.chief?.close()
+    this.chief = undefined
+    this.pairedV2 = false
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
@@ -2045,6 +2096,21 @@ export class CableSession {
           ],
         })
         this.welcomed.settle(true)
+        const fullWalk = str('chief') === 'v2'
+        const chiefCapable = str('board') === 'pro' && (fullWalk || str('chief') === 'v1') && !!this.host.playerLibrary
+        if (!chiefCapable || mac !== this.greetedMac || str('fw') !== this.greetedFw || (!!this.chief && fullWalk !== this.pairedV2)) {
+          this.chiefWindow?.close()
+          this.chiefWindow = undefined
+          this.chief?.close()
+          this.chief = chiefCapable ? this.connectChief(mac, fullWalk) : undefined
+          this.pairedV2 = fullWalk && !!this.chief
+          this.liveKeys?.listen(accountHome(),line => this.log(line))
+        }
+        if (this.chief) {
+          if (this.host.glassState?.() === 'sleep') this.chief.sleep()
+          await this.send({ t: 'chief.ready' })
+          this.chief.sync(true)
+        }
         this.asksOn = this.seqOn
         // Log a dial that is new OR that came back running something else. The version half of that test
         // is not decoration: a dial reboots into its new image after an update and greets with the SAME
@@ -2642,6 +2708,22 @@ export class CableSession {
       case 'ask':
         await this.ask(msg)
         return
+      case 'chief.ack':
+        this.chief?.ack(msg.id, msg.offset)
+        return
+      case 'chief.control':
+        if (msg.op === 'wakeDisplay') {
+          if (this.pairedV2 && this.glassOn && this.host.glassState?.() === 'sleep') await this.host.wakeDisplay?.()
+          return
+        }
+        if (msg.op === 'window' && this.chief) {
+          if (!this.chiefWindow) {
+            this.chiefWindow = new ChiefWindow(() => this.log('chief USB receipt timeout'))
+            void this.chief.control('live', 0)
+          }
+        } else if (msg.op === 'receipt') this.chiefWindow?.ack(msg.id)
+        else await this.chief?.control(msg.op, msg.id)
+        return
       case 'voice.begin': {
         this.voiceAnswer = undefined
         this.dropRecording()
@@ -2659,12 +2741,22 @@ export class CableSession {
         const draftVoice = 'draftId' in msg || 'draftRevision' in msg || 'draftOp' in msg
         const questionVoice = 'questionToken' in msg || 'questionIndex' in msg
         const carryVoice = 'carryId' in msg
+        const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
+        if ('focusId' in msg) {
+          // A focused recording answers only the displayed question, never a terminal or the previous walk.
+          if (!this.pairedV2 || str('agentId') !== '@chief' || !alone || 'replyId' in msg ||
+              !this.chief?.listen(msg.focusId)) {
+            this.voice = null
+            this.voiceRefusal = { generation: this.voiceGeneration, code: 'unlisted', message: 'That question changed. Nothing was sent.' }
+            return
+          }
+        } else if (str('agentId') === '@chief') this.chief?.listen()
+        else this.chief?.interrupt()
         // A press of Voice on a card (Diego, 2026-11-30): it answers that card, pinned now, or nothing. Refused, it counts
         // as carried text that was gone does: no agent was asked.
         let reply: VoiceTurn['reply']
         if ('replyId' in msg) {
           const id = str('replyId'), to = str('agentId')
-          const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
           // A card's id, a quota stop's row's (#5343), whose words go as they are, or another computer's card's row (#5597).
           const pinned = id && (NOTICE_CARD_ID.test(id) || QUOTA_ROW_ID.test(id) || REMOTE_ROW_ID.test(id)) && to && alone
             ? this.host.replyPin?.(id, to) : undefined
@@ -2728,13 +2820,13 @@ export class CableSession {
         // focus, so its words go to that agent (#4962). Quoted text, carried text, questions, cards and edits already
         // have their own pinned targets. On an app's ring the host names no selection: the words go to the agent on the
         // dial's face, as with no window.
-        const plain = str('agentId') && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
+        const plain = str('agentId') && str('agentId') !== '@chief' && !reply && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('selectionId' in msg)
         const focused = plain && !this.swarmMembers ? this.host.appFocus?.(this.asItself) : undefined
         const agentId = reply?.pin.agentId ?? focused?.agentId ?? str('agentId')
         // Words for an agent's terminal that the dial cannot type into (an agent outside Harness, or a Claude Code
         // session whose plugin or mod is not there yet): no audio is kept and nothing goes to the transcriber. A form,
         // a search, a draft or a question is not its terminal.
-        const terminal = !formVoice && !searchVoice && !draftVoice && !questionVoice
+        const terminal = agentId !== '@chief' && !formVoice && !searchVoice && !draftVoice && !questionVoice
         // A card's send waits up to 5 s for a Claude Code mod that may still poll (replySends.ts), so its press records:
         // refused here, the press right after the devices restarted heard the enable sentence for a plugin that was on
         // (#4829, the e2e: 140 ms after the list). Asked first, so such a press reads the settings once.
@@ -2748,6 +2840,7 @@ export class CableSession {
         }
         this.voice = {
           agentId,
+          focusId: typeof msg.focusId === 'number' ? msg.focusId : undefined,
           cmd: str('cmd'),
           lang: str('lang') ?? this.host.voiceLang(),
           // The DIAL's rate, never this side's guess. Describing 8 kHz audio as 16 kHz does not make the
@@ -2785,15 +2878,17 @@ export class CableSession {
           const streams = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
             !('selectionId' in msg) && !('cmd' in msg)
           const dial = streams ? this.host.voiceStreamDial?.(lang, rate) : undefined
+          const shortCommand = agentId === '@chief' && !!this.chief
           this.voiceSegments = dial
-            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line) })
-            : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })
+            ? new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, shortCommand, log: (line) => this.log(line) })
+            : new VoiceSegments({ rate, lang, timer: realTimer, transcribe, shortCommand })
         }
         return
       }
       case 'voice.abort':
         // An abort queued for the previous recording must not cancel its replacement.
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
+        this.chief?.finishRecording()
         if (this.voiceDraftCreation?.uploadId === this.voiceUploadId) {
           this.voiceDraft.cancelCreation(this.voiceDraftCreation.id)
           this.voiceDraftCreation = undefined
@@ -2808,10 +2903,14 @@ export class CableSession {
         this.voice = null
         this.voiceCarryId = undefined
         return
-      case 'voice.end':
+      case 'voice.end': {
         if (str('uploadId') && str('uploadId') !== this.voiceUploadId) return
-        await this.finishVoice(msg.review === true)
+        // A following recording can already be transcribing when the previous answer finishes writing.
+        const generation = this.voiceGeneration
+        try { await this.finishVoice(msg.review === true) }
+        finally { if (generation === this.voiceGeneration && !this.voiceSegments) this.chief?.finishRecording() }
         return
+      }
       case 'voice.confirm':
         if (str('routeId') && str('agentId')) this.host.focus(str('agentId')!)
         return
@@ -3226,9 +3325,10 @@ export class CableSession {
     this.voiceSegments = undefined
   }
 
-  /** How a voice turn ended, for the dial's usage counts. A count never changes what the dial does or is told. */
+  /** Only a personal delivery can promote a Live tile. Autonomous turns do not end here. */
   private voiceEnded(end: VoiceEnd): void {
     try { this.host.voiceEnded?.(end) } catch (error) { this.log(`cable: voice end not counted · ${errorKind(error)}`) }
+    if (end.outcome === 'sent' || end.outcome === 'draft_sent') this.liveKeys?.talked([end.agentId])
   }
 
   /** The person's words reached that agent. What its cards do never changes what the dial is told. After voiceEnded: a
@@ -3606,6 +3706,19 @@ export class CableSession {
       return
     }
 
+    // Reserved recipient. Never send a chief question to the foreground terminal or the command router.
+    if (turn.agentId === '@chief') {
+      decide({ outcome: 'other' })
+      const chief = this.chief
+      if (!chief || this.host.glassState?.() === 'sleep') {
+        await reply({ t: 'voice.error', message: 'Connect your chief' })
+        return
+      }
+      if (await reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' }) && current())
+        await chief.ask(transcript, turn.focusId)
+      return
+    }
+
     if (turn.search) {
       // Speech service punctuation is not part of a remembered phrase. Preserve
       // all internal punctuation (paths, identifiers, and code) literally.
@@ -3867,10 +3980,15 @@ export class CableSession {
     if (!this.link?.isOpen) return false
     // A message over the frame cap is this side's bug, never a dead port: it is dropped and said, and the link stays up.
     // Closing over it took the whole dial down on every tap of a long model list (Diego, 2026-11-03).
+    const flow = this.chiefWindow
+    let receipt = 0
     let frame: Uint8Array
     try {
       const framed = this.seqOn ? { ...msg, seq: this.seq } : msg
-      frame = encodeCableFrame(CableType.Json, Buffer.from(dialJson(framed), 'utf8'))
+      let payload = Buffer.from(dialJson(framed), 'utf8')
+      receipt = flow?.reserve(payload.length) ?? 0
+      if (receipt) payload = Buffer.from(dialJson({ ...framed, receipt }), 'utf8')
+      frame = encodeCableFrame(CableType.Json, payload)
     } catch (err) {
       this.log(`cable: dropped a ${String(msg.t)} frame (${errorKind(err)})`)
       return false
@@ -3882,12 +4000,14 @@ export class CableSession {
       }
       this.seq++
     }
+    const link = this.link
     try {
-      await this.put(this.link, frame)
+      if (flow) await flow.send(receipt, () => this.put(link, frame))
+      else await this.put(link, frame)
       return true
     } catch (err) {
       this.log(`cable: write failed (${errorKind(err)})`)
-      await this.link.close('write failed')
+      await link.close('write failed')
       return false
     }
   }
@@ -3929,6 +4049,7 @@ export class CableSession {
     return this.listQueued('player.library', force, async (forced) => {
       if (!this.playerCapable || !this.host.playerLibrary) return
       const offset = this.playerOffset, request = this.playerRequest
+      const keys = offset === 0 ? this.liveKeys : undefined
       const sessions = (await this.host.playerLibrary()).map((row) => {
         const live = this.liveTurns.get(row.id)
         return live ? { ...row, status: live } : row
@@ -3941,6 +4062,9 @@ export class CableSession {
       const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + PLAYER_PAGE_SIZE)])
       if (!forced && key === this.playerLibraryKey && Date.now() - this.playerLibraryAt < 10_000) return
       if (await this.send({ t: 'player.library', request, ...page, machines })) {
+        if (keys && keys === this.liveKeys) keys.library(sessions, this.host.chiefSessions?.())
+        // The Pro can request the next page before the USB write returns. Never rewind that request.
+        if (request !== this.playerRequest || offset !== this.playerOffset) return
         this.playerOffset = page.offset
         this.playerLibraryKey = key
         this.playerLibraryAt = Date.now()
@@ -4296,6 +4420,7 @@ export class CableSession {
       let whole = true
       for (const part of needsFrames(frame, this.needsList)) whole = await this.send(part) && whole
       if (!whole) return
+      this.chief?.sync()
       // A pane request's row that rang is kept by its request's id, as its question frame is: no other row is.
       const requests = new Map(this.questionInbox.open().map(({ id }) => [questionRowId(id), id]))
       // NeedsDial.frame's items, each with its id and, when it rings, `ring`.
@@ -4459,6 +4584,7 @@ export class CableSession {
     await this.syncAgents(true)
     await this.replaceNotifications()
     await this.syncNeeds(true)
+    this.chief?.sync(true)
     await this.syncClock('resync')
   }
 
@@ -4489,13 +4615,16 @@ export class CableSession {
    *  fleet counts the dials it woke. */
   async wake(): Promise<boolean> {
     if (!this.wakeOn || !this.isConnected) return false
-    return this.send({ t: 'wake' })
+    const sent = await this.send({ t: 'wake' })
+    this.chief?.wake()
+    return sent
   }
 
   /** The computer locked: a bare `sleep` to a dial that said `glass`, on a link that is up. Whether it was sent, so the
    *  fleet counts the dials it slept. */
   async sleep(): Promise<boolean> {
     if (!this.glassOn || !this.isConnected) return false
+    this.chief?.sleep()
     return this.send({ t: 'sleep' })
   }
 
@@ -4669,6 +4798,8 @@ export class CableSession {
     const key = CableSession.machinesKey(machines, source, selected)
     if (!force && key === this.lastMachinesKey) return
     this.lastMachinesKey = key
+    // A tab can retain a worker after its machine has gone offline.
+    if (this.liveKeys) this.liveKeys.offline = new Set(machines.filter(m => m.state === 'offline').map(m => m.id))
     this.log(`cable: machines → ${machines.length} (${source})${force ? ' [push]' : ''}`)
 
     const epoch = this.epoch
@@ -4740,6 +4871,7 @@ export class CableSession {
    * a turn is live and shows the user nothing that says so.
    */
   async turnStarted(agentId: string, text = '', update?: string): Promise<void> {
+    this.chief?.started(agentId)
     this.activityEndedAt.delete(agentId)
     this.endsTold.delete(agentId)
     this.markLive(agentId)
@@ -4856,9 +4988,12 @@ export class CableSession {
   /** The turn's test and commit counts, for a `stats: 'turn-v1'` device; nothing when none were seen. */
   async turnStats(agentId: string, stats: TurnStatsFields): Promise<void> {
     if (!this.statsTurn || !Object.keys(stats).length) return
+    this.chief?.stats(agentId, stats)
     await this.send({ t: 'turn.stats', agentId, ...stats })
   }
-  async turnDone(agentId: string): Promise<void> {
+  async turnDone(agentId: string, stopped = false): Promise<void> {
+    if (stopped) this.chief?.stopped(agentId)
+    else void this.chief?.done(agentId)
     this.endLive(agentId)
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
@@ -4882,6 +5017,7 @@ export class CableSession {
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
     recap = extendShortRecap(recap, text)
+    if (!subagent && !quota) this.chief?.summary(agentId, recap)
     const { name, engine, machine } = this.whoIs(agentId)
     // The card carries the answer; the host is asked only when it did not, and not for long. The card's is the stored
     // copy as written, masked here; the host's comes masked already, and a second pass would drop another word at its cut.
@@ -5059,7 +5195,8 @@ export class CableSession {
    *  agent's Needs you row in the card's place, so the turn ends there with no card; one whose firmware is older, which gets
    *  no row, is told the failure in the row's words. */
   async turnError(agentId: string, message: string, quota?: string): Promise<void> {
-    if (quota !== undefined && this.needs) return this.turnDone(agentId)
+    if (quota !== undefined && this.needs) return this.turnDone(agentId, true)
+    this.chief?.failed(agentId)
     this.endLive(agentId)
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())

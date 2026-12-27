@@ -130,7 +130,9 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     const bool failed = pod_model_turn_failed(m, a);
     const bool asks = f->asks >= POD_ASKS_OPEN;   // the open asks take the name's place, and the bubble dims behind them
     const unsigned keep = asks ? PH_ASKS_DIM : 100;   // of each of its colours over the ground
-    const unsigned fill = ph_mix(failed ? 0xF3D9DA : PH_LETTER, BG, keep), ink = ph_mix(failed ? 0x9B5A5F : PH_LETTER_INK, BG, keep),
+    const unsigned paper = m->chief.enabled ? (failed ? 0x38251C : 0x111C29) : (failed ? 0xF3D9DA : PH_LETTER);
+    const unsigned text = m->chief.enabled ? (failed ? 0xFFBD7C : 0xF2F7FF) : (failed ? 0x9B5A5F : PH_LETTER_INK);
+    const unsigned fill = ph_mix(paper, BG, keep), ink = ph_mix(text, BG, keep),
                    fade = ph_mix(failed ? 0xC9A0A4 : PH_LETTER_MORE, BG, keep);   // the Notices letter's paper
 
     story_text(s_new, sizeof s_new, a, u);

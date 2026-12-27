@@ -32,7 +32,7 @@ int pod_app_agents(const pod_model_t *m, const char *app_id, const pod_agent_t *
         ring[k] = a;
     }
     int got = 0;
-    for (; got < n && got < max; got++) out[got] = ring[got];
+    for (; got < n && got < max; got++) if (out) out[got] = ring[got];
     return got;
 }
 int pod_apps_cards(const pod_model_t *m, uint8_t *out, int cap)

@@ -39,6 +39,7 @@
 // Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
+#define PRO_CHIEF 1
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
@@ -188,6 +189,14 @@ static bool msg_number(cJSON **root, const char *key, double value)
     return *root && msg_check(root, cJSON_AddNumberToObject(*root, key, value) != NULL);
 }
 
+bool pro_cable_chief(const char *op, uint32_t id)
+{
+    cJSON *root = msg("chief.control");
+    msg_string(&root, "op", op);
+    msg_number(&root, "id", id);
+    return send_json(root);
+}
+
 const char *pro_cable_fw_version(void)
 {
     // Read from the running image, so the daemon's version comparison cannot be lied to.
@@ -284,6 +293,7 @@ static void send_hello(void)
     msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
+    if (!strcmp(CABLE_BOARD, "pro")) msg_string(&root, "chief", "v2");
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
 }
@@ -444,7 +454,11 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_string(&root, "lang", lang && lang[0] ? lang : "en");
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
-    if (reply_id && reply_id[0]) msg_string(&root, "replyId", reply_id);
+    if (reply_id && reply_id[0]) {
+        // Dictation to Chief only drafts. A direct card reply is a separate destination.
+        if (agent_id && !strcmp(agent_id, "@chief")) msg_number(&root, "focusId", strtoul(reply_id, NULL, 10));
+        else msg_string(&root, "replyId", reply_id);
+    }
     return send_voice_json(root);
 }
 
@@ -805,6 +819,19 @@ static bool stat_of(const cJSON *p, const char *key, int max, int *out)
     if (!cJSON_IsNumber(v) || !(v->valuedouble >= 0 && v->valuedouble <= max) ||
         v->valuedouble != (double)(int)v->valuedouble) return false;
     *out = (int)v->valuedouble;
+    return true;
+}
+
+static bool account_pool(const cJSON *frame, const char *key, struct pod_pool *pool)
+{
+    const cJSON *p = cJSON_GetObjectItemCaseSensitive(frame,key);
+    if (!p) return true;
+    if (!cJSON_IsObject(p) || !stat_of(p,"total",384,&pool->total) || pool->total<=0 ||
+        !stat_of(p,"ready",pool->total,&pool->ready) || pool->ready<0 ||
+        !stat_of(p,"limited",pool->total-pool->ready,&pool->limited) || pool->limited<0 ||
+        !stat_of(p,"low",pool->ready,&pool->low) || pool->low<0) return false;
+    const char *reset=str_of(p,"reset");
+    if (reset) copy_cut(pool->reset,sizeof pool->reset,reset);
     return true;
 }
 
@@ -1268,6 +1295,81 @@ static void handle_message(const cJSON *root)
     // Everything else belongs to a session: before the welcome (or after the session ended) there is no link for
     // pro_app to show, so a stray frame must not build a roster or open a question on a screen that says "Not connected".
     if (!atomic_load(&s_session)) { s_unknown++; return; }
+#ifdef PRO_CHIEF
+    if (!strcmp(t, "chief.ready")) {
+        if (pro_app_chief_ready()) (void)pro_cable_chief("hello", 0);
+        (void)pro_cable_chief("window", 0);
+        return;
+    }
+    if (!strcmp(t, "chief.keys")) {
+        const cJSON *list = cJSON_GetObjectItemCaseSensitive(p, "ids");
+        if (!cJSON_IsArray(list)) return;
+        const char *ids[POD_FAMILIAR_MAX];
+        int n = 0;
+        const cJSON *key;
+        cJSON_ArrayForEach(key, list) {
+            if (n == POD_FAMILIAR_MAX || !cJSON_IsString(key) || !agent_fits(key->valuestring)) return;
+            ids[n++] = key->valuestring;
+        }
+        pro_app_chief_keys(ids, n);
+        return;
+    }
+    if (!strcmp(t, "chief.live")) {
+        struct pod_live r = {0};
+        if (!account_pool(p,"claudePool",&r.claude_pool) || !account_pool(p,"codexPool",&r.codex_pool)) return;
+        if (!stat_of(p, "claudeLeft", 100, &r.claude_left) || !stat_of(p, "codexLeft", 100, &r.codex_left) ||
+            !stat_of(p, "merged", 200, &r.merged) || !stat_of(p, "failing", 200, &r.failing) ||
+            !stat_of(p, "pending", 200, &r.pending)) return;
+        const char *keys[] = {"claude","codex","claudeReset","codexReset","coverage"};
+        char *fields[] = {r.claude,r.codex,r.claude_reset,r.codex_reset,r.coverage};
+        const size_t caps[] = {sizeof r.claude,sizeof r.codex,sizeof r.claude_reset,sizeof r.codex_reset,
+                               sizeof r.coverage};
+        for (size_t i=0; i<sizeof keys/sizeof keys[0]; i++) {
+            const char *s = str_of(p, keys[i]);
+            if (s) copy_cut(fields[i], caps[i], s);
+        }
+        pro_app_chief_live(&r);
+        return;
+    }
+    if (!strcmp(t, "chief.today")) {
+        int turns, commits, passed, failures, tokens, minutes;
+        if (!stat_of(p, "turns", 0x7fffffff, &turns) || turns < 0 ||
+            !stat_of(p, "commits", 0x7fffffff, &commits) || commits < 0 ||
+            !stat_of(p, "passed", 0x7fffffff, &passed) || passed < 0 ||
+            !stat_of(p, "failures", 0x7fffffff, &failures) || failures < 0 ||
+            !stat_of(p, "tokens", 0x7fffffff, &tokens) || tokens < 0 ||
+            !stat_of(p, "minutes", 180, &minutes) || minutes < 0) return;
+        pro_app_chief_today(turns, commits, passed, failures, tokens, minutes,
+                            str_of(p, "goal"), str_of(p, "review"), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "armed")));
+        return;
+    }
+    if (!strcmp(t, "chief.focus")) {
+        int id, count, watched, finished, group;
+        const char *kind = str_of(p, "kind");
+        if (!kind || !stat_of(p, "id", 0x7fffffff, &id) || id < 1 ||
+            !stat_of(p, "count", 49, &count) || count < 0 || !stat_of(p, "group", 49, &group) ||
+            !stat_of(p, "watched", 100, &watched) || watched < 0 ||
+            !stat_of(p, "finished", 0x7fffffff, &finished) || finished < 0) return;
+        pro_app_chief_focus((uint32_t)id, kind, str_of(p, "name"), str_of(p, "line"),
+                            str_of(p, "row"), cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "draft")),
+                            count, watched, finished, group);
+        return;
+    }
+    if (!strcmp(t, "chief.end")) {
+        pro_app_chief(t, 0, "", "", "", "", "", 0, "", "");
+        return;
+    }
+    if (!strcmp(t, "chief.thinking") || !strcmp(t, "chief.answer") || !strcmp(t, "chief.cue")) {
+        const cJSON *id = cJSON_GetObjectItemCaseSensitive(p, "id");
+        if (strcmp(t, "chief.thinking") && (!cJSON_IsNumber(id) || id->valueint <= 0 || id->valuedouble != id->valueint)) return;
+        int remaining;
+        if (!stat_of(p, "remaining", 100, &remaining)) return;
+        pro_app_chief(t, id ? (uint32_t)id->valueint : 0, str_of(p, "text"), str_of(p, "target"),
+                      str_of(p, "first"), str_of(p, "reviewer"), str_of(p, "next"),
+                      remaining, str_of(p, "asker"), str_of(p, "question"));
+        return;
+    }
+#endif
     if (!strcmp(t, "agents.begin")) { s_agent_count = 0; s_agents_building = true; s_agents_gaps = s_seq_gaps; return; }
     if (!strcmp(t, "agent")) { handle_agent(p); return; }
     if (!strcmp(t, "agents.end")) { handle_agents_end(p); return; }
@@ -1364,7 +1466,20 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
         s_last_rx_us = esp_timer_get_time();
         return;
     }
-    if (type != CABLE_TYPE_JSON) {   // PCM travels the other way; firmware slices and speech are not taken
+#ifdef PRO_CHIEF
+    if (type == CABLE_TYPE_PCM && payload_len > 12 && payload_len <= 4108 && atomic_load(&s_session)) {
+        // The P4 is little-endian. Use memcpy because the frame payload may be unaligned.
+        uint32_t head[3];
+        memcpy(head, payload, sizeof head);
+        const int next = pro_app_chief_audio(head[0], head[1], head[2], payload + 12, (unsigned)payload_len - 12);
+        cJSON *ack = msg("chief.ack");
+        msg_number(&ack, "id", head[0]);
+        msg_number(&ack, "offset", next);
+        send_json(ack);
+        return;
+    }
+#endif
+    if (type != CABLE_TYPE_JSON) {
         s_unknown++;
         return;
     }
@@ -1393,6 +1508,11 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     const char *kind = str_of(root, "t");
     track_seq(root, kind && !strcmp(kind, "welcome"));
     handle_message(root);
+#ifdef PRO_CHIEF
+    const cJSON *receipt = cJSON_GetObjectItemCaseSensitive(root, "receipt");
+    if (cJSON_IsNumber(receipt) && receipt->valueint > 0 && receipt->valuedouble == receipt->valueint)
+        (void)pro_cable_chief("receipt", (uint32_t)receipt->valueint);
+#endif
     cJSON_Delete(root);
 }
 

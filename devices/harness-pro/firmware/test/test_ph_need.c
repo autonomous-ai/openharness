@@ -140,7 +140,7 @@ static void letter(int top, int window, int n, int scroll, bool offline)
 {
     memset(&S, 0, sizeof S);
     ht_scene_clear(&S, ht_rgb(GROUND));
-    ph_need_letter(&S, top, window, lines_text, LL, n, scroll, offline);
+    ph_need_letter(&S, top, window, lines_text, LL, n, scroll, offline, false);
 }
 static int count_kind(int kind)
 {

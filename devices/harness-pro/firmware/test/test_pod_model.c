@@ -462,7 +462,9 @@ static void pod_model_test_library_sweep_drops_stale(void) {
 static void pod_model_test_library_cap_preference(void) {
     pod_model_reset(&M);
     char id[8];
-    // 32 library agents m0..m31: m0 is a tab member, every one idle with age 100+i s (m31 the oldest)
+    // Fill the roster. m0 is a tab member. The last three records are the oldest idle agents.
+    char oldest[3][8];
+    for (int i = 0; i < 3; i++) snprintf(oldest[i], sizeof oldest[i], "m%d", POD_AGENTS_MAX - 1 - i);
     static char mem[1][POD_PANES_MAX][ID_MAX];
     static const char *memp[1][POD_PANES_MAX];
     static const char *const *lists[1];
@@ -482,16 +484,16 @@ static void pod_model_test_library_cap_preference(void) {
     // an old idle stranger does not get in
     pod_model_library_row(&M, "old", "old", "claude", "", "idle", 99999, 10);
     CHECK(pod_model_find(&M, "old") == NULL && M.agent_count == POD_AGENTS_MAX);
-    // a more recent idle one replaces the oldest (m31)
+    // a more recent idle one replaces the oldest
     pod_model_library_row(&M, "fresh", "fresh", "claude", "", "idle", 1, 10);
-    CHECK(pod_model_find(&M, "fresh") && pod_model_find(&M, "m31") == NULL);
-    // a working one replaces the oldest idle (m30), though it is the older of the two
+    CHECK(pod_model_find(&M, "fresh") && pod_model_find(&M, oldest[0]) == NULL);
+    // a working one replaces the oldest idle, though it is the older of the two
     pod_model_library_row(&M, "busy", "busy", "claude", "", "working", 50000, 10);
-    CHECK(pod_model_find(&M, "busy") && pod_model_find(&M, "m30") == NULL);
+    CHECK(pod_model_find(&M, "busy") && pod_model_find(&M, oldest[1]) == NULL);
     // a tab member replaces the lowest-ranked non-member even though it is idle and old
     pod_model_library_row(&M, "x-member", "xm", "claude", "", "idle", 99999, 10);
-    CHECK(pod_model_find(&M, "x-member") && pod_model_find(&M, "m29") == NULL);
-    // members are never the ones to go: m0 is oldest-but-one and still here
+    CHECK(pod_model_find(&M, "x-member") && pod_model_find(&M, oldest[2]) == NULL);
+    // m0 keeps its slot as a tab member
     CHECK(pod_model_find(&M, "m0") && M.agent_count == POD_AGENTS_MAX);
     // a tab agent (agents.*) always makes room, evicting a library-only one
     pod_model_agent(&M, "tabby", "tabby", "claude", "");

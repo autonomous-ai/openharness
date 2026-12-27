@@ -1,7 +1,71 @@
 # Harness Pro
 
-Firmware for the Harness Pro on board V3 (PCB_LCD_ESP32P4_V3): an ESP32-P4 with a 720x720 touch display. It shows
-the Pod face and talks to the Harness daemon over the cable protocol.
+Harness Pro runs on the ESP32-P4 V3 board (PCB_LCD_ESP32P4_V3). Its 720 × 720 touchscreen connects to the
+Harness daemon over USB.
+
+## Chief of staff
+
+Chief lives on the light. Blue is ready, amber means something needs you, and silver means Chief's voice is muted. Amber sparks on silver mean a message is waiting.
+
+- **Tap** the light and talk. A ripple moves inward as Chief listens, circles the rim while thinking and rolls outward with the answer. Spoken answers leave the center clear. Muted answers and drafts stay readable.
+- **Speak back** after a spoken alert or an answer. Chief listens for 20 seconds after playback. Silence closes the mic. Say “That’s all” to finish early. Swipe sideways to leave and discard the open recording.
+- **Double-tap** amber to hear the current question or update. Speak after Chief finishes. When muted, double-tap to read and swipe vertically through the questions.
+- **Hold** the light for just over half a second to mute or restore Chief's voice. Muted alerts stay silent and leave the microphone off. Tap to ask one question and read the reply.
+- Swipe left for **Live** or right for **Today**. If the paired Mac display is asleep, the first touch requests a wake.
+
+### Clear a round of questions
+
+1. Tap the light and ask “Who needs me?” Chief reads one question and listens for your answer.
+2. Say “Yes, run them now,” “Reply, keep checkout behind the flag,” or “What would you do?” to get a draft. “Next” skips a question. “Say that again” repeats it.
+3. Read the preview and tap **Send**. Chief brings up the next question and waits for your answer. One tap sends one reply. After the last reply, Chief counts replies, follows the work and listens for your next question.
+
+### Ask about the team
+
+Try “What's holding up the release?” and “Tell Delta to find the first failing test.” Review the name and message, then tap **Send**. Chief follows the result. Say “Let me know when Atlas finishes” to follow a turn without sending anything.
+
+Tap a replyable question on Home to dictate an answer for the person on screen. Their name and question stay visible. Ask “What would you do?” for a suggestion. Review the words and tap **Send**. Tapping the light starts a general conversation with Chief. Double-tap the light for the original cards. Swipe up from the bottom to put it aside for ten minutes. An answer on another computer retires the reminder.
+
+### After a meeting
+
+Ask “What did I miss?” when you get back. Chief can give the count of finished turns and the first question together. Answer in the same conversation. Your reply goes to that person only after you tap **Send**.
+
+For a failed run, ask “What failed?” If Chief offers a fix, say “Do it.” Check the name and request, then tap **Send**. Ask “Where did we land?” to hear the latest report. When a watched run reports passing tests and another question is waiting, Chief can mention both in one update.
+
+### One decision for several agents
+
+When several agents report the same failing check, Chief can offer a fix and a review in one alert. Say “Do it” or “Show me the plan.” You can also ask “What would you do?” Read both steps and tap **Send plan**. Or name both agents yourself. “Tell Atlas to fix the Linux build. After tests pass, have Delta review.”
+
+Chief watches the next turn and asks for review only if the worker reports at least one passing test and zero failures. **Today** shows the handoff. Ask “Where did we land?” or “Did the review start?” to hear the last reported step. A queued review is still waiting to start. Tap **Cancel** there to stop a pending review. A lock, disconnect or one hour without a result ends the plan.
+
+### Today
+
+- **Review** opens the first waiting decision or the highlighted issue. When there is no decision, **Listen** plays a brief. The next line summarizes work or linked pull requests.
+- “My priority is checkout.” “Remember I prefer short updates.” “Forget my preferences.”
+- “Warn me at 100,000 tokens a day.” A warning appears at 80% of the target. Reported commits and tests describe local work.
+- With one account, Today shows capacity remaining. With several, it shows how many are available, limited or unknown and the next reported reset. Ask “What merged today?” for details on linked checks.
+- Say “Watch CI” to hear when pending or failing checks change. It stops after 30 minutes, on lock or disconnect, or when you say “Stop watching CI.”
+- Say “Let me focus for 25 minutes” for quiet and a catch-up when you return. Putting two requests aside within two minutes quiets speech for 15 minutes.
+
+[Chief setup and limits](docs/chief.md) covers pairing, notices, audio and what leaves the computer.
+
+## Live
+
+Swipe left from Chief. A tap on a worker records one message. The highlighted tile and full name identify the recipient. Pause to send. **Sent** appears on that tile and the grid stays put. Swipe up or tap the cross to cancel. The message goes to that worker as text. Only Chief speaks.
+
+- **All** shows the roster. Tap a tab or app name to filter in place. The grid icon before All cycles through 3×3, 2×2 and 1×1. It moves with the tab names. The size stays the same across filters. Scroll the agents vertically. Swipe right on the grid for Chief.
+- The latest matched prompt comes first, typed on the paired Mac or delivered through Pro. Opening a chat and automated work do not count. At the top, new prompts update the order. Scrolling, a touch or a recording holds the grid still.
+- Hold a tile to inspect the agent. A tile showing a question opens the original request. **Reply** keeps it visible while you dictate. **Send** confirms and **Cancel** returns to the question.
+
+Without the paired Chief, the board is home. Tapping an ordinary tile opens the chat on the computer.
+
+The board and its shortcuts use the existing cable events and IDs. The roster holds 100 agents, with up to
+20 additional request rows. The device does not grant permission when opening a question.
+
+Render the firmware with synthetic data from `firmware/` to check the unpaired grid, queue and voice states. For paired screens, run `PRO_REVIEW_DIR=/tmp/pro-review bash test/test_pro_sim.sh`.
+
+```sh
+python3 test/pod_render.py tabs:working:keys:needs tabs:working:keys:second tabs:working:keys:hundred:needs inbox:needs talk:fw talk:fw:quiet talk:fw:send --now 118340
+```
 
 ## Build
 
@@ -119,7 +183,7 @@ only for `# > _ ?`, and font 32 only for `> _` (`test_fonts.py` fails on any oth
 - `firmware/main/app/`: app layer, touch, and the glue between the Pod model and the cable.
 - `firmware/main/audio/`: microphone capture, recorder and the voice state machine.
 - `firmware/main/board/`: board pins, I2C, the AXP2101 (chargers off, input limits, the supply's minute read), the C5
-  held in reset, the side button.
+  held in reset and the board input pins. Navigation uses the touchscreen.
 - `firmware/main/cable/`: cable link, frame parsing, JSON guard, features, machines, scroll.
 - `firmware/main/display/`: panel and bus, GT911 touch, compositor, canvas, terminal, fonts.
 - `firmware/main/pod/`: the Pod model, navigation, views, pets and engine logos.

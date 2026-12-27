@@ -87,18 +87,18 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     const pod_agent_t *a = pod_view_agent_of(nav, m);
     if (!a) { s->background = C(PH_AGENT_BG); return; }
     pod_state_t st = pod_model_eff(m, a);
-        pod_scene_t scene = ph_room_scene(m, a);
+    pod_scene_t scene = ph_room_scene(m, a);
     ph_room_chrome(f, nav, m, a);
 
     if (st == POD_WORKING) {
-        const int cx = 380, foot = 566;
+        const int cx = m->chief.enabled ? 360 : 380, foot = m->chief.enabled && !a->activity[0] ? 492 : 566;
         int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
         char verb[POD_VERB_BYTES + 4], line[POD_VERB_BYTES + 24], t[12];
         capitalise(verb, sizeof verb, a->verb[0] ? a->verb : "Working");
         pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now_ms));
         snprintf(line, sizeof line, "%s" ELL " %s", verb, t);
         const bool open = f->asks >= POD_ASKS_OPEN;   // the open asks are its thought, and the line dims behind them
-        if (!open) thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
+        if (!open && (!m->chief.enabled || (a->activity[0] && strcmp(a->activity,verb)))) thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
         int w = ht_pro_width(&ph_sb_34, line);
         ph_text(s, (POD_W - w) / 2, STATUS_CY, w + 2, &ph_sb_34, open ? ph_mix(PH_ROOM_GREEN, PH_AGENT_BG, PH_ASKS_DIM) : PH_ROOM_GREEN, line);
         ph_asks(f, room_pet(cx, top, foot));
@@ -116,7 +116,7 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     if (f->asks < POD_ASKS_OPEN) {   // open, the asks are its thought
         const pod_xmas_reach_t hat = pod_pet_xmas_reach(a->engine, scene);
         if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top, hat);
-        else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);
+        else if (!m->chief.enabled) thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);
     }
     ph_asks(f, room_pet(cx, top, foot));
 }

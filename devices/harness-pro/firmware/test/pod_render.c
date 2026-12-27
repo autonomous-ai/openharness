@@ -1,5 +1,5 @@
 // Dev tool (not run by run.sh): renders one Pets screen of a fixed demo model to a 720 x 720 PPM.
-// Usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms]      pod_render.py builds it and converts the PPMs to PNG.
+// Usage: pod_render [--spec out.json] <screen> <out.ppm|-> [now_ms]      pod_render.py builds it and converts the PPMs to PNG.
 //   screens: tabs[:<tab>[+<more tabs>] | :mock | :9 | :seven | :single | :long | :notices | :linkdown | :banner] (Home),
 //   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...;
 //   recap:<id>:long:mid|long:end the long recap scrolled 115 px or to its end, recap:<id>:scroll a recap over 16 rows at its end),
@@ -564,7 +564,7 @@ static void overlay(bool banner, bool toast, uint32_t now)
 
 static bool write_ppm(const char *path, const uint16_t *px)
 {
-    FILE *f = fopen(path, "wb");
+    FILE *f = !strcmp(path, "-") ? stdout : fopen(path, "wb");
     if (!f) { perror(path); return false; }
     fprintf(f, "P6\n720 720\n255\n");
     for (int i = 0; i < 720 * 720; i++) {
@@ -573,8 +573,8 @@ static bool write_ppm(const char *path, const uint16_t *px)
                                 (unsigned char)((v & 31) * 255 / 31)};
         fwrite(rgb, 1, 3, f);
     }
-    fclose(f);
-    return true;
+    const bool ok = !ferror(f);
+    return fclose(f) == 0 && ok;
 }
 
 int main(int argc, char **argv)
@@ -641,13 +641,32 @@ int main(int argc, char **argv)
         pod_nav_act(&N, &M, POD_A_INBOX, 0, T0);
     } else if (!strcmp(screen, "tabs:notices") || !strcmp(screen, "tabs:notices:needs")) {   // Home on the Notices card (the entries are added above; the asking agent, or the rows, count too)
         pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_NOTICES, T0);
-    } else if (!strncmp(screen, "tabs:working", 12)) {   // Home on the Working card (fw, be, web, cur work: three pets on page 0); :codex has be, web (Muse), site (Codex) work
+    } else if (!strncmp(screen, "tabs:working", 12)) {
+        if (strstr(screen, ":hundred")) {
+            for (int i = 12; i < 100; i++) {
+                char id[16], name[48];
+                snprintf(id, sizeof id, "rep-%d", i + 1);
+                snprintf(name, sizeof name, "Integration test %03d", i + 1);
+                pod_model_agent(&M, id, name, i % 3 ? "codex" : "claude", "Lab");
+                pod_model_turn(&M, id, "started", NULL, 0, T0);
+            }
+            snprintf(N.selected_key, sizeof N.selected_key, "desk");
+        }
+        if (strstr(screen, ":keys")) {
+            pod_model_question_close(&M, "cli");
+            for (int i = 0; i < 12; i++) {
+                const char *id = AGENTS[i].id;
+                pod_model_turn(&M, id, "started", NULL, 0, T0);
+                pod_model_turn(&M, id, "activity", "Working", 35 + 47 * i, T0);
+            }
+        }
         if (strstr(screen, ":codex")) {
             static const char *const off[] = {"fw", "ota", "cur"};
             for (int i = 0; i < 3; i++) pod_model_turn(&M, off[i], "done", NULL, 0, T0);
             pod_model_turn(&M, "site", "activity", "Building the landing page", 20, T0);
         }
         pod_nav_act(&N, &M, POD_A_SCROLL, POD_HOME_WORKING, T0);
+        if (strstr(screen, ":second")) N.work_page = 1;
     } else if (!strcmp(screen, "tabs:9")) more_tabs(3);   // nine tabs: more than one page
     else if (!strcmp(screen, "tabs:seven") || !strcmp(screen, "tabs:single")) cover_tabs(!strcmp(screen, "tabs:seven"));
     else if (!strcmp(screen, "tabs:none")) { static const char *const *no_ids[1]; static const uint8_t no_n[1]; pod_model_swarms(&M, NULL, no_ids, no_n, 0, "", NULL, 0); pod_model_question_close(&M, "cli"); for (unsigned i = 0; i < sizeof AGENTS / sizeof AGENTS[0]; i++) pod_model_turn(&M, AGENTS[i].id, "done", NULL, 0, T0); }   // the first screen: no tabs, nobody working (else the Working card)
@@ -773,6 +792,6 @@ int main(int argc, char **argv)
     }
     ht_raster(&S, all, px);
     if (!write_ppm(argv[2], px)) return 1;
-    printf("%s: %d runs, %d hits\n", screen, S.count, F.hit_count);
+    if (strcmp(argv[2], "-")) printf("%s: %d runs, %d hits\n", screen, S.count, F.hit_count);
     return 0;
 }

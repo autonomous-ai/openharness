@@ -564,15 +564,16 @@ static void bottom_up_goes_back(void) {
     render(1000);
     swipe(360, 690, 360, 611, 1000);
     CHECK(U.nav.depth == 3);
-    // Talk: no home (the swipe does not leave the recording); the root: nothing.
+    // The lower edge cancels Talk. It must not send.
     fresh();
     to_agent(0, 0);
     render(1000);
     CHECK(tap_(MID_X, MID_Y, 1000).fx == POD_FX_VOICE_BEGIN);
     render(1600);
     int d = U.nav.depth;
-    swipe(360, 690, 360, 500, 2000);
-    CHECK(U.nav.depth == d && top()->view == POD_V_TALK);
+    t_(true, 360, 690, 2000);
+    CHECK(t_(false, 360, 500, 2200).fx == POD_FX_VOICE_ABORT);
+    CHECK(U.nav.depth == d && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
     fresh();
     render(1000);
     swipe(360, 690, 360, 500, 1000);
@@ -1100,151 +1101,60 @@ static int starts;
 static void model_changed(void) {   // what pro_app's settle does
     if (pod_ui_start(&U, 2000)) starts++;
 }
-static void start_enters_first_tab(void) {
+static void start_live(void) {
+    // Arrival order is different over USB and in the tab simulator. Neither may pick an agent for the user.
+    for (int before = 0; before < 2; before++) {
+        feed_pets();
+        starts = 0;
+        CHECK(!pod_ui_start(&U, 0));
+        pod_ui_link(&U, true);
+        model_changed();
+        CHECK(starts == 1 && top()->scroll == POD_HOME_WORKING);
+        if (before) feed_roster();
+        feed_swarms(2);
+        model_changed();
+        if (!before) feed_roster();
+        model_changed();
+        render(2500);
+        CHECK(starts == 1 && U.nav.depth == 1 && find(POD_A_FOLLOW));
+        pod_ui_focus(&U, "b", 5000);
+        CHECK(top()->scroll == POD_HOME_WORKING && !strcmp(U.nav.selected_key, "b"));
+        pod_ui_turn(&U, "a", "started", "", 0, 5500);
+        render(5600);
+        CHECK(!strcmp(find(POD_A_FOLLOW)->id, "a") && !strcmp(pod_ui_screen_name(&U), "live"));
+        pod_ui_rest_begin(&U, 700000);
+        CHECK(!pod_ui_resting(&U));
+        pod_ui_turn(&U, "a", "done", "", 0, 700100);
+        pod_ui_rest_begin(&U, 701000);
+        CHECK(!pod_ui_resting(&U));
+        render(701000);
+        CHECK(U.nav.depth == 1 && top()->scroll == POD_HOME_WORKING && find(POD_A_FOLLOW));
+        act(POD_A_ENTER_TAB, 0);
+        model_changed();
+        CHECK(starts == 1 && U.nav.depth == 3);
+        pod_ui_link(&U, false);
+        pod_ui_link(&U, true);
+        model_changed();
+        CHECK(starts == 2 && U.nav.depth == 1 && top()->scroll == POD_HOME_WORKING);
+        pod_ui_link(&U, true);
+        model_changed();
+        CHECK(starts == 2);
+    }
+    // A touch or an explicit choice while the link starts still wins.
     feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    model_changed();
-    CHECK(U.nav.depth == 1 && starts == 0);   // nothing to enter yet
-    feed_roster();
-    model_changed();
-    CHECK(U.nav.depth == 1 && starts == 0);   // no swarms of this link yet
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 3 && !strcmp(top()->agent, "a") && (top()->view == POD_V_AGENT || top()->view == POD_V_RECAP));
-    CHECK(U.nav.stack[1].view == POD_V_TAB && U.nav.stack[1].tab == 0);
-    act(POD_A_TABS, 0);                        // the user goes Home: a second model change does not re-run the start
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 1);
-    // A glue that never saw a link-up never starts.
-    pod_ui_init(&U);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(U.nav.depth == 1);
-}
-static void start_then_focus(void) {
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && !strcmp(top()->agent, "a"));
-    pod_ui_focus(&U, "b", 5000);
-    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "b"));
-    model_changed();
-    CHECK(starts == 1 && !strcmp(top()->agent, "b"));
-    // and a focus first: the start never overrides it
-    feed_pets();
-    starts = 0;
     pod_ui_link(&U, true);
     feed_roster();
     pod_ui_focus(&U, "c", 5000);
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 0 && !strcmp(top()->agent, "c"));
-}
-// A new link starts over from the new link's swarms, never from the previous link's retained roster.
-static void start_after_relink(void) {
+    CHECK(!pod_ui_start(&U, 5500) && !strcmp(top()->agent, "c"));
     feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1);
-    act(POD_A_TABS, 0);       // on Home when the link drops
-    pod_ui_link(&U, false);
-    pod_ui_link(&U, true);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 1 && !U.started);   // the retained roster and swarms are the last link's: wait
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 2 && U.nav.depth == 3);
-    pod_ui_link(&U, true);    // a second link-up with no drop in between is not a new link
-    CHECK(U.started);
-}
-// A drop that closed a room for Home: the person was somewhere, so the next link's swarms do not start (the start never
-// reopens a room on a relink); a later feed does not either.
-static void start_never_yanks(void) {
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 3);
-    pod_ui_link(&U, false);                   // the room closes to Home
-    pod_ui_link(&U, true);
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 1 && U.started);
-    feed_swarms(2);
-    model_changed();
-    feed_roster();
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 1);
-    // A drop on Home, then a room opened while unlinked (a card's Open): the next link's swarms end the start there; Home
-    // afterwards and a later feed do not start.
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    act(POD_A_TABS, 0);
-    pod_ui_link(&U, false);
-    pod_ui_focus(&U, "c", 1000);
-    pod_ui_link(&U, true);
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && !strcmp(top()->agent, "c") && U.started);
-    act(POD_A_TABS, 0);
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 1);
-    // A touch on Home before the model arrives (a tap on nothing) also ends it.
-    feed_pets();
-    starts = 0;
     pod_ui_link(&U, true);
     render(1000);
     tap_(360, 400, 1000);
-    CHECK(U.started);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(starts == 0 && U.nav.depth == 1);
-    // The side button (pro_app calls pod_ui_navigated) does too.
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    pod_ui_navigated(&U, 1000);
-    feed_roster(); feed_swarms(2);
-    model_changed();
-    CHECK(starts == 0 && U.nav.depth == 1);
-}
-// Tab 0 with no agents ends the start for this link (it does not stay armed to yank later); a tab 0 whose agents are
-// not on the roster yet waits for them.
-static void start_waits_for_agents(void) {
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_roster(); feed_swarms(0);
-    model_changed();
-    CHECK(starts == 0 && U.nav.depth == 1 && U.started);
-    feed_swarms(2);
-    model_changed();
-    CHECK(starts == 0 && U.nav.depth == 1);
-    feed_pets();
-    starts = 0;
-    pod_ui_link(&U, true);
-    feed_swarms(2);                         // swarms before the roster
-    model_changed();
-    CHECK(starts == 0 && !U.started);
-    feed_roster();
-    model_changed();
-    CHECK(starts == 1 && U.nav.depth == 3);
+    CHECK(!pod_ui_start(&U, 1100) && U.started);
 }
 // The link goes (the screen's 15 s hold is over): an agent's room, Talk and Notices close for Home, as the round dial's view
 // goes HOME while not connected (Talk's recording is already over: pro_app ends it first). A room lands Home on its tab's
-// card. Unlinked, Home is the first screen: no card to tap, a swipe moves no page. The link back lands on that card, never
-// in the old room: the new link's swarms do not start.
+// card. Unlinked there is no card to tap. The link back always lands on Live.
 static void link_down_lands_home(void) {
     for (int k = 0; k < 3; k++) {
         fresh();
@@ -1262,9 +1172,9 @@ static void link_down_lands_home(void) {
         CHECK(U.nav.depth == 1 && top()->scroll == card);
         pod_ui_link(&U, true);
         sw_select("s1");   // the new link's swarms
-        CHECK(!pod_ui_start(&U, 3000) && U.nav.depth == 1 && top()->scroll == card);
+        CHECK(pod_ui_start(&U, 3000) && U.nav.depth == 1 && top()->scroll == POD_HOME_WORKING);
         render(3000);
-        CHECK(find(POD_A_ENTER_TAB) && find(POD_A_ENTER_TAB)->arg == card);
+        CHECK(find(POD_A_FOLLOW));
     }
     // A focus of the last link still waiting for its agent: the next link's roster that brings that agent opens nothing.
     fresh();
@@ -1503,29 +1413,28 @@ static void home_notices_come_and_go(void) {
     CHECK(top()->scroll == 1 && pod_tabs_pages_of(&U.nav, &U.model) == 3);
     render(1300);
     CHECK(find(POD_A_ENTER_TAB) && !strcmp(find(POD_A_ENTER_TAB)->id, "s2"));
-    // on the Notices card the last notice goes: Home settles on tab 0
+    // The last request resumes work. The board stays open after that work finishes.
     fresh(); calm();
     act(POD_A_SCROLL, -2);
     CHECK(top()->scroll == -2);
     pod_ui_question_close(&U, "a4"); pod_model_turn(&U.model, "a4", "done", NULL, 0, 31);   // back to work, then done: no Working card
     pod_nav_sync(&U.nav, &U.model);
-    CHECK(top()->scroll == 0 && U.nav.depth == 1);
+    CHECK(top()->scroll == POD_HOME_WORKING && U.nav.depth == 1);
     render(1000);
-    CHECK(find(POD_A_ENTER_TAB) && !strcmp(find(POD_A_ENTER_TAB)->id, "s1") && !find(POD_A_INBOX));
-    // a swipe right on the first tab with no notices goes nowhere
+    CHECK(find(POD_A_FOLLOW) && find(POD_A_INBOX));
     swipe(200, 300, 600, 310, 2000);
-    CHECK(top()->scroll == 0);
+    CHECK(top()->scroll == POD_HOME_WORKING);
 }
-static void home_swipe_up_lands_on_room_tab(void) {
+static void home_swipe_up_lands_on_live(void) {
     fresh(); calm();
     act(POD_A_SCROLL, -2);       // Home was left on the Notices card
     to_agent(1, 0);              // a room of Docs, opened another way
     CHECK(U.nav.depth == 3 && U.nav.stack[0].scroll == -2);
     render(1000);
     swipe(360, 660, 360, 520, 1000);   // up from the bottom zone
-    CHECK(U.nav.depth == 1 && top()->scroll == 1);
+    CHECK(U.nav.depth == 1 && top()->scroll == POD_HOME_WORKING);
     render(1200);
-    CHECK(find(POD_A_ENTER_TAB) && !strcmp(find(POD_A_ENTER_TAB)->id, "s2"));
+    CHECK(find(POD_A_FOLLOW));
 }
 
 // ---- v3b -----------------------------------------------------------------------------------------------------
@@ -1685,7 +1594,7 @@ static void header_tap_opens_its_app(void) {
     to_agent(0, 2);
     render(1000);
     CHECK(top()->view == POD_V_RECAP);
-    CHECK(opens(tap_(100, 10, 1000), "a3") && top()->view == POD_V_RECAP && U.nav.depth == 3);
+    CHECK(opens(tap_(200, 10, 1000), "a3") && top()->view == POD_V_RECAP && U.nav.depth == 3);
     // an agent that asks here (no talk) and one whose machine is offline open all the same, as the round's tap
     fresh();
     to_agent(1, 0);
@@ -1923,15 +1832,18 @@ static void notify_while_looking(void) {
     CHECK(!pod_ui_notify(&U, "a2", POD_TIER_SILENT, true, 1300) && !pod_model_unread_find(&U.model, "a2"));
 }
 
-// One swipe is one page, in the list's order: Notices, Working, Build, Docs.
+// Swiping into Live locks paging to the keys. Teams reopens the tab list explicitly.
 static void home_pages_one_swipe_each(void) {
     fresh();   // a1 works, a4 asks
     render(1000);
     CHECK(pod_tabs_pages_of(&U.nav, &U.model) == 4);
     swipe(200, 300, 600, 310, 1000); CHECK(top()->scroll == -1);
-    swipe(200, 300, 600, 310, 2000); CHECK(top()->scroll == -2);
-    swipe(200, 300, 600, 310, 3000); CHECK(top()->scroll == -2);
-    for (int i = 0; i < 4; i++) swipe(600, 300, 200, 310, 4000 + i * 1000);
+    swipe(200, 300, 600, 310, 2000); CHECK(top()->scroll == POD_HOME_WORKING);
+    swipe(600, 300, 240, 310, 3000); CHECK(top()->scroll == POD_HOME_WORKING);
+    render(3500);
+    tap_(610, 664, 3700);
+    CHECK(top()->scroll == 0);
+    swipe(600, 300, 200, 310, 4000);
     CHECK(top()->scroll == 1);
     swipe(200, 300, 600, 310, 9000); swipe(200, 300, 600, 310, 10000);
     CHECK(top()->scroll == -1);
@@ -1941,56 +1853,114 @@ static void home_pages_one_swipe_each(void) {
     CHECK(top()->scroll == -1);
 }
 
-// Home's Working card: a swipe starting on the pet band pages the pets, any other swipe pages cards, a tap opens a pet, Back returns to the card.
+// Home's Working card: a swipe starting on a key pages the keys, any other swipe pages cards, a tap opens a pet, Back returns to the card.
 static void working_card(int n) {
     fresh();
-    static const char *const id[6] = {"w1", "w2", "w3", "w4", "w5", "w6"};
-    static const uint32_t since[6] = {10000, 50000, 30000, 40000, 20000, 5000};   // turn starts, ms: the newest (w2) first
-    static const char *x[] = {"w1", "w2", "w3", "w4", "w5", "w6"};
+    static char names[POD_AGENTS_MAX][8];
+    const char *x[POD_AGENTS_MAX];
+    CHECK(n <= POD_AGENTS_MAX);
+    for (int i = 0; i < n; i++) {
+        snprintf(names[i], sizeof names[i], "w%u", (unsigned)i + 1);
+        x[i] = names[i];
+    }
     pod_model_reset(&U.model);
     pod_model_agents_begin(&U.model);
-    for (int i = 0; i < n; i++) pod_model_agent(&U.model, id[i], id[i], "claude", "mac");
+    for (int i = 0; i < n; i++) pod_model_agent(&U.model, x[i], x[i], "claude", "mac");
     pod_model_agents_end(&U.model);
-    const char *const *ids[1] = {x};
-    uint8_t cnt[1] = {(uint8_t)n};
-    cable_swarm_t it[1] = {{"s1", "Build", (uint8_t)n, (uint8_t)n}};
-    pod_model_swarms(&U.model, it, ids, cnt, 1, "s1", NULL, 0);
-    for (int i = 0; i < n; i++) pod_model_turn(&U.model, id[i], "started", NULL, 0, since[i]);
+    const int first = n > POD_PANES_MAX ? POD_PANES_MAX : n;
+    const char *const *ids[2] = {x, x + first};
+    uint8_t cnt[2] = {(uint8_t)first, (uint8_t)(n - first)};
+    cable_swarm_t it[2] = {{"s1", "Build", cnt[0], cnt[0]}, {"s2", "Review", cnt[1], cnt[1]}};
+    pod_model_swarms(&U.model, it, ids, cnt, n > first ? 2 : 1, "s1", NULL, 0);
+    for (int i = 0; i < n; i++) pod_model_turn(&U.model, x[i], "started", NULL, 0, 1000 + i * 1000);
     pod_model_clock(&U.model, 100000u);
     U.model.linked = true;
     U.nav.stack[0].scroll = POD_HOME_WORKING;
     render(100000);
 }
+// A busy desk after link-up. Browse requests without desktop focus moving the keys or another card taking the list.
+static void busy_desk(void) {
+    working_card(18);
+    U.nav.stack[0].scroll = 0;
+    U.started = false;
+    CHECK(pod_ui_start(&U, 100050) && top()->view == POD_V_TABS && top()->scroll == POD_HOME_WORKING);
+    pod_ui_focus(&U, "w4", 105000);
+    CHECK(top()->view == POD_V_TABS && top()->scroll == POD_HOME_WORKING);
+    pod_ui_needs_on(&U, true, true, true, 105020);
+    ht_need_t asks[16] = {0};
+    for (int i = 0; i < 16; i++) {
+        snprintf(asks[i].id, sizeof asks[i].id, "q%d", i);
+        snprintf(asks[i].agent, sizeof asks[i].agent, "w%d", i + 1);
+        snprintf(asks[i].text, sizeof asks[i].text, "Choose a path");
+        asks[i].kind = HT_NEED_PANE;
+        asks[i].take = asks[i].ring = true;
+    }
+    CHECK(pod_ui_needs(&U, asks, 8, 105100));
+    render(105110);
+    CHECK(tap_(540, 66, 105200).fx == POD_FX_NONE && top()->view == POD_V_INBOX);
+    CHECK(pod_ui_needs(&U, asks, 16, 109000));
+    CHECK(!pod_ui_needs_take(&U, 109500) && !pod_ui_card_up(&U));
+    render(109510);
+    CHECK(pod_scroll_max(&U.nav, &U.model) == 13);
+    pod_ui_focus(&U, "w17", 109580);
+    CHECK(top()->view == POD_V_INBOX);   // a tab switch on the computer must not close Notices
+    CHECK(tap_(340, 188, 109620).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    CHECK(!strcmp(ht_needs_page(&U.model.needs)->id, "q0"));
+    CHECK(pod_ui_back(&U, 110500).fx == POD_FX_NONE);
+    CHECK(!pod_ui_card_up(&U) && top()->view == POD_V_INBOX && U.model.needs.count == 16);
+    CHECK(pod_ui_back(&U, 110800).fx == POD_FX_NONE && top()->scroll == POD_HOME_WORKING);
+    render(110900);
+    // A mid-turn request keeps its agent's slot. Tap the amber key to reach that exact question.
+    CHECK(tap_(342, 193, 111000).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    CHECK(!strcmp(ht_needs_page(&U.model.needs)->id, "q1"));
+    CHECK(pod_ui_back(&U, 111900).fx == POD_FX_NONE && top()->view == POD_V_INBOX);
+    CHECK(pod_ui_back(&U, 112000).fx == POD_FX_NONE && top()->scroll == POD_HOME_WORKING);
+    render(112020);
+    swipe(600, 430, 200, 440, 112200);
+    render(112500);
+    CHECK(U.nav.work_page == 1 && U.frame.hit_count >= 9);
+    CHECK(tap_(342, 530, 112700).fx == POD_FX_AGENT_OPEN && !strcmp(U.nav.selected_key, "w17"));
+    CHECK(top()->scroll == POD_HOME_WORKING && U.nav.work_page == 1);
+    CHECK(pod_ui_back(&U, 113100).fx == POD_FX_NONE && top()->view == POD_V_INBOX);
+}
+// Two tabs, including a worker beyond the first tab's 24 panes.
+static void large_desk(void) {
+    working_card(25);
+    for (int i = 0; i < 2; i++) {
+        swipe(610, 450, 110, 458, 101000 + 500 * i);
+        render(101400 + 500 * i);
+    }
+    CHECK(U.nav.work_page == 2 && !strcmp(U.frame.hits[6].id, "w25"));
+    CHECK(tap_(132, 525, 102500).fx == POD_FX_AGENT_OPEN && !strcmp(U.nav.selected_key, "w25"));
+    CHECK(top()->scroll == POD_HOME_WORKING && U.nav.work_page == 2);
+}
 static void working_card_swipes(void) {
-    working_card(5);
+    working_card(11);
     CHECK(top()->scroll == POD_HOME_WORKING && U.nav.work_page == 0);
     swipe(600, 430, 200, 440, 1000);
     CHECK(U.nav.work_page == 1 && top()->scroll == POD_HOME_WORKING);
-    swipe(600, 256, 200, 440, 1300);   // the band's first row (where the pet hits start): still the pets; already the last page
+    swipe(600, 142, 200, 160, 1300);   // the first row of tiles, already on the last page
     CHECK(U.nav.work_page == 1 && top()->scroll == POD_HOME_WORKING);
-    swipe(200, 536, 600, 440, 1600);
+    swipe(200, 613, 600, 590, 1600);
     CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
     swipe(200, 430, 600, 440, 1900);   // before the first pet page: stays, and the cards do not page
     CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
     swipe(600, 430, 200, 440, 2200);
-    swipe(600, 150, 200, 160, 2500);   // the title area: the next card, and the pets go back to page 0
-    CHECK(top()->scroll == 0 && U.nav.work_page == 0);
-    swipe(200, 150, 600, 160, 2800);
-    CHECK(top()->scroll == POD_HOME_WORKING);
-    swipe(600, 255, 200, 160, 3100);   // just above the band: cards
-    CHECK(top()->scroll == 0);
-    swipe(200, 150, 600, 160, 3400);
-    swipe(600, 537, 200, 440, 3700);   // just below the band: cards
-    CHECK(top()->scroll == 0 && U.nav.work_page == 0);
-    working_card(6);   // a multiple of 3: two pages, no empty third
+    swipe(600, 80, 200, 82, 2500);   // paging from the title or the foot never switches to Teams
+    CHECK(top()->scroll == POD_HOME_WORKING && U.nav.work_page == 1);
+    swipe(200, 80, 600, 82, 2800);
+    CHECK(top()->scroll == POD_HOME_WORKING && U.nav.work_page == 0);
+    swipe(600, 624, 200, 620, 3700);
+    CHECK(top()->scroll == POD_HOME_WORKING && U.nav.work_page == 1);
+    working_card(18);   // a multiple of 9: two pages, no empty third
     swipe(600, 430, 200, 440, 1000);
     swipe(600, 430, 200, 440, 1300);
     CHECK(U.nav.work_page == 1 && top()->scroll == POD_HOME_WORKING);
-    working_card(3);   // exactly 3: nothing to page, so the band swipe pages cards like any other (work_page stays 0)
+    working_card(9);   // one page stays put
     swipe(600, 430, 200, 440, 1000);
-    CHECK(U.nav.work_page == 0 && top()->scroll == 0);
+    CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
     // Unlinked, Home is the first screen: a swipe on the band pages no pets, and the link back shows the same ones.
-    working_card(5);
+    working_card(11);
     pod_ui_link(&U, false);
     render(1000);
     swipe(600, 430, 200, 440, 1000);
@@ -1999,13 +1969,20 @@ static void working_card_swipes(void) {
     CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
 }
 static void working_card_shrinks(void) {
-    working_card(5);
+    working_card(11);
     swipe(600, 430, 200, 440, 1000);
     CHECK(U.nav.work_page == 1);
-    pod_model_turn(&U.model, "w1", "done", NULL, 0, 60000);   // 4 left: still 2 pages
+    render(101000);
+    const pod_hit_t *slot = &U.frame.hits[0];
+    CHECK(!strcmp(slot->id, "w10"));
+    CHECK(tap_(slot->x + 80, slot->y + 75, 101020).fx == POD_FX_AGENT_OPEN);
+    pod_nav_sync(&U.nav, &U.model);
+    act(POD_A_BACK, 1);
+    CHECK(U.nav.work_page == 1 && top()->scroll == POD_HOME_WORKING);
+    pod_model_turn(&U.model, "w1", "done", NULL, 0, 60000);   // 10 left: still 2 pages
     pod_nav_sync(&U.nav, &U.model);
     CHECK(U.nav.work_page == 1);
-    pod_model_turn(&U.model, "w5", "done", NULL, 0, 61000);   // 3 left: one page
+    pod_model_turn(&U.model, "w5", "done", NULL, 0, 61000);   // 9 left: one page
     pod_nav_sync(&U.nav, &U.model);
     CHECK(U.nav.work_page == 0 && top()->scroll == POD_HOME_WORKING);
 }
@@ -2013,19 +1990,20 @@ static void working_card_tap_and_back(void) {
     working_card(5);
     const pod_hit_t *h = &U.frame.hits[0];
     int x = h->x + h->w / 2, y = h->y + h->h / 2;
-    pod_out_t o = tap_(x, y, 2000);   // slot 0: the newest, w2
-    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "w2") && top()->view != POD_V_TABS && !strcmp(top()->agent, "w2"));
+    pod_out_t o = tap_(x, y, 2000);   // slot 0: w1 stays first as more agents start
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(o.agent, "w1") && top()->view == POD_V_TABS && !strcmp(U.nav.selected_key, "w1"));
     act(POD_A_BACK, 1);
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && top()->scroll == POD_HOME_WORKING);
     render(103000);
-    o = tap_(x, y, 4000);
-    CHECK(o.fx == POD_FX_AGENT_OPEN);
+    t_(true, x, y, 4000);
+    o = t_(false, x, y, 4600);
+    CHECK(o.fx == POD_FX_AGENT_OPEN && !strcmp(top()->agent, "w1"));
     swipe(360, 690, 360, 500, 5000);   // the swipe up home
     CHECK(U.nav.depth == 1 && top()->scroll == POD_HOME_WORKING);
     // the agent leaves the model between draw and tap: nothing opens, and the screen is redrawn
     render(106000);
     pod_model_agents_begin(&U.model);
-    pod_model_agent(&U.model, "w1", "w1", "claude", "mac");
+    pod_model_agent(&U.model, "w2", "w2", "claude", "mac");
     pod_model_agent(&U.model, "w3", "w3", "claude", "mac");
     pod_model_agent(&U.model, "w4", "w4", "claude", "mac");
     pod_model_agent(&U.model, "w5", "w5", "claude", "mac");
@@ -2305,7 +2283,7 @@ static void full_roster_keeps_what_the_list_names(void) {
     rows[0] = roster_row(ids[POD_AGENTS_MAX], "n", 0);   // the next list: a new one first, then all but the last old one
     for (int i = 1; i < POD_AGENTS_MAX; i++) rows[i] = roster_row(ids[i - 1], "r", i - 1);
     pod_ui_roster(&U, rows, POD_AGENTS_MAX);
-    CHECK(pod_model_find(&U.model, "n0") && !pod_model_find(&U.model, "r31"));
+    CHECK(pod_model_find(&U.model, "n0") && !pod_model_find(&U.model, ids[POD_AGENTS_MAX - 1]));
     for (int i = 0; i < POD_AGENTS_MAX - 1; i++) {
         const pod_agent_t *a = pod_model_find(&U.model, ids[i]);
         CHECK(a && a->recap[0]);
@@ -2341,7 +2319,7 @@ static void full_roster_room_keeps_the_list_order(void) {
     }
     pod_ui_roster(&U, rows, POD_AGENTS_MAX);
     CHECK(U.model.agent_count == POD_AGENTS_MAX);
-    // [r0, r1, r2, …, r31] -> [r1, n0, r0, r2, …, r30]: a new agent between held ones, and r31 leaves
+    // A new agent between retained ones replaces the final agent in the list.
     const char *next[POD_AGENTS_MAX] = {ids[1], ids[POD_AGENTS_MAX], ids[0]};
     for (int i = 3; i < POD_AGENTS_MAX; i++) next[i] = ids[i - 1];
     char want[POD_AGENTS_MAX * 8] = "";
@@ -2608,8 +2586,8 @@ static void card_over_stack(void) {
     pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000) && U.nav.depth == 1);
     feed_swarms(2);
-    CHECK(pod_ui_start(&U, 2000) && U.nav.depth == 3 && pod_ui_card_up(&U));
-    CHECK(pod_ui_card_aside(&U, 2000) && !strcmp(top()->agent, "a"));
+    CHECK(pod_ui_start(&U, 2000) && U.nav.depth == 1 && pod_ui_card_up(&U));
+    CHECK(pod_ui_card_aside(&U, 2000) && top()->scroll == POD_HOME_WORKING);
 }
 
 static void aside_resets_scroll(void) {
@@ -2743,7 +2721,10 @@ static void wake_edges(void) {
     U.last_touch_ms = 8500;
     CHECK(pod_ui_wake_ms(&U, 10000) > 500);
     feed(2, (ht_need_t[]){C1, C2}, 10000);
-    CHECK(pod_ui_wake_ms(&U, 10000) == 500);    // a waiting row: the 2 s quiet's end
+    CHECK(pod_ui_wake_ms(&U, 10000) > 500);     // new rows update the list in place
+    act(POD_A_BACK, 0);
+    CHECK(pod_ui_wake_ms(&U, 10000) <= 500);    // an ordinary screen can take the waiting row
+    act(POD_A_INBOX, 0);
     pod_ui_link(&U, false);
     CHECK(top()->view == POD_V_TABS && pod_ui_wake_ms(&U, 10000) <= POD_PH_ANIM_MS);   // Notices closed: the first screen's own beat
     t_(true, 200, 20, 8400); t_(false, 200, 120, 8500);   // the swipe down, unlinked, within the quiet: no Notices to wake for
@@ -2882,7 +2863,7 @@ static void bottom_edge_aside(void) {
     CHECK(pod_ui_card_up(&U) && scroll_of() == 100);
     swipe(515, 650, 515, 520, 4000);   // from the bottom edge, on Reply
     CHECK(!pod_ui_card_up(&U) && !U.nav.card.replying && U.model.needs.row[0].scroll == 0);
-    CHECK(U.nav.depth == 3 && top()->view == POD_V_AGENT && !strcmp(top()->agent, "a1"));
+    CHECK(top()->view == POD_V_INBOX && U.model.needs.count > 1);
 }
 
 // A daemon that does not take needs.ignore: the ✕ sets the card aside, its row kept.
@@ -3271,6 +3252,10 @@ static void relink_resent_rows_wait(void) {
     ht_need_t n4 = need_("c4", "a1", HT_NEED_CARD, HT_NEED_VOICE, true);
     n4.ring = true;
     CHECK(feed(3, (ht_need_t[]){n4, q1, q3}, 11000));
+    CHECK(!pod_ui_needs_take(&U, 11000) && !pod_ui_card_up(&U));   // the list stays open
+    render(11000);
+    CHECK(need_hit("c4") && top()->view == POD_V_INBOX);
+    act(POD_A_BACK, 0);
     CHECK(pod_ui_needs_take(&U, 11000) && pod_ui_card_up(&U) && !strcmp(page_id(), "c4"));
 }
 
@@ -3691,9 +3676,9 @@ static void clarify_focus_moves_nothing(void) {
     pod_ui_link(&U, false);
     pod_ui_link(&U, true);
     feed_swarms(2);
-    CHECK(pod_ui_start(&U, 4000) && !strcmp(top()->agent, "a"));
+    CHECK(pod_ui_start(&U, 4000) && top()->scroll == POD_HOME_WORKING);
     pod_ui_clarify_result(&U, "c9", REQ, true, NULL, 5000);
-    CHECK(U.nav.depth == 3 && !strcmp(top()->agent, "a"));
+    CHECK(U.nav.depth == 1 && top()->scroll == POD_HOME_WORKING);
     // An app's ring. A pick is a tap, which clears what a Clarify's row leaves, so that is set here as it would stand.
     pick_codex();
     U.nav.card.clarify_shut = true;
@@ -3769,7 +3754,8 @@ static void clarify_button_or_gone_moves_nothing(void) {
     pod_ui_needs_on(&U, true, true, false, 1000);
     feed_roster();
     feed_swarms(2);
-    CHECK(pod_ui_start(&U, 1000) && on_agent("a"));
+    CHECK(pod_ui_start(&U, 1000));
+    CHECK(act(POD_A_ENTER_TAB, 0).fx == POD_FX_AGENT_OPEN && on_agent("a"));
     ht_need_t r = need_("c9", "b", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     pod_ui_needs(&U, &r, 1, 1000);
     CHECK(pod_ui_needs_take(&U, 1000));
@@ -4114,7 +4100,7 @@ static void band_moves_the_header(void) {
     CHECK(o.fx != POD_FX_AGENT_OPEN && pod_ui_card_up(&U) && !strcmp(page_id(), "c2"));
     // the header reaches the top (y 0..19) beside the band; on the band, the band wins
     band_room();
-    CHECK(opens(tap_(100, 10, 2000), "a1") && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
+    CHECK(tap_(100, 10, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U) && top()->scroll == POD_HOME_WORKING);
     band_room();
     CHECK(opens(tap_(620, 10, 2000), "a1") && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
     band_room();
@@ -4172,7 +4158,7 @@ static void band_on_recap(void) {
     CHECK(t_(false, 360, 120, 2100).fx == POD_FX_NONE);
     CHECK(pod_ui_card_up(&U) && !strcmp(page_id(), "c4") && top()->view == POD_V_RECAP && U.nav.depth == 3 && sc_events == 0);
     band_recap(NULL);
-    CHECK(opens(tap_(100, 10, 2000), "a3") && !pod_ui_card_up(&U) && top()->view == POD_V_RECAP);
+    CHECK(tap_(100, 10, 2000).fx == POD_FX_NONE && !pod_ui_card_up(&U) && top()->scroll == POD_HOME_WORKING);
     band_recap(NULL);
     CHECK(opens(tap_(620, 10, 2000), "a3") && !pod_ui_card_up(&U) && top()->view == POD_V_RECAP);
     band_recap(NULL);
@@ -5033,14 +5019,10 @@ int main(void) {
     toast_not_here();
     home_notices_pages();
     home_notices_come_and_go();
-    home_swipe_up_lands_on_room_tab();
+    home_swipe_up_lands_on_live();
     home_pages_one_swipe_each();
     selected_tab_follows();
-    start_enters_first_tab();
-    start_then_focus();
-    start_after_relink();
-    start_never_yanks();
-    start_waits_for_agents();
+    start_live();
     link_down_lands_home();
     hint_alone_moves_nothing();
     room_sideways_wraps();
@@ -5080,6 +5062,8 @@ int main(void) {
     asking_agents_do_not_talk();
     talk_stays_with_its_target();
     refused_talk_stays_on_the_agent();
+    large_desk();
+    busy_desk();
     working_card_swipes();
     working_card_shrinks();
     working_card_tap_and_back();

@@ -53,6 +53,8 @@ import { isTier, type Tier } from '../lib/notifyTier.js'
 import { notNewsOf, silentCard, type NotNews } from '../lib/agentNotifications.js'
 import { DIAL_VOICE_SURFACE, DIAL_VOICE_SURFACE_HEADER, type DialOpenEnd } from '../lib/dialUsageContract.js'
 import { HarnessSource } from './hosts/harness.js'
+import { readTeam } from './chiefLive.js'
+import type { PromptSource } from './chiefKeys.js'
 import { AppFilter, type AppCounts } from './hosts/appFilter.js'
 import { agentPlace, appDisplayName } from './hosts/hostDetect.js'
 import { observedAgentId } from './hosts/observed.js'
@@ -175,7 +177,7 @@ export interface CableHostWiring {
    *  `needs` is given none, as it shows each in a row of its own. */
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
-  needRows?: () => NeedRow[]
+  needRows?: (scope?: 'walk') => NeedRow[]
   /** Which Harness pane request rang on which dial (dial-rang.json, CableHost.rang). */
   rang?: DialRang
   /** ✕ on a Needs you row (CableHost.needsIgnore). */
@@ -347,6 +349,7 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
+  readonly chiefRead = readTeam
   /**
    * This host's own router: over the bare fleet it is given (its tests), or over none, for this computer
    * alone. Asked whenever the fleet service cannot answer — see route.
@@ -1121,8 +1124,8 @@ export class DaemonCableHost implements CableHost {
     return this.wiring.rang
   }
 
-  needRows(): NeedRow[] {
-    return this.wiring.needRows?.() ?? []
+  needRows(scope?: 'walk'): NeedRow[] {
+    return this.wiring.needRows?.(scope) ?? []
   }
 
   needsIgnore(id: string, kind: NeedRow['kind']): boolean {
@@ -1391,6 +1394,22 @@ export class DaemonCableHost implements CableHost {
     if (this.wiring.activitySnapshot) return await this.wiring.activitySnapshot(agentId)
     const text = await this.wiring.activityText?.(agentId)
     return text ? { text } : null
+  }
+
+  chiefSessions(): ReadonlyMap<string, PromptSource> {
+    const bindings = new Map<string, PromptSource>()
+    const sessions = this.wiring.sessions().slice(0, 1000)
+    const counts = new Map<string, number>()
+    for (const s of sessions) {
+      const key = s.engine + ':' + s.cwd
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    for (const s of sessions) {
+      if (s.sessionId) bindings.set(s.agentId, { session: s.sessionId })
+      else if (s.active && s.cwd && counts.get(s.engine + ':' + s.cwd) === 1)
+        bindings.set(s.agentId, { cwd: s.cwd, since: s.registeredAt })
+    }
+    return bindings
   }
 
   /**

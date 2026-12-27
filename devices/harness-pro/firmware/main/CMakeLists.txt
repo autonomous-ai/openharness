@@ -42,6 +42,8 @@ idf_component_register(
         "pod/home/ph_agent.c"
         "pod/home/ph_asks.c"
         "pod/home/ph_bubble.c"
+        "pod/home/ph_chief.c"
+        "pod/home/ph_light.c"
         "pod/home/ph_chrome.c"
         "pod/home/ph_ink.c"
         "pod/home/ph_inbox.c"

@@ -83,7 +83,7 @@ static void scene_any_agent(void)
     scene("nopet", "someone", false, 5000);
     S = S2;   // bars() and others() read S
     const ht_run_t *b[16];
-    CHECK(bars(b) == 7 && others() == 0 && S2.count == 8);
+    CHECK(bars(b) == 7 && others() == 0 && S2.count == 16);
     CHECK(F2.hit_count == 1 && F2.hits[0].action == POD_A_TALK && F2.hits[0].w == POD_W);
     scene("nopet", "someone", true, 5000);
     CHECK(F2.hit_count == 0);
@@ -99,6 +99,22 @@ static void scene_any_agent(void)
 
 int main(void)
 {
+    // Same instant, different live input. Silence must have zero lit segments.
+    for (int level = 0; level <= 4; level++) {
+        memset(&F, 0, sizeof F);
+        ht_scene_clear(&S, ht_rgb(PH_GROUND));
+        F.scene = &S;
+        F.mic_level = level;
+        ph_talk_scene(&F, "codex", "backend", false, 1000, 75000);
+        int lit = 0, total = 0;
+        for (int i = 0; i < S.count; i++) {
+            const ht_run_t *r = &S.runs[i];
+            if (r->pro_kind != K_RECT_AA || r->w != 10 || r->y < 540) continue;
+            total++;
+            lit += r->fg == ht_rgb(PH_RUN);
+        }
+        CHECK(total == 4 && lit == level);
+    }
     pod_model_reset(&M);
     pod_model_agents_begin(&M);
     pod_model_agent(&M, "c", "cursor-app", "cursor", "Mac");
@@ -119,7 +135,7 @@ int main(void)
             CHECK(bars(b) == 7);
             const int frame = (int)((clocks[c] / 80) % 15);
             for (int k = 0; k < 7; k++) {
-                int h = T[frame][k] * 187 / 15; if (h < 6) h = 6;
+                int h = T[frame][k] * 187 * 3 / (15 * 4); if (h < 6) h = 6;
                 CHECK(b[k]->w == 9 && b[k]->pro_height == h && b[k]->radius == 4);
                 CHECK(b[k]->x + 4 == 360 + (k - 3) * 35);
                 CHECK(b[k]->y + h / 2 == 360);
@@ -128,7 +144,7 @@ int main(void)
             CHECK(S.background == ht_rgb(0x000000));   // the Max's black (#4900)
             int names = 0;
             for (int i = 0; i < S.count; i++) names += S.runs[i].pro_kind == K_TEXT;
-            CHECK(names == 1 && S.runs[S.count - 8].pro_kind == K_TEXT);   // the name, then the 7 bars; no caption, logo or dots
+            CHECK(names == 4);   // recipient, clock, send and cancel gestures
             CHECK(F.hit_count && F.hits[F.hit_count - 1].action == POD_A_TALK && F.hits[F.hit_count - 1].w == POD_W);
             if (!c) runs0 = S.count; else CHECK(S.count == runs0);   // same run count between frames
             CHECK(pod_view_next_ms(&N, &M, clocks[c]) == 80 - clocks[c] % 80);
@@ -158,7 +174,7 @@ int main(void)
             CHECK(bars(b) == 0 && others() == 0 && F.hit_count == 0);
             int names = 0;
             for (int i = 0; i < S.count; i++) names += S.runs[i].pro_kind == K_TEXT;
-            CHECK(names == 1);   // the name only
+            CHECK(names == 2);   // recipient and sending state
             CHECK(pod_view_next_ms(&N, &M, now) == 200 - now % 200);
         }
         talk(ids[e], true, 3015); int n1 = S.count;

@@ -23,6 +23,7 @@
 #include "cable/pro_cable.h"
 #include "display/touch_health.h"
 #include "pod/pod_wake.h"
+#include "pod/home/ph.h"
 #include "pro_app_api.h"
 #include "pro_display.h"
 #include "pro_frame.h"
@@ -172,7 +173,7 @@ static void settle(pod_out_t o)
             snprintf(s_begin_upload, sizeof s_begin_upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
         }
     }
-    (void)pod_ui_start(&s_pod, ms());   // Pets: after the first swarms of a link, enter tab 0 (device-local: no agent.open to the desktop)
+    (void)pod_ui_start(&s_pod, ms());   // Show the board before the first roster or desktop focus can arrive.
     if (pod_ui_take_changed(&s_pod)) change();
 }
 
@@ -294,6 +295,192 @@ static void copy_cut(char *dst, size_t cap, const char *src)
     dst[n] = 0;
 }
 
+// One whole reply fits in PSRAM. Only the cable task writes, and it waits for the speaker to release the buffer.
+static EXT_RAM_BSS_ATTR int16_t s_reply_pcm[16 * AUDIO_SAMPLE_RATE];
+static uint32_t s_received, s_reply_len;
+static bool s_greeted;
+
+static bool chief_visible(void)
+{
+    const struct pod_chief *c = &s_pod.model.chief;
+    return c->enabled && !c->team && s_linked && !s_pod.ota && !s_pod.nav.card.up && !s_pod.rest &&
+        s_pod.nav.depth == 1 && s_pod.nav.stack[0].scroll == POD_HOME_WORKING && !pro_app_asleep() && !atomic_load(&s_locked);
+}
+
+bool pro_app_chief_ready(void)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (!c->enabled && s_linked) {
+        c->enabled = true;
+        change();
+    }
+    const bool greet = !s_greeted && !c->quiet && chief_visible() && !s_pod.down;
+    s_greeted = true;
+    pro_app_unlock();
+    return greet;
+}
+
+void pro_app_chief_keys(const char *const ids[], int n)
+{
+    pro_app_lock();
+    bool changed = false;
+    for (int i = 0; i < POD_FAMILIAR_MAX; i++) {
+        const char *id = i < n ? ids[i] : "";
+        if (strcmp(s_pod.model.familiar[i], id)) {
+            copy_cut(s_pod.model.familiar[i], ID_MAX, id);
+            changed = true;
+        }
+    }
+    // Follow new prompts at the top, without moving a target under a finger or a voice note.
+    const struct pod_chief *c = &s_pod.model.chief;
+    if (changed && c->team && !s_pod.down && !c->recording && !c->sent_until &&
+        !(s_pod.nav.team_id[0] ? s_pod.nav.members_y : s_pod.nav.live_y)) {
+        pod_live_arrange(&s_pod.model);
+        change();
+    }
+    pro_app_unlock();
+}
+
+void pro_app_chief_live(const struct pod_live *report)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (s_linked && c->enabled && !atomic_load(&s_locked)) {
+        c->report = *report;
+        if (c->today && chief_visible()) change();
+    }
+    pro_app_unlock();
+}
+
+void pro_app_chief_today(int turns, int commits, int passed, int failures, int tokens, int minutes,
+                         const char *goal, const char *review, bool armed)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (s_linked && c->enabled && !atomic_load(&s_locked)) {
+        struct pod_today *d = &c->day;
+        d->turns = turns;
+        d->commits = commits;
+        d->passed = passed;
+        d->failures = failures;
+        d->tokens = tokens;
+        d->minutes = minutes;
+        d->armed = armed;
+        copy_cut(d->goal, sizeof d->goal, goal);
+        copy_cut(d->review, sizeof d->review, review);
+        if (chief_visible()) change();
+    }
+    pro_app_unlock();
+}
+
+void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
+                         const char *row, bool draft, int count, int watched, int finished, int group)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (s_linked && c->enabled && !atomic_load(&s_locked)) {
+        struct pod_priority *f = &c->focus;
+        if (f->id != id || !kind || !*kind) c->reading = false;
+        f->id = id;
+        copy_cut(f->kind, sizeof f->kind, kind);
+        copy_cut(f->name, sizeof f->name, name);
+        copy_cut(f->line, sizeof f->line, line);
+        copy_cut(f->row, sizeof f->row, row);
+        f->draft = draft;
+        f->count = count;
+        f->watched = watched;
+        f->finished = finished;
+        f->group = group;
+        if (chief_visible()) change();
+    }
+    pro_app_unlock();
+}
+
+void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
+                   const char *first, const char *reviewer, const char *next,
+                   int remaining, const char *asker, const char *question)
+{
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    if (!chief_visible() || c->recording || pro_voice_open()) { pro_app_unlock(); return; }
+    if (!strcmp(kind, "chief.cue")) {
+        if (c->today || c->reading || c->thinking || c->quiet || c->proposal || c->chat || c->speaking || s_pod.down || s_pod.talk_after) {
+            pro_app_unlock();
+            return;
+        }
+        // Greetings have no priority. Only a spoken, visible alert can invite a hands-free question.
+        c->cue_focus = c->focus.kind[0] ? c->focus.id : 0;
+        if (c->cue_focus) {
+            c->text[0] = c->target[0] = 0;
+            c->remaining = 0;
+        }
+    } else {
+        // Only the visible conversation can receive a result. Back, sleep and the next recording retire it.
+        if (!c->thinking) { pro_app_unlock(); return; }
+        if (!strcmp(kind, "chief.thinking")) { pro_app_unlock(); return; }
+        c->thinking = false;
+        c->cue_focus = 0;
+        if (!strcmp(kind, "chief.end")) {
+            c->chat = false;
+            c->remaining = c->again_at = c->audio = 0;
+            c->text[0] = c->target[0] = 0;
+            change();
+            pro_app_unlock();
+            return;
+        }
+        c->proposal = 0;
+        c->remaining = remaining > 0 ? remaining : 0;
+        copy_cut(c->asker, sizeof c->asker, asker);
+        copy_cut(c->question, sizeof c->question, question);
+        copy_cut(c->text, sizeof c->text, text);
+        copy_cut(c->target, sizeof c->target, target);
+        copy_cut(c->first, sizeof c->first, first);
+        copy_cut(c->reviewer, sizeof c->reviewer, reviewer);
+        copy_cut(c->next, sizeof c->next, next);
+        const bool plan = reviewer && *reviewer;
+        if (target && *target && text && *text && strlen(target) < sizeof c->target && strlen(text) < sizeof c->text &&
+            (!plan || (first && *first && next && *next && strlen(first) < sizeof c->first &&
+                      strlen(reviewer) < sizeof c->reviewer && strlen(next) < sizeof c->next)))
+            c->proposal = id;
+        // A draft pauses an existing conversation until its preview is confirmed.
+        // The end of a queue is still a spoken answer and may have a follow-up.
+        c->started = ms();
+    }
+    c->voiced = false;
+    c->audio = c->quiet ? 0 : id;
+    s_received = s_reply_len = 0;
+    change();
+    pro_app_unlock();
+}
+
+int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
+{
+    if (!id || !bytes || ((bytes | total | offset) & 1) || total > sizeof s_reply_pcm ||
+        offset > total || bytes > total - offset) return -1;
+    pro_app_lock();
+    int accepted = -1;
+    struct pod_chief *c = &s_pod.model.chief;
+    if (chief_visible() && !c->quiet && !c->recording && !pro_voice_open() && id == c->audio &&
+        (!s_received || s_reply_len == total)) {
+        if (offset < s_received && offset + bytes == s_received) accepted = (int)s_received;
+        else if (offset == s_received && !audio_speaking()) {
+            s_reply_len = total;
+            memcpy((uint8_t *)s_reply_pcm + offset, pcm, bytes);
+            s_received += bytes;
+            accepted = (int)s_received;
+            if (s_received == total) {
+                c->speaking = audio_speak(s_reply_pcm, total / 2);
+                if (!c->speaking) accepted = -1;
+                else c->voiced = true;
+                change();
+            }
+        }
+    }
+    pro_app_unlock();
+    return accepted;
+}
+
 static void show_updated(void);
 
 // ---- the link -------------------------------------------------------------------------------------------
@@ -308,6 +495,9 @@ void pro_app_link(bool up, const char *machine)
         // A drop clears everything the daemon told us: no busy agent outlives its link (owner decision 1), a sweep
         // is abandoned and the next link starts it again from offset 0.
         s_linked = false;
+        audio_silence();
+        s_pod.model.chief = (struct pod_chief){.quiet = s_pod.model.chief.quiet};
+        memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
         // Nobody will send the unlock's `wake`: the Pro forgets the lock, and a glass lit again stays lit (#5553).
         atomic_store(&s_locked, false);
         memset(s_busy, 0, sizeof s_busy);
@@ -890,6 +1080,13 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
 
 const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL, false); }
 
+// A direct message ends on its own tile. It never enters Chief's conversation or reopens the mic.
+static void direct_done(bool sent, uint32_t now)
+{
+    pod_ui_talk_over(&s_pod, now);
+    s_pod.model.chief.sent_until = sent ? now + 1800 : 0;
+}
+
 void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
@@ -907,7 +1104,37 @@ void pro_app_voice_result(int kind, const char *text, const char *upload_id)
     const bool reply = pod_ui_replying(&s_pod);
     // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page. No
     // ask's screen can be up: the pet takes no hold while a voice is out (pod_ui_voice_out).
-    if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
+    if (s_pod.model.chief.recording && s_pod.model.chief.team) {
+        direct_done(kind == PRO_VOICE_OK, now);
+    } else if (s_pod.model.chief.recording) {
+        struct pod_chief *c = &s_pod.model.chief;
+        c->recording = c->sending = false;
+        // A room sound can trip the pause detector in an automatic turn. Keep only the
+        // unspent part of the original window. Explicit dictation still reports a miss.
+        if (kind==PRO_VOICE_ERROR && text && !strcmp(text,"Didn't catch that") && c->chat && c->first_sound &&
+            (c->text[0] || c->cue_focus) && !c->asker[0] && !c->quiet && !s_pod.down && chief_visible()) {
+            if (now-c->started < POD_CHAT_WAIT_MS) {
+                c->resume_window = true;
+                c->again_at = now;
+            } else {
+                c->chat = false;
+                c->cue_focus = 0;
+                c->text[0] = 0;
+            }
+            change();
+            leave();
+            return;
+        }
+        c->voiced = false;
+        c->thinking = kind == PRO_VOICE_OK;
+        c->started = now;
+        if (!c->thinking) {
+            c->chat = false;
+            c->remaining = 0;
+            copy_cut(c->text, sizeof c->text, text && *text ? text : "Try again.");
+        }
+    }
+    else if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
     else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
@@ -932,13 +1159,14 @@ static void voice_reached(const char *agent)
     pro_voice_close();
     pro_app_lock();
     s_result_arriving = false;
-    if (pod_ui_replying(&s_pod)) (void)pod_ui_reply_reached(&s_pod, agent, ms());
+    if (s_pod.model.chief.recording && s_pod.model.chief.team) direct_done(true, ms());
+    else if (pod_ui_replying(&s_pod)) (void)pod_ui_reply_reached(&s_pod, agent, ms());
     change();
     leave();
 }
 
 // Pod asked to record (R8, P3). The gate and the recorder run without the lock; the refusal path takes it.
-// `row`: the card a Reply answers, "" for Talk.
+// `row`: the card a Reply answers, the decimal focus ID for a Chief reply, "" for Talk.
 static void voice_begin_effect(const char *agent, const char *row)
 {
     // The id settle made for this begin, in the lock that put its Talk up (#5666). Begins come from the touch task alone,
@@ -1030,6 +1258,28 @@ static void cancel_locked(void)
     settle(pod_ui_touch_cancel(&s_pod));   // a cancelled drag ends with a zero UP (P4); an open recording stays (the next tap sends it)
 }
 
+// A touch can request display activity. Only an actual wake from the computer restores Chief.
+// If a non-Chief recording deferred sleep, its controls stay available to finish the recording.
+static bool waiting_for_host(void)
+{
+    return s_linked && s_pod.model.chief.enabled && atomic_load(&s_locked) &&
+           !s_pod.ota && !pro_voice_open() && !s_begin_pending;
+}
+
+static int64_t s_next_display_request;
+static bool display_request_due(void)
+{
+    const int64_t now = esp_timer_get_time();
+    if (now < s_next_display_request) return false;
+    s_next_display_request = now + 5000000;
+    return true;
+}
+
+static void request_display(void)
+{
+    if (!pro_cable_chief("wakeDisplay", 0)) ESP_LOGW(TAG, "display wake: link busy");
+}
+
 bool pro_app_touch(bool down, int x, int y)
 {
     pro_app_lock();
@@ -1041,17 +1291,44 @@ bool pro_app_touch(bool down, int x, int y)
         flush_scroll();
         return false;
     }
+    if (waiting_for_host()) {
+        const bool request = down && !s_pod.down && display_request_due();
+        cancel_locked();
+        leave();
+        if (request) request_display();
+        flush_scroll();
+        return false;
+    }
     pod_ui_scroll_sink(&s_pod, scroll_emit, NULL, false);   // before every contact (P5); no reversed setting on the Pro
     bool redraw = false;
     const int64_t now_us = esp_timer_get_time();
     const uint32_t now = (uint32_t)(now_us / 1000);
     const bool was_dirty = s_dirty;
+    if (down && !s_pod.down && s_pod.model.chief.enabled) {
+        audio_silence();
+        s_pod.model.chief.audio = 0;
+        if (!s_pod.model.chief.recording) s_pod.model.chief.cue_focus = 0;
+        s_pod.model.chief.again_at = 0;
+        if (!s_pod.model.chief.recording && !s_pod.model.chief.proposal) s_pod.model.chief.chat = false;
+    }
     const pod_out_t fx = pod_ui_touch(&s_pod, down, x, y, now, &redraw);
+    const char *chief_op = s_pod.chief_op;
+    const uint32_t chief_id = s_pod.chief_id;
+    s_pod.chief_op = NULL;
     noticed();   // after the touch: a DOWN on the rest screen is the clock's (pod_glue.h), never the screen's under it
     if (redraw) change();
     settle(fx);
     if (!s_touch_us && (redraw || (s_dirty && !was_dirty))) s_touch_us = now_us;   // touch to glass: from a touch that changed the scene
     leave();
+    // Leaving the conversation stops any speech before Today requests fresh readings.
+    if (chief_op && !strcmp(chief_op, "live")) pro_cable_chief("cancel", 0);
+    if (chief_op && !pro_cable_chief(chief_op, chief_id)) {
+        pro_app_lock();
+        s_pod.model.chief.thinking = false;
+        copy_cut(s_pod.model.chief.text, sizeof s_pod.model.chief.text, "Connection lost. Check the team.");
+        change();
+        pro_app_unlock();
+    }
     flush_scroll();
     return true;
 }
@@ -1095,6 +1372,12 @@ bool pro_app_sleep(pro_sleep_t why)
     const bool dark = !atomic_load(&s_updating) && !atomic_exchange(&s_asleep, true);
     if (dark) {
         span_end(false);
+        audio_silence();
+        struct pod_chief *c = &s_pod.model.chief;
+        if (c->enabled) {
+            *c = (struct pod_chief){.enabled=true, .quiet=c->quiet};
+            change();
+        }
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
         // A touch not yet built is not timed across the dark: nothing is built while dark (#5473).
         s_touch_us = 0;
@@ -1151,10 +1434,12 @@ void pro_app_wake(pro_wake_t why)
         s_wake_why = why < PRO_WAKE_KINDS ? why : PRO_WAKE_TOUCH;
         atomic_store(&s_wake_pending, true);
     }
+    const bool request = was && why == PRO_WAKE_TOUCH && waiting_for_host() && display_request_due();
     pro_app_unlock();
     if (!was) return;
     atomic_store(&s_force_frame, true);
     if (s_renderer) xTaskNotifyGive(s_renderer);
+    if (request) request_display();
 }
 
 void pro_app_field_measures(field_measures_t *out)
@@ -1218,23 +1503,25 @@ void pro_app_host_sleep(void)
 {
     pro_app_lock();
     atomic_store(&s_locked, true);
-    const bool voice = pro_voice_open() || s_begin_pending, deferred = voice && !pro_app_asleep();
+    const bool cancel = (s_pod.model.chief.chat || s_pod.model.chief.team) && s_pod.model.chief.recording;
+    const bool voice = !cancel && (pro_voice_open() || s_begin_pending), deferred = voice && !pro_app_asleep();
     if (deferred) s_deferred++;
     const bool dark = !voice && pro_app_sleep(PRO_SLEEP_LOCK);
     pro_app_unlock();
+    if (cancel) voice_abort();
     if (dark) ESP_LOGI(TAG, "glass: lock sleep");
     if (deferred) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
 }
 
-// The computer unlocked (pro_app_api.h, #5553): a dark glass lights with no beep, counted as an unlock, to the Needs
-// you card that is up, else the first that waits, else the rest screen; a lit one, the rest screen included, stays as
-// it is and counts nothing.
+// The computer unlocked (#5553). Live always wakes to its keys. Other views can rest or show a waiting card.
+// A lit screen stays as it is and counts nothing.
 // Dark or not is decided under the lock with the wake, so a touch that lit the glass first is never covered by a rest
 // screen.
 void pro_app_host_wake(void)
 {
     pro_app_lock();
     atomic_store(&s_locked, false);
+    if (s_pod.waiting_for_host) change();   // a touch may have already lit the glass
     if (!pro_app_asleep()) {
         pro_app_unlock();
         return;
@@ -1248,7 +1535,7 @@ void pro_app_host_wake(void)
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
 // A press acts at once, as the round dial's ui_boot_pressed did for Pod: it wakes a sleeping screen (and does nothing
 // else, since nothing is visible yet); otherwise it abandons a recording or a waiting send (a card's Reply goes back to
-// its page), else sets a card aside, else goes home to Tabs.
+// its page), else opens the working agents or their notices.
 // A 0.8 s hold puts an awake screen to sleep; the hold that belongs to the press which just woke it does nothing, so
 // holding the button to wake the screen does not put it straight back to sleep.
 static bool s_button_woke;   // under the lock: the press in progress woke the screen
@@ -1284,13 +1571,7 @@ void pro_app_button_press(void)
         return;
     }
     pro_app_lock();
-    pod_out_t out = {0};
-    if (pod_ui_card_up(&s_pod)) {
-        (void)pod_ui_card_aside(&s_pod, ms());   // not within 0.7 s of a page that came by itself: the press was for what was there
-    } else {
-        if (pod_ui_talking(&s_pod)) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
-        if (s_pod.nav.depth > 1) out = pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_BACK, 0, ms());   // back one level, nothing at the root
-    }
+    pod_out_t out = pod_ui_back(&s_pod, ms());
     change();
     settle(out);
     leave();
@@ -1318,6 +1599,77 @@ void pro_app_tick(void)
     pod_model_clock(&s_pod.model, ms());
     // Read under the lock, once: s_begin_pending is read with it, and both checks below judge the same voice.
     const bool voice_open = pro_voice_open(), voice_waiting = pro_voice_waiting();
+    struct pod_chief *chief = &s_pod.model.chief;
+    if (s_pod.talk_after) {
+        if (!chief_visible()) s_pod.talk_after = 0;
+        else if ((int32_t)(now-s_pod.talk_after)>=0) {
+            settle(pod_ui_chief_tap(&s_pod,now));
+            change();
+        }
+    }
+    // The meter's long fade is only visual. A fresh word starts the pause timer.
+    bool finish_question = false;
+    if (chief->recording && !chief->sending && voice_open && !voice_waiting && !s_begin_pending && !s_result_arriving) {
+        if (pro_rec_speaking()) {
+            if (!chief->first_sound) chief->first_sound = now;
+            chief->last_sound = now;
+        } else if (!chief->team && chief->first_sound && now - chief->last_sound >= 1050 && !s_pod.down) {
+            chief->sending = finish_question = true;
+            change();
+        }
+    }
+    // Speaker playback has to finish first. A touch retires the audio id, including during playback.
+    if (chief->speaking && !audio_speaking()) {
+        chief->speaking = false;
+        const bool alert = chief->cue_focus && chief->cue_focus == chief->focus.id && chief->focus.kind[0];
+        if (chief->audio && !chief->proposal && !s_pod.down && !chief->quiet && !chief->today && chief_visible() &&
+            (alert || (chief->chat && chief->text[0]))) {
+            chief->chat = true;
+            chief->resume_window = false;
+            chief->again_at = now + 180;
+        }
+        change();
+    }
+    // Start the full quiet window after playback. Allow one 100 ms detector attack
+    // and a tick to recognize a word that began just before the quiet window ended.
+    if (chief->sent_until && (int32_t)(now - chief->sent_until) >= 0) {
+        chief->sent_until = 0;
+        if (chief->team && !s_pod.down && !chief->recording &&
+            !(s_pod.nav.team_id[0] ? s_pod.nav.members_y : s_pod.nav.live_y))
+            pod_live_arrange(&s_pod.model);
+        change();
+    }
+    if ((chief->chat && (!chief_visible() || (chief->again_at && chief->cue_focus &&
+        (chief->cue_focus != chief->focus.id || !chief->focus.kind[0])))) || (chief->recording && !chief->sending &&
+        !chief->team && !chief->first_sound && now - chief->started >= POD_CHAT_WAIT_MS + 150)) {
+        if (chief->recording && !chief->sending) {
+            chief->recording = false;
+            chief->text[0] = 0;
+        }
+        chief->chat = false;
+        chief->cue_focus = 0;
+        chief->remaining = 0;
+        chief->again_at = 0;
+        change();
+    }
+    // Reading is deliberate. Return to the light without exposing another message.
+    if ((chief->reading || chief->text[0]) && !chief->proposal && !chief->chat &&
+        !chief->thinking && !chief->speaking && !s_pod.down && now - chief->started >= 20000) {
+        chief->reading = false;
+        chief->text[0] = chief->target[0] = 0;
+        change();
+    }
+    if (chief->thinking && now - chief->started > 22000) {
+        chief->thinking = chief->chat = false;
+        copy_cut(chief->text, sizeof chief->text, "No reply yet. Try again.");
+        change();
+    }
+    if (chief->proposal && now - chief->started > 120000) {
+        chief->proposal = 0;
+        chief->target[0] = 0;
+        copy_cut(chief->text, sizeof chief->text, "Draft expired. Nothing sent.");
+        change();
+    }
     if (voice_open || atomic_load(&s_updating)) pro_app_bump_activity();
     // R11: Talk on screen with no recording behind it (the start failed, the link dropped) or one the 600 s cap
     // already stopped and sent. A later back must not abort a message that is already on its way.
@@ -1326,9 +1678,21 @@ void pro_app_tick(void)
     // send, the cap's too, stays up until its result. Neither ends while its begin is still to open the voice, nor while
     // a result that closed the voice is still to take the lock (its result ends them).
     if (!s_begin_pending && !s_result_arriving &&
-        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || voice_waiting)) ||
+        ((pod_ui_talking(&s_pod) && !s_pod.nav.sending && (!voice_open || (voice_waiting && !chief->sending))) ||
          (pod_ui_replying(&s_pod) && !voice_open))) {
         pod_ui_talk_over(&s_pod, now);
+        change();
+    }
+    if (chief->chat && chief->again_at && (int32_t)(now - chief->again_at) >= 0 &&
+        !voice_open && !s_begin_pending && !s_result_arriving && !s_pod.down &&
+        !chief->quiet && !audio_speaking() && chief_visible()) {
+        chief->again_at = chief->audio = chief->first_sound = chief->last_sound = 0;
+        chief->recording = true;
+        if (!chief->resume_window) chief->started = now;
+        chief->resume_window = false;
+        // Keep the answer for context while the light takes the next turn.
+        chief->target[0] = 0;
+        settle((pod_out_t){.fx=POD_FX_VOICE_BEGIN, .agent="@chief"});
         change();
     }
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming
@@ -1361,6 +1725,7 @@ void pro_app_tick(void)
         }
     }
     leave();
+    if (finish_question) voice_end_effect();
     if (unheard) ESP_LOGW(TAG, "ask: failed (no answer)");
     if (orphan) voice_abort();
 }
@@ -1387,8 +1752,10 @@ bool pro_app_take_scene(ht_scene_t *scene)
     if (s_dirty && !pro_app_asleep()) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
+        s_pod.frame.speech_level = (int)audio_speech_level();
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
         const int64_t built = esp_timer_get_time();
+        s_pod.waiting_for_host = waiting_for_host();
         pod_ui_render(&s_pod, scene, ms());
         meter_note(&s_scene_build, esp_timer_get_time() - built);
         s_shown = pod_ui_screen_name(&s_pod);
@@ -1405,6 +1772,7 @@ bool pro_app_take_scene(ht_scene_t *scene)
         fresh = true;
     }
     pro_app_unlock();
+    if (fresh) ph_light_paint();
     return fresh;
 }
 
@@ -1741,6 +2109,7 @@ void pro_app_test_reset(void)
     atomic_store(&s_locked, false);
     pro_app_bump_activity();
     atomic_store(&s_change_ms, ms());
+    s_next_display_request = 0;
     s_awake_ms = s_asleep_ms = 0;
     s_span_since_ms = clock_ms();
     memset(s_wakes, 0, sizeof s_wakes);

@@ -64,7 +64,7 @@ interface Call { pcm: Buffer; signal: AbortSignal; resolve(text: string, fallbac
 interface Timeout { fire(): void; ms: number }
 
 /** A recording at 16 kHz in English unless told otherwise; its transcriber answers when the test settles `calls[i]`. */
-function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTranscriber; afterWords?: boolean } = {}) {
+function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTranscriber; afterWords?: boolean; shortCommand?: boolean } = {}) {
   const calls: Call[] = []
   const transcribe = vi.fn<SegmentTranscriber>(options.transcribe ?? ((pcm, signal) =>
     new Promise<Transcription>((resolve, reject) => {
@@ -85,7 +85,7 @@ function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTran
       timeout.fire()
     }
   }
-  const segments = new VoiceSegments({ rate: options.rate ?? 16_000, lang: options.lang ?? 'en', transcribe, timer, afterWords: options.afterWords })
+  const segments = new VoiceSegments({ rate: options.rate ?? 16_000, lang: options.lang ?? 'en', transcribe, timer, afterWords: options.afterWords, shortCommand: options.shortCommand })
   const sent = () => transcribe.mock.calls.map(([pcm]) => pcm.length)
   return { segments, transcribe, calls, sent, timeouts, fire }
 }
@@ -93,6 +93,19 @@ function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTran
 const answering = (...texts: string[]): SegmentTranscriber => async () => ({ transcript: texts.shift() ?? '', fallback: false })
 
 describe('VoiceSegments', () => {
+  it('keeps a short two-word Chief reply on fallback, with silence, room noise and taps still filtered', async () => {
+    const quiet = (seconds: number) => tone(seconds, 16000, 0)
+    const phrase = Buffer.concat([quiet(.1), tone(.12, 16000, 1500), quiet(.08), tone(.14, 16000, 1600), quiet(.1)])
+    for (const clip of [phrase, quiet(.55), tone(.55, 16000, 500), Buffer.concat([tone(.04, 16000, 32000), quiet(.5)])]) {
+      for (const shortCommand of [false, true]) {
+        const { segments, sent } = setup({ shortCommand, transcribe: async () => ({ transcript: 'Do it.', fallback: false }) })
+        segments.push(clip)
+        await segments.finish()
+        expect(sent()).toEqual(shortCommand && clip === phrase ? [clip.length] : [])
+      }
+    }
+  })
+
   it('cuts at the quietest 20 ms frame in [55 s, 60 s)', async () => {
     const { segments, calls, sent } = setup()
     const pcm = tone(60, 16_000, 1000)

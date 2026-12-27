@@ -108,7 +108,7 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);
     m->needs_lines = (uint8_t)count;
-    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
+    const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked, m->chief.enabled);
     {   // How long ago its agent asked (#5735, the owner's spot B): centred in the line under the letter its window gave up,
         // after the letter's covers, at its right as a message's time. Nothing else is drawn in that line.
         char age[4];
@@ -130,14 +130,15 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
         return;
     }
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
-    if (voice) button(f, clarify ? BTN_RIGHT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
+    static const button_t speak = {0x88E7FF,0x88E7FF,0x061425,1};
+    if (voice) button(f, clarify ? BTN_RIGHT : BTN_ALONE, m->chief.enabled ? &speak : &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
     if (clarify) {
         const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
         button(f, BTN_LEFT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
     }
     if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
         char where[sizeof row->where + 16], label[sizeof where + 4];
-        if (row->kind == HT_NEED_PANE) snprintf(where, sizeof where, "Tap to open");
+        if (row->kind == HT_NEED_PANE) snprintf(where, sizeof where, "%s", m->chief.enabled ? "Open" : "Tap to open");
         else snprintf(where, sizeof where, "Answer in %s", row->where);
         ph_fit(label, sizeof label, where, &ph_sb_32, LINE_W);
         centre(s, POD_W / 2, BTN_Y + BTN_H / 2, &ph_sb_32, PH_ROOM_MUTED, label);
@@ -148,7 +149,12 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
 {
     const pod_card_t *c = &nav->card;
     if (c->replying) {
-        ph_talk_scene(f, c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
+        if (m->chief.enabled) {
+            const ht_need_t *question = ht_needs_page(&m->needs);
+            const char *text = question && !strcmp(question->id,c->reply_row) && !strcmp(question->agent,c->reply_agent)
+                ? question->text : NULL;
+            ph_voice_reply(f,c->reply_name,text,c->reply_sending,now_ms);
+        } else ph_talk_scene(f, c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
         return;
     }
     ht_scene_t *s = f->scene;
@@ -165,7 +171,7 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         // below. The logo sits at the card's left margin, the letter's edge, and the name after it, cut to what is left
         // of the row: centred, the row read as shifted left (Diego, 12-18, #5603 option B).
         int right = DISMISS_X - KN_GAP;
-        if (n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
+        if (!m->chief.enabled && n->count >= 2) {   // over the rows held, which are all a swipe reaches (#5826)
             char kn[16];
             snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
             const int kw = ht_pro_width(&ph_sb_26, kn), kx = DISMISS_X - KN_GAP - kw;

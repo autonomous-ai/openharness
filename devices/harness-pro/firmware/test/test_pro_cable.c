@@ -174,6 +174,22 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 static int asks_on_calls, asks_on_at;
 static bool asks_on_on;
 void pro_app_asks_on(bool on) { asks_on_calls++; asks_on_on = on; asks_on_at = nev; }
+bool pro_app_chief_ready(void) { return false; }
+void pro_app_chief_keys(const char *const ids[], int n) { (void)ids; (void)n; }
+void pro_app_chief_live(const struct pod_live *report) { (void)report; }
+void pro_app_chief_today(int turns, int commits, int passed, int failures, int tokens, int minutes,
+                         const char *goal, const char *review, bool armed)
+{ (void)turns; (void)commits; (void)passed; (void)failures; (void)tokens; (void)minutes; (void)goal; (void)review; (void)armed; }
+void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
+                         const char *row, bool draft, int count, int watched, int finished, int group)
+{ (void)id; (void)kind; (void)name; (void)line; (void)row; (void)draft; (void)count; (void)watched; (void)finished; (void)group; }
+void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
+                   const char *first, const char *reviewer, const char *next,
+                   int remaining, const char *asker, const char *question)
+{ (void)kind; (void)id; (void)text; (void)target; (void)first; (void)reviewer; (void)next;
+  (void)remaining; (void)asker; (void)question; }
+int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
+{ (void)id; (void)offset; (void)total; (void)pcm; (void)bytes; return -1; }
 void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }
 void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
@@ -616,16 +632,21 @@ static void pro_cable_test_oversize(void)
     CHECK(nev == 1 && rec_members.count[0] == SWARM_MEMBERS_MAX);
     free(ids);
 
-    // 40 agents: the roster holds POD_AGENTS_MAX; duplicate and over-long ids are dropped.
+    // Overfill the roster. Duplicate and over-long ids don't consume slots.
     reset();
     feed("{\"t\":\"agents.begin\"}");
     feed("{\"t\":\"agent\",\"id\":\"d0\"}");
     feed("{\"t\":\"agent\",\"id\":\"d0\",\"name\":\"again\"}");
     feedf("{\"t\":\"agent\",\"id\":\"%0*d\"}", ID_MAX, 1);
-    for (int i = 1; i < 40; i++) feedf("{\"t\":\"agent\",\"id\":\"d%d\",\"name\":\"N%d\"}", i, i);
+    for (int i = 1; i < POD_AGENTS_MAX + 8; i++) feedf("{\"t\":\"agent\",\"id\":\"d%d\",\"name\":\"N%d\"}", i, i);
     feed("{\"t\":\"agents.end\"}");
     CHECK(nev == 1 && evs[0].kind == EV_AGENTS && evs[0].n1 == POD_AGENTS_MAX);
-    CHECK(!strcmp(rec_agent_ids[0], "d0") && !strcmp(rec_agent_ids[POD_AGENTS_MAX - 1], "d31") && !strcmp(evs[0].a, "d0"));
+    for (int i = 0; i < POD_AGENTS_MAX; i++) {
+        char expected[ID_MAX];
+        snprintf(expected, sizeof expected, "d%d", i);
+        CHECK(!strcmp(rec_agent_ids[i], expected));
+    }
+    CHECK(!strcmp(evs[0].a, "d0"));
     reset();   // an end with no begin is not a roster
     feed("{\"t\":\"agents.end\"}");
     CHECK(nev == 0);
@@ -3082,6 +3103,10 @@ static void sends_needs(void)
     CHECK(!strcmp(sent[1], "{\"t\":\"voice.begin\",\"agentId\":\"a1\",\"lang\":\"en\",\"sr\":16000,\"uploadId\":\"up2\"}"));
     CHECK(!strcmp(sent[2], sent[1]));
     CHECK(!pro_cable_voice_begin("a1", "en", 16000, "up3", "0123456789abcdef") && nsent == 3);
+    CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up4", "2147483647") && nsent == 4);
+    CHECK(strstr(sent[3], "\"focusId\":2147483647") && !strstr(sent[3], "\"replyId\""));
+    CHECK(pro_cable_voice_begin("@chief", "en", 16000, "up5", NULL) && nsent == 5);
+    CHECK(!strstr(sent[4], "\"focusId\"") && !strstr(sent[4], "\"replyId\""));
 }
 
 // ---- the lost range: a resync names the seqs a gap skipped, so the daemon can replay what they carried ----

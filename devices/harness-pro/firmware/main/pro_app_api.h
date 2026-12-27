@@ -40,7 +40,7 @@ void pro_app_link_hint(pod_link_hint_t hint);
 // voice by leaving the field out.
 typedef struct { const char *id, *name, *engine, *machine_id, *machine, *host; uint8_t caps_off; } pro_agent_row_t;
 // The complete agent list the daemon shows (the window's tab, an app's ring, or with `machine_view` the computer's), once
-// per `agents.end`. Ids are unique and shorter than ID_MAX; at most POD_AGENTS_MAX (32) rows; `name` falls back to the
+// per `agents.end`. Ids are unique and shorter than ID_MAX; at most POD_AGENTS_MAX rows; `name` falls back to the
 // id. A list that ends without a begin is dropped.
 // `machine_view`: agents.end said view "machine"; `tab_open`: its `tab` was a non-empty string (a Harness window is open).
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open);
@@ -137,13 +137,27 @@ void pro_app_asks_on(bool on);
 // `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
 void pro_app_ask_done(const char *agent, const char *ask, bool ok);
 
+// The chief has its own conversation and never takes the desktop's focus.
+bool pro_app_chief_ready(void);
+void pro_app_chief_keys(const char *const ids[], int n);
+struct pod_live;
+void pro_app_chief_live(const struct pod_live *report);
+void pro_app_chief_today(int turns, int commits, int passed, int failures, int tokens, int minutes,
+                         const char *goal, const char *review, bool armed);
+void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const char *line,
+                         const char *row, bool draft, int count, int watched, int finished, int group);
+void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
+                   const char *first, const char *reviewer, const char *next,
+                   int remaining, const char *asker, const char *question);
+int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
+
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
 void pro_app_wall(uint32_t epoch_s, int offset_min);
 
 // ---- the computer locked and unlocked (`wake` and `glass` in the hello, #5553) ----
-// A `wake` frame: the person is back at the computer, so a dark glass lights, with no beep, to the card that is up or
-// the rest screen, ready to be glanced at; a lit one stays as it is, with no count. Only inside a session.
+// A `wake` frame lights a dark screen quietly. Live and open questions stay visible. Other views can rest.
+// A lit screen stays as it is, with no count. Only inside a session.
 void pro_app_host_wake(void);
 // A `sleep` frame: the computer locked, so a lit glass goes dark, with no beep, as the button's hold darkens it; a dark
 // one stays dark; a voice under way (a recording, or its start or send) keeps it lit, and it goes dark 1 min after the

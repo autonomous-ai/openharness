@@ -22,6 +22,7 @@
 #include "app/pro_voice.h"
 #include "audio/audio_capture.h"
 #include "audio/pro_recorder.h"
+#include "audio/voice_buffer.h"
 #include "board/board.h"
 #include "board/power.h"
 #include "cable/cable_link.h"
@@ -240,6 +241,10 @@ void cable_link_counters(uint32_t *corrupt, uint32_t *discarded)
 
 static struct {
     bool active, recording, aborted, quiet;
+    unsigned level;
+    voice_level_t meter;
+    voice_activity_t activity;
+    bool speaking;
     // The capture task's try at the mic: at the render pass after the start, as on the device it comes after pro_app
     // judged the start pending (pro_voice_start_pending). It stays tried until the next start.
     bool mic_tried;
@@ -295,12 +300,26 @@ void pro_rec_cancel(const char *upload)
 bool pro_rec_active(void) { return g_rec.active; }
 bool pro_rec_recording(void) { return g_rec.recording; }
 bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
-unsigned pro_rec_level(void) { return 0; }
+bool pro_rec_speaking(void) { return g_rec.speaking; }
+unsigned pro_rec_level(void) { return g_rec.level; }
 bool audio_capture_init(void) { return true; }
+bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
+void audio_silence(void) {}
+bool audio_speaking(void) { return false; }
+unsigned audio_speech_level(void) { return 0; }
 void audio_beep(void) {}
 
 static void rec_pcm(const uint8_t *pcm, size_t n)
 {
+    // Replay the same 10 ms blocks as the ES7210, including the real meter's release.
+    for (size_t at = 0; at + 1 < n; ) {
+        int16_t block[160];
+        size_t bytes = (n - at) > sizeof block ? sizeof block : (n - at) & ~(size_t)1;
+        memcpy(block, pcm + at, bytes);
+        g_rec.level = voice_level_feed(&g_rec.meter, block, bytes / 2);
+        g_rec.speaking = voice_activity_feed(&g_rec.activity, block, bytes / 2);
+        at += bytes;
+    }
     if (!g_rec.recording || !n || pro_cable_voice_pcm(pcm, n)) return;
     g_rec.aborted = true;   // the cable refused it: the sender gives up the utterance
     rec_finish();
@@ -542,10 +561,11 @@ static const char *const STATE[] = {
     [POD_IDLE] = "idle", [POD_WORKING] = "working", [POD_ASKING] = "asking", [POD_DONE] = "done", [POD_OFFLINE] = "offline",
 };
 static const char *const ACTION[] = {
+    [POD_A_LAYOUT] = "layout",
     [POD_A_NONE] = "none", [POD_A_BACK] = "back", [POD_A_BANNER] = "banner", [POD_A_OPEN_TAB] = "open_tab",
     [POD_A_OPEN_AGENT] = "open_agent", [POD_A_PREV] = "prev", [POD_A_NEXT] = "next", [POD_A_TALK] = "talk",
     [POD_A_RECAP] = "recap", [POD_A_PANES] = "panes", [POD_A_TABS] = "tabs", [POD_A_INBOX] = "inbox",
-    [POD_A_OPEN_NOTIF] = "open_notif", [POD_A_FOLLOW] = "follow", [POD_A_SCROLL] = "scroll",
+    [POD_A_OPEN_NOTIF] = "open_notif", [POD_A_FOLLOW] = "follow", [POD_A_SCROLL] = "scroll", [POD_A_PAGES] = "pages", [POD_A_CHIEF] = "chief",
     [POD_A_ENTER_TAB] = "enter_tab", [POD_A_HOME_TABS] = "home_tabs", [POD_A_HOME_APPS] = "home_apps",
     [POD_A_PICK_APP] = "pick_app", [POD_A_NEED] = "need", [POD_A_NEED_ASIDE] = "need_aside",
     [POD_A_NEED_IGNORE] = "need_ignore", [POD_A_NEED_REPLY] = "need_reply", [POD_A_NEED_CLARIFY] = "need_clarify",
@@ -567,7 +587,7 @@ static void put_screen(void)
 {
     const pod_ui_t *u = pro_app_test_pod();
     const pod_model_t *m = &u->model;
-    fputs("{\"stack\":[", g_out);
+    fprintf(g_out, "{\"mic\":%s,\"stack\":[", m->chief.recording && !m->chief.sending ? "true" : "false");
     for (int i = 0; i < u->nav.depth; i++) {
         const pod_frame_t *f = &u->nav.stack[i];
         fprintf(g_out, "%s{\"view\":\"%s\"", i ? "," : "", NAME_OF(VIEW, f->view));

@@ -44,7 +44,12 @@ typedef struct {
     uint8_t depth;
     uint32_t talk_started_ms, send_started_ms;
     char sent_agent[ID_MAX];
-    uint8_t work_page;     // Home's Working card: the page of three pets shown (0-based; reset when the card is not shown)
+    char selected_key[ID_MAX];   // the chat opened on the computer, outlined without moving the board
+    int live_y, filters_x, members_y;   // returning to All restores the previous row
+    uint8_t live_cols;                  // local to this display, zero starts at three
+    char team_id[SWARM_ID_MAX];       // empty for All, stable across tab reordering
+    bool team_app;                   // app IDs and Harness tab IDs are separate namespaces
+    uint8_t work_page;     // Home's Working card: the page of agent keys, retained while visiting a room
     pod_view_t talk_prev;  // AGENT or RECAP: the screen TALK was opened from (talk_over goes back to it)
     bool sending;          // TALK after the stop tap: the voice screen shows SEND until the agent's real turn begins (or POD_SENT_WAIT_MS)
     bool sent_seen;        // the model has marked sent_agent's optimistic Working (pod_model_sent) since the stop tap
@@ -95,7 +100,10 @@ typedef enum {
                         // that row, pod_nav_act ignores it.
     // Hits only (#5643), the glue's; pod_nav_act ignores them. PET: the pet on the agent's own screens while the asks are
     // on (its hold opens them, its tap talks as anywhere in the room). ASK: one of the two open asks, arg 0 Status, 1 Needs me.
-    POD_A_PET, POD_A_ASK
+    POD_A_PET, POD_A_ASK,
+    POD_A_CHIEF,         // the chief's controls are local to the Pro
+    POD_A_PAGES,        // hit only, tap or slide across the live page markers
+    POD_A_LAYOUT
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,

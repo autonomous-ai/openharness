@@ -136,6 +136,7 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     CHECK(dev == &s_spk_tok && data == s_tone && len > 0 && len <= (int)sizeof s_tone);
     if (!log_ends_with("write")) note("write");
     s_writes++;
+    if (audio_speaking() && s_writes==1) CHECK(audio_speech_level()>0);
     codec_call();
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
     return s_writes == s_fail_write_at ? -1 : ESP_CODEC_DEV_OK;
@@ -220,6 +221,20 @@ int main(void)
     CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
 
     // A recording already open: nothing at all, not even a crumb.
+    clear();
+    static int16_t spoken[700];
+    for (int i=0;i<320;i++) spoken[i]=i%2 ? 4500 : -4500;
+    CHECK(audio_speech_level()==0);
+    CHECK(audio_speak(spoken, 700) && audio_speaking());
+    CHECK(!audio_speak(spoken, 700));
+    play_beep();
+    CHECK(!audio_speaking() && !strcmp(s_log, BEEP) && s_writes == 3);
+    CHECK(audio_speech_level()==0);
+    clear();
+    CHECK(audio_speak(spoken, 700));
+    audio_silence();
+    play_beep();
+    CHECK(!audio_speaking() && s_writes == 0);
     clear();
     s_open = true;
     play_beep();

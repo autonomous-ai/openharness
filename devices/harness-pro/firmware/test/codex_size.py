@@ -26,8 +26,8 @@ REGIONS = {
     "recap:docs": ("recap:docs", (0, 415, 260, 560)),               # relax + recap
     "talk:be": ("talk:be", (150, 200, 600, 560)),
     "talk:be:send": ("talk:be:send", (150, 200, 600, 560)),
-    "inbox#a": ("inbox", (60, 120, 200, 230)),                      # harness-cli's avatar
-    "inbox#b": ("inbox", (60, 290, 200, 410)),                      # backend's avatar
+    "inbox#a": ("inbox", (20, 128, 145, 260)),                      # harness-cli's avatar
+    "inbox#b": ("inbox", (20, 298, 145, 430)),                      # backend's avatar
 }
 
 

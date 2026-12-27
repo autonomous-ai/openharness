@@ -107,12 +107,13 @@ assert pairs == [
     ("needsAge", "v1"),   # beside needs: a row's ageS may pass a day, to 99 days (#5735)
     ("clock", "v1"),
     ("wake", "v1"),
+    ("chief", "v2"),
     ("glass", "v1"),
 ], pairs
 # A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
 # the clock, the wake and the glass included, as the Pro's (the Max takes `wake` and `sleep` and ignores them, as `clock`).
 max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DHT_WIDTH=1920", "-DHT_HEIGHT=480"], 1920)
-assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs], max_pairs
+assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs if p[0] != "chief"], max_pairs
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"

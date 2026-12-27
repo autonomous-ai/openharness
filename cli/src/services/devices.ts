@@ -1889,7 +1889,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         ...[...shown].map(([agentId, { line }]) => ({ agentId, machineId, question: true, text: line })),
         ...remoteDrawer()]
     },
-    needRows: () => needRows(),
+    needRows: (scope) => needRows(scope),
     // ✕ on a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): the desk and the rows alone, nothing to the agent.
     // No reminder.closed: that is the agent's own `--done`, its look at its list (the leader, 2026-12-11). Counted only
     // when this press cleared it, so a second press, or another dial's, counts nothing.
@@ -2896,13 +2896,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     rules: NOTICE_RULES,
     times: needsFile,
   })
-  const needRows = (elsewhere = false): NeedRow[] => {
+  const needRows = (scope?: 'elsewhere' | 'walk'): NeedRow[] => {
     rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))
-    return elsewhere ? needs.rows(true) : needs.shownRows()
+    // A requested spoken walk can reach open cards that no longer fit the dial's tray.
+    return scope ? needs.rows(scope === 'elsewhere') : needs.shownRows()
   }
   /** This computer's rows to the account's dials elsewhere, none before the core's first view: until then this process knows
    *  neither its computer's id nor what is open, and a host asked under no id would not be asked again (#5683). */
-  const postRows = (): Promise<unknown> | undefined => deps.agentsRead?.() === false ? undefined : rowsOut.changed(needRows(true))
+  const postRows = (): Promise<unknown> | undefined => deps.agentsRead?.() === false ? undefined : rowsOut.changed(needRows('elsewhere'))
   let needsSaying = false
   /** The rows changed: every dial that holds them is told at once, and the account's dials elsewhere, once for all that one
    *  turn of the loop changes. */
@@ -3061,7 +3062,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     ...toHosts,
     // A sync's cards are restored, which never ring.
     open: () => notices.open().map((card) => asPost(card, false)),
-    syncRows: ({ machineId, heldRows }) => rowsOut.synced(machineId, needRows(true), heldRows),
+    syncRows: ({ machineId, heldRows }) => rowsOut.synced(machineId, needRows('elsewhere'), heldRows),
   })
   /** The agent of one of this computer's rows, as its row card names it: a Harness pane's, though the core's view may not
    *  list it yet (#5683), unless another source holds it. */
@@ -3084,7 +3085,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** A dial host's press on one of this computer's rows, as a press here is. */
   const rowPresses: RowPresses = {
     open: (id) => {
-      const row = needRows(true).find((each) => each.id === id)
+      const row = needRows('elsewhere').find((each) => each.id === id)
       const kind = row && rowKindOf(row)
       return kind && { kind, agentId: row.agentId }
     },
@@ -3282,7 +3283,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       readOutside()
       // With no dial here the rows come back all the same: what the lane reads is all that is read then.
       if (lane) void outsideRead.then(() => part.call('needs', outsideKnown))
-      if (needRows(true).some(({ kind, agentId }) => kind === 'pane' && listedEngine(agentId) === undefined)) onceListed(needsChanged)
+      if (needRows('elsewhere').some(({ kind, agentId }) => kind === 'pane' && listedEngine(agentId) === undefined)) onceListed(needsChanged)
     }
     const last = posting && !away
     posting = away

@@ -1060,10 +1060,10 @@ static void nav_test_home_pages_unlinked(void) {
 }
 static void nav_test_home_clamp(void) {
     fresh();   // {-2,-1,0,1}
-    N.stack[0].scroll = -1;   // Working vanishes while shown: tab 0, the page to its right
+    N.stack[0].scroll = POD_HOME_WORKING;   // stays on Live while a4 still needs an answer
     pod_model_turn(&M, "a1", "done", NULL, 0, 30);
     pod_nav_sync(&N, &M);
-    CHECK(top()->scroll == 0);
+    CHECK(top()->scroll == POD_HOME_WORKING && pod_home_keys(&M) == 1);
     pod_model_turn(&M, "a1", "started", NULL, 0, 40);   // Notices vanishes while shown: Working, the page to its right
     N.stack[0].scroll = -2;
     pod_model_question_close(&M, "a4");

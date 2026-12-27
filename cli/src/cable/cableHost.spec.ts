@@ -5108,6 +5108,14 @@ describe('cableEventFor update', () => {
 })
 
 describe('DaemonCableHost player library and member ids', () => {
+  it('maps Chief prompts by exact session, never a tab open or background update', () => {
+    const sessions = () => [{ agentId: 'a1', lastHookAt: 7000 }, { agentId: 'a2', lastOpenedAt: 5000 },
+      { agentId: 'a3', sessionId: 's3', engine: 'codex', cwd: '/shared' },
+      { agentId: 'a4', active: true, engine: 'codex', cwd: '/shared', registeredAt: 10 },
+      { agentId: 'a5', active: true, engine: 'codex', cwd: '/unique', registeredAt: 20 }] as unknown as RegisteredSession[]
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    expect(host.chiefSessions()).toEqual(new Map([['a3', { session: 's3' }], ['a5', { cwd: '/unique', since: 20 }]]))
+  })
   it('keeps each tab\'s agent ids in the window\'s order', () => {
     const host = new DaemonCableHost(wiring(), fleetOf([]))
     host.setSwarms({ active: 'w', swarms: [{ id: 'w', name: 'Work', agentIds: ['b', 'a'], panes: 2 }], tiles: [] })

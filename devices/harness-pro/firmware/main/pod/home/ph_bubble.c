@@ -192,20 +192,6 @@ void ph_thought_dots(ht_scene_t *s, int x0, int y0, int x1, int y1)
     ph_thought_disc(s, x1, y1, 16, false);
 }
 
-void ph_bell(ht_scene_t *s, int x, int y, int count)
-{
-    enum { BLUE = 0x006FFF };
-    ht_pro_rect_aa(s, x + 3, y, 12, 14, 6, C(BLUE));                          // the dome
-    pod_tri_inner(s, (x + 3) * 16, (y + 10) * 16, (x + 15) * 16, (y + 10) * 16, (x + 18) * 16, (y + 17) * 16, C(BLUE), 4);   // the flared skirt,
-    pod_tri_inner(s, (x + 3) * 16, (y + 10) * 16, (x + 18) * 16, (y + 17) * 16, x * 16, (y + 17) * 16, C(BLUE), 1);          // two triangles
-    ht_pro_rect_aa(s, x + 6, y + 18, 6, 4, 2, C(BLUE));                       // the clapper
-    char t[12];
-    int v = count < 0 ? 0 : count > 99 ? 99 : count, k = 0;
-    if (v > 9) t[k++] = (char)('0' + v / 10);
-    t[k++] = (char)('0' + v % 10); t[k] = 0;
-    ph_text(s, x + 18 + 8, y + 11, 40, &ph_sb_26, BLUE, t);
-}
-
 // The first sentence of `text` (newlines read as spaces); a short opener such as "Done!" takes the next sentence too. A text without a
 // sentence end is returned whole. `out` may be `text` itself.
 void ph_first_sentence(char *out, size_t cap, const char *text)
