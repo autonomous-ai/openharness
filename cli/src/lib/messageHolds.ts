@@ -136,7 +136,7 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
     case 'mcp_input_open':
       return `${name} has an MCP server asking for your input. Answer it in its terminal, then send the message again.`
     case 'resume_open':
-      return `${name} is asking whether to resume this conversation. Answer it in its terminal, then send the message again.`
+      return `${name} is asking whether to resume this conversation. Answer it in the app or in its terminal, then send the message again.`
     case 'credits_open':
       return `${name} is asking whether to use usage credits. Answer it in its terminal, then send the message again.`
     case 'auto_mode_open':

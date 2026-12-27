@@ -1061,7 +1061,7 @@ export function buildTerminalLaunchArgv(
 export function unreadableCwdGuard(platform: NodeJS.Platform = process.platform): string {
   const hints = platform === 'darwin'
     ? [
-        'harness: on macOS, grant Full Disk Access to the app that started tmux (and to Harness), then run: tmux kill-server',
+        'harness: on macOS, grant Full Disk Access to the app that started tmux (and to Tim), then run: tmux kill-server',
         'harness: or pick a folder outside Documents, Desktop and Downloads (System Settings › Privacy & Security).',
       ]
     : ['harness: check the folder\'s permissions for this user.']

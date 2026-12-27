@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
-import type { EngineQuestionControl, QueuedKey } from '../../engines/facets/questionControl.js'
+import type { AskedStanding, EngineQuestionControl, QueuedKey } from '../../engines/facets/questionControl.js'
 import { createQuestionControlHost } from '../../engines/worker/questionControlHost.js'
-import { questionControlAction, questionControlEnvelope, questionControlStep, questionStepText,
+import { askedStands, questionControlAction, questionControlEnvelope, questionControlStep, questionStepText,
   QUESTION_CONTROL_APPLY, QUESTION_CONTROL_CAPABILITIES, QUESTION_CONTROL_HOST, QUESTION_CONTROL_IN_FLIGHT,
   QUESTION_CONTROL_QUERY_MS, QUESTION_CONTROL_VERSION, QUESTION_CONTROL_WAIT_MS, QUESTION_CONTROL_WRITES, QUEUED_KEYS } from '../../engines/worker/questionControlProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
@@ -33,7 +33,10 @@ export function createQuestionControls(deps: QuestionControlsDeps) {
   const transport = createControlTransport(deps, {
     version: QUESTION_CONTROL_VERSION, capabilities: QUESTION_CONTROL_CAPABILITIES, inFlight: QUESTION_CONTROL_IN_FLIGHT,
     capable: (reply, engine) => questionControlEnvelope(reply, ['questionControl', 'engine']) && reply.questionControl === QUESTION_CONTROL_VERSION && reply.engine === engine,
-    result: reply => { if (!questionControlEnvelope(reply, ['ok', 'error']) || reply.error !== undefined || reply.ok !== true) throw unavailable() },
+    result: reply => {
+      if (!questionControlEnvelope(reply, ['ok', 'error', 'standing']) || reply.error !== undefined || reply.ok !== true
+        || (reply.standing !== undefined && !askedStands(reply.standing))) throw unavailable()
+    },
     unavailable, error: unavailable,
     connectionChanged: service => { for (const [token, grant] of grants) if (grant.service === service) grants.delete(token) },
   })
@@ -70,8 +73,8 @@ export function createQuestionControls(deps: QuestionControlsDeps) {
     const bound = transport.bind(registered)
     if (!bound) return undefined
     const { session, engine, service, isolated, run } = bound
-    let failure: QuestionStepFailure | undefined
-    return { failure: () => failure, apply: async step => {
+    let failure: QuestionStepFailure | undefined, standing: AskedStanding | undefined
+    return { failure: () => failure, standing: () => standing, apply: async (step, asks) => {
       const token = randomBytes(32).toString('hex')
       let admitted: Grant | undefined
       failure = undefined
@@ -82,13 +85,22 @@ export function createQuestionControls(deps: QuestionControlsDeps) {
           admitted = { service, session, text: questionStepText(value), press: value.kind === 'press' ? value.key : undefined,
             allowed: () => allowed() && grants.has(token), pending: false, writes: 0, dispatched: 0 }
           grants.set(token, admitted)
-          if (isolated) await call(QUESTION_CONTROL_APPLY, { step: value, token })
+          const asked = asks !== undefined && session.transcriptPath ? { transcriptPath: session.transcriptPath, call: asks } : undefined
+          let told: AskedStanding | undefined
+          if (isolated) told = (await call(QUESTION_CONTROL_APPLY, { step: value, token, ...(asked && { asked }) })).standing as AskedStanding | undefined
           else {
             const control = deps.inline(engine)
-            if (!control || !await control.apply(value, createQuestionControlHost(action => answer(service, QUESTION_CONTROL_HOST, { version: QUESTION_CONTROL_VERSION, token, action })!))) throw unavailable()
+            told = asked && await control?.standing(asked)
+            if (!control || (told !== 'over' && !await control.apply(value, createQuestionControlHost(action => answer(service, QUESTION_CONTROL_HOST, { version: QUESTION_CONTROL_VERSION, token, action })!)))) throw unavailable()
           }
           const grant = grants.get(token)
           if (!grant || grant.pending) throw unavailable()
+          if (told === 'over') {
+            if (!asked || admitted.dispatched) throw unavailable()
+            standing = failure = told
+            return false
+          }
+          if (standing !== 'unknown') standing = told
           return true
         })
       } catch {

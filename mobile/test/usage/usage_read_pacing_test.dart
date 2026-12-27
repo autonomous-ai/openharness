@@ -371,7 +371,7 @@ double? used(UsageController usage, String machine) => usage.machines
     ?.readings
     .where((r) => r.hasFigures)
     .firstOrNull
-    ?.tightest
+    ?.figure
     ?.usedPercent;
 
 /// [machine]'s answer: a Claude account of its own at [used], or a reading in [status].

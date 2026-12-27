@@ -39,7 +39,7 @@ export interface TerminalWatchDeps {
   manager?: (deps: ConstructorParameters<typeof TerminalStreamManager>[0]) => WatchManager
 }
 
-type WatchManager = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop' | 'isLookedAt' | 'retarget'>
+type WatchManager = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop' | 'isLookedAt' | 'retarget' | 'end'>
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
@@ -93,6 +93,9 @@ export function createTerminalWatch(deps: TerminalWatchDeps) {
 
     /** Move the viewers' streams of [agentId] to [to]: the agent changed host (`TerminalStreamManager.retarget`). */
     async retarget(agentId: string, to: TerminalRuntimeRef): Promise<void> { await manager?.retarget(agentId, to) },
+
+    /** End the viewers' streams of [agentId] on [runtime]: that pane is another agent's (`TerminalStreamManager.end`). */
+    async end(agentId: string, runtime: TerminalRuntimeRef): Promise<void> { await manager?.end(agentId, runtime) },
 
     /** A process's viewer's frame (`watch_frame`) or its end (`watch_close`): null for any other query. */
     async answer(service: string, query: string, payload: Payload): Promise<Payload | null> {

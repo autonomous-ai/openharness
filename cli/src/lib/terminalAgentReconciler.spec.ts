@@ -7,7 +7,7 @@ import type { TerminalBackend } from './terminalBackend.js'
 import { paneServers } from './paneServers.js'
 import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
 import { terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
-import type { TerminalInventoryResult, TerminalRuntimeRef } from './terminalTypes.js'
+import type { PaneTitle, TerminalInventoryResult, TerminalRuntimeRef } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
 const identity = { pid: 42, executable: 'claude', startMarker: 'Sat Aug 15 10:00:00 2026' }
@@ -502,12 +502,12 @@ describe('composite terminal reconciliation', () => {
       expect(onObserved).not.toHaveBeenCalled()
       expect(onDiscovered).not.toHaveBeenCalled()
       expect(onTerminalAvailability.mock.calls.filter(([, available]) => available)).toEqual([])
-      expect(onTitles.mock.calls.some(([titles]) => (titles as ReadonlyMap<string, string>).has(terminalRouteKey(pane)))).toBe(false)
+      expect(onTitles.mock.calls.some(([titles]) => (titles as ReadonlyMap<string, PaneTitle>).has(terminalRouteKey(pane)))).toBe(false)
       // Decided: the row is gone, and the pane is the new server's, found as any.
       rows.splice(0)
       await reconciler.trigger()
       if (holding !== 'an owner no scan can tell') expect(onDiscovered).toHaveBeenCalledExactlyOnceWith(stranger)
-      expect(onTitles.mock.lastCall![0]).toEqual(new Map([[terminalRouteKey(pane), 'Someone else']]))
+      expect(onTitles.mock.lastCall![0]).toEqual(new Map([[terminalRouteKey(pane), { title: 'Someone else', server: '5151' }]]))
     })
 
     /** A reconciler over [rows], their server ended; [newServer] starts one that holds [pane] with [engines] in it. */
@@ -589,21 +589,6 @@ describe('composite terminal reconciliation', () => {
       expect(run.onRemoved).toHaveBeenCalledOnce()
       if (startedAgain) rows[0] = { ...rows[0]!, processIdentity: { ...identity, pid: 500 } }
       expect(run.reconciler.endedWithServer(rows[0]!)).toBe(ended)
-    })
-
-    // Not known is not another one: a restart is refused over either, and neither is the mark of a wait (#6146).
-    it.each<[string, string | undefined, string | null | undefined, string | true | null]>([
-      ['the one the last pass saw', '7:100', '7:100', '7:100'],
-      ['the one that answers, before any pass has seen one', undefined, '7:100', '7:100'],
-      ['the last pass\'s, when it does not answer now', '7:100', null, '7:100'],
-      ['none, when another answers than the last pass saw', '7:100', '7:200', null],
-      ['none, when nothing has told', undefined, null, null],
-      ['that none is needed, on a pty host', undefined, undefined, true],
-    ])('says which server a pane is on: %s', async (_, seen, now, said) => {
-      const run = setup()
-      run.inventory({ state: 'available', roots: roots(panes), ...(seen ? { server: seen } : {}) })
-      await run.reconciler.trigger()
-      expect(await run.reconciler.serverOf({ instanceId: 'tmux:default', ...(now === undefined ? {} : { server: async () => now }) })).toBe(said)
     })
 
     /** [setup], both agents waiting for the engine a restart started on server 7:100 (`awaitsEngine`), no pass made yet. */
@@ -1849,7 +1834,7 @@ describe('the titles a pass tells', () => {
       }]) } }], rows.map((row, n) => ({ ...observed([pane(n)]), processIdentity: { ...identity, pid: 1000 + n } }))),
       processTableAvailable,
     }))
-    const onTitles = vi.fn((_titles: ReadonlyMap<string, string>, _changed: ReadonlySet<string>): void | Promise<void> => {})
+    const onTitles = vi.fn((_titles: ReadonlyMap<string, PaneTitle>, _changed: ReadonlySet<string>): void | Promise<void> => {})
     const reconciler = new TerminalAgentReconciler({
       current: () => rows, backends: [], backendOrder: ['tmux'], probe: scan, onDiscovered: vi.fn(), onObserved: vi.fn(),
       onUnchanged: () => true, onDormant: vi.fn(), onRemoved: vi.fn(), onTitles, ...over,
@@ -1858,7 +1843,7 @@ describe('the titles a pass tells', () => {
   }
   const told = (onTitles: ReturnType<typeof titled>['onTitles']) => {
     const [titles, changed] = onTitles.mock.lastCall!
-    return { titles: Object.fromEntries(titles), changed: [...changed].sort() }
+    return { titles: Object.fromEntries([...titles].map(([one, { title }]) => [one, title])), changed: [...changed].sort() }
   }
 
   it('a pass where no raw title changed works out no title', async () => {
@@ -1893,6 +1878,28 @@ describe('the titles a pass tells', () => {
     expect(told(run.onTitles).changed).toEqual([route(1)])
     await run.reconciler.trigger()
     expect(told(run.onTitles).changed).toEqual([])
+  })
+
+  it('names the server that listed each pane, and tells a title again once a pass gives its row the pane there', async () => {
+    const run = titled(), listing = run.scan.getMockImplementation()!
+    let shared = true
+    run.scan.mockImplementation(async () => {
+      const seen = await listing()
+      return { ...seen, targets: seen.targets.map((target) => ({ ...target, result: { ...target.result, server: '51:9' } as TerminalInventoryResult })) }
+    })
+    // Two rows name the second pane, which is neither's while their processes cannot be told there.
+    const other = { ...run.rows[1]!, agentId: 'agent-0-too', processIdentity: null }
+    const rows = () => shared ? [run.rows[0]!, other, run.rows[1]!] : run.rows
+    const reconciler = new TerminalAgentReconciler({ current: rows, backends: [], backendOrder: ['tmux'], probe: run.scan, onDiscovered: vi.fn(),
+      onObserved: vi.fn(), onUnchanged: () => true, onDormant: vi.fn(), onRemoved: vi.fn(), onTitles: run.onTitles } as Deps)
+    await reconciler.trigger()
+    expect(run.onTitles.mock.lastCall![0].get(route(1))).toEqual({ title: 'Write the docs', server: '51:9' })
+    expect(paneServers.of('agent-1', pane(1))).toBeUndefined()
+    shared = false
+    await reconciler.trigger()
+    expect(paneServers.of('agent-1', pane(1))).toBe('51:9')
+    expect(told(run.onTitles).changed).toEqual([route(1)])
+    paneServers.keep([])
   })
 
   it('tells none from a pass that did not look, and the next that looks tells what changed since the last told', async () => {
@@ -2021,12 +2028,14 @@ describe('the server a pass saw an agent\'s pane on', () => {
   const shell = (agentId: string): RegisteredSession => ({ ...session(), agentId, engine: 'terminal', processIdentity: null })
   afterEach(() => { paneServers.keep([]) })
 
-  it('is kept while the agent keeps the pane, whatever server lists that number next, and goes with the row', async () => {
+  it('is kept while the agent keeps the pane, whatever server lists that number next, until its own process runs there, and goes with the row', async () => {
     const run = setup(running('10:1'))
     await run.pass()
     expect(known()).toBe('10:1')
-    await run.pass(running('20:2'))
+    await run.pass(probe([target('20:2')]))
     expect(known()).toBe('10:1')
+    await run.pass(running('20:2'))
+    expect(known()).toBe('20:2')
     run.rows.length = 0
     await run.pass()
     expect(known()).toBeUndefined()

@@ -21,11 +21,9 @@ class _Subscriptions extends ModelsMenuController {
     'accountKey': 'fixture-$engine',
     'local': false,
     'machines': ['Studio Mac'],
-    'status': '${100 - used}% remaining',
-    'remainingPercent': 100 - used,
+    'status': '$used% used',
     'details': [resets],
     'usedPercent': used,
-    'usedDetails': [resets],
     'engine': engine,
   };
 

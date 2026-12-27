@@ -39,11 +39,11 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
 | Sandbox network host | **not a wait** | — | `sandbox-network-blocked-notice-2.1.351-100x30.txt` |
 | Auto-mode blocked action | **not a wait** | — | none |
-| Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there | — | `teammate-setup-2.1.351-*` |
+| Teammate setup (`Set up iTerm2 split panes`) | question, its unnumbered rows walked to with Down from the first, answered only with the cursor there | — | `teammate-setup-2.1.351-*` |
 | A teammate's network host (`Waiting for team lead approval`) | **not a wait**: answered in the lead's pane, a permission | — | `teammate-network-host-2.1.351-100x30.txt`, `teammate-network-host-lead-2.1.351-100x30.txt` |
 | Session goal proposal (`Claude proposes a goal`, `Claude proposes replacing the goal`) | question, its text the screen's title as its row names it, also with the title out of the pane, never a line of its body | — | `session-goal-proposal-2.1.351-from-source.txt`; the replace form has none |
-| Auto mode setup review (`Review proposed auto-mode setup`, then `Review rules that skip checks`) | question, its unnumbered rows walked to with Down from the first, read only with the cursor there; its text the step's own title, also with the title out of the pane, never a line of its body | — | `auto-mode-setup-review-2.1.351-*`, `auto-mode-setup-review-flagged-2.1.351-*` |
-| Auto mode default offer (`Make auto mode your default permission mode?`) | question, walked to as the setup review is; its No row offered as `No, keep current mode` | — | `auto-mode-default-offer-2.1.351-*`, `auto-mode-default-offer-paste-2.1.351-100x30.txt` |
+| Auto mode setup review (`Review proposed auto-mode setup`, then `Review rules that skip checks`) | question, its unnumbered rows walked to with Down from the first, answered only with the cursor there; its text the step's own title, also with the title out of the pane, never a line of its body | — | `auto-mode-setup-review-2.1.351-*`, `auto-mode-setup-review-flagged-2.1.351-*` |
+| Auto mode default offer (`Make auto mode your default permission mode?`) | question, walked to as the setup review is; its No row offered as `No, keep current mode` | — | `auto-mode-default-offer-2.1.351-*`, `auto-mode-default-offer-paste-2.1.351-100x30.txt`, at a phone's width `auto-mode-default-offer-2.1.358-*`, `auto-mode-default-offer-paste-2.1.358-42x20.txt` |
 | Auto mode billing notice (`Auto mode switched to its built-in safety check for this session`) | `credits` | `Use usage credits?` | `auto-mode-billing-notice-2.1.351-from-source.txt` |
 | Computer use approval (`Claude wants these permissions`) | question, walked to as the setup review is; its text the dialog's own title, never its apps | — | `computer-use-approval-2.1.351-from-source.txt` |
 | Cloud launch question (`Run this machine's hooks for cloud sessions?`) | question, walked to as the setup review is; its text the question's own title, never the person's hooks | — | `cloud-launch-question-2.1.351-from-source.txt`; the other launch questions have none |
@@ -74,8 +74,8 @@ kept the request drawn.
 waiting at `Initializing…`. `Install it2 now` runs a Python package manager (`uvx`, `pipx` or `pip`) on the person's
 machine, and `Use tmux instead` sets the teammate mode, not a one-session allow: both are offered on the dial as
 answered on the computer, and only `Cancel` is answered there (#5640). The dial's answer walks Down from the first row,
-where the screen opens its cursor, so the screen is read only with the cursor there: with the cursor moved it reads as
-before, held as a hidden prompt, and nothing rings until it is back on the first row.
+where the screen opens its cursor, so it is answered only with the cursor there: moved by hand, it reads as open and not
+whole in view, so a card told stays as it is and no answer is typed until it is back on the first row (#6250).
 
 **Session goal proposal.** The model's SetGoal tool asks the person to set a goal for the session, or to replace the one
 set. Its body is the model's condition and, in the replace form, `Current goal:` and the person's earlier goal: the
@@ -357,6 +357,8 @@ the teammate's throwaway team name is written `session-xxxxxxxx`; the captures s
 | auto-mode-setup-review-flagged-2.1.351-{100x30,80x24,60x20}.txt | the same | `Review rules that skip checks` (88134185): the user settings' `Bash(rm -rf:*)`, the rows `Remove them all`, `Pick which to remove` and `Leave them`, `enter to confirm · esc to skip`; at 100 × 30 the banner is drawn twice, a redraw no spec reads | the same run, after `Looks good — save it`, which wrote only the throwaway home's settings. Left with Esc |
 | auto-mode-default-offer-2.1.351-{100x30,80x24,60x20}.txt | the same | `Make auto mode your default permission mode?` (88118469), its body, the rows `Yes, set auto mode as my default permission mode` (88118513) and `No, keep manual mode`, `enter to confirm · esc to decline` | a first start in a throwaway home, Ctrl-C, `{"permissions":{"defaultMode":"default"}}` in its `settings.json`, the pane respawned and captured before any key |
 | auto-mode-default-offer-paste-2.1.351-100x30.txt | 100 × 30 | the same, its footer `Not answered yet · ↑/↓ to choose · esc to decline`; the pasted text is drawn nowhere | the same, then `hi Q:hello` pasted with `paste-buffer -p` |
+| auto-mode-default-offer-2.1.358-{42x39,36x30,30x40}.txt | the same | the same, at a phone's width (#6250): the title and the first row over two lines, and under 40 columns the footer too | Claude Code 2.1.358 in a container with no network, `{"permissions":{"defaultMode":"default"}}` in its `settings.json`, in a new folder trusted by the phone's Continue, the agent restarted at that size and captured before any key |
+| auto-mode-default-offer-paste-2.1.358-42x20.txt | 42 × 20 | the same, its footer `Not answered yet · ↑/↓ to choose · esc to decline` over two lines | the same, then `hi Q:hello` pasted with `paste-buffer -p` |
 
 ## From source (#5640)
 
@@ -543,15 +545,20 @@ folder's name is written over, with one of the same length. Each turn waits on a
 |---|---|
 | stop-draft, stop-draft-ended | words in the box, and after Esc: the turn over, the words whole. `esc to interrupt` leaves the footer as soon as the box holds a word |
 | stop-draft-permission-ended, stop-draft-question-ended | after one Esc at a permission and at a question over the same words (`draft-permission`, `draft-question` below): the dialog closed, the turn over, the words whole. A second Esc 1.5 s later does nothing more |
+| stop-draft-plan-ended | after one Esc at a plan waiting behind the same words (`draft-plan` below; a container, a stand-in model): the plan turned down, the turn over by its record, the words whole. A second Esc 2.5 s later does nothing more |
 | stop-list, stop-list-closed | the `/` list, drawn over the box in place of the spinner, and after Esc: the list closed, the `/` left, the turn going on |
 | stop-vim-insert, stop-vim-normal, stop-vim-ended | Vim's insert mode, after one Esc (insert mode left, the turn going on) and after a second (the turn over) |
 | stop-scrolled, stop-scrolled-ended | its own view scrolled up, where the footer alone says that a turn runs, and after Esc |
 | stop-queued, stop-queued-next | a message in its own queue, and after Esc: the turn over, the queued message at work as the next turn. Ctrl-C does the same |
 | stop-subagents, stop-subagents-ended | its turn over and a sub-agent at work, and after Ctrl-C: `Background agents stopped`. Esc does nothing there |
 | stop-scrolled-draft, stop-scrolled-draft-ended | its view scrolled up and words in the box: neither the spinner nor the hint shows. After one Esc the turn is over, the words whole, the view still scrolled up |
+| stop-scrolled-draft-notice (80 × 24, 44 × 24), stop-scrolled-draft-hint | the same with a turn running, and on the row right over the box, which Claude Code keeps for its notices, the effort level or a hint cut with `…` (a container, a stand-in model): `Jump to bottom` stays on the row over that one |
+| stop-scrolled-draft-band | the same with a mod's band of three rows, which stands between `Jump to bottom` and that row |
+| stop-idle-draft-hint (44 × 24, 32 × 24) | no turn running, words in the box, and that hint cut right under the row the last turn ended on |
 | stop-scrolled-draft-idle | the same with no turn running, where an Esc does nothing |
 | stop-reduced-motion | reduced motion, words in the box: `● Working…` in the spinner's colour, in its place |
 | stop-narrow-permission, stop-narrow-question, each with `-ended` (44 × 24) | a permission and a question over words, `accept edits on` in a footer with no room for the hint, and after one Esc (a container, a stand-in model): the turn over, the footer as it was |
+| stop-narrow-form, stop-narrow-form-closed, stop-narrow-form-ended (44 × 24) | the same of an MCP server's form: one Esc closes it and the spinner is back within 0.1 s, the next ends the turn |
 | stop-form | an MCP server's form open in a turn. Esc closes it and the turn goes on; the next Esc ends the turn |
 | stop-subagents-command | a sub-agent at work and a command in the box, the words it can take offered after the cursor in a grey of their own |
 | stop-subagents-draft | the same with words in the box, which Ctrl-C only empties: the sub-agent runs on |
@@ -618,7 +625,7 @@ its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a 
 
 | File | Shows |
 |---|---|
-| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row |
+| `draft-permission-effort-2.1.358-{80x24,50x24,40x24,30x24,28x24,24x24}.txt` | a Bash permission over a draft, `◐ medium · /effort` on that row; at 28 and 24 columns the sentence is cut within `message` |
 | `draft-question-effort-2.1.358-{80x24,40x24}.txt` | an AskUserQuestion, the same |
 | `draft-permission-ultracode-2.1.358-{80x24,40x24}.txt` | `◐ medium · ultracode · /effort` there, and `ultracode` in the box's own rule |
 | `draft-permission-notice-2.1.358-{80x24,40x24}.txt` | the tmux hint there |
@@ -632,6 +639,40 @@ its `●` alone at the edge, and Claude Code draws `✻ Baked for 1s` between a 
 | `draft-typed-{both,rows}-asked-2.1.358-80x24.txt` | the same under a real permission |
 | `draft-reply-{plain,spans,fence}-2.1.358-80x24.txt` | no permission: a reply that writes the whole dialog as text, each row a code span, or a code block |
 | `draft-reply-end-2.1.358-{80x24,40x24}.txt` | a reply that ends in the sentence and the effort line, each a code span |
+
+An MCP server's form or URL to open (#6222; the same container, a small stdio server of our own) is drawn over a draft too, and its
+sentence ends on one key more: `Send or clear your message to answer · ctrl+s to stash · esc to decline`, cut to one row with a notice
+and without. The box cleared, `You can answer in a moment` stands in its place, and within 1.2 s the form is drawn with no box.
+
+| File | Shows |
+|---|---|
+| `draft-form-2.1.358-80x24.txt` | a form with one text field over a draft, nothing on the notice row |
+| `draft-form-effort-2.1.358-{80x24,64x24,40x24,28x24}.txt` | the same, `◐ medium · /effort` on that row; cut from 64 columns down |
+| `draft-url-effort-2.1.358-{80x24,40x24}.txt` | a URL to open |
+| `draft-form-clearing-2.1.358-80x24.txt` | 0.3 s after Ctrl+U |
+| `draft-{form,url}-cleared-2.1.358-80x24.txt` | after it, the form or the URL itself |
+
+A plan to approve (`ExitPlanMode`) is not drawn at all over a draft (#6222; the same container): `Claude has a question for you. It
+shows once you send or clear what you're typing.` stands over the notice row, wrapped and never cut, each row from the pane's first
+column, in the grey the row above left on. No other dialog gives it: a permission of each kind, an AskUserQuestion and an MCP form
+draw themselves over a draft. Cleared or sent, the sentence goes within 20 ms and the plan is drawn 1.5 s later, a permission 0.7 s
+later; between them `Waiting for permission…` stands over the box. A mod's band (`AbovePrompt`) stands between the sentence and the
+notice row, from the first column too, at any time; with all that is under it the sentence takes half of the pane's rows at most. The
+binary has a twin, `Claude has a suggestion for you. …`, which nothing here drew.
+
+| File | Shows |
+|---|---|
+| `draft-plan-2.1.358-80x24.txt` | a plan that waits behind a draft, nothing on the notice row |
+| `draft-plan-effort-2.1.358-{160x50,80x24,40x24,28x24,24x24}.txt` | the same, `◐ medium · /effort` on that row |
+| `draft-plan-two-rows-2.1.358-80x24.txt` | a draft of two rows |
+| `draft-plan-queued-2.1.358-80x24.txt` | a message queued before the plan |
+| `draft-plan-long-2.1.358-80x24.txt` | a conversation longer than the pane: no blank row over the sentence |
+| `draft-plan-band-2.1.358-80x24.txt`, `draft-plan-band-tall-2.1.358-{80x24,40x24}.txt` | a mod's band under the sentence, of one row, and of 30 rows, cut to what fits |
+| `draft-plan-{clearing,sending}-2.1.358-80x24.txt` | 0.3 s after Ctrl+U or Enter: the sentence gone, the plan not drawn yet |
+| `draft-plan-{cleared,sent}-2.1.358-80x24.txt` | the plan itself, after them |
+| `draft-reply-line-{plain,span}-2.1.358-80x24.txt` | no plan: a reply that says the sentence, as text or as a code span |
+| `draft-typed-line-2.1.358-80x24.txt`, `draft-typed-line-rows-2.1.358-80x24.txt` | the sentence pasted into an idle box, alone and with the effort line |
+| `draft-band-2.1.358-80x24.txt`, `draft-band-working-2.1.358-80x24.txt` | the band alone, idle, and over a draft while a turn works |
 
 ## Claude Code 2.1.357, its turn over (#6127)
 
@@ -749,9 +790,30 @@ The folder's trust has new words: `Trust this folder?`, the folder, `Files here 
 
 From the binary's strings alone: `Trust every worktree listed in this folder, now or later?`, `Yes, I trust this folder
 and its repository`, `Add and trust this folder?` and `Files here can run code and change settings without asking.`, none
-of them reached. Two start screens are not read: the costly resume, whose title and row (`Continue this conversation?`,
-`Compact, then continue`) are gone from 2.1.358 for words no capture has, as the lister says; and the theme picker
-(`Choose the text style that looks best with your terminal`), before the sign-in in a home with nothing set up.
+of them reached.
+
+`first-run-theme-2.1.358-220x50.txt`, `-80x24` and `-28x60` (#6257): the first start in a home with nothing set up,
+`Choose the text style that looks best with your terminal`, which the sign-in follows. Read as the sign-in. `/theme`
+draws the same rows in a session, over another footer.
+
+## Claude Code 2.1.358 resuming a long idle conversation (#6257)
+
+Real captures, made as the start screens above, of `claude --resume` on a made-up conversation, 30 hours idle and 250,000
+tokens long: `Resume this conversation?`, `❯ 1. Resume`, `2. Start a new conversation`, and the footer `enter to confirm ·
+esc to resume`. Its Esc resumes. Read as a question, its hold its own. It is drawn for a subscription alone, where the
+conversation would take a share of the 5-hour limit that the vendor's settings name, after an idle hour or on another
+model; the captures had a made-up login and made-up settings.
+
+| File | Shows |
+|---|---|
+| `idle-resume-2.1.358-220x50`, `-80x24`, `-28x60` | the whole dialog; at 28 columns its second row is cut at `Start a ne…` |
+| `idle-resume-2.1.358-80x11`, `-80x9`, `-80x5`, `-40x13` | a pane too short: the second row is off it, `↑ N more lines` stands over the footer (not at 11 rows) |
+| `idle-resume-second-2.1.358-80x9` | the same after Down |
+| `idle-resume-2.1.358-24x40`, `-16x50` | rows cut shorter still |
+| `idle-resume-ctrl-c-2.1.358-80x24`, `-28x40` | a quarter of a second after a Ctrl-C: `ctrl+c again to resume`, for under a second |
+
+From the strings alone, of 2.1.351 and 2.1.358: the same choice where a summary was saved, `Resume from summary (instant,
+recommended)` and `Resume full session as-is`.
 
 ## A pane made narrower, not drawn anew yet (#6247)
 
@@ -810,3 +872,84 @@ The hooks, in order: `PreToolUse` for the tool; `Elicitation` with `mcp_server_n
 `notification_type` `elicitation_dialog` or `elicitation_url_dialog`; at the answer `ElicitationResult` with `mode`,
 `action` and `content`; `Notification` `elicitation_response`; then `PostToolUse` and `Stop`. `ElicitationResult`'s
 `content` holds what the person typed, so Harness must never log it.
+
+## Claude Code 2.1.358 with an IDE connected (#6246)
+
+Real captures in a container with no network and no account, against a stand-in model: `tmux capture-pane -p -e -J -S -100`
+(tmux 3.3a), each from a fresh `claude --ide`, made-up content, typed as keys. The IDE is a stand-in for its extension: a WebSocket
+server with a lock file, which tells what is open or selected. Claude Code draws that at the start of its box as a label in a colour
+of its own, `38;5;74`, on every row it takes and up to its `]`; what is typed behind it has the pane's own colour. A name of 60
+letters is cut in its middle to 27 with `…`, the same at all three widths, a `]` in a name is drawn `)`, and a label wider than
+the row is broken inside a word. A message sent takes the label away, and the next thing the IDE tells, a cursor moved, brings it back.
+
+| File | Shows |
+|---|---|
+| `ide-long-{box-empty,words,two-lines}-2.1.358-{80x24,40x24,28x24}.txt` | `made-up-quarterly-report-with-a-very-long-hyphenated-name.md` open: nothing typed, `fix the login bug`, and that with a second line `and the sign-up one`; at 40 columns the words start on the row under the label, at 28 the label itself is over two rows |
+| `ide-brackets-{box-empty,words}-2.1.358-{80x24,28x24}.txt` | `[id].tsx` open, drawn `[⧉ In [id).tsx]` |
+| `ide-space-{box-empty,words}-2.1.358-{80x24,28x24}.txt` | `made up notes.md` open |
+| `ide-words-wrap-2.1.358-28x24.txt` | words behind a short label that go on over the next row |
+| `ide-word-below-2.1.358-28x24.txt` | a first word too long for the rest of the label's row: the label stands there alone |
+| `ide-slash-2.1.358-80x24.txt` | `/mod` typed behind the label, its menu over the box |
+| `ide-selected-box-empty-2.1.358-{80x24,28x24}.txt` | three lines selected: `[⧉ 3 lines selected]` |
+| `ide-{plan,permission}-box-empty-2.1.358-{80x24,40x24}.txt` | a plan and a Bash permission asked while the label alone stood in the box: drawn in the box's place, as over an empty one |
+| `ide-{plan,permission}-draft-2.1.358-{80x24,40x24}.txt` | the same with `half a made-up sentence` typed behind the label: the box and the label stay, the plan waits undrawn, the permission is drawn over the box |
+
+## Claude Code 2.1.358 at work between two links (#6253)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| `links-working-2.1.358-80x24.txt` | 80 × 24 | a turn at work, an address in the answer over its working line and a status line of the person's under the box, each a link (OSC 8), and words in the box |
+
+A real capture (`tmux capture-pane -e`, tmux 3.5a) in a container with no network, on a stand-in model, with no account.
+Nothing in it is written over.
+
+## Claude Code 2.1.358: a command's box at 43 columns (#6244)
+
+Real captures in a throwaway home on macOS with a stand-in Messages API, a fresh session for each, left with Esc: no
+command ran. Every command is made up and described as `Look at it`. Format: `tmux capture-pane -p -e -J`, each dialog's
+lines from its frame to its footer, beside the command it asks for. The folder in the "always allow" row is written with a
+made-up path of the same length, so the wraps stay.
+
+Claude Code draws the rows behind a `│ ` gutter when the command holds a line break or is over 80 cells long (a wide letter
+is two), however many rows it takes. The text wraps two cells short of the pane, four behind a gutter. A space it wraps at
+goes down and leads the next row; a word that no row holds with its space is cut at the row's last cell. A wide
+letter with one cell left goes to the next row.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-boxes-2.1.358-43x40.json | 43 × 40 | behind the gutter: two lines, a line break first and last, a blank line, a backslash, a tab, a full row, one line of 81 cells, and 94 cells as one line and as two. With no gutter: broken at a space, at a space and in a word at 80 cells, over three rows, and with wide letters, a row of them one cell short too |
+| permission-wrapped-variable-2.1.357-43x45.txt, permission-wrapped-again-2.1.357-43x37.txt | 43 columns, as many rows as the capture | 2.1.357 in a phone's pane, `~/code/api-tests` and its talk made up: `psql "$DATABASE_URL" -f db/migrations/0042_split_sessions.sql`, and the same with `-d app_dev`, each over two rows with no gutter. The first from its frame down |
+| permission-wrapped-variable-2.1.357-80x23.txt | 80 columns | the first of them on the computer's pane, over one row |
+| permission-sweep-commands-2.1.358.json | 40 to 120 × 40 | six commands, each with its text and its dialog by width: `psql`, `path80` (80 cells) and `wide` (79 cells, wide letters) at every width from 40 to 82; `short`, `long` (132 cells) and `breaks` (three lines) at 40 (`breaks` 41), 43, 60, 80, 81, 100 and 120 |
+| permission-boxes-last-cell-2.1.358.json | 40, 43, 60, 78, 80 × 40 | a row full to its last cell, then the next letters after no blank, one, two and three (at 80 none and one: more is over 80 cells), each beside its command; and one at 41 whose three blanks take a row of their own |
+
+These two are the dialog alone, `tmux capture-pane -p -e -J` with its colours, the blanks at a row's end and the empty rows
+at the end left out; the folder in the choices is a made-up path of the same length. In the sweep a rule is written as one
+letter, `─` or `╌`, and stands for the pane's whole width. A newer version is captured the same way: one pane, each command
+asked for afresh, or the pane resized and read once Claude Code has drawn it at the new width.
+
+## A pane too low for its answers (`low-*-2.1.358-*`, #6258)
+
+Real Claude Code 2.1.358 on a stand-in model, 2026-12-25: one dialog a kind, asked at 80x24, the pane then resized.
+`-moved-`: Down pressed once at that size. A question draws the answers it has room for, `↓` or `↑` before the one at the
+edge, and under them `+2 more options` or ` ↑ 1 more line · +4 more options `; its own `Type something else` counts. A
+permission draws fewer rows and says nothing: at 80x10 its No is gone, at 80x8 all but `1. Yes`. A hidden answer's number
+still picks it.
+
+| File | Shows |
+|---|---|
+| `low-question-*` | one question of three answers with descriptions |
+| `low-question-long-2.1.358-42x39.txt` | four answers of some 30 rows each, at a phone's size |
+| `low-ticks-*` | four boxes to tick |
+| `low-permission-*` | a command's permission, four rows |
+
+## Claude Code 2.1.357 and a command it doesn't show (`permission-command-unshown-2.1.357-90x34.txt`, #6258)
+
+Real Claude Code on a stand-in model, tmux 3.4: in place of a command, its box holds Claude Code's own words that it is not
+shown in full. The talk above is left out.
+
+## Claude Code 2.1.358 and a choice that names two commands (`permission-two-commands-2.1.358-*.txt`, #6258)
+
+A Bash permission whose second choice ends `… commands in <folder>`, captured without its colours, the home folder's name
+made up at the same length. At 80 columns its row breaks before `in`, so Claude Code's own word `commands` stands at the
+pane's edge. At 42, a phone's width, the folder breaks inside its name besides.

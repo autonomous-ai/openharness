@@ -74,7 +74,8 @@
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
 // (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those,
 // `!fail nudge` draws the rate-limit nudge before it writes that turn, once the test writes `nudge.release`), and
-// (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!limit [five_hour|weekly|model|old]
+// (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, or with `!fail login` as signed
+// out, as 2.1.358 writes that (`authentication_failed`), `!limit [five_hour|weekly|model|old]
 // [upgrade|credits|funds]` ends it at a usage limit in the engine's own record and words (fakeEngineLimits.mjs), with no
 // Stop: Claude Code then runs its StopFailure hooks (`rate_limit`) and draws its limit menu (see `limitMenu`) in the form
 // named last, `upgrade` by default, but after the 5-hour one it waits by itself under a ready prompt box and draws that menu
@@ -1566,8 +1567,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // When the last Ctrl-C was taken: a second within 1 s, at an empty composer with no turn open, quits.
   let lastCtrlC = 0
   // The question dialog `!ask` draws, as the real CLIs draw theirs (the parser's fixtures,
-  // src/lib/__fixtures__/question-single.txt and question-codex.txt). Claude takes a digit as the
-  // choice; Codex moves its cursor on a digit and takes Enter; Esc cancels either.
+  // src/lib/__fixtures__/question-single.txt and question-codex.txt). Both take a digit as the
+  // choice, Codex an Enter on its marked row too; Esc cancels either.
   // What a person pasted as notes on the option Codex then submitted, for the answer to say.
   let notes = ''
   const DRINK = ['Which drink would you like?', [['Tea', 'Lighter, steeped leaves.'], ['Coffee', 'Stronger, roasted beans.']]]
@@ -1933,9 +1934,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (key === '\x1b') settle(null)
       else if (key === '\r' || key === '\n') settle(choices[dialog.cursor]?.[0] ?? 'None of the above')
       else if (/^[1-9]$/.test(key) && Number(key) <= rows) {
-        dialog.cursor = Number(key) - 1
-        if (engine === 'claude') settle(choices[dialog.cursor][0])
-        else drawDialog()
+        // Codex's too, alone (measured on 0.110.0 to 0.180.0, #6262).
+        settle(choices[Number(key) - 1]?.[0] ?? 'None of the above')
       }
     }
   }
@@ -2270,18 +2270,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const subagentTask = (id, description) => ({ id, type: 'subagent', status: 'running', description, agent_type: 'general-purpose' })
 
   // A permission asked for in a turn, answered: the command run (and written as the engine writes it)
-  // or not. Returns what the turn says of it. `turnOf` is the turn that asked.
+  // or not. Returns what the turn says of it. `turnOf` is the turn that asked. Codex's call was written before it asked.
   const answered = (command, row, turnOf = turn) => {
     const allowed = row === 0 || row === 1
     const id = `call_${turnOf}_p`
-    if (allowed) {
-      if (engine === 'claude') {
-        claude({ type: 'assistant', message: { id: `msg_${turnOf}_p`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' } })
-        claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `ran ${command}` }] } })
-      } else {
-        codex('response_item', { type: 'function_call', call_id: id, name: 'exec_command', arguments: JSON.stringify({ cmd: command }) })
-        codex('response_item', { type: 'function_call_output', call_id: id, output: `ran ${command}` })
-      }
+    if (engine === 'codex') codex('response_item', { type: 'function_call_output', call_id: id, output: allowed ? `ran ${command}` : 'aborted by user' })
+    else if (allowed) {
+      claude({ type: 'assistant', message: { id: `msg_${turnOf}_p`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }], stop_reason: 'tool_use' } })
+      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `ran ${command}` }] } })
     }
     return allowed ? `ran ${command}` : `did not run ${command}`
   }
@@ -2309,10 +2305,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (engine === 'claude') void runHooks('PermissionRequest', { ...by, ...permitInput(command) })
   }
   /**
-   * Asks permission to run [command]: Codex first runs its PermissionRequest hooks and waits for them (facts-codex §2),
-   * then draws the request; Claude Code draws it at once. [resolve] takes the row chosen.
+   * Asks permission to run [command]: Codex writes its call to the rollout (measured, 0.180.0), then runs its
+   * PermissionRequest hooks and waits for them (facts-codex §2), then draws the request; Claude Code draws it at once.
+   * [resolve] takes the row chosen; [turnOf] is the turn that asks.
    */
-  const askPermission = (command, resolve, noticeMs) => {
+  const askPermission = (command, resolve, noticeMs, turnOf = turn) => {
+    if (engine === 'codex') codex('response_item', { type: 'function_call', call_id: `call_${turnOf}_p`, name: 'exec_command', arguments: JSON.stringify({ cmd: command }) })
     const hooks = engine === 'codex' ? runHooks('PermissionRequest', permitInput(command)) : undefined
     if (hooks) void hooks.then(() => permitDialog(command, resolve, noticeMs))
     else permitDialog(command, resolve, noticeMs)
@@ -2350,7 +2348,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (!armed) return
     const { command, turn: turnOf } = armed
     armed = null
-    askPermission(command, (row) => { void permitted(command, row, turnOf) })
+    askPermission(command, (row) => { void permitted(command, row, turnOf) }, undefined, turnOf)
   }
 
   /** A Codex turn's first records: its start, what it runs and the person's prompt. */
@@ -2921,12 +2919,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (engine === 'claude' && directive?.[1] === 'fail') {
       // A turn the API refused as overloaded, as Claude Code writes one: its error as the turn's last message, then its
-      // StopFailure hooks and no Stop, which Claude Code runs only for a turn that ended well.
-      const text = 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
-      claude({ type: 'assistant', isApiErrorMessage: true, message: { id: randomUUID(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence' } })
+      // StopFailure hooks and no Stop, which Claude Code runs only for a turn that ended well. `login`: the turn of one with
+      // no sign-in, as recorded (src/accounts/__fixtures__/stops/claude-2.1.358-not-logged-in.jsonl), a row after it too.
+      const signedOut = directive[2] === 'login'
+      const text = signedOut ? 'Not logged in · Please run /login' : 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}'
+      claude({ type: 'assistant', ...(signedOut ? { apiError: 'no_credential', error: 'authentication_failed' } : {}), isApiErrorMessage: true, message: { id: randomUUID(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }], stop_reason: 'stop_sequence' } })
+      if (signedOut) write({ type: 'last-prompt', lastPrompt: prompt, leafUuid: parent, sessionId })
       open = null
       say(`\r\n${text}\r\n\r\n`)
-      await runHooks('StopFailure', { error: 'server_error', error_details: '529 overloaded_error: Overloaded', last_assistant_message: text })
+      await runHooks('StopFailure', { ...(signedOut ? { error: 'authentication_failed' } : { error: 'server_error', error_details: '529 overloaded_error: Overloaded' }), last_assistant_message: text })
       sayStatus('idle')
       return
     }

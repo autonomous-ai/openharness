@@ -259,6 +259,15 @@ describe('agentFrame', () => {
     expect(frame).toHaveProperty('codexHome', null)
   })
 
+  it('carries the model\'s version and level beside selectedModel, and neither key while they are not known (#6271)', async () => {
+    const context = { selectedModel: 'opus', terminalAvailable: true }
+    expect(await agentFrame(session(null), { ...context, modelNames: { modelId: 'claude-opus-5-6', modelEffort: 'high' } }))
+      .toMatchObject({ selectedModel: 'opus', modelId: 'claude-opus-5-6', modelEffort: 'high' })
+    const plain = JSON.stringify(await agentFrame(session(null), context))
+    expect(plain).not.toMatch(/modelId|modelEffort/)
+    expect(JSON.stringify(await agentFrame(session(null), { ...context, modelNames: {} }))).toBe(plain)
+  })
+
   it('passes through the caller-resolved model and terminal availability', async () => {
     expect(await agentFrame(session(null), { selectedModel: 'opus', terminalAvailable: false }))
       .toMatchObject({ selectedModel: 'opus', terminal: { available: false, primary: 'tmux/%1' } })

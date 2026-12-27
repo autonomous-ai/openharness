@@ -1,9 +1,12 @@
+import { askedStanding, type CallRecord } from './questionRecord.js'
 import type { EngineQuestionControl, QuestionControlHost, QuestionStep } from '../facets/questionControl.js'
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-/** Numbered TUI navigation shared by Claude Code and Codex. Core supplies only an approved step. */
+/** Numbered TUI navigation shared by Claude Code and Codex. Core supplies only an approved step. [tells]: what a
+ *  line of the engine's record says of a call. */
 export function numberedQuestionControl(
   selection: (step: Extract<QuestionStep, { kind: 'select' }>) => string[],
+  tells: CallRecord,
   wait: (ms: number) => Promise<void> = sleep,
 ): EngineQuestionControl {
   const text = async (row: string, value: string, host: QuestionControlHost) => {
@@ -14,6 +17,7 @@ export function numberedQuestionControl(
     return host.key('Enter')
   }
   return {
+    standing: (asked) => askedStanding(asked, tells),
     async apply(step, host) {
       if (step.kind === 'review') return host.key(step.key)
       if (step.kind === 'press') {

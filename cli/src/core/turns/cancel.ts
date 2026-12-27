@@ -105,13 +105,13 @@ const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeo
 
 /**
  * Takes a `cancel` frame: the person interrupted an agent's turn from the app, the agent named by
- * agent id or session id. Nothing is answered: every window reads the agent as idle once it is.
- *
- * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
+ * agent id or session id. Every window reads the agent as idle once it is; how it ended is answered only to who names its
+ * request, as the dial's Stop from another computer does (device/deviceFleet.ts).
  */
-export function createCancelRequest(cancel: (id: string) => void) {
-  return (payload: Record<string, unknown>): void => {
+export function createCancelRequest(cancel: (id: string) => Promise<boolean>) {
+  return (payload: Record<string, unknown>, answer: (result: { ok: boolean }) => void): void => {
     const target = (payload.agentId as string | undefined) || (payload.sessionId as string | undefined)
-    if (target) cancel(target)
+    const ended = target ? cancel(target).catch(() => false) : Promise.resolve(false)
+    if (payload.requestId !== undefined) void ended.then((ok) => answer({ ok }))
   }
 }

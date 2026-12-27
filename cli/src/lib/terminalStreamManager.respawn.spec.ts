@@ -104,7 +104,7 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane respawned in place under a
         expect(await drawn(frames)).toBe(await live(paneId))
 
         const respawnedAt = frames.length
-        expect(await backend.respawn(runtime, { command: NEW })).toMatchObject({ state: 'succeeded' })
+        expect(await backend.respawn(runtime, { command: NEW, server: paneServers.of(session.agentId, runtime) })).toMatchObject({ state: 'succeeded' })
         await vi.waitFor(async () => expect(await tmux.run('capture-pane', '-p', '-t', paneId)).toContain('NEW-2'))
         await vi.waitFor(() => expect(frames.slice(respawnedAt).some((frame) => frame.kind === TerminalBinaryKind.keyframe)).toBe(true),
           { timeout: 3_000 })

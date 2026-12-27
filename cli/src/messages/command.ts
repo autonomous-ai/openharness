@@ -25,6 +25,7 @@ import { CHUNK_BYTES, chunkCount, LIMITS, MessageError, SEND_TIMEOUT_MS } from '
 import { DELIVERY_CODES, MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
+import { failedLine } from './lastTurn.js'
 import type { ReplyRefusal } from './replyLocal.js'
 import type { TellRefusal } from './tell.js'
 import { SHARED_TAB_LINES } from './sharedTabLines.js'
@@ -276,8 +277,9 @@ export function parseSendArgs(argv: readonly string[], read: (path: string) => s
 /**
  * The daemon that made this pane: its port and data folder, from the pane's owner tag and the hook routes. None on
  * Windows, which has no tmux: a `tmux` found by name there is whatever PATH or the working folder holds, so none is run.
+ * SIGKILL as in lib/patientExec.ts: a client still sending, from an agent's large environment, hears no SIGTERM.
  */
-export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000 }),
+export function paneOwner(pane: string, tmux: (args: string[]) => string = (args) => execFileSync('tmux', args, { encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL' }),
   routesDir: string = env.HARNESS_HOOK_ROUTES_DIR, platform: NodeJS.Platform = PLATFORM): { port: number; dataDir: string } | null {
   // A pty host pane (`<instance>:%N`) is no tmux pane: its daemon is this install's.
   if (platform === 'win32' || !pane.startsWith('%')) return null
@@ -339,6 +341,7 @@ export function formatSent(reply: Record<string, unknown>): string {
   const lines = (Array.isArray(reply.recipients) ? reply.recipients as Record<string, unknown>[] : []).map((r) => {
     const via = r.via === 'hook' ? ' (at its tool call)' : r.via === 'prompt' ? ' (as a prompt)' : r.via === 'read' ? ' (it read it)' : ''
     return `${id} → ${String(r.name)}: ${String(r.state)}${via}${r.reason ? ` · ${String(r.reason)}` : ''}`
+      + (r.lastTurn === 'failed' ? ` · ${failedLine(r.lastTurnReason as string | undefined)}` : '')
   })
   // A reply comes as a message to the sender; `harness send` alone shows any that came (agentClient/next.ts's format).
   const next = lines.length ? ['Next: harness send  (alone: who is here, and any reply to you)'] : []

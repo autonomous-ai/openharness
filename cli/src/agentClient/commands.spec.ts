@@ -2266,7 +2266,7 @@ describe('harness new, run by an agent', () => {
     expect(h.ledger.all()[1].child.name).toBe('')
     const here = { local: true, machine: null }
     expect(origin.answer({ id: 'kid', name: 'reviewer' }, here)).toEqual({
-      effect: 'The person sees it in Harness, beside you.',
+      effect: 'The person sees it in Tim, beside you.',
       next: [{ run: 'harness wait reviewer', when: 'until it has answered; then read it: harness show reviewer' }],
     })
     // A name that is a sentence, or Harness's own stand-in: the id's start instead.
@@ -2275,7 +2275,7 @@ describe('harness new, run by an agent', () => {
     expect(runOf({ id: 'abcdef123456', name: 'code review' })).toBe('harness wait "code review"')
     // On another machine: named with it, and the person sees it there, not beside the caller.
     expect(origin.answer({ id: 'kid', name: 'reviewer' }, { local: false, machine: 'Mac mini' })).toEqual({
-      effect: 'The person sees it in Harness.',
+      effect: 'The person sees it in Tim.',
       next: [{ run: 'harness wait --machine "Mac mini" reviewer', when: 'until it has answered; then read it: harness show --machine "Mac mini" reviewer' }],
     })
     // Under MCP the tools take no machine: harness_wait finds the caller's own by its record.
@@ -2298,7 +2298,7 @@ describe('harness new, run by an agent', () => {
     expect(h.ledger.all()).toEqual([{ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'claude-code:S1', name: 'Claude Code', engine: 'claude' }, child: { machineId: 'm', agentId: 'kid', name: 'reviewer' } }])
     // Nothing can message it: it has no pane. It has no place beside it either.
     expect(origin.answer({ id: 'kid', name: 'reviewer' }, { local: true, machine: null })).toEqual({
-      effect: 'The person sees it in Harness.',
+      effect: 'The person sees it in Tim.',
       next: [{ run: 'harness wait reviewer', when: 'until it has answered; then read it: harness show reviewer' }],
     })
     // In a person's terminal in Harness, it is still that agent.
@@ -3263,7 +3263,7 @@ describe('a cloud harness (#1444)', () => {
     expect(s.out).toContain('No turn yet.')
     const c = harness(d)
     expect(await closeCommand(['devin'], c.deps)).toBe(EXIT.usage)
-    expect(c.err.join('\n')).toMatch(/stop it in Harness/)
+    expect(c.err.join('\n')).toMatch(/stop it in Tim/)
     expect(d.requests.some((r) => r.type === 'agent_close' && r.payload.mode !== 'inspect')).toBe(false)
   })
 
@@ -4254,7 +4254,7 @@ describe('harness resume (a program acting for the person reopens a closed harne
     const off = program(d)
     expect(await resumeCommand(['weather'], off.deps)).toBe(EXIT.refused)
     expect(off.err.join('\n')).toMatch(/^Programs may not open your closed harnesses again yet\. programs-reply is off\./)
-    expect(off.err.join('\n')).toMatch(/If they say no: tell them which harness to resume, and they open it in Harness\.$/)
+    expect(off.err.join('\n')).toMatch(/If they say no: tell them which harness to resume, and they open it in Tim\.$/)
     expect(asked).toEqual([])
   })
 

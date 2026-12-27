@@ -1,0 +1,37 @@
+import 'dart:convert';
+
+import 'package:harness_mobile/e2ee/keys.dart';
+
+import '../e2ee/machine_session.dart' as ms;
+import 'fake_relay_socket.dart';
+
+/// A machine answering one roster swap: it acks the select, answers the hello with a real
+/// welcome, opens the sealed `group_sync` and replies with [reply] sealed back.
+FakeRelaySocket rosterSwapSocket(
+  E2eeIdentity machine,
+  Map<String, Object?> Function(Map<String, dynamic> request) reply, {
+  void Function(Map<String, dynamic> request)? onRequest,
+}) {
+  late FakeRelaySocket socket;
+  ms.MachineSession? session;
+  socket = FakeRelaySocket(
+    onFrame: (frame) async {
+      switch (frame['type']) {
+        case 'machine_select':
+          socket.emit('connected', {'machineId': ms.machineId});
+        case 'e2e_hello':
+          session = await ms.MachineSession.answer(frame, identity: machine);
+          socket.emit('e2e_welcome', await session!.welcome());
+        case 'group_sync':
+          final request = session!.openDown(frame)!;
+          onRequest?.call(request);
+          final sealed = session!.target('group_sync_result', {
+            'requestId': request['requestId'],
+            ...reply(request),
+          });
+          socket.emitRaw(jsonEncode(sealed));
+      }
+    },
+  );
+  return socket;
+}

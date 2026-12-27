@@ -1283,6 +1283,22 @@ describe('a late reply from a slow machine', () => {
     expect(alive).toEqual([LINKED, LINKED])
   })
 
+  // A Stop is sent as a turn is, with no request waiting here: its answer goes to who listens (deviceFleet.ts `stopTurn`).
+  it('hands on how a Stop ended only when its machine sealed it for this daemon', async () => {
+    const { server, seal, heard, lines } = await upWithAlive()
+    const result = (machineId: string, ok: boolean) => ({ type: 'cancel_result', machineId, payload: { requestId: 's1', ok } })
+    server.send(result(LINKED, false))
+    seal.open.mockResolvedValueOnce({ frame: result(LINKED, false) })
+    server.send({ type: 'cancel_result', machineId: LINKED, payload: { __e2e: { k: 'g', n: 1, epoch: 'e' } } })
+    server.send({ type: 'after_result', payload: { requestId: 'nobody' } })
+    await until('every answer read', () => lines.includes('device: unmatched after_result'))
+    expect(heard.filter((frame) => frame.type === 'cancel_result')).toEqual([])
+    seal.open.mockResolvedValueOnce({ frame: result(LINKED, true) })
+    server.send({ type: 'cancel_result', machineId: LINKED, payload: { __e2e: { n: 2 } } })
+    await until('its own answer', () => heard.some((frame) => frame.type === 'cancel_result'))
+    expect(heard.filter((frame) => frame.type === 'cancel_result')).toEqual([result(LINKED, true)])
+  })
+
   it('is no proof when the relay could have made it: in the clear, under the group key, unreadable, or for another session', async () => {
     const { server, seal, link, lines, alive, heard } = await upWithAlive()
     // In the clear: the relay can write any of these.

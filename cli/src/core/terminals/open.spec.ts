@@ -17,7 +17,7 @@ function setup(over: Partial<TerminalOpenerDeps> = {}) {
     announceSession: vi.fn(), blocksFolder: vi.fn(() => false), ...over,
   }
   vi.mocked(createAndRegisterPane).mockResolvedValue({ ok: true, pending: row,
-    spawned: { state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId: '%42' } },
+    spawned: { state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId: '%42' }, server: '41:9' },
   })
   return { deps, open: createTerminalOpener(deps).open }
 }
@@ -35,7 +35,7 @@ describe('the core terminal launch call', () => {
     const paneArgv = vi.mocked(createAndRegisterPane).mock.calls[0]![0].argv(1)
     expect(paneArgv).toEqual(argv)
     expect(paneArgv).not.toBe(argv)
-    expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%42' })
+    expect(deps.createBackend!.releaseHold).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%42' }, undefined, '41:9')
     expect(deps.registry.setLaunch).toHaveBeenCalledWith('shell', { state: 'ready' })
     expect(deps.announceSession).toHaveBeenCalledWith(row)
   })

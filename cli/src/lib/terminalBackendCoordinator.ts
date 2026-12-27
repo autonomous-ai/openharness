@@ -10,9 +10,12 @@ import {
   terminalActionNotStarted,
   type RuntimeValidation,
   type SubmitOptions,
+  type PaneTitle,
   type TerminalActionResult,
   type TerminalCaptureOptions,
   type TerminalLogicalKey,
+  type TerminalPaneInfo,
+  type TerminalPaneRead,
   type TerminalReadResult,
   type TerminalRuntimeRef,
   type TerminalStreamHandle,
@@ -77,16 +80,17 @@ export function terminalLogicalKey(key: string): TerminalLogicalKey | null {
  *  all, the longest a held event loop is expected to keep a probe's answer unread (e2e/stall.e2e.ts). */
 export const UNKNOWN_RETRY_MS: readonly number[] = [250, 500, 1_000, 2_000, 4_000]
 
-/** The longest an open waits for a discovery pass to say which tmux server its pane is on. */
+/** The longest an open or a stop waits for a discovery pass to say which tmux server its pane is on. */
 const PANE_SERVER_WAIT_MS = 5_000
 
 export interface TerminalBackendCoordinatorOptions {
   unknownRetryMs?: readonly number[]
   sleep?: (ms: number) => Promise<void>
   /** Told just before a write (text, a key) goes to a backend: what Harness types can start or stop an engine, in a
-   *  pane nobody views too, so discovery looks within 5 s (#5674). Never for a read. Must not throw. */
+   *  pane nobody views too, so discovery looks within 5 s (#5674). For a read, only one that failed: its pane may be gone,
+   *  or be another server's. Must not throw. */
   onWrite?: () => void
-  /** A discovery pass now, and its end: an open needs the tmux server of a pane no pass has seen yet, or was refused. */
+  /** A discovery pass now, and its end: an open or a stop needs the tmux server of a pane no pass has seen yet, or was refused. */
   look?: () => Promise<unknown>
 }
 
@@ -145,7 +149,8 @@ export class TerminalBackendCoordinator {
    * process on it.
    */
   private async validateRuntime(backend: TerminalBackend, runtime: TerminalRuntimeRef, session: RegisteredSession): Promise<RuntimeValidation> {
-    const ask = () => backend.validate(runtime, { engine: session.engine, processIdentity: session.processIdentity ?? undefined })
+    const ask = () => backend.validate(runtime, { engine: session.engine, processIdentity: session.processIdentity ?? undefined,
+      server: paneServers.of(session.agentId, runtime) })
     let result = await ask()
     for (const ms of this.unknownRetryMs) {
       if (result.state === 'alive' || (result.state === 'gone' && !result.replaced
@@ -182,10 +187,10 @@ export class TerminalBackendCoordinator {
 
   /** The title [session]'s panes show, its primary pane's first, among [titles] by route: what a discovery pass read
    *  (terminalAgentReconciler.ts `onTitles`). */
-  titleFor(session: RegisteredSession, titles: ReadonlyMap<string, string>): string | undefined {
+  titleFor(session: RegisteredSession, titles: ReadonlyMap<string, PaneTitle>): string | undefined {
     for (const runtime of this.orderedRuntimes(session)) {
-      const title = titles.get(terminalRouteKey(runtime))
-      if (title) return title
+      const said = titles.get(terminalRouteKey(runtime))
+      if (said && said.server === paneServers.of(session.agentId, runtime)) return said.title
     }
     return undefined
   }
@@ -236,7 +241,7 @@ export class TerminalBackendCoordinator {
   async leaseShell(session: RegisteredSession): Promise<TerminalControlLease | 'ended' | 'unknown'> {
     const [runtime] = session.active && isTerminalEngine(session.engine) ? this.orderedRuntimes(session) : []
     if (!runtime) return 'unknown'
-    const pane = await this.backendFor(runtime)!.paneState(runtime)
+    const pane = await this.paneState(session.agentId, runtime)
     if (pane === 'unknown') return pane
     return pane === 'gone' || pane.dead ? 'ended' : leaseOf(session, runtime)
   }
@@ -271,16 +276,42 @@ export class TerminalBackendCoordinator {
   async captureRetained(session: RegisteredSession, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
     let reason = 'no configured terminal runtime is available'
     for (const runtime of this.orderedRuntimes(session)) {
-      const result = await this.backendFor(runtime)!.capture(runtime, options)
+      const result = await this.backendFor(runtime)!.capture(runtime, options, paneServers.of(session.agentId, runtime))
       if (result.state === 'succeeded') return result
       reason = result.reason
     }
+    this.onWrite()
     return { state: 'failed', reason }
   }
 
   async captureLease(lease: TerminalControlLease, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>> {
     const backend = this.backendFor(lease.runtime)
-    return backend ? backend.capture(lease.runtime, options) : { state: 'failed', reason: 'leased terminal backend is disabled' }
+    if (!backend) return { state: 'failed', reason: 'leased terminal backend is disabled' }
+    const result = await backend.capture(lease.runtime, options, paneServers.of(lease.agentId, lease.runtime))
+    if (result.state === 'failed') this.onWrite()
+    return result
+  }
+
+  /** What the agent's pane runs and where, on its own server; null when it cannot be said. */
+  async paneInfo(agentId: string, runtime: TerminalRuntimeRef): Promise<TerminalPaneInfo | null> {
+    return await this.backendFor(runtime)?.paneInfo(runtime, paneServers.of(agentId, runtime)) ?? null
+  }
+
+  /** The state of the agent's pane, on its own server; `unknown` with none on record. */
+  async paneState(agentId: string, runtime: TerminalRuntimeRef): Promise<TerminalPaneRead> {
+    const server = paneServers.of(agentId, runtime)
+    if (runtime.backend === 'tmux' && !server) return 'unknown'
+    return await this.backendFor(runtime)?.paneState(runtime, server) ?? 'unknown'
+  }
+
+  /** The tmux server the agent's pane is on; a pane that has none on record is looked for first, in one discovery pass. */
+  async serverOf(agentId: string, runtime: TerminalRuntimeRef): Promise<string | undefined> {
+    if (runtime.backend !== 'tmux') return undefined
+    if (!paneServers.of(agentId, runtime)) await new Promise<void>((resolve) => {
+      const due = patientDeadline(PANE_SERVER_WAIT_MS, resolve)
+      void this.look().then(() => { due(); resolve() })
+    })
+    return paneServers.of(agentId, runtime)
   }
 
   /** Open a byte stream on the first validated streaming-capable runtime. Every window's stream, first or reopened, opens
@@ -301,18 +332,19 @@ export class TerminalBackendCoordinator {
       const backend = this.backendFor(runtime)
       if (!backend?.openStream) continue
       const tmux = runtime.backend === 'tmux'
-      if (tmux && !paneServers.of(session.agentId, runtime)) await new Promise<void>((resolve) => {
-        const due = patientDeadline(PANE_SERVER_WAIT_MS, resolve)
-        void this.look().then(() => { due(); resolve() })
-      })
-      const server = tmux ? paneServers.of(session.agentId, runtime) : undefined
+      const server = tmux ? await this.serverOf(session.agentId, runtime) : undefined
       if (tmux && !server) continue
       const result = await backend.openStream(runtime, {
         engine: session.engine,
         processIdentity: session.processIdentity ?? undefined,
         ...(server ? { server } : {}),
       }, size, sink, readOnly)
-      if (result.state === 'succeeded') return result as TerminalReadResult<TerminalStreamHandle>
+      if (result.state === 'succeeded') {
+        if (!server || paneServers.of(session.agentId, runtime) === server) return result as TerminalReadResult<TerminalStreamHandle>
+        // The pane turned out to be another agent's as it was opened: its windows have been ended by then (paneServers.ts `onMoved`).
+        await result.value.close().catch(() => { /* best effort */ })
+        continue
+      }
       reason = result.reason
       // Its pane is likely gone: the agent is saved as stopped now, not at the next pass that would have come.
       if (tmux) void this.look()
@@ -433,10 +465,6 @@ export class TerminalBackendCoordinator {
   }
 
   setTitle(session: RegisteredSession, title: string): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.setTitle(runtime, title))
-  }
-
-  notify(session: RegisteredSession, title: string, body: string): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.notify(runtime, title, body))
+    return this.sideEffect(session, async (backend, runtime) => backend.setTitle(runtime, title, await this.serverOf(session.agentId, runtime)))
   }
 }

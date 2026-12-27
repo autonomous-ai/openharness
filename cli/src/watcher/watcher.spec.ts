@@ -2253,3 +2253,28 @@ describe('Watcher, following by size (Windows)', () => {
     expect({ lines, history }).toEqual({ lines: ['{"n":1}', '{"n":2}', '{"r":2}', '{"r":3}'], history: ['{"r":1}'] })
   })
 })
+
+it('says whether all a transcript had is delivered (#6258)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'harness-caught-up-')); cleanup.push(dir)
+  const file = join(dir, 'rollout.jsonl')
+  await writeFile(file, '')
+  const watcher = new Watcher(), lines: string[] = []
+  let on = true
+  watcher.on('line', (event: LineEvent) => { lines.push(event.text) })
+  onTestFinished(() => watcher.stop())
+  expect(await watcher.caughtUp('s1')).toBe(false)
+  await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: file }, { deliveryAllowed: () => on })
+  await appendFile(file, '{"a":1}\n')
+  expect(await watcher.caughtUp('s1')).toBe(true)
+  expect(lines).toEqual(['{"a":1}'])
+  // A line still being written is not read.
+  await appendFile(file, '{"b":')
+  expect(await watcher.caughtUp('s1')).toBe(false)
+  await appendFile(file, '1}\n')
+  expect(await watcher.caughtUp('s1')).toBe(true)
+  on = false
+  await appendFile(file, '{"a":2}\n')
+  expect(await watcher.caughtUp('s1')).toBe(false)
+  await rm(file)
+  await expect(watcher.caughtUp('s1')).rejects.toThrow()
+})

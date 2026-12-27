@@ -713,7 +713,8 @@ class WsConn {
 
   void _handleRaw(dynamic raw, RelayCodec? codec) {
     if (raw is List<int>) {
-      final bytes = Uint8List.fromList(raw);
+      // Read in place: a socket hands each message over in bytes it never writes again.
+      final bytes = raw is Uint8List ? raw : Uint8List.fromList(raw);
       _inboundTail = _inboundTail
           .then((_) async {
             final local = codec == null ? bytes : codec.decodeBinary(bytes);

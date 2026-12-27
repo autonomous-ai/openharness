@@ -178,7 +178,7 @@ export interface PaneStateInfo {
   command: string[]
   engineExit: number | null
   /** `command` joined by single spaces: tmux's `#{pane_start_command}`, which a held shell is told by
-   *  (nativePaneHold.ts `heldPaneFormat`). */
+   *  (nativePaneHold.ts `paneStartFormat`). */
   startCommand: string
 }
 export interface PaneInfo {

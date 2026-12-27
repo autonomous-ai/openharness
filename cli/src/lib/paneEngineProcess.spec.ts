@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { checkSessionRuntime, EngineRenamed, lookupPaneEngineProcess, publishEngine, renamedEngine } from './paneEngineProcess.js'
+import { paneServers } from './paneServers.js'
 import { setProcessTableSource } from './processTable.js'
 import { registry, RegistryOwnershipChanged, type LaunchPublication, type ProcessIdentity, type RegisteredSession } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable } from './registryPersistence.js'
@@ -85,9 +86,10 @@ describe('checkSessionRuntime', () => {
 
   it('asks about the runtime it is given, not the row\'s first one', async () => {
     const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%4' }
-    const rootProcess = vi.fn(async () => 'missing' as const)
-    const found = await checkSessionRuntime({ rootProcess }, session({ runtimes: [pty, runtime] }), runtime)
-    expect(rootProcess).toHaveBeenCalledExactlyOnceWith(runtime)
+    const rootProcess = vi.fn(async () => 'missing' as const), row = session({ runtimes: [pty, runtime] })
+    vi.spyOn(paneServers, 'of').mockImplementation((agentId, on) => agentId === row.agentId && on === runtime ? '41:9' : undefined)
+    const found = await checkSessionRuntime({ rootProcess }, row, runtime)
+    expect(rootProcess).toHaveBeenCalledExactlyOnceWith(runtime, '41:9')
     expect(found).toEqual({ state: 'gone', reason: 'tmux:%1 has no pane' })
   })
 

@@ -4,7 +4,7 @@ import { screen as codex, inspectRuntimePane as codexPane, paneModal as codexMod
 import { legacyScreen } from '../lib/legacyScreen.js'
 import { paneModal as legacyModal } from './kit/pane.js'
 import { inspectRuntimePane as inspectPane } from '../lib/legacyPane.js'
-export function screenFor(engine: AgentEngine) { return engine === 'claude' ? claude : engine === 'codex' ? codex : { inspect: (capture: string) => legacyScreen(engine, capture) } }
+export function screenFor(engine: AgentEngine) { return engine === 'claude' ? claude : engine === 'codex' ? codex : { inspect: (capture: string, cols?: number) => legacyScreen(engine, capture, undefined, cols) } }
 export function inspectRuntimePane(engine: AgentEngine, capture: string) { return engine === 'claude' ? claudePane(capture) : engine === 'codex' ? codexPane(capture) : inspectPane(engine, capture) }
 export function paneModal(engine: AgentEngine, capture: string) { return engine === 'claude' ? claudeModal(capture) : engine === 'codex' ? codexModal(capture) : legacyModal(engine, capture) }
 export function parseEngineQuestionPane(engine: AgentEngine, capture: string, waiting?: readonly string[]) {

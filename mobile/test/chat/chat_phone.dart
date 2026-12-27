@@ -102,6 +102,10 @@ class ChatPhone {
   /// What went to the agent's terminal as keys.
   final List<String> keys = [];
 
+  /// The phone's look and its text size, as [show] next draws the page.
+  Brightness brightness = Brightness.dark;
+  double textScale = 1;
+
   Future<void> open({bool isActive = true}) async {
     setPhone(tester, largePhone);
     await chatViewStore.setChatByDefault(true);
@@ -151,6 +155,8 @@ class ChatPhone {
   Future<void> show({String agentId = 'a', bool isActive = true}) async {
     await tester.pumpWidget(
       phoneApp(
+        brightness: brightness,
+        textScale: textScale,
         TickerMode(
           enabled: isActive,
           child: TerminalPage(

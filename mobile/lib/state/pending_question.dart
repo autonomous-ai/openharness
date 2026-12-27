@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../terminal/question_pane.dart';
 
 /// What a dialog kind may look like; anything else is no wait (#5479).
@@ -115,6 +117,22 @@ class PendingQuestion {
       options,
     _ => null,
   };
+
+  /// Changes whenever what its card shows or its answer sends does, under the same [requestId] too: the computer keeps
+  /// one id while it reads a question's answers again, and one of them may come in other words a moment later. An
+  /// answer names its question back as it was told ([CommandCard.asked]), so a card drawn from older words is refused.
+  late final String fingerprint = jsonEncode([
+    requestId,
+    answerKey,
+    prompt,
+    options,
+    multi,
+    dialog,
+    dialogLine,
+    single,
+    card?.whole,
+    card?.asked,
+  ]);
 
   /// Same question, same agent — used to keep [since] across the re-announce
   /// that follows a reconnect, so reattaching does not reset every clock.

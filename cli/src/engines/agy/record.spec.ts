@@ -64,6 +64,13 @@ describe('the command on the card', () => {
     expect(card(fixture('permission-lines-hidden-80x30'), [command])).toEqual({ command, ...no })
   })
 
+  it('has the record\'s lines of one word each as they are', () => {
+    const capture = fixture('permission-lines-hidden-80x30')
+    const shown = card(capture).command!.split('\n').slice(0, -1).join('\n')
+    const command = `${shown}\ncat > deps.txt <<EOF\n${['react', 'vue3', 'D3', 'express', 'zod4', 'next13', 'webpack5', 'jQuery3', 'mobx6'].join('\n')}\nEOF\nnpm install`
+    expect(card(capture, [command])).toEqual({ command, ...no })
+  })
+
   it('has a key of it masked', () => {
     const key = `sk-ant-api03-${'aB3dE5fG7h'.repeat(9)}AA`
     const capture = fixture('permission-lines-hidden-80x30')

@@ -262,13 +262,14 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     expect(screen.inspect(stop('stream-vim-ended')).turn).toEqual({ drawn: false, empty: true })
   })
 
-  // The rest of the reading, which holds the next message, is as before.
-  it('goes on under an MCP server\'s form drawn over words in the box, by its own words there alone', () => {
+  // Told as a dialog over words (#6222), which a Stop's key goes to by itself, whatever stands over it.
+  it('is told by an MCP server\'s form drawn over words in the box, by its own words there alone', () => {
     const form = readFileSync(new URL('./__fixtures__/draft-mcp-form-2.1.358-80x24.txt', import.meta.url), 'utf8')
-    expect(screen.inspect(form)).toMatchObject({ turn: { drawn: true }, messageHold: null, teamHold: 'team_waiting_draft', question: null, dialog: null, busy: false })
+    expect(screen.inspect(form)).toMatchObject({ messageHold: 'draft_open', teamHold: 'team_waiting_user', question: null, dialog: 'draft', busy: false })
+    expect(screen.inspect(form).turn).toBeUndefined()
     // Made from the capture: the same words in no colour, as an agent's are, and with the box empty.
-    expect(screen.inspect(form.replace(/\u001b\[38;5;248m(Send or clear)/, '$1')).turn).toBeUndefined()
-    expect(screen.inspect(form.replace('half a made-up sentence', '')).turn).toBeUndefined()
+    expect(screen.inspect(form.replace(/\u001b\[38;5;248m(Send or clear)/, '$1')).dialog).toBeNull()
+    expect(screen.inspect(form.replace('half a made-up sentence', '')).dialog).toBeNull()
   })
 
   // Made from the captures. Not told, but no sign of it where one would be: what a Stop goes by after its key.
@@ -311,6 +312,9 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     ['words with an italic end', '\u001b[39m❯\u00a0half a thought\u001b[3m and more\u001b[0m', false],
     ['one letter, the cursor after it', '\u001b[39m❯\u00a0a\u001b[7m \u001b[0;2mnd more\u001b[0m', false],
     ['one letter after a cursor\'s cell that ended', '\u001b[39m❯\u00a0\u001b[7m \u001b[27ma\u001b[2mnd more\u001b[0m', false],
+    // A connected IDE's label stands before either (#6246).
+    ['its placeholder after a label', '\u001b[39m❯\u00a0\u001b[38;5;74m[⧉ In notes.md]\u001b[39m \u001b[7mP\u001b[0;2mress up to edit queued messages\u001b[0m', true],
+    ['words with a dim end after a label', '\u001b[39m❯\u00a0\u001b[38;5;74m[⧉ In notes.md]\u001b[39m half a thought\u001b[7m \u001b[0;2mand more\u001b[0m', false],
   ])('tells its placeholder from words beside them: %s', (_what, row, empty) => {
     const box = redrawn(stop('subagents'), (rows, at) => { rows[at(BOX)] = row })
     expect(screen.inspect(box).turn).toEqual({ drawn: false, agents: true, ...(empty && { empty }) })
@@ -339,6 +343,19 @@ describe('Claude Code\'s own turn, as a Stop reads it', () => {
     ['a finished turn', false, spun('✻ Brewed for 1m 9s · done 8:41 AM · 1 shell', '  still running')],
   ])('not drawn with a draft in the box: %s', (_what, drawn, capture) => {
     expect(screen.inspect(capture).turn).toEqual({ drawn })
+  })
+
+  // The row right over the box is Claude Code's for its notices, no part of what stands over it.
+  it.each<[string, object]>([
+    ['scrolled-draft-notice-2.1.358-80x24', { drawn: null }],
+    ['scrolled-draft-notice-2.1.358-44x24', { drawn: null }],
+    ['scrolled-draft-hint-2.1.358-80x24', { drawn: null }],
+    // A mod's band stands between.
+    ['scrolled-draft-band-2.1.358-80x24', { drawn: null }],
+    ['idle-draft-hint-2.1.358-44x24', { gone: true }],
+    ['idle-draft-hint-2.1.358-32x24', { drawn: false }],
+  ])('%s: is told by the rows over a notice, not by the notice', (name, turn) => {
+    expect(screen.inspect(readFileSync(new URL(`./__fixtures__/stop-${name}.txt`, import.meta.url), 'utf8')).turn).toEqual(turn)
   })
 
   // The view scrolled up shows no spinner, and words, vim's insert mode or sub-agents may take the hint from the footer.

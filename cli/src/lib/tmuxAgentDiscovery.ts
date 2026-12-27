@@ -10,9 +10,10 @@ import { env } from '../config/env.js'
 import {
   buildHarnessSessionLabel, harnessPaneOwner, isLegacyHarnessSession, ownedHere, paneOwnerFormat, paneOwnerOf,
 } from './harnessSessionLabel.js'
+import { WAITING_PANE_FORMAT } from './nativePaneHold.js'
 import { inTmuxRoom } from './tmuxControlGate.js'
 import { tmuxFeatures } from './tmuxVersion.js'
-import { heardFromTmux, isNoTmuxServerError, noTmuxServerYet, rememberTmuxServer, reviveRemovedTmuxSocket } from './tmux.js'
+import { asksTmux, heardFromTmux, heardTmuxServer, isNoTmuxServerError, noTmuxServerYet } from './tmux.js'
 
 export interface TmuxPaneSnapshot {
   tmuxPane: string
@@ -25,13 +26,12 @@ export interface TmuxPaneSnapshot {
   owner?: string
   /** The tmux server the pane is on, `<pid>:<start>`: a pid alone is given out again. Absent when the listing did not say. */
   server?: string
+  /** Whether the pane is an agent's waiting shell (nativePaneHold.ts). Absent when the listing did not say. */
+  waiting?: boolean
 }
 
-// The rule for "no server is running", shared with every other tmux read (lib/tmux.ts).
-export { isNoTmuxServerError } from './tmux.js'
-
 // A held event loop must not turn a timeout into an empty answer (patientExec.ts).
-const run = patientExec(execFile)
+const run = asksTmux(patientExec(execFile))
 
 function execText(
   command: string,
@@ -75,9 +75,11 @@ function paneTitleFormat(paneOptions: boolean): string {
  *  again before it: the cwd ends at the first `|<pane id>|`, and the title runs from there to the tag.
  *
  *  Of these fields, only the title can be made long by a program that merely prints (`paneTitleFormat`). The cwd is a
- *  path as the kernel gives it (4 KB at most), and a session's name and its tag are set through tmux's own socket. */
-export function paneFormat(paneOptions: boolean): string {
-  return `#{pane_id}|#{pane_pid}:#{pid}:#{start_time}|#{session_name}|#{pane_current_path}|#{pane_id}|${paneTitleFormat(paneOptions)}|${paneOwnerFormat(paneOptions)}`
+ *  path as the kernel gives it (4 KB at most), and a session's name and its tag are set through tmux's own socket.
+ *
+ *  [waiting]: also whether the pane is a waiting shell, for a restore alone: a running core lists the panes every 5 s. */
+export function paneFormat(paneOptions: boolean, waiting = false): string {
+  return `#{pane_id}|#{pane_pid}:#{pid}:#{start_time}${waiting ? `:${WAITING_PANE_FORMAT}` : ''}|#{session_name}|#{pane_current_path}|#{pane_id}|${paneTitleFormat(paneOptions)}|${paneOwnerFormat(paneOptions)}`
 }
 
 export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
@@ -88,7 +90,7 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
     const third = second < 0 ? -1 : line.indexOf('|', second + 1)
     if (first < 0 || second < 0 || third < 0) continue
     const tmuxPane = line.slice(0, first)
-    // `<root>:<server>:<its start>`; a listing in the format before the server is the root alone.
+    // `<root>:<server>:<its start>:<waiting>`; a listing in the format before the server is the root alone.
     const [rootText, ...serverText] = line.slice(first + 1, second).split(':')
     const rootPid = Number(rootText)
     const server = /^[1-9]\d*(:\d+)?/.exec(serverText.join(':'))?.[0]
@@ -105,6 +107,7 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
       tmuxPane,
       rootPid,
       ...(server ? { server } : {}),
+      ...(serverText[2] ? { waiting: serverText[2] === '1' } : {}),
       tmuxSessionName: line.slice(second + 1, third),
       cwd: titled ? rest.slice(0, titleAt) : tag < 0 ? rest : rest.slice(0, tag),
       ...(titled ? { title: rest.slice(titleAt + marker.length, tag) } : {}),
@@ -130,17 +133,13 @@ export type TmuxPaneInventory =
  * tmux server created (`HARNESS_OWNER_OPTION`): a dev daemon beside the release one opened an agent for
  * every one of the release daemon's panes, and could stop them (e2e/twodaemons.e2e.ts).
  */
-export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER_DATA_DIR)): Promise<TmuxPaneInventory> {
+export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER_DATA_DIR), waiting = false): Promise<TmuxPaneInventory> {
   // No server, as tmux said under a minute ago, and still no socket: no panes, without starting tmux (lib/tmux.ts).
   if (noTmuxServerYet()) return { ok: true, panes: [], noServer: true }
   // Printable delimiters survive tmux's POSIX-locale output sanitiser (see paneFormat).
-  const format = paneFormat((await tmuxFeatures()).paneOptions)
-  const read = () => execText('tmux', ['list-panes', '-a', '-F', format], 2_000)
-  let result = await read()
-  // A server whose socket was removed still runs its panes: asked back, it is read again, once.
-  if (!result.ok && isNoTmuxServerError(result.error) && await reviveRemovedTmuxSocket()) result = await read()
+  const format = paneFormat((await tmuxFeatures()).paneOptions, waiting)
+  const result = await execText('tmux', ['list-panes', '-a', '-F', format], 2_000)
   heardFromTmux(result.ok ? null : result.error)
-  if (result.ok) await rememberTmuxServer()
   if (!result.ok) {
     // A server does not exist until the first Harness agent (or a user) opens
     // a tmux session. Treating this as unavailable made a clean WSL install
@@ -154,6 +153,7 @@ export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER
   const panes = parsePanes(result.stdout)
   // Read off every pane the server has, this daemon's or not: one server answers for all of them.
   const server = panes.find((pane) => pane.server !== undefined)?.server
+  heardTmuxServer(server)
   return {
     ok: true,
     panes: panes.filter((pane) => ownedHere(pane.owner ?? '', pane.tmuxSessionName, owner)),

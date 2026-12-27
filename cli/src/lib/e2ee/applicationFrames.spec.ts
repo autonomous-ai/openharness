@@ -19,6 +19,7 @@ describe('agent_keys', () => {
     expect(encryptDownFrame('agent_keys')).toBe(true)
     expect(encryptDownFrameFor('agent_keys', { strictDown: false })).toBe(true)
     expect(encryptRpcResult('agent_keys_result')).toBe(true)
+    expect(encryptRpcResult('cancel_result')).toBe(true)
   })
 })
 

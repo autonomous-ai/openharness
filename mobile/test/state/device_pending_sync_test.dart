@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -8,7 +9,11 @@ import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
-import 'package:harness_mobile/phone/new_device_banner.dart';
+import 'package:harness_mobile/phone/agent_home.dart';
+import 'package:harness_mobile/phone/device_detail_page.dart';
+import 'package:harness_mobile/phone/devices_page.dart';
+import 'package:harness_mobile/phone/phone_shell.dart';
+import 'package:harness_mobile/phone/tty.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/pane_layout_store.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
@@ -20,9 +25,9 @@ import 'package:harness_mobile/viewer/viewer_key_store.dart';
 import '../viewer_app_fixture.dart';
 import '../voice_fakes.dart' show MemoryKeyValueStore;
 
-/// The phone's new-device banner is the log's persisted `pending`, not a list in memory: it comes back
-/// after a restart, a dismissal holds across one, and a read that started before a dismissal never
-/// brings the dismissed device back. Against a real [ViewerDeviceLog] and an honest backend.
+/// What is new on the account is the log's persisted `pending`, not a list in memory: it is there after a
+/// restart, until It's mine or Remove. Against a real [ViewerDeviceLog] and an honest backend, and, on
+/// screen, clicked through as a person does.
 
 const _acct = 'acct-1';
 final _mid2 = 'b' * 32, _mid3 = 'c' * 32;
@@ -40,8 +45,9 @@ class _Backend {
     E2eeIdentity who,
     String kind,
     String machineId,
-    String label,
-  ) async {
+    String label, {
+    int at = 1000,
+  }) async {
     final pub = b64e(who.pub);
     await _push(
       await signDevLogEntry(
@@ -53,14 +59,14 @@ class _Backend {
           machineId: machineId,
           label: label,
           signer: pub,
-          at: 1000,
+          at: at,
         ),
         who,
       ),
     );
   }
 
-  Future<void> removeBy(String target, E2eeIdentity by) async {
+  Future<void> removeBy(String target, E2eeIdentity by, {int at = 2000}) async {
     final t = state.active[target]!;
     await _push(
       await signDevLogEntry(
@@ -72,7 +78,7 @@ class _Backend {
           machineId: t.machineId,
           label: t.label,
           signer: b64e(by.pub),
-          at: 2000,
+          at: at,
         ),
         by,
       ),
@@ -105,9 +111,13 @@ class _Backend {
 
   /// Every append is refused while set: this phone never gets into the log.
   bool refuseAppends = false;
+
+  /// Every append is answered as made, and is not, while set.
+  bool dropAppends = false;
   String refuseWith = 'FORBIDDEN';
 
   Future<DeviceLogAppendAnswer?> append(DevLogEntry entry) async {
+    if (dropAppends) return (head: state.head, error: null);
     if (refuseAppends) return (head: null, error: refuseWith);
     if (entry.seq != state.head.seq + 1 || entry.prev != state.head.hash) {
       return (head: state.head, error: 'STALE_HEAD');
@@ -278,7 +288,10 @@ void main() {
         profileGate != null || machinesGate != null || layoutGate != null;
     if (!held) await lastBoot;
     await settle();
-    if (!held) expect(app.status, AppStatus.authenticated);
+    // Not `expect`: [during] has a frame drawn meanwhile.
+    if (!held && app.status != AppStatus.authenticated) {
+      fail('not signed in: ${app.status}');
+    }
     return app;
   }
 
@@ -299,7 +312,7 @@ void main() {
   });
 
   test(
-    'a device that joins later is on the banner, and still is after a restart',
+    'a device that joins later is new, and still is after a restart',
     () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
       final first = await launch();
@@ -318,31 +331,18 @@ void main() {
     },
   );
 
-  // With no notice from the OS any more (#6195), the band is how a person hears of a new device: it is
-  // there at the next opening of an app that was closed when the device joined, and stays till seen.
-  test('a device that joined while the app was closed is on the band at the next opening, until the list is opened', () async {
-    final first = await launch();
-    first.dispose();
-    apps.remove(first);
+  test(
+    'a device that joined while the app was closed is new at the next opening',
+    () async {
+      final first = await launch();
+      first.dispose();
+      apps.remove(first);
 
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    final second = await launch();
-    expect(pubs(second.newDevices), [b64e(box3.pub)]);
-    expect(NewDeviceBanner.showing(second), isTrue);
-
-    second.dispose();
-    apps.remove(second);
-    final third = await launch();
-    expect(NewDeviceBanner.showing(third), isTrue);
-    third.seenNewDevices();
-    await settle();
-    expect(NewDeviceBanner.showing(third), isFalse);
-
-    third.dispose();
-    apps.remove(third);
-    final fourth = await launch();
-    expect(NewDeviceBanner.showing(fourth), isFalse);
-  });
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final second = await launch();
+      expect(pubs(second.newDevices), [b64e(box3.pub)]);
+    },
+  );
 
   test('every read of the log names this phone\'s key; too many devices is said until a register lands', () async {
     await backend.add(box2, 'machine', _mid2, 'box2');
@@ -363,6 +363,65 @@ void main() {
     expect(app.deviceListTooMany, isFalse);
   });
 
+  test('the computer the onboarding waited for is not new, whichever is heard first', () async {
+    final app = await launch();
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await app.deviceLog!.refresh();
+    app.welcomeMachine(_mid2);
+    await settle();
+    expect(app.newDevices, isEmpty);
+    expect((await app.deviceLog!.list()).pending, isEmpty);
+
+    app.welcomeMachine(_mid3);
+    await backend.add(box3, 'machine', _mid3, 'box3');
+    await app.deviceLog!.refresh();
+    await settle();
+    expect(app.newDevices, isEmpty);
+    expect((await app.deviceLog!.list()).pending, isEmpty);
+  });
+
+  test('signed in to another account, its first read not back yet: nothing of the last one is new', () async {
+    final first = await launch();
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await first.deviceLog!.refresh();
+    await settle();
+    expect(first.newDevices, isNotEmpty);
+    first.dispose();
+    apps.remove(first);
+    backend = _Backend('acct-2')..fetchGate = Completer<void>();
+    final second = await launch(fresh: true);
+    expect(second.newDevices, isEmpty);
+    backend.fetchGate!.complete();
+  });
+
+  test('a list that froze before the new sign-in had read it still asks for a review', () async {
+    final first = await launch();
+    await backend.add(box2, 'machine', _mid2, 'box2');
+    await first.deviceLog!.refresh();
+    await settle();
+    first.dispose();
+    apps.remove(first);
+    backend = _Backend('acct-2');
+    await ViewerKeyStore(storage: disk).writeSignInEpoch('abc@1');
+    final second = await launch();
+    expect((await second.deviceLog!.list()).frozen, isNotNull);
+    expect(second.deviceListNeedsReview, isTrue);
+  });
+
+  test(
+    'a removal the backend only says it made: the device is still new',
+    () async {
+      final app = await launch();
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await app.deviceLog!.refresh();
+      await settle();
+      backend.dropAppends = true;
+      expect(await app.removeDevice(b64e(box2.pub)), isNull);
+      await settle();
+      expect(pubs(app.newDevices), [b64e(box2.pub)]);
+    },
+  );
+
   test('"It’s mine" on one device holds across a restart', () async {
     final first = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
@@ -381,7 +440,7 @@ void main() {
     expect(pubs(second.newDevices), [b64e(box3.pub)]);
   });
 
-  test('"It’s mine" is shared with the account; one another trusted device shared takes the banner down', () async {
+  test('"It’s mine" is shared with the account; one another trusted device shared is new here no more', () async {
     final older = await E2eeIdentity.fromSeed(List.filled(32, 4));
     // On the account before this phone: a device it trusts to vouch.
     await backend.add(older, 'machine', 'd' * 32, 'older');
@@ -417,139 +476,24 @@ void main() {
       (r) => r.member.pub == b64e(box3.pub),
     );
     expect(row.confirmed?.label, 'older');
-    // Opening the list tells nobody.
-    app.seenNewDevices(pending: [b64e(box3.pub)]);
-    await settle();
     expect(api.posted, hasLength(1));
   });
 
-  test('opening the list (seenNewDevices) holds across a restart', () async {
-    final first = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await first.deviceLog!.refresh();
-    await settle();
-    first.seenNewDevices();
-    await settle();
-    expect(first.newDevices, isEmpty);
-    expect((await first.deviceLog!.list()).pending, isEmpty);
-
-    first.dispose();
-    apps.remove(first);
-    final second = await launch();
-    expect(second.newDevices, isEmpty);
-  });
-
-  test('opening the list before the banner is rebuilt still marks what the list read as seen', () async {
-    final first = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await first.deviceLog!.refresh();
-    await settle();
-    // As after a restart, before the log has been read again: the banner list is empty.
-    first.newDevices.clear();
-    final listing = await first.deviceLog!.list();
-    expect(listing.pending, [b64e(box3.pub)]);
-    first.seenNewDevices(pending: listing.pending);
-    await settle();
-    expect((await first.deviceLog!.list()).pending, isEmpty);
-    expect(first.newDevices, isEmpty);
-  });
-
-  test('a read of the log that started before a dismissal does not bring the device back', () async {
-    final app = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box3.pub)]);
-
-    // Something else changes the log (here: an unrelated dismissal) and the app re-reads `pending`;
-    // that read is slow.
-    disk.holdDevLogRead(skip: 1);
-    unawaited(app.deviceLog!.dismiss(pub: 'nobody'));
-    // The dismissal's own read goes through; the re-read of `pending` it sets off is the one held.
-    await disk.held!.future;
-    // Meanwhile the person opens the list: everything is seen.
-    app.seenNewDevices();
-    await settle();
-    expect(app.newDevices, isEmpty);
-
-    // The slow read lands last, with what `pending` held before.
-    disk.release();
-    await settle();
-    expect(app.newDevices, isEmpty);
-    expect((await app.deviceLog!.list()).pending, isEmpty);
-  });
-
-  test(
-    'a removal by a device nobody has looked at is red; a sign-out is not',
-    () async {
-      final app = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-
-      // box3 is still pending here when it takes box2 out.
-      await backend.removeBy(b64e(box2.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final red = app.deviceRemovals.single;
-      expect(red.pub, b64e(box2.pub));
-      expect(red.red, isTrue);
-      expect(red.title, 'Removed by a new device');
-      expect(
-        red.sentence,
-        'box2 was removed from your account by a new device you haven’t looked at '
-        '(box3 · ${fingerprint(box3.pub).split('·').take(2).join('·')}…).',
-      );
-
-      // box3 then signs itself out: neutral.
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final out = app.deviceRemovals.last;
-      expect(out.selfRemoved, isTrue);
-      expect(out.red, isFalse);
-      expect(out.title, 'Device signed out');
-    },
-  );
-
-  test('signing out drops the account’s device notices with it', () async {
+  test('signing out drops the account’s new devices with it', () async {
     final app = await launch();
     await backend.add(box2, 'machine', _mid2, 'box2');
     await backend.add(box3, 'machine', _mid3, 'box3');
     await app.deviceLog!.refresh();
     await settle();
-    await backend.removeBy(b64e(box2.pub), box3);
-    await app.deviceLog!.refresh();
-    await settle();
     expect(app.newDevices, isNotEmpty);
-    expect(app.deviceRemovals, isNotEmpty);
 
     await app.logout();
     await settle();
     expect(app.newDevices, isEmpty);
-    expect(app.deviceRemovals, isEmpty);
   });
 
   test(
-    'opening the list dismisses what was shown, not a device added since',
-    () async {
-      final app = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      expect((await app.deviceLog!.list()).pending, hasLength(2));
-      // The page showed box2 only (box3 landed in the log after it was read).
-      app.newDevices.removeWhere((d) => d.pub == b64e(box3.pub));
-      app.seenNewDevices(pending: [b64e(box2.pub)]);
-      await settle();
-      expect((await app.deviceLog!.list()).pending, [b64e(box3.pub)]);
-    },
-  );
-
-  test(
-    'a session lost at runtime drops the notices and a read in flight',
+    'a session lost at runtime drops the new devices and a read in flight',
     () async {
       final app = await launch();
       await backend.add(box2, 'machine', _mid2, 'box2');
@@ -567,27 +511,6 @@ void main() {
       expect(app.newDevices, isEmpty);
     },
   );
-
-  test('a dismissal that could not be saved does not throw, and the banner does not bring the device back', () async {
-    final app = await launch();
-    await backend.add(box2, 'machine', _mid2, 'box2');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box2.pub)]);
-
-    disk.failDevLogWrites = true;
-    app.dismissNewDevice(b64e(box2.pub));
-    await settle();
-    disk.failDevLogWrites = false;
-    expect(app.newDevices, isEmpty);
-
-    // The log still lists box2 as pending (the write failed); the next read of it must not raise it again.
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect((await app.deviceLog!.list()).pending, contains(b64e(box2.pub)));
-    expect(pubs(app.newDevices), [b64e(box3.pub)]);
-  });
 
   group('a fork suspended a new key', () {
     Future<AppNotifier> forked() async {
@@ -617,13 +540,7 @@ void main() {
       return app;
     }
 
-    test('the banner knows which of its devices the fork suspended', () async {
-      final app = await forked();
-      expect(app.newDeviceSuspended(b64e(box3.pub)), isTrue);
-      expect(app.newDeviceSuspended(b64e(box2.pub)), isFalse);
-    });
-
-    test('the banner\'s "Mine" does not lift the suspension', () async {
+    test('"Mine" where no suspension was shown does not lift it', () async {
       final app = await forked();
       app.dismissNewDevice(b64e(box3.pub));
       await settle();
@@ -638,26 +555,7 @@ void main() {
     });
   });
 
-  test('opening the list dismisses the banner as it was when the list was read, not a device announced meanwhile', () async {
-    final app = await launch();
-    await backend.add(box2, 'machine', _mid2, 'box2');
-    await app.deviceLog!.refresh();
-    await settle();
-    final shown = pubs(app.newDevices);
-    expect(shown, [b64e(box2.pub)]);
-    // box3 is announced while the page waits on the backend for the last-seen times.
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    await app.deviceLog!.refresh();
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box2.pub), b64e(box3.pub)]);
-
-    app.seenNewDevices(shown: shown);
-    await settle();
-    expect(pubs(app.newDevices), [b64e(box3.pub)]);
-    expect((await app.deviceLog!.list()).pending, [b64e(box3.pub)]);
-  });
-
-  test('a read of the account that signed out raises no banner', () async {
+  test('a read of the account that signed out says nothing is new', () async {
     final app = await launch();
     await app.logout();
     await settle();
@@ -667,40 +565,24 @@ void main() {
     expect(app.newDevices, isEmpty);
   });
 
-  test('a read in flight when the session is lost raises no banner', () async {
-    final app = await launch();
-    await backend.add(box3, 'machine', _mid3, 'box3');
-    backend.fetchGate = Completer<void>();
-    unawaited(app.deviceLog!.refresh());
-    await settle();
-    app.authFailureForTest('gone');
-    backend.fetchGate!.complete();
-    await settle();
-    expect(app.newDevices, isEmpty);
-  });
-
   test(
-    'a removal read in flight when the session is lost lists no removal',
+    'a read in flight when the session is lost says nothing is new',
     () async {
       final app = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
       await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      await backend.removeBy(b64e(box2.pub), box3);
       backend.fetchGate = Completer<void>();
       unawaited(app.deviceLog!.refresh());
       await settle();
       app.authFailureForTest('gone');
       backend.fetchGate!.complete();
       await settle();
-      expect(app.deviceRemovals, isEmpty);
+      expect(app.newDevices, isEmpty);
     },
   );
 
   group('while the app is still starting up', () {
     test(
-      'a new device read before `authenticated` is on the banner once it is',
+      'a new device read before `authenticated` is new once it is',
       () async {
         await backend.add(box2, 'machine', _mid2, 'box2');
         final layout = Completer<void>();
@@ -721,7 +603,7 @@ void main() {
       },
     );
 
-    test('what was parked is checked against the log once replayed: a key dismissed meanwhile leaves the banner without waiting for the next read', () async {
+    test('a key dismissed while it starts up is not new once it is up, without waiting for the next read', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
       final layout = Completer<void>();
       final app = await launch(layoutGate: layout);
@@ -729,15 +611,14 @@ void main() {
       await backend.add(box3, 'machine', _mid3, 'box3');
       await app.deviceLog!.refresh();
       await settle();
-      // Seen elsewhere (the log is shared) before the app is up: still parked here.
-      // (By another instance over the same file, so this app is not told: only the replay can notice.)
+      // By another instance over the same file, so this app is not told.
       await ViewerDeviceLog(
         keys: app.viewer.keys,
         fetch: (since) => backend.fetch(since),
         append: (e) => backend.append(e),
         label: () => 'other tab',
       ).dismiss(pubs: [b64e(box3.pub)]);
-      // The log's own read after register is stuck behind the backend: only the replay can fix the banner.
+      // The log's own read after register is stuck behind the backend: only the read at the end of the start can say it.
       backend.fetchGate = Completer<void>();
       layout.complete();
       await lastBoot;
@@ -747,27 +628,7 @@ void main() {
       backend.fetchGate!.complete();
     });
 
-    test(
-      'a removal read before `authenticated` is listed once it is',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        final layout = Completer<void>();
-        final app = await launch(layoutGate: layout);
-        await app.deviceLog!.refresh();
-        await backend.removeBy(b64e(box2.pub), box3);
-        await app.deviceLog!.refresh();
-        await settle();
-        expect(app.deviceRemovals, isEmpty);
-
-        layout.complete();
-        await lastBoot;
-        await settle();
-        expect(app.deviceRemovals.map((r) => r.pub), [b64e(box2.pub)]);
-      },
-    );
-
-    test('signed out meanwhile: what was parked is dropped', () async {
+    test('signed out meanwhile: nothing is new', () async {
       await backend.add(box2, 'machine', _mid2, 'box2');
       final layout = Completer<void>();
       final app = await launch(layoutGate: layout);
@@ -826,163 +687,6 @@ void main() {
       await settle();
       expect((await second.deviceLog!.list()).frozen, isNull);
     });
-  });
-
-  group('a device that joined and left before anyone looked', () {
-    test('flagged by the app, kept across a restart, until Got it', () async {
-      final first = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await first.deviceLog!.refresh();
-      await settle();
-      expect(pubs(first.newDevices), [b64e(box3.pub)]);
-      await backend.removeBy(b64e(box3.pub), box3);
-      await first.deviceLog!.refresh();
-      await settle();
-      expect(first.newDevices, isEmpty);
-      expect(first.departedDevices.map((d) => d.pub), [b64e(box3.pub)]);
-      expect(first.departedDevices.single.selfRemoved, isTrue);
-
-      first.dispose();
-      apps.remove(first);
-      final second = await launch();
-      expect(second.departedDevices.map((d) => d.pub), [b64e(box3.pub)]);
-
-      second.dismissDeparted(b64e(box3.pub));
-      await settle();
-      expect(second.departedDevices, isEmpty);
-      expect((await second.deviceLog!.list()).departed, isEmpty);
-      second.dispose();
-      apps.remove(second);
-      final third = await launch();
-      expect(third.departedDevices, isEmpty);
-    });
-
-    test('removed by another key: the signer is named; red while that signer is itself new', () async {
-      final app = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      // box3 (still new) removes box2 (also new).
-      await backend.removeBy(b64e(box2.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final d = app.departedDevices.single;
-      expect(d.pub, b64e(box2.pub));
-      expect(d.removedBy, b64e(box3.pub));
-      expect(d.removedByLabel, 'box3');
-      expect(app.departedRed(d), isTrue);
-      // Opening the list marks what is new as seen; box2's departure is still unseen.
-      app.seenNewDevices(pending: [b64e(box3.pub)]);
-      await settle();
-      expect(app.departedDevices.map((x) => x.pub), [b64e(box2.pub)]);
-    });
-
-    test('a self sign-out notice\'s Got it leaves the departed mark and the History row pending', () async {
-      final app = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final pub = b64e(box3.pub);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect(app.deviceRemovals.map((r) => r.pub), [pub]);
-      app.dismissDeviceRemoval(pub);
-      await settle();
-      expect(app.deviceRemovals, isEmpty);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [pub]);
-      final history = await app.deviceHistory();
-      expect(
-        history.rows.where((r) => r.pub == pub).any((r) => r.pending),
-        isTrue,
-      );
-      // Its own Got it is what clears it.
-      app.dismissDeparted(pub);
-      await settle();
-      expect(app.departedDevices, isEmpty);
-    });
-
-    test(
-      'opening the list (seenNewDevices) never dismisses a departed key',
-      () async {
-        final app = await launch();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await backend.removeBy(b64e(box3.pub), box3);
-        await app.deviceLog!.refresh();
-        await settle();
-        final pub = b64e(box3.pub);
-        expect(app.departedDevices.map((d) => d.pub), [pub]);
-        app.seenNewDevices(pending: [pub], shown: [pub]);
-        await settle();
-        expect(app.departedDevices.map((d) => d.pub), [pub]);
-        expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [pub]);
-      },
-    );
-
-    test('opening the list with only it on the banner does not cancel a read of the log under way', () async {
-      final app = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      final member = app.newDevices.single;
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final pub = b64e(box3.pub);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      app.newDevices.add(
-        member,
-      ); // a stale banner for it (a notice replayed at startup)
-      // The read of the log that takes it down is under way (and slow)...
-      disk.holdDevLogRead(skip: 1);
-      unawaited(app.deviceLog!.dismiss(pub: 'nobody'));
-      await disk.held!.future;
-      // ...when the person opens the list: nothing on the banner is marked, so that read is not stale.
-      app.seenNewDevices(shown: [pub]);
-      disk.release();
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [pub]);
-    });
-
-    test('"It\'s mine" on a stale banner for it takes the banner down and marks nothing', () async {
-      final app = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      await settle();
-      final member = app.newDevices.single;
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      final pub = b64e(box3.pub);
-      app.newDevices.add(member);
-      app.dismissNewDevice(pub);
-      await settle();
-      expect(app.newDevices, isEmpty);
-      expect(app.departedDevices.map((d) => d.pub), [pub]);
-      expect((await app.deviceLog!.list()).departed.map((d) => d.pub), [
-        pub,
-      ], reason: 'its own Got it is what clears it');
-    });
-
-    test(
-      'signing out drops it with the rest of the account\'s notices',
-      () async {
-        final app = await launch();
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        await app.deviceLog!.refresh();
-        await backend.removeBy(b64e(box3.pub), box3);
-        await app.deviceLog!.refresh();
-        await settle();
-        expect(app.departedDevices, isNotEmpty);
-        await app.logout();
-        expect(app.departedDevices, isEmpty);
-      },
-    );
   });
 
   group('the local sign-in', () {
@@ -1266,234 +970,421 @@ void main() {
     });
   });
 
-  // #6200: a removal's band, as a joined device's, stays till it is seen: over a restart too, and per account.
-  group('a removed device', () {
-    Future<AppNotifier> restart(AppNotifier app) async {
-      app.dispose();
-      apps.remove(app);
-      return launch();
+  // #6276: nothing about the account's devices is said over the app. Your devices and its History have it.
+  group('on screen', () {
+    /// What the app has under way lands, then is drawn: a tap's own steps run in the test's time, the
+    /// log's in real time, so each gets its turn.
+    Future<void> turn(WidgetTester tester) async {
+      for (var i = 0; i < 12; i++) {
+        await tester.runAsync(settle);
+        await tester.pump(const Duration(milliseconds: 50));
+      }
     }
 
-    List<String> shown(AppNotifier app) => [
-      for (final r in NewDeviceBanner.removalsShown(app)) r.pub,
+    /// [work] done in real time while the app's own steps go on: it may wait for one of them.
+    Future<T> during<T>(WidgetTester tester, Future<T> Function() work) async {
+      Future<T>? done;
+      var ended = false;
+      await tester.runAsync(() async {
+        done = work().whenComplete(() => ended = true);
+      });
+      for (var i = 0; i < 40 && !ended; i++) {
+        await turn(tester);
+      }
+      expect(ended, isTrue, reason: 'the work ends');
+      return done!;
+    }
+
+    /// The app opened on this phone, anew when [from] is the one that was open.
+    Future<AppNotifier> open(WidgetTester tester, {AppNotifier? from}) async {
+      await tester.pumpWidget(const SizedBox());
+      final app = await during(tester, () async {
+        if (from != null) {
+          from.dispose();
+          apps.remove(from);
+        }
+        return launch();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(padding: const EdgeInsets.only(top: 50)),
+            child: child!,
+          ),
+          home: PhoneShell(notifier: app),
+        ),
+      );
+      await turn(tester);
+      return app;
+    }
+
+    /// The backend does [steps], and the app reads the list.
+    Future<void> then(
+      WidgetTester tester,
+      AppNotifier app,
+      Future<void> Function() steps,
+    ) async {
+      await during(tester, () async {
+        await steps();
+        await app.deviceLog!.refresh();
+      });
+      await turn(tester);
+    }
+
+    Future<void> tap(WidgetTester tester, Finder what) async {
+      await tester.ensureVisible(what);
+      await tester.pump();
+      await tester.tap(what);
+      await turn(tester);
+    }
+
+    /// No word of any device over the home screen, which has the whole of the screen.
+    void expectQuiet(WidgetTester tester) {
+      for (final word in [
+        'box2',
+        'box3',
+        'evil',
+        'evice',
+        'Review',
+        'Got it',
+      ]) {
+        expect(find.textContaining(word), findsNothing, reason: word);
+      }
+      expect(
+        MediaQuery.paddingOf(tester.element(find.byType(AgentHome))).top,
+        50,
+      );
+    }
+
+    /// Settings ▸ Your devices, over the home screen.
+    Future<void> openDevices(WidgetTester tester, AppNotifier app) async {
+      unawaited(
+        Navigator.of(tester.element(find.byType(AgentHome))).push(
+          MaterialPageRoute<void>(builder: (_) => DevicesPage(notifier: app)),
+        ),
+      );
+      await turn(tester);
+    }
+
+    Future<void> openHistory(WidgetTester tester, AppNotifier app) async {
+      await openDevices(tester, app);
+      final row = find.byKey(const Key('account-devices-history'));
+      await tester.scrollUntilVisible(
+        row,
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byType(DevicesPage),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tap(tester, row);
+      expect(find.text('Device history'), findsOneWidget);
+    }
+
+    /// The History's row that says [sentence], and [text] in it.
+    Finder inRow(String sentence, String text) => find.descendant(
+      of: find
+          .ancestor(of: find.text(sentence), matching: find.byType(InkWell))
+          .first,
+      matching: find.text(text),
+    );
+    List<String> marks(String sentence) => [
+      for (final text in const [
+        'Removed by a new device',
+        'Left before you looked',
+        'Review',
+        'Got it',
+      ])
+        if (inRow(sentence, text).evaluate().isNotEmpty) text,
     ];
 
-    test(
-      'told, the app started anew: its band is there; closed, it stays gone',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        await backend.add(box3, 'machine', _mid3, 'box3');
-        final first = await launch();
-        await backend.removeBy(b64e(box2.pub), box3);
-        await first.deviceLog!.refresh();
-        await settle();
-        expect(shown(first), [b64e(box2.pub)]);
+    void expectNoMarks(String a, String b) =>
+        expect([...marks(a), ...marks(b)], isEmpty);
 
-        final second = await restart(first);
-        expect(shown(second), [b64e(box2.pub)]);
-        expect(second.deviceRemovals.single.signerLabel, 'box3');
+    Finder rowOf(E2eeIdentity id) =>
+        find.byKey(ValueKey('account-device-${b64e(id.pub)}'));
+    bool isNew(E2eeIdentity id) => find
+        .descendant(of: rowOf(id), matching: find.text('New'))
+        .evaluate()
+        .isNotEmpty;
 
-        second.dismissDeviceRemoval(b64e(box2.pub));
-        await settle();
-        expect(shown(second), isEmpty);
-        final third = await restart(second);
-        expect(shown(third), isEmpty);
-      },
-    );
-
-    test('removed while the app was closed: on the band at the next opening, and the one after', () async {
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      final first = await launch();
-      first.dispose();
-      apps.remove(first);
-      await backend.removeBy(b64e(box2.pub), box3);
-      final second = await launch();
-      expect(shown(second), [b64e(box2.pub)]);
-      final third = await restart(second);
-      expect(shown(third), [b64e(box2.pub)]);
-    });
-
-    test('a new device nobody had seen, signed out: one band, over a restart too, and none after its Got it', () async {
-      final first = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await first.deviceLog!.refresh();
-      await backend.removeBy(b64e(box2.pub), box2);
-      await first.deviceLog!.refresh();
-      await settle();
-      expect(first.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
-      expect(shown(first), isEmpty);
-      final second = await restart(first);
-      expect(second.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
-      expect(shown(second), isEmpty);
-      second.dismissDeparted(b64e(box2.pub));
-      await settle();
-      final third = await restart(second);
-      expect(third.departedDevices, isEmpty);
-      expect(third.deviceRemovals, isEmpty);
-    });
-
-    test('a close that could not be saved does not throw, and the next read does not bring the band back', () async {
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      final app = await launch();
-      await backend.removeBy(b64e(box2.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(shown(app), [b64e(box2.pub)]);
-
-      disk.failDevLogWrites = true;
-      app.dismissDeviceRemoval(b64e(box2.pub));
-      await settle();
-      disk.failDevLogWrites = false;
-      expect(shown(app), isEmpty);
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(
-        (await app.deviceLog!.list()).removed.map((r) => r.pub),
-        contains(b64e(box2.pub)),
-      );
-      expect(shown(app), [b64e(box3.pub)]);
-    });
-
-    test(
-      'one this phone removed brings no band, also after a restart',
-      () async {
-        await backend.add(box2, 'machine', _mid2, 'box2');
-        final first = await launch();
-        expect(await first.removeDevice(b64e(box2.pub)), isNull);
-        await first.deviceLog!.refresh();
-        await settle();
-        expect(first.deviceRemovals, isEmpty);
-        final second = await restart(first);
-        expect(second.deviceRemovals, isEmpty);
-      },
-    );
-
-    test('more than the file keeps: the newest are kept over a restart, the oldest first out', () async {
-      final boxes = [
-        for (var i = 0; i < 34; i++)
-          await E2eeIdentity.fromSeed(List.filled(32, 10 + i)),
-      ];
-      for (final (i, b) in boxes.indexed) {
-        await backend.add(b, 'viewer', '', 'phone $i');
-      }
-      final first = await launch();
-      for (final b in boxes.skip(1)) {
-        await backend.removeBy(b64e(b.pub), boxes.first);
-      }
-      await first.deviceLog!.refresh();
-      await settle();
-      // The band counts the one pushed out too.
-      expect(first.deviceRemovals, hasLength(32));
-      expect(first.deviceRemovalsOver, 1);
-      final second = await restart(first);
-      expect(second.deviceRemovals.map((r) => r.label), [
-        for (var i = 2; i < 34; i++) 'phone $i',
-      ]);
-      expect(second.deviceRemovalsOver, 1);
-      // Each one closed, the count is what is left: still a band, also after a restart.
-      for (final r in [...second.deviceRemovals]) {
-        second.dismissDeviceRemoval(r.pub);
-      }
-      await settle();
-      expect(NewDeviceBanner.removalsShown(second), isEmpty);
-      expect(second.deviceRemovalsOver, 1);
-      expect(NewDeviceBanner.showing(second), isTrue);
-      final third = await restart(second);
-      expect(third.deviceRemovals, isEmpty);
-      expect(third.deviceRemovalsOver, 1);
-      expect(NewDeviceBanner.showing(third), isTrue);
-      // Closed while it cannot be saved: the next read does not bring it back.
-      disk.failDevLogWrites = true;
-      third.dismissDeviceRemovalsOver();
-      await settle();
-      disk.failDevLogWrites = false;
-      await third.deviceLog!.refresh();
-      await settle();
-      expect(NewDeviceBanner.showing(third), isFalse);
-      third.dismissDeviceRemovalsOver();
-      await settle();
-      final fourth = await restart(third);
-      expect(fourth.deviceRemovalsOver, 0);
-      expect(NewDeviceBanner.showing(fourth), isFalse);
-    });
-
-    test('a red removal is the last to leave the list', () async {
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      final first = await launch();
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await first.deviceLog!.refresh();
-      // box3, new here, takes box2 out: red.
-      await backend.removeBy(b64e(box2.pub), box3);
-      // Then 32 new ones join and sign themselves out, each told by its departed band.
-      for (var i = 0; i < 32; i++) {
-        final b = await E2eeIdentity.fromSeed(List.filled(32, 60 + i));
-        await backend.add(b, 'viewer', '', 'phone $i');
-        await backend.removeBy(b64e(b.pub), b);
-      }
-      await first.deviceLog!.refresh();
-      await settle();
-      List<(String, bool)> red(AppNotifier app) => [
-        for (final r in NewDeviceBanner.removalsShown(app)) (r.pub, r.red),
-      ];
-      expect(red(first), [(b64e(box2.pub), true)]);
-      final second = await restart(first);
-      expect(red(second), [(b64e(box2.pub), true)]);
-    });
-
-    for (final more in [32, 70]) {
-      test(
-        'a red removal stays red when its new signer signs out and $more more come and go',
-        () async {
+    testWidgets(
+      'a new device: nothing over the app; New on its row over visits and a restart, until It’s mine',
+      (tester) async {
+        final first = await open(tester);
+        await then(tester, first, () async {
           await backend.add(box2, 'machine', _mid2, 'box2');
-          final first = await launch();
+          await backend.add(box3, 'machine', _mid3, 'box3');
+        });
+        expectQuiet(tester);
+        await openDevices(tester, first);
+        expect((isNew(box2), isNew(box3)), (true, true));
+
+        final second = await open(tester, from: first);
+        expectQuiet(tester);
+        await openDevices(tester, second);
+        expect((isNew(box2), isNew(box3)), (true, true));
+        await tap(tester, rowOf(box2));
+        await tap(tester, find.byKey(const Key('device-detail-mine')));
+        expect((isNew(box2), isNew(box3)), (false, true));
+
+        final third = await open(tester, from: second);
+        await openDevices(tester, third);
+        expect((isNew(box2), isNew(box3)), (false, true));
+      },
+    );
+
+    testWidgets('an It’s mine that cannot be saved: it is still New', (
+      tester,
+    ) async {
+      final app = await open(tester);
+      await then(
+        tester,
+        app,
+        () => backend.add(box2, 'machine', _mid2, 'box2'),
+      );
+      await openDevices(tester, app);
+      await tap(tester, rowOf(box2));
+      disk.failDevLogWrites = true;
+      await tap(tester, find.byKey(const Key('device-detail-mine')));
+      expect(tester.takeException(), isNull);
+      expect(isNew(box2), isTrue);
+    });
+
+    testWidgets(
+      'removed by a new device: nothing over the app; red in the History over a restart, also once that device is known, until its Got it; Review opens that device',
+      (tester) async {
+        await tester.runAsync(
+          () => backend.add(box2, 'machine', _mid2, 'box2'),
+        );
+        final first = await open(tester);
+        await then(tester, first, () async {
           await backend.add(box3, 'machine', _mid3, 'box3');
           await first.deviceLog!.refresh();
-          // box3, new here, takes box2 out and then signs itself out: still the device nobody looked at.
           await backend.removeBy(b64e(box2.pub), box3);
-          await backend.removeBy(b64e(box3.pub), box3);
-          for (var i = 0; i < more; i++) {
-            final b = await E2eeIdentity.fromSeed(List.filled(32, 100 + i));
-            await backend.add(b, 'viewer', '', 'phone $i');
-            await backend.removeBy(b64e(b.pub), b);
-          }
-          await first.deviceLog!.refresh();
-          await settle();
-          List<(String, bool)> red(AppNotifier app) => [
-            for (final r in NewDeviceBanner.removalsShown(app))
-              if (r.pub == b64e(box2.pub)) (r.pub, r.red),
-          ];
-          expect(red(first), [(b64e(box2.pub), true)]);
-          final second = await restart(first);
-          expect(red(second), [(b64e(box2.pub), true)]);
-        },
-      );
-    }
+        });
+        expectQuiet(tester);
+        const removal = 'box2 removed by box3';
+        const all = ['Removed by a new device', 'Review', 'Got it'];
+        await openHistory(tester, first);
+        expect(marks(removal), all);
+        final flag = inRow(removal, 'Removed by a new device');
+        expect(
+          tester.widget<Text>(flag).style!.color,
+          Tty.of(tester.element(flag)).red,
+        );
+        await tap(tester, inRow(removal, 'Review'));
+        expect(find.text(fingerprint(box3.pub)), findsOneWidget);
+        await tap(tester, find.byKey(const Key('device-detail-mine')));
+        expect(marks(removal), all);
 
-    test('each band keeps its own closing, also when it cannot be saved', () async {
-      final app = await launch();
-      await backend.add(box2, 'machine', _mid2, 'box2');
-      await backend.add(box3, 'machine', _mid3, 'box3');
-      await app.deviceLog!.refresh();
-      // box3, new, takes box2 out, new too: a departed band and a removal band.
-      await backend.removeBy(b64e(box2.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(app.departedDevices.map((d) => d.pub), [b64e(box2.pub)]);
-      expect(shown(app), [b64e(box2.pub)]);
+        final second = await open(tester, from: first);
+        expectQuiet(tester);
+        await openHistory(tester, second);
+        expect(marks(removal), all);
+        await tap(tester, inRow(removal, 'Got it'));
+        expect(marks(removal), isEmpty);
+        final third = await open(tester, from: second);
+        await openHistory(tester, third);
+        expect(marks(removal), isEmpty);
+      },
+    );
 
-      disk.failDevLogWrites = true;
-      app.dismissDeviceRemoval(b64e(box2.pub));
-      await settle();
-      disk.failDevLogWrites = false;
-      // The next read leaves the departed band as the file has it.
-      await backend.removeBy(b64e(box3.pub), box3);
-      await app.deviceLog!.refresh();
-      await settle();
-      expect(app.departedDevices.map((d) => d.pub), contains(b64e(box2.pub)));
-      expect(shown(app), isNot(contains(b64e(box2.pub))));
-    });
+    testWidgets(
+      'removed by a known device, or signed out: only a row of the History',
+      (tester) async {
+        final evil = (await tester.runAsync(
+          () => E2eeIdentity.fromSeed(List.filled(32, 9)),
+        ))!;
+        await tester.runAsync(() async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await backend.add(evil, 'viewer', '', 'evil');
+        });
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.removeBy(b64e(box2.pub), box3);
+          await backend.removeBy(b64e(evil.pub), evil);
+        });
+        expectQuiet(tester);
+        await openHistory(tester, app);
+        expect(marks('box2 removed by box3'), isEmpty);
+        expect(marks('evil signed out'), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'a new one removed here: it did not leave before anyone looked',
+      (tester) async {
+        final app = await open(tester);
+        await then(
+          tester,
+          app,
+          () => backend.add(box3, 'machine', _mid3, 'box3'),
+        );
+        await openDevices(tester, app);
+        await tap(tester, rowOf(box3));
+        await tap(tester, find.byKey(const Key('device-detail-remove')));
+        await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+        expect(backend.state.active[b64e(box3.pub)], isNull);
+        await tap(tester, find.byKey(const Key('account-devices-history')));
+        expectNoMarks("box3 removed by Pat's phone", 'box3 added');
+      },
+    );
+
+    testWidgets(
+      'joined and left before anyone looked: nothing over the app; flagged on both rows over a restart, until Got it; an It’s mine on its open page is not that',
+      (tester) async {
+        final first = await open(tester);
+        await then(
+          tester,
+          first,
+          () => backend.add(box3, 'machine', _mid3, 'box3'),
+        );
+        await openDevices(tester, first);
+        await tap(tester, rowOf(box3));
+        await then(tester, first, () => backend.removeBy(b64e(box3.pub), box3));
+        await tap(tester, find.byKey(const Key('device-detail-mine')));
+
+        final second = await open(tester, from: first);
+        expectQuiet(tester);
+        await openHistory(tester, second);
+        const left = 'box3 signed out', joined = 'box3 added';
+        expect(marks(left), ['Left before you looked', 'Got it']);
+        expect(marks(joined), ['Left before you looked']);
+        await tap(tester, inRow(left, 'Got it'));
+        expectNoMarks(left, joined);
+        final third = await open(tester, from: second);
+        await openHistory(tester, third);
+        expectNoMarks(left, joined);
+      },
+    );
+
+    testWidgets(
+      'both at once: both flags, one Got it for both, gone at once while the backend is slow',
+      (tester) async {
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+          await app.deviceLog!.refresh();
+          await backend.removeBy(b64e(box2.pub), box3);
+        });
+        await openHistory(tester, app);
+        const removal = 'box2 removed by box3';
+        expect(marks(removal), [
+          'Removed by a new device',
+          'Left before you looked',
+          'Review',
+          'Got it',
+        ]);
+        backend.fetchGate = Completer<void>();
+        await tester.ensureVisible(inRow(removal, 'Got it'));
+        await tester.pump();
+        await tester.tap(inRow(removal, 'Got it'));
+        await tester.pump();
+        expectNoMarks(removal, 'box2 added');
+        backend.fetchGate!.complete();
+        backend.fetchGate = null;
+        await turn(tester);
+        expectNoMarks(removal, 'box2 added');
+        final again = await open(tester, from: app);
+        await openHistory(tester, again);
+        expectNoMarks(removal, 'box2 added');
+      },
+    );
+
+    testWidgets(
+      'a frozen list: nothing over the app; the page says it and Review settles it',
+      (tester) async {
+        await tester.runAsync(
+          () => backend.add(box2, 'machine', _mid2, 'box2'),
+        );
+        final first = await open(tester);
+        // The backend serves another history from here on.
+        final other = _Backend();
+        await during(tester, () async {
+          await other.add(box3, 'machine', _mid3, 'box3');
+          await other.add(box2, 'machine', _mid2, 'box2');
+          final me = await first.viewer.keys.identity();
+          await other.add(me, 'viewer', '', 'phone');
+        });
+        final mine = [...backend.entries];
+        backend.entries
+          ..clear()
+          ..addAll(other.entries);
+        backend.state = other.state;
+        await then(tester, first, () async {
+          await backend.add(
+            await E2eeIdentity.fromSeed(List.filled(32, 9)),
+            'viewer',
+            '',
+            'evil',
+          );
+        });
+        expect(mine, isNot(backend.entries));
+        expect(first.deviceListNeedsReview, isTrue);
+        expectQuiet(tester);
+        await openDevices(tester, first);
+        await tap(tester, find.text('The device list froze'));
+        await tap(tester, find.text('Trust again').last);
+        expect(find.text('The device list froze'), findsNothing);
+        expect(first.deviceListNeedsReview, isFalse);
+        expect((isNew(box3), rowOf(box2).evaluate().length), (true, 1));
+      },
+    );
+
+    testWidgets(
+      'a time no calendar has: the pages are drawn, with their marks',
+      (tester) async {
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(
+            box3,
+            'machine',
+            _mid3,
+            'box3',
+            at: 9007199254740991,
+          );
+          await app.deviceLog!.refresh();
+          await backend.removeBy(b64e(box2.pub), box3, at: 9007199254740991);
+        });
+        await openDevices(tester, app);
+        expect(isNew(box3), isTrue);
+        await tap(tester, rowOf(box3));
+        expect(find.text(fingerprint(box3.pub)), findsOneWidget);
+        expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+        Navigator.of(tester.element(find.byType(DeviceDetailPage))).pop();
+        await turn(tester);
+        await tap(tester, find.byKey(const Key('account-devices-history')));
+        expect(marks('box2 removed by box3'), [
+          'Removed by a new device',
+          'Left before you looked',
+          'Review',
+          'Got it',
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'this phone removed by another device: signed out, with its words',
+      (tester) async {
+        await tester.runAsync(
+          () => backend.add(box2, 'machine', _mid2, 'box2'),
+        );
+        final app = await open(tester);
+        await then(tester, app, () async {
+          final me = await app.viewer.keys.identity();
+          await backend.removeBy(b64e(me.pub), box2);
+        });
+        expect(app.status, AppStatus.unauthenticated);
+        expect(app.signedOutReason, contains('removed'));
+      },
+    );
   });
 }

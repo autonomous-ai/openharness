@@ -75,9 +75,11 @@ function cursorAssistantText(rawText: string): string | null {
 }
 
 export function cursorUserText(rawText: string): string | null {
-  const wrapped = /^\s*<timestamp>[\s\S]*?<\/timestamp>\s*<user_query>\s*([\s\S]*?)\s*<\/user_query>\s*$/.exec(rawText)
-  if (wrapped) return wrapped[1].trim()
-  return rawText.trim() || null
+  const text = rawText.trim()
+  const end = '</user_query>'
+  // The query ends where the text does: a closing tag before that is the person's own.
+  const head = text.endsWith(end) ? /^<timestamp>[\s\S]*?<\/timestamp>\s*<user_query>/.exec(text)?.[0] : undefined
+  return head === undefined ? text || null : text.slice(head.length, -end.length).trim()
 }
 
 function taskInput(value: unknown): JsonObject {

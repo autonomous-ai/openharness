@@ -752,7 +752,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     // may send them (a device, an agent's own CLI and a guest may not), as only it may change a permission.
     let launchArgs: string[] | undefined
     if (payload.launchArgs !== undefined) {
-      if (!asker.ownerApp) { reply({ error: 'INVALID_LAUNCH_ARGS', detail: 'Launch flags can only be changed from your own Harness app.' }); return }
+      if (!asker.ownerApp) { reply({ error: 'INVALID_LAUNCH_ARGS', detail: 'Only its owner can change launch flags, in Tim.' }); return }
       // A harness a bad flag left stopped is in the stopped store, not the registry: the way back is to resume it.
       const known = byAgent(target) ?? stoppedAgent(target)
       if (typeof payload.launchArgs !== 'string') {

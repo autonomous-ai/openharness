@@ -257,7 +257,7 @@ void main() {
       'codeUrl': 'https://claude.com/cai/oauth/authorize?redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback',
     };
     await _tap(tester, find.text('Sign in'));
-    expect(find.text('Update Harness on this phone.'), findsOneWidget);
+    expect(find.text('Update Tim on this phone.'), findsOneWidget);
     expect(launches(), 0);
     await _tap(tester, find.text('Close'));
     await rig.end(tester);

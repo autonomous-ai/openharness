@@ -54,7 +54,7 @@ function controlClient(version: TmuxVersion, meta = '$1|@1|1|80|24|80|24|0|0|0|1
     },
   })
   vi.mocked(execFile).mockImplementation(((...args: unknown[]) => {
-    (args.at(-1) as (error: null, stdout: Buffer) => void)(null, Buffer.from(`${meta}|10:1\n`))
+    (args.at(-1) as (error: null, stdout: string, stderr: string) => void)(null, `${meta}|10:1\n`, '')
     return child
   }) as typeof execFile)
   vi.mocked(spawn).mockImplementation(() => {
@@ -76,7 +76,7 @@ async function open(size = { cols: 80, rows: 24 }, readOnly = false) {
 
 describe('the terminal on an older tmux', () => {
   it.each([
-    [{ major: 3, minor: 2 }, ['-C', 'attach-session', '-f', 'ignore-size', '-t', '%1']],
+    [{ major: 3, minor: 2 }, ['-C', '-N', 'attach-session', '-f', 'ignore-size', '-t', '%1']],
     // Before client flags the control client never sets a size of its own, and counts for none.
     [{ major: 3, minor: 1 }, ['-C', 'attach-session', '-t', '%1']],
     [{ major: 2, minor: 8 }, ['-C', 'attach-session', '-t', '%1']],

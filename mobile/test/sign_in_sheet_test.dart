@@ -240,7 +240,7 @@ void main() {
         };
       await newer.show(tester);
       expect(newer.opened, isEmpty);
-      expect(find.text('Update Harness on this phone.'), findsOneWidget);
+      expect(find.text('Update Tim on this phone.'), findsOneWidget);
       await unmount(tester);
     },
   );
@@ -423,7 +423,7 @@ void main() {
       // Updating this phone ends the app, and the sheet with it.
       await fails(
         {'error': 'PAGE_NEWER'},
-        'Update Harness on this phone.',
+        'Update Tim on this phone.',
         again: false,
       );
       await fails({

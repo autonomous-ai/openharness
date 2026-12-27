@@ -1838,6 +1838,13 @@ export class TerminalStreamManager {
     await Promise.all(streams.map((state) => this.retargetStream(state, target)))
   }
 
+  /** End [agentId]'s streams on [runtime]: that pane is another agent's. */
+  async end(agentId: string, runtime: TerminalRuntimeRef): Promise<void> {
+    const placementKey = terminalPlacementKey(runtime)
+    await Promise.all([...this.streams.values()].filter((state) => state.agentId === agentId && state.placementKey === placementKey)
+      .map((state) => this.closeStream(state, 'TERMINAL_RUNTIME_UNAVAILABLE', true)))
+  }
+
   private async retargetStream(state: ActiveStream, target: RegisteredSession | null): Promise<void> {
     if (!target) {
       await this.closeStream(state, 'the agent is no longer registered', true)

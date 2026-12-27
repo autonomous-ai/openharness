@@ -3759,6 +3759,32 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).not.toHaveBeenCalled()
     })
 
+    // Whether to resume a long idle conversation (#6257): no turn runs, its Esc resumes, and so does a second Ctrl-C. A turn
+    // the restart cut short may read open by the record.
+    it.each([['80x24', false], ['80x9', false], ['ctrl-c-2.1.358-80x24', false], ['80x24', true]])('presses nothing at two quick Stops on the question on resuming (%s, its record open: %s)', async (size, open) => {
+      const t = stopping('claude', shot('claude', `idle-resume-${size.startsWith('ctrl') ? size : `2.1.358-${size}`}.txt`))
+      if (open) t.controller.setTurnOpen('s1', true)
+      await Promise.all([t.stop(), t.stop()])
+      expect(t.keys).toEqual([])
+    })
+
+    // The old conversation stands right over it, its last words those of an agent at work or of another dialog.
+    describe.each(['80x24', '80x9', '28x60'])('on that question at %s, under words of the conversation', (size) => {
+      it.each([
+        ['  Still running: 2 background tasks.'], ['  The row now says goal active.'], ['✻ Waiting for 1 background agent to finish'], ['✻ Working… (esc to interrupt)'],
+        ['  Do you want to proceed?'], ['❯ Do you want to proceed?'], ['  Do you want to proceed?', '  ❯ 1. Yes', '    2. No'], ['  Enter to confirm · Esc to cancel'],
+      ])('presses nothing, and it is still that question: %s', async (...said) => {
+        const rows = shot('claude', `idle-resume-2.1.358-${size}.txt`).split('\n'), rule = rows.findLastIndex((row) => row.includes('────'))
+        const over = [...rows.slice(0, rule - 1), ...said, '', ...rows.slice(rule)].join('\n')
+        expect(await readInlineScreen(session('claude'), over)).toMatchObject({ messageHold: 'resume_open', question: { rows: [{ label: 'Resume' }, { label: 'Start a new conversation' }] } })
+        const t = stopping('claude', over)
+        await Promise.all([t.stop(), t.stop()])
+        t.controller.setTurnOpen('s1', true)
+        await t.stop()
+        expect(t.keys).toEqual([])
+      })
+    })
+
     it.each([
       ['claude', 'words in the box', claude('stop-draft'), claude('stop-draft-ended')],
       ['agy', 'words in the box', agy('working-draft-80x24'), agy('stopped-draft-80x24')],
@@ -3797,12 +3823,41 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       }
     })
 
+    // The plan waits undrawn (#6222), and Esc turns it down. Made from the capture: the last row at the edge is a turn's before.
+    it.each([['as it is drawn', false], ['under a row of the turn before', true]])('ends the turn at a plan behind words, %s', async (_what, before) => {
+      const rows = shot('claude', 'draft-plan-effort-2.1.358-80x24.txt').split('\n'), at = rows.findIndex((row) => row.includes('Claude has a question'))
+      expect(at).toBeGreaterThan(2)
+      const drawn = before ? rows.with(at - 2, '\u001b[38;5;246m✻\u001b[39m \u001b[38;5;246mCooked for 3s\u001b[39m') : rows
+      const t = stopping('claude', drawn.join('\n'), (pane, _key, controller) => { pane.screen = claude('stop-draft-plan-ended'); controller.onTurnEnded('s1', false, true) })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
     // Made from the capture: the answer ends with the form's last row, in a colour as a code span is.
     it('presses nothing at rest under an answer that ends with that form\'s words', async () => {
       const said = '  \u001b[38;5;153mSend or clear your message to answer · ctrl+s to stash · esc to decline\u001b[39m'
       const rows = claude('stop-draft-ended').split('\n'), t = stopping('claude', rows.with(rows.findLastIndex((row) => row.includes('Interrupted')) + 1, said).join('\n'))
       expect(await t.stop()).toBe(true)
       expect(t.keys).toEqual([])
+    })
+
+    it.each(['notice-2.1.358-80x24', 'notice-2.1.358-44x24', 'band-2.1.358-80x24'])('ends a turn whose view is scrolled up over words, more rows under it: %s', async (name) => {
+      const t = stopping('claude', shot('claude', `stop-scrolled-draft-${name}.txt`), (pane, _key, controller) => {
+        pane.screen = claude('stop-scrolled-draft-ended'); controller.onTurnEnded('s1', false, true)
+      })
+      t.controller.setTurnOpen('s1', true)
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it.each(['44x24', '32x24'])('presses nothing at rest over words, a hint cut on the row under the last turn, at %s', async (size) => {
+      const t = stopping('claude', shot('claude', `stop-idle-draft-hint-2.1.358-${size}.txt`))
+      expect(await t.stop()).toBe(true)
+      expect(t.keys).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
     })
 
     // Made from the captures. The engine wrote no line of the end: the sign of the turn is gone from where its screen drew it.
@@ -3835,6 +3890,16 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         t.controller.setTurnOpen('s1', true)
         expect(await t.stop()).toBe(true)
         expect(t.keys).toEqual(['Escape'])
+        expect(t.onError).not.toHaveBeenCalled()
+      })
+
+      // Over words the turn shows as soon as the form is closed, and the next key ends it.
+      it('it is over once a form over words is closed and its turn stopped, its footer with no room', async () => {
+        const [form, closed, over] = ['', '-closed', '-ended'].map((step) => shot('claude', `stop-narrow-form${step}-2.1.358-44x24.txt`))
+        const t = stopping('claude', form!, (pane) => { pane.screen = t.keys.length === 1 ? closed! : over! })
+        t.controller.setTurnOpen('s1', true)
+        expect(await t.stop()).toBe(true)
+        expect(t.keys).toEqual(['Escape', 'Escape'])
         expect(t.onError).not.toHaveBeenCalled()
       })
 
@@ -5505,11 +5570,11 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   })
 
   describe('while a cancel presses its key', () => {
-    const pressing = (over: { validateRuntime?: () => Promise<boolean>; inject?: (text: string) => Promise<boolean>; key?: () => Promise<boolean> } = {}) => {
+    const pressing = (over: { validateRuntime?: () => Promise<boolean>; terminalGone?: () => Promise<boolean>; inject?: (text: string) => Promise<boolean>; key?: () => Promise<boolean> } = {}) => {
       let pressed!: (ok: boolean) => void
       const typed: string[] = [], said: Record<string, string[]> = {}, onError = vi.fn()
       const controller = new SessionInputController(untilStopped({ readScreen: readInlineScreen, submission: inlineSubmission,
-        getSession: () => session('claude'), validateRuntime: over.validateRuntime ?? (async () => true),
+        getSession: () => session('claude'), validateRuntime: over.validateRuntime ?? (async () => true), terminalGone: over.terminalGone,
         inject: async (_id, text) => { typed.push(text); return over.inject ? over.inject(text) : true },
         sendKey: (_id, key) => key === 'Escape' ? over.key?.() ?? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true),
         onError }))
@@ -5561,6 +5626,28 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(t.typed).toEqual(['one', 'two', 'three'])
       t.controller.forget('s1')
+    })
+
+    // A terminal that doesn't answer has no engine to see, and may have one: its turn is not told as over.
+    it.each<[string, () => Promise<boolean>]>([
+      ['says neither', async () => false],
+      ['still doesn\'t answer', () => new Promise(() => {})],
+    ])('a Stop of an agent whose terminal %s says that it did not reach it, and ends no turn', async (_, terminalGone) => {
+      vi.useFakeTimers()
+      const over = vi.fn()
+      const t = pressing({ validateRuntime: async () => false, terminalGone })
+      const app = t.controller.cancel('s1', over)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(await app).toBe(false)
+      expect(t.onError.mock.calls).toEqual([['s1', 'Stop did not reach this agent.']])
+      const device = expect(t.controller.cancelConfirmed('s1', over)).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(2_000)
+      await device
+      expect(over).not.toHaveBeenCalled()
+      const gone = pressing({ validateRuntime: async () => false, terminalGone: async () => true })
+      expect(await gone.controller.cancel('s1', over)).toBe(true)
+      expect(gone.onError).toHaveBeenCalledWith('s1', 'This agent process is no longer running.')
+      expect(over).toHaveBeenCalledOnce()
     })
 
     it('reports gone processes and forgotten agents, and lets held messages continue after a failed key', async () => {
@@ -6939,7 +7026,7 @@ describe('a message the app gave an id', () => {
   })
 
   // The app lets the refusal's line go once that question closes, so it hears that one is why (#6124).
-  it.each<[MessageHold, boolean]>([['permission_open', true], ['question_open', true], ['menu_open', false], ['trust_open', false], ['screen_unreadable', false]])(
+  it.each<[MessageHold, boolean]>([['permission_open', true], ['question_open', true], ['resume_open', true], ['menu_open', false], ['trust_open', false], ['screen_unreadable', false]])(
     'refused at %s, once, it says whether an open question is why: %s', async (hold, asked) => {
       const t = setup('claude', { inject: async () => terminalActionNotStarted(hold) })
       t.send()
@@ -7675,6 +7762,18 @@ describe('a message the app gave an id', () => {
           expect([first.said, second.said]).toEqual([[['sent'], ['prompt_mismatch']], [['prompt_mismatch']]])
           t.controller.forget('s1')
         })
+      })
+
+      // What an IDE has open stands before the draft, and in no prompt (#6246).
+      it.each<[string, string[]]>([
+        ['one row', ['[⧉ In a.md] half a thought']],
+        ['the label over two rows', ['[⧉ In made-up-qua…henate', 'd-name.md] half a thought']],
+      ])('it is sent beside the label of what an IDE has open: %s', async (_drawn, rows) => {
+        for (const content of [box, 'ok, go']) {
+          expect(await beganOver('claude', boxed.claude(...rows), content, `half a thought${content}`)).toEqual([['sent'], ['prompt_mismatch']])
+        }
+        expect(await beganOver('claude', boxed.claude(...rows, 'and more'), box, `half a thought${box}`)).toEqual([['prompt_mismatch']])
+        expect(await beganOver('claude', boxed.claude(...rows), box, `${rows.join('')}${box}`)).toEqual([['sent'], ['prompt_mismatch']])
       })
 
       it('a short one inside Claude Code\'s marks around a paste is sent', async () => {

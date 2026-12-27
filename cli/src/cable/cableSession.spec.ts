@@ -15607,7 +15607,7 @@ describe('what the dial cannot do for an agent', () => {
   })
 
   // #5598: the router refused them (B's agent, with the fleet failing), and the dial was told nothing: words, a Stop or
-  // an answer read as sent. The router's refusal is told as its agent not answering.
+  // an answer read as sent. The router's refusal is told as its agent not answering, or not stopped (#6216).
   it('a refused turn.send, turn.stop or answer is told as a toast naming its agent; one taken is not', async () => {
     const sendTurn = vi.fn((): SendOutcome => ({ ok: false, machine: 'office-imac', reason: 'unreachable' }))
     const stopTurn = vi.fn(() => false)
@@ -15621,7 +15621,7 @@ describe('what the dial cannot do for an agent', () => {
       await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
       port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
       await vi.waitFor(() => expect(toasts(port)).toHaveLength(3))
-      expect(toasts(port)).toEqual(Array(3).fill({ t: 'toast', text: 'Not sent: Device firm… did not answer.' }))
+      expect(toasts(port)).toEqual(['Not sent: Device firm… did not answer.', "Device firm… didn't stop.", 'Not sent: Device firm… did not answer.'].map((text) => ({ t: 'toast', text })))
       sendTurn.mockReturnValue({ ok: true }); stopTurn.mockReturnValue(true); answer.mockReturnValue(true)
       port.say({ t: 'turn.send', agentId: 'a2', text: 'hi' })
       port.say({ t: 'turn.stop', agentId: 'a2' })
@@ -15644,7 +15644,7 @@ describe('what the dial cannot do for an agent', () => {
       await vi.waitFor(() => expect(toasts(port)).toHaveLength(1))
       port.say({ t: 'answer', agentId: 'a2', requestId: 'q1', answers: { k: 'yes' } })
       await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
-      expect(toasts(port)).toEqual(Array(2).fill({ t: 'toast', text: 'Not sent: Device firm… did not answer.' }))
+      expect(toasts(port)).toEqual(["Device firm… didn't stop.", 'Not sent: Device firm… did not answer.'].map((text) => ({ t: 'toast', text })))
     } finally { await session.stop() }
   })
 
@@ -15666,7 +15666,7 @@ describe('what the dial cannot do for an agent', () => {
       await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledOnce())
       expect(toasts(port)).toEqual([])
       for (const answer of failed) answer(false)
-      await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast', text: 'Not sent: Device firm… did not answer.' }]))
+      await vi.waitFor(() => expect(toasts(port)).toEqual([{ t: 'toast', text: "Device firm… didn't stop." }]))
       // The next press is a fresh one. One that stops the turn has the last word, whichever answers first.
       const [first, second] = await press(2)
       second!(true); await settle(); first!(false); await settle()
@@ -15741,7 +15741,7 @@ describe('what the dial cannot do for an agent', () => {
       port.say({ t: 'turn.stop', agentId: 'unlisted' })
       await vi.waitFor(() => expect(toasts(port)).toHaveLength(2))
       expect(toasts(port)).toEqual([
-        { t: 'toast', text: 'Not sent: Device firm… did not answer.' },
+        { t: 'toast', text: "Device firm… didn't stop." },
         { t: 'toast', text: 'Not sent: Tim refused it.' },
       ])
     } finally { await session.stop() }

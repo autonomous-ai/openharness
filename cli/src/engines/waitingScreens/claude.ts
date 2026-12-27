@@ -74,6 +74,13 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     outcome: { read: 'sign_in', captures: sizes('sign-in', '2.1.347', ['100x30', '80x24', '60x20']) },
   },
   {
+    id: 'first-run-theme',
+    since: '2.1.358',
+    sources: [],
+    words: ['Choose the text style that looks best with your terminal'],
+    outcome: { read: 'sign_in', captures: sizes('first-run-theme', '2.1.358', ['220x50', '80x24', '28x60']) },
+  },
+  {
     id: 'account',
     since: '2.1.339',
     sources: ['2.1.339:83e979b7'],
@@ -152,8 +159,16 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     id: 'costly-resume-warning',
     since: '2.1.304',
     sources: [],
-    words: ['Continue this conversation?'],
+    // The second is 2.1.358's, read as a question: the next entry.
+    words: ['Continue this conversation?', 'Resume this conversation?'],
     outcome: { read: 'resume', fromSource: FROM_SOURCE, captures: [fromSource('resume')] },
+  },
+  {
+    id: 'resume-idle-conversation',
+    since: '2.1.358',
+    sources: [],
+    words: ['Resume this conversation?'],
+    outcome: { read: 'question', captures: sizes('idle-resume', '2.1.358', ['220x50', '80x24', '80x5', '28x60']) },
   },
   // The model-consent dialog. The trial-ended menu, its sibling in the same strings, reads as a question: trial-ended.
   {
@@ -276,10 +291,36 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
       'permission-2.1.358-40x24', 'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24',
       // With a notice on the row over the box (#6218).
       'permission-effort-2.1.358-80x24', 'permission-effort-2.1.358-50x24', 'permission-effort-2.1.358-40x24', 'permission-effort-2.1.358-30x24',
+      'permission-effort-2.1.358-28x24', 'permission-effort-2.1.358-24x24',
       'question-effort-2.1.358-80x24', 'question-effort-2.1.358-40x24', 'permission-ultracode-2.1.358-80x24', 'permission-ultracode-2.1.358-40x24',
       'permission-notice-2.1.358-80x24', 'permission-notice-2.1.358-40x24', 'permission-tall-2.1.358-80x24',
-      'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24']
+      'permission-notebook-2.1.358-80x24', 'permission-edit-2.1.358-80x13', 'permission-mcp-2.1.358-80x24', 'question-tabs-2.1.358-80x24',
+      // An MCP server's form or URL, whose sentence ends on `esc to decline` (#6222).
+      'form-2.1.358-80x24', 'form-effort-2.1.358-80x24', 'form-effort-2.1.358-64x24', 'form-effort-2.1.358-40x24', 'form-effort-2.1.358-28x24',
+      'url-effort-2.1.358-80x24', 'url-effort-2.1.358-40x24',
+      // A plan it does not draw until the box is empty (#6222).
+      'plan-2.1.358-80x24', 'plan-effort-2.1.358-160x50', 'plan-effort-2.1.358-80x24', 'plan-effort-2.1.358-40x24', 'plan-effort-2.1.358-28x24',
+      'plan-effort-2.1.358-24x24', 'plan-two-rows-2.1.358-80x24', 'plan-queued-2.1.358-80x24', 'plan-long-2.1.358-80x24',
+      'plan-band-2.1.358-80x24', 'plan-band-tall-2.1.358-80x24', 'plan-band-tall-2.1.358-40x24']
       .map((name) => capture(`${ENG}/draft-${name}.txt`, '2.1.358')) },
+  },
+  // A question and a permission in a pane too low for their answers (#6258), told with none of them. Claude Code puts the
+  // words of its `+2 more options` together as it draws them, so its binary holds none to look for, and a permission says
+  // nothing at all: each new version is captured (docs/engines.md).
+  {
+    id: 'question-answers-hidden',
+    since: '2.1.339',
+    sources: [],
+    outcome: { read: 'question', captures: [capture(`${ENG}/question-2opt-2.1.339-60x13.txt`, '2.1.339'),
+      ...sizes('low-question', '2.1.358', ['80x12', '80x10', '80x6', '42x9']), ...sizes('low-question-long', '2.1.358', ['42x39']),
+      ...sizes('low-ticks', '2.1.358', ['80x12', '80x10', '42x12'])] },
+  },
+  {
+    id: 'permission-answers-hidden',
+    since: '2.1.357',
+    sources: [],
+    outcome: { read: 'permission', captures: [...sizes('permission-rows-cut', '2.1.357', ['80x10']),
+      ...sizes('low-permission', '2.1.358', ['80x10', '80x8', '80x6', '42x9'])] },
   },
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
   {

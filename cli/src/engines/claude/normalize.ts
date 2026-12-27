@@ -126,7 +126,7 @@ function isLocalOnlyCommandLine(text: string): boolean {
  * had no user message to lead with.
  */
 function commandPromptText(text: string): string | null {
-  const name = text.match(/<command-name>\s*([^<]*?)\s*<\/command-name>/)?.[1]
+  const name = text.match(/<command-name>([^<]*)<\/command-name>/)?.[1].trim()
   if (!name) return null
   const bare = name.replace(/^\//, '').trim()
   if (!bare || LOCAL_ONLY_COMMANDS.has(bare.toLowerCase())) return null
@@ -405,7 +405,7 @@ function taskNotificationEvent(raw: Record<string, unknown>): Extract<LiveEvent,
 }
 
 /** True for the synthetic line an interrupt leaves behind. It ends a turn; it never starts one. */
-function isInterruptLine(msg: NormalizedMessage): boolean {
+export function isInterruptLine(msg: NormalizedMessage): boolean {
   const text = userTextRaw(msg)
   return text !== null && INTERRUPT_MARKER.test(text)
 }

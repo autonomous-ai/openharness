@@ -1,12 +1,15 @@
 import { execFile, type ExecFileException } from 'node:child_process'
-import { heldPaneFormat } from './nativePaneHold.js'
-import { patientDeadline, patientExec, type ExecDone } from './patientExec.js'
+import { paneStartFormat } from './nativePaneHold.js'
+import { endHeldOutput, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
 import type { TerminalBackend, TerminalBackendPrepared } from './terminalBackend.js'
 import type { AgentEngine } from '../engines/types.js'
 import {
+  PANE_CHANGED,
+  PANE_OUT_OF_REACH,
   TERMINAL_ACTION_SUCCEEDED,
   terminalActionNotStarted,
   terminalActionPossiblyExecuted,
+  terminalActionRejected,
   terminalEnterWithheld,
   type SubmitOptions,
   type TerminalActionResult,
@@ -29,13 +32,15 @@ import {
 } from './terminalTypes.js'
 import { codeOrLength } from './log.js'
 import { inTmuxRoom } from './tmuxControlGate.js'
-import { TMUX_SERVER_FORMAT, tmuxServerIn } from './paneServers.js'
+import { onPaneServer, paneServerFormat, refusedBy, SAY_REFUSED, TMUX_SERVER_FORMAT, tmuxServerIn, tmuxServerRuns } from './paneServers.js'
 import { TmuxControlStream } from './tmuxStream.js'
 import {
+  asksTmux,
   captureTmuxPane,
   cleanPaneTitle,
-  clearPaneRemainOnExit,
   ENGINE_EXIT_PANE_OPTION,
+  heardTmuxServer,
+  isNoTmuxServerError,
   sendKeyToTmux,
   sendLiteralToTmux,
   paneOptionScope,
@@ -43,9 +48,11 @@ import {
   sendToTmux,
   setPaneMouseOn,
   setPaneStyle,
+  tmuxCall,
   tmuxPaneInfo,
   tmuxPanePid,
   tmuxPaneState,
+  tmuxServerKnown,
 } from './tmux.js'
 import { lookupPaneEngineProcess } from './paneEngineProcess.js'
 import { LSTART_MARKER_RE } from './processTable.js'
@@ -67,13 +74,23 @@ import { LEAN_CORE_SCRIPT_ENV } from '../harnessd/protocol.js'
 import { serviceProcessesEnv } from '../harnessd/services.js'
 import { DEFAULT_HOST_THEME, windowStyleOf, type HostTheme } from './hostTheme.js'
 import { machineNames } from './machineNames.js'
-import { adoptLegacyHarnessSessions, isNoTmuxServerError, listTmuxPanes } from './tmuxAgentDiscovery.js'
+import { adoptLegacyHarnessSessions, listTmuxPanes } from './tmuxAgentDiscovery.js'
 import { processAmong, sameProcessIdentity } from './terminalRuntime.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 
 // Every tmux call here: a held event loop must not turn a timeout into a failure, or into an empty
 // answer that reads as a pane that was never made (patientExec.ts).
-const run = patientExec(execFile)
+const run = asksTmux(patientExec(execFile))
+
+/** Why nothing was sent for a pane whose server is not known (paneServers.ts). */
+const NO_SERVER_ON_RECORD = 'the pane has no tmux server on record'
+
+/** What became of a pane on [server] as [other] refused to close it: it ended with its own, once that one runs no more.
+ *  Null when that is its own. */
+function endedWith(server: string, other: string): TerminalActionResult | null {
+  if (other === server) return null
+  return tmuxServerRuns(server, other) ? terminalActionRejected(PANE_OUT_OF_REACH) : TERMINAL_ACTION_SUCCEEDED
+}
 
 /** Test seams for `prepare`: where tmux is looked for (`ensureTmuxOnPath`). */
 export interface TmuxBackendPrepareSeams {
@@ -86,17 +103,17 @@ function legacyActionResult(ok: boolean, operation: string): TerminalActionResul
 }
 
 /**
- * The argv for removing [names] from session [sessionId]'s environment.
+ * The argv for removing [names] from the environment of the session [pane] is in.
  *
  * Exported so a spec can pin the exact command without a tmux server. `-u` REMOVES the variable;
  * the `-e VAR=` form that `respawn-pane` accepts would set it to an empty string instead, and an
  * engine handed an empty base URL does not fall back to its own login — it dials the empty string.
  */
-export function clearEnvArgs(sessionId: string, names: readonly string[]): string[] {
+export function clearEnvArgs(pane: string, names: readonly string[]): string[] {
   const args: string[] = []
   for (const name of names) {
     if (args.length) args.push(';')
-    args.push('set-environment', '-t', sessionId, '-u', name)
+    args.push('set-environment', '-t', pane, '-u', name)
   }
   return args
 }
@@ -164,10 +181,10 @@ export function scriptTarget(label: string | undefined): string | null {
 }
 
 /**
- * The command line that runs a script given on stdin. `source-file` alone does not start a server ("no server
- * running"), so `start-server` comes first; a server it starts takes this as its title, with no value in it.
+ * The command line that runs a script given on stdin. It does not start a server ("no server running"): `start-server`
+ * comes first where one may be, and a server it starts takes this as its title, with no value in it.
  */
-export const SCRIPT_ON_STDIN = ['start-server', ';', 'source-file', '-'] as const
+const SCRIPT_ON_STDIN = ['source-file', '-'] as const
 
 /**
  * Run the tmux command list [args] with none of its words on a command line: every account on the machine
@@ -177,13 +194,16 @@ export const SCRIPT_ON_STDIN = ['start-server', ';', 'source-file', '-'] as cons
  * and with a server running, the short-lived client still showed it to a loop of `ps`. The list goes on stdin,
  * which only its own account can read, and touches no disk, so a crash leaves nothing behind. `source-file -` is
  * tmux 3.1. The deadline is patientExec's, for the same held-loop reason; tmux answers exactly as on argv: a
- * failing command stops the rest of the list, with its message on stderr.
+ * failing command stops the rest of the list, with its message on stderr. [starts]: a server too, where none runs.
  */
-function runScript(args: readonly string[], timeout: number, done: ExecDone): void {
+function runScript(args: readonly string[], timeout: number, starts: boolean, answered: ExecDone): void {
+  tmuxCall((done) => sendScript(args, timeout, starts, done), args, timeout, answered)
+}
+function sendScript(args: readonly string[], timeout: number, starts: boolean, done: ExecDone): void {
   let finished = false
   let cancel = (): void => {}
   // A child this kills for its deadline is reported `killed`, which `create` reads as a timeout.
-  const child = execFile('tmux', [...SCRIPT_ON_STDIN], { encoding: 'utf8' }, (error: ExecFileException | null, stdout: string, stderr: string) => {
+  const child = execFile('tmux', [...(starts ? ['start-server', ';'] : []), ...SCRIPT_ON_STDIN], { encoding: 'utf8' }, (error: ExecFileException | null, stdout: string, stderr: string) => {
     finished = true
     cancel()
     done(error, stdout ?? '', stderr ?? '')
@@ -191,7 +211,12 @@ function runScript(args: readonly string[], timeout: number, done: ExecDone): vo
   // A tmux that cannot be started (ENOENT) closes its stdin; the error is the callback's to report, not a throw.
   child.stdin?.on('error', () => {})
   child.stdin?.end(tmuxScript(args))
-  if (!finished) cancel = patientDeadline(timeout, () => child.kill('SIGTERM'))
+  if (!finished) cancel = patientDeadline(timeout, () => {
+    // Not SIGTERM, on which a tmux client exits 0 (patientExec.ts).
+    child.kill('SIGKILL')
+    // A server that has yet to read of its client holds that one's output open, and with it this answer.
+    endHeldOutput('tmux', child)
+  })
 }
 
 export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
@@ -301,7 +326,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     // with it. Chained into THIS tmux invocation on purpose: an engine can exit in under a
     // millisecond, and a second `set-option` call loses that race — measured, the session was
     // already gone before the follow-up command could reach the server.
-    // Whoever created the pane owns turning this back off; see `clearPaneRemainOnExit`.
+    // Whoever created the pane owns turning this back off; see `releaseHold`.
     args.push(';', 'set-option', scope, ...option, 'remain-on-exit', 'on')
     // An agent's session never has a client attached, so a person's `set -g destroy-unattached on`
     // (in their ~/.tmux.conf, which this server loads) ended every agent the moment it was made, and
@@ -324,12 +349,21 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
       if (request.current?.() === false) return { error: Object.assign(new Error('The harness changed before pane dispatch'), { code: 'HARNESS_CANCELLED' }), stdout: '', stderr: '' }
       try { const prepared = request.onDispatch?.(); if (prepared) await prepared }
       catch (error) { return { error: Object.assign(error instanceof Error ? error : new Error('Pane dispatch could not be committed'), { code: 'HARNESS_CANCELLED' }), stdout: '', stderr: '' } }
-      return new Promise<{ error: ExecError | null; stdout: string; stderr: string }>((resolve) => {
-      if (request.current?.() === false) { resolve({ error: Object.assign(new Error('The harness changed before pane dispatch'), { code: 'HARNESS_CANCELLED' }), stdout: '', stderr: '' }); return }
-      const done: ExecDone = (error, stdout, stderr) => resolve({ error: error as ExecError | null, stdout, stderr })
-      if (variables.length) runScript(args, 5_000, done)
-      else run('tmux', args, { timeout: 5_000 }, done)
+      const make = (starts: boolean) => new Promise<{ error: ExecError | null; stdout: string; stderr: string }>((resolve) => {
+        if (request.current?.() === false) { resolve({ error: Object.assign(new Error('The harness changed before pane dispatch'), { code: 'HARNESS_CANCELLED' }), stdout: '', stderr: '' }); return }
+        const done: ExecDone = (error, stdout, stderr) => resolve({ error: error as ExecError | null, stdout, stderr })
+        const send = (flags: string[]) => run('tmux', [...flags, ...args], { timeout: 5_000 }, done)
+        if (variables.length) runScript(args, 5_000, starts, done)
+        else if (starts) send([])
+        else if (features.neverStart) send(['-N'])
+        // An older tmux cannot be told: its server is asked right before.
+        else run('tmux', ['display-message', '-p', '#{pid}'], { timeout: 2_000 }, (error, stdout, stderr) => { if (error) done(error, stdout, stderr); else send([]) })
       })
+      // `new-session` starts a server where tmux says that none runs, which it says of one that lives too (tmux.ts
+      // `tmuxCall`): with one known, it is told not to, until that one has ended.
+      const known = tmuxServerKnown()
+      const made = await make(!known)
+      return known && !tmuxServerKnown() && made.error && isNoTmuxServerError(made.stderr) ? make(true) : made
     }, features)
     if (result.error) {
       if (result.error.code === 'HARNESS_CANCELLED') return terminalActionNotStarted(result.error.message)
@@ -353,6 +387,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     await setPaneMouseOn(paneId)
     this.styledPanes.set(paneId, style)
     const server = tmuxServerIn(said)
+    heardTmuxServer(server)
     return { state: 'succeeded', dispatch: 'executed', runtime: { backend: 'tmux', paneId }, ...(server ? { server } : {}) }
   }
 
@@ -373,6 +408,9 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
    * in the SAME invocation and for the same reason as in `create`: a respawned engine that dies
    * immediately (a rejected key, a model the grid does not serve) must leave its error on screen
    * instead of taking the pane down with it. Whoever calls this owns turning it back off.
+   *
+   * All of it runs only on the pane's own server, and in a pane started as the request `expects`, in the one tmux command
+   * that asks: the next server gives a pane's number out again. It answers with the server that ran it.
    */
   /**
    * Why [respawn] would refuse this request on this machine's tmux, or null when it would try. Asked by a
@@ -393,10 +431,11 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     const scope = paneOptionScope(features)
     // The engine-exit marker is the pane's, and a respawned pane is a new launch: cleared here, in
     // the same invocation, or the new engine would read as exited the moment it started. A `-p` here
-    // before tmux 3.0 failed the whole list, the respawn with it, so no agent could restart there.
+    // before tmux 3.0 failed the whole list, the respawn with it, so no agent could restart there. Unset, not made
+    // empty: before 3.0 a list inside `if-shell` is refused whole for an empty value.
     const setup = [
       ['set-option', scope, '-t', runtime.paneId, 'remain-on-exit', 'on'],
-      ['set-option', scope, '-t', runtime.paneId, ENGINE_EXIT_PANE_OPTION, ''],
+      ['set-option', scope, '-u', '-t', runtime.paneId, ENGINE_EXIT_PANE_OPTION],
     ]
     const args = ['respawn-pane', '-k']
     if (request.cwd) args.push('-c', request.cwd)
@@ -404,36 +443,42 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     // A respawn replaces the pane's start command, which carries its tag before tmux 3.0 (`create`).
     args.push('-t', runtime.paneId, ...this.ownedCommand(features, this.owner(), request.command))
     const commands = [...setup, args]
-    if (request.expectedHeldToken && !/^[a-f0-9-]{36}$/.test(request.expectedHeldToken)) return terminalActionNotStarted('invalid waiting pane identity')
-    const command = request.expectedHeldToken
-      ? ['if-shell', '-F', '-t', runtime.paneId, heldPaneFormat(request.expectedHeldToken),
-        commands.map(parts => parts.map(tmuxWord).join(' ')).join('; '), 'display-message -p adoption-mismatch']
-      : commands.flatMap((parts, index) => index ? [';', ...parts] : parts)
+    const start = request.expects ? paneStartFormat(request.expects) : undefined
+    if (start === null) return terminalActionNotStarted('invalid waiting pane identity')
+    const server = paneServerFormat(request.server)
+    const own = server && start ? `#{&&:${server},${start}}` : server ?? start
+    if (!own) return terminalActionNotStarted(NO_SERVER_ON_RECORD)
+    const command = ['if-shell', '-F', '-t', runtime.paneId, own,
+      [...commands.map(parts => parts.map(tmuxWord).join(' ')), `display-message -p "ran ${TMUX_SERVER_FORMAT}"`].join('; '), SAY_REFUSED]
     if (request.current?.() === false) return terminalActionNotStarted('The harness changed before pane dispatch')
     try { const prepared = request.onDispatch?.(); if (prepared) await prepared }
     catch (error) { return terminalActionNotStarted(error instanceof Error ? error.message : 'Pane dispatch could not be committed') }
-    const result = await new Promise<{ error: NodeJS.ErrnoException | null; stderr: string }>((resolve) => {
-      if (request.current?.() === false) { resolve({ error: Object.assign(new Error('The harness changed before pane dispatch'), { code: 'HARNESS_CANCELLED' }), stderr: '' }); return }
-      const done: ExecDone = (error, stdout, stderr) => resolve({
-        error: stdout.trim() === 'adoption-mismatch' ? Object.assign(new Error('The waiting pane changed'), { code: 'HARNESS_CANCELLED' }) : error as NodeJS.ErrnoException | null,
-        stderr,
-      })
-      // With variables, on stdin, never on tmux's command line (`runScript`, as in `create`).
-      if (variables.length) runScript(command, 5_000, done)
+    const result = await new Promise<{ error: NodeJS.ErrnoException | null; stdout: string; stderr: string } | null>((resolve) => {
+      if (request.current?.() === false) { resolve(null); return }
+      const done: ExecDone = (error, stdout, stderr) => resolve({ error: error as NodeJS.ErrnoException | null, stdout: stdout.trim(), stderr })
+      // On stdin, as `create` with variables: a tmux client takes no command over 16 KB, and a quote is five characters of
+      // this one. A tmux before 3.1 has only its command line, which no variable goes on (`respawnRefusal`).
+      if (features.respawnEnv) runScript(command, 5_000, false, done)
       else run('tmux', command, { timeout: 5_000 }, done)
     })
-    if (result.error?.code === 'HARNESS_CANCELLED') return terminalActionNotStarted(result.error.message)
+    if (!result) return terminalActionNotStarted('The harness changed before pane dispatch')
     if (result.error?.code === 'ENOENT') return terminalActionNotStarted('tmux is unavailable')
+    // Said by the last of the list, which tmux stops at the first that fails, on a line of its own.
+    const ran = /^ran (.*)$/m.exec(result.stdout)
+    const detail = result.stderr.trim().split('\n')[0]?.slice(0, 200) || (result.error?.message ?? 'tmux did not say that it ran').slice(0, 200)
+    // Another pane, on this server or the next, or none: gone with its server, or as the first of the list finds.
+    if (!ran && (refusedBy(result.stdout) || isNoTmuxServerError(result.stderr) || /^(?:no such (?:pane|window)|can't find pane)/.test(detail))) return terminalActionNotStarted(PANE_CHANGED)
+    // The client sent nothing.
+    if (!ran && detail.startsWith('command too long')) return terminalActionNotStarted(`tmux could not respawn the pane: ${detail}`)
     // tmux cleared the pane and told its control clients nothing, so a window and a phone kept the old screen and the
     // new agent drew over it (#5842): every stream open on the pane takes a keyframe. Here, where every respawn of a
     // tmux pane the daemon makes goes (a restart, an account switch, a retarget, a restore, a move), whether or not it
     // then started. One respawn is not the daemon's: a native launch whose guard fails replaces itself, inside tmux, with
     // the held shell (nativePaneHold.ts). It is left: the respawn that ends the hold, into the engine, comes through here.
     TmuxControlStream.respawned(runtime.paneId)
-    if (!result.error) return TERMINAL_ACTION_SUCCEEDED
+    if (ran) return { state: 'succeeded', dispatch: 'executed', server: tmuxServerIn(ran[1]!) }
     // `-k` means the old process may already be gone even though the new one never started, so this
     // cannot be reported as "nothing happened".
-    const detail = result.stderr.trim().split('\n')[0]?.slice(0, 200) || result.error.message.slice(0, 200)
     return terminalActionPossiblyExecuted(`tmux could not respawn the pane: ${detail}`)
   }
 
@@ -447,56 +492,66 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
   async isHeld(runtime: TmuxRuntimeRef, token: string): Promise<boolean | 'unknown'> {
     if (!/^%\d+$/.test(runtime.paneId) || !/^[a-f0-9-]{36}$/.test(token)) return 'unknown'
     return new Promise(resolve => run('tmux', ['display-message', '-p', '-t', runtime.paneId,
-      heldPaneFormat(token)], { timeout: 2_000 }, (error, stdout) => {
+      paneStartFormat({ is: 'waiting', token })!], { timeout: 2_000 }, (error, stdout) => {
       if (error) { resolve(isNoTmuxServerError(error.message) || /can't find pane: %\d+/.test(error.message) ? false : 'unknown'); return }
       resolve(stdout.trim() === '1' ? true : stdout.trim() === '0' ? false : 'unknown')
     }))
   }
 
-  /** A pending adoption may close only its own inert shell, even after tmux recycled the pane ID. */
-  async killHeld(runtime: TmuxRuntimeRef, token: string, current: () => boolean): Promise<TerminalActionResult> {
-    if (!/^%\d+$/.test(runtime.paneId) || !/^[a-f0-9-]{36}$/.test(token)) return terminalActionNotStarted('invalid waiting pane identity')
+  /** Only an agent's own waiting shell is closed, even after tmux gave the pane's number out again: its server is
+   *  asked too, where it is known. */
+  async killHeld(runtime: TmuxRuntimeRef, token: string | undefined, current: () => boolean, server?: string): Promise<TerminalActionResult> {
+    const held = paneStartFormat({ is: 'waiting', token }), own = paneServerFormat(server)
+    if (!/^%\d+$/.test(runtime.paneId) || !held) return terminalActionNotStarted('invalid waiting pane identity')
     const result = await inTmuxRoom('notify', () => new Promise<{ error: Error | null; stdout: string }>(resolve => {
       if (!current()) { resolve({ error: new Error('Adoption changed before pane close'), stdout: '' }); return }
       // Evaluated inside the tmux server, in the same command that kills: no check/use gap for %N.
-      run('tmux', ['if-shell', '-F', '-t', runtime.paneId, heldPaneFormat(token),
-        `kill-pane -t ${runtime.paneId}`, 'display-message -p adoption-mismatch'], { timeout: 5_000 },
+      run('tmux', ['if-shell', '-F', '-t', runtime.paneId, own ? `#{&&:${own},${held}}` : held,
+        `kill-pane -t ${runtime.paneId}`, SAY_REFUSED], { timeout: 5_000 },
       (error, stdout) => resolve({ error, stdout }))
     }))
-    if (!result.error && !result.stdout.trim() || result.error && (isNoTmuxServerError(result.error.message) || /can't find pane: %\d+/.test(result.error.message))) return TERMINAL_ACTION_SUCCEEDED
+    const refused = refusedBy(result.stdout)
+    if (!result.error && !refused || result.error && (isNoTmuxServerError(result.error.message) || /can't find pane: %\d+/.test(result.error.message))) return TERMINAL_ACTION_SUCCEEDED
+    const elsewhere = own && refused && endedWith(server!, refused)
+    if (elsewhere) return elsewhere
     // if-shell can evaluate against the active pane when its target has already gone. A mismatch
     // is an idempotent close only when an authoritative inventory confirms this exact pane is gone.
     if (await this.paneAbsent(runtime)) return TERMINAL_ACTION_SUCCEEDED
     return terminalActionNotStarted('The waiting pane no longer has this adoption identity')
   }
 
-  async kill(runtime: TmuxRuntimeRef, current?: () => boolean): Promise<TerminalActionResult> {
+  async kill(runtime: TmuxRuntimeRef, current?: () => boolean, server?: string): Promise<TerminalActionResult> {
     if (!/^%\d+$/.test(runtime.paneId)) return terminalActionNotStarted('invalid tmux pane identity')
     // Discovered harnesses can share a tmux session with unrelated work. The
     // canonical pane id is the entire target; never widen this to kill-session.
     // The last pane gone closes its session, a notification to every control client: on a tmux before
     // 3.7, not while one attaches (tmuxControlGate.ts).
-    const ok = await inTmuxRoom('notify', () => new Promise<boolean | undefined>((resolve) => {
+    const close = onPaneServer(server, `kill-pane -t ${runtime.paneId}`)
+    const said = close && await inTmuxRoom('notify', () => new Promise<string | null | undefined>((resolve) => {
       if (current && !current()) { resolve(undefined); return }
-      run('tmux', ['kill-pane', '-t', runtime.paneId], { timeout: 5_000 }, (error) => resolve(!error))
+      run('tmux', close, { timeout: 5_000 }, (error, stdout) => resolve(error ? null : stdout.trim()))
     }))
-    if (ok === undefined) return terminalActionNotStarted('The harness changed before pane close')
-    if (ok) return TERMINAL_ACTION_SUCCEEDED
+    if (said === undefined) return terminalActionNotStarted('The harness changed before pane close')
+    const refused = refusedBy(said ?? '')
+    if (said !== null && !refused) return TERMINAL_ACTION_SUCCEEDED
+    const elsewhere = refused && endedWith(server!, refused)
+    if (elsewhere) return elsewhere
     // The engine may have exited and removed its pane before the parallel PID
     // check completed. Only authoritative inventory makes that an idempotent success.
     // Use all panes here: discovery deliberately hides sessions that were renamed
     // or created elsewhere, and their absence from discovery is not proof of exit.
     if (await this.paneAbsent(runtime)) return TERMINAL_ACTION_SUCCEEDED
-    return legacyActionResult(false, 'tmux pane close')
+    return close ? legacyActionResult(false, 'tmux pane close') : terminalActionNotStarted(NO_SERVER_ON_RECORD)
   }
 
   private paneAbsent(runtime: TmuxRuntimeRef): Promise<boolean> {
     return new Promise<boolean>(resolve => {
       run('tmux', ['list-panes', '-a', '-F', '#{pane_id}'], { timeout: 2_000 }, (error, stdout) => {
         if (error) { resolve(isNoTmuxServerError(error.message)); return }
-        const ids = stdout.trim().split('\n').filter(Boolean)
+        // Pane ids alone.
+        const ids = stdout.split('\n').filter(line => /^%\d+$/.test(line))
         // A running server lists a pane at the least: an empty listing is a read that was lost, not proof.
-        resolve(ids.length > 0 && ids.every(id => /^%\d+$/.test(id)) && !ids.includes(runtime.paneId))
+        resolve(ids.length > 0 && !ids.includes(runtime.paneId))
       })
     })
   }
@@ -508,44 +563,33 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
    * `respawn-pane` inherits it — so respawning with no `-e` flags would leave the old grid in place
    * while reporting a clean swap. This is what makes "back to your own login" actually true.
    */
-  async clearEnv(runtime: TmuxRuntimeRef, names: readonly string[], current?: () => boolean): Promise<TerminalActionResult> {
+  async clearEnv(runtime: TmuxRuntimeRef, names: readonly string[], current?: () => boolean, server?: string): Promise<TerminalActionResult> {
     if (!names.length) return legacyActionResult(true, 'tmux clear environment')
-    const sessionId = await this.resolveSessionId(runtime.paneId)
     if (current?.() === false) return terminalActionNotStarted('The harness changed before clearing its environment')
-    if (!sessionId) return terminalActionNotStarted('tmux session could not be resolved from pane')
-    const ok = await new Promise<boolean>((resolve) => {
-      run('tmux', clearEnvArgs(sessionId, names), { timeout: 5_000 }, (error) => resolve(!error))
-    })
-    return legacyActionResult(ok, 'tmux clear environment')
+    return this.onServer(server, clearEnvArgs(runtime.paneId, names), 'tmux clear environment', 5_000)
   }
 
-  /** The id of the session that owns [paneId], or null when tmux will not say. */
-  private resolveSessionId(paneId: string): Promise<string | null> {
-    return new Promise((resolve) => {
-      run('tmux', ['display-message', '-p', '-t', paneId, '#{session_id}'], { timeout: 2_000 }, (error, stdout) => {
-        const value = stdout.trim()
-        resolve(!error && /^\$\d+$/.test(value) ? value : null)
-      })
-    })
+  /** [args] run on [server], the pane's own, and on no other (paneServers.ts). */
+  private async onServer(server: string | undefined, args: readonly string[], action: string, timeout = 2_000): Promise<TerminalActionResult> {
+    const command = onPaneServer(server, tmuxScript(args).trim())
+    if (!command) return terminalActionNotStarted(NO_SERVER_ON_RECORD)
+    return new Promise((resolve) => run('tmux', command, { timeout }, (error, stdout) => {
+      resolve(refusedBy(stdout) ? terminalActionRejected('another tmux server answers') : legacyActionResult(!error, action))
+    }))
   }
 
   /**
    * Re-arm `remain-on-exit` on an already-live pane, mirroring what `create()` does at spawn time.
    *
-   * Restart must call this BEFORE killing the pane's engine process. `clearPaneRemainOnExit` turns
+   * Restart must call this BEFORE killing the pane's engine process. `releaseHold` turns
    * this off the moment an agent is first confirmed (see `cli.ts`'s `onCreateAgent`), so without
    * re-arming it here tmux destroys the pane — and, being its only pane, the whole session — the
    * instant the old process exits.
    */
-  async holdOpen(runtime: TmuxRuntimeRef, current?: () => boolean): Promise<TerminalActionResult> {
+  async holdOpen(runtime: TmuxRuntimeRef, current?: () => boolean, server?: string): Promise<TerminalActionResult> {
     const scope = paneOptionScope(await this.features())
     if (current?.() === false) return terminalActionNotStarted('The harness changed before retaining its pane')
-    const ok = await new Promise<boolean>((resolve) => {
-      run('tmux', ['set-option', scope, '-t', runtime.paneId, 'remain-on-exit', 'on'], { timeout: 2_000 }, (error) => {
-        resolve(!error)
-      })
-    })
-    return legacyActionResult(ok, 'tmux remain-on-exit re-arm')
+    return this.onServer(server, ['set-option', scope, '-t', runtime.paneId, 'remain-on-exit', 'on'], 'tmux remain-on-exit re-arm')
   }
 
   /**
@@ -630,7 +674,7 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
 
   async validate(runtime: TmuxRuntimeRef, expected: TerminalProcessExpectation): Promise<RuntimeValidation> {
     try {
-      const found = await lookupPaneEngineProcess(this, runtime, expected.engine)
+      const found = await lookupPaneEngineProcess(this, runtime, expected.engine, expected.server)
       if (!found.ok) {
         // The process the agent was bound to still runs in the pane under another name while its engine loads
         // (a wrapper that `exec`s): a message sent then would be refused as sent to a stopped agent (#4259).
@@ -658,25 +702,35 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     }
   }
 
-  /** Hand the pane back to tmux's default disposal (`clearPaneRemainOnExit`). */
-  releaseHold(runtime: TmuxRuntimeRef, current?: () => boolean): Promise<void> {
-    return clearPaneRemainOnExit(runtime.paneId, current)
+  /**
+   * Hand a pane back to tmux's default disposal after `create()` asked tmux to keep it when dead.
+   *
+   * Called as soon as a created pane becomes a real agent: from then on it must vanish when its engine
+   * exits, exactly like a pane the user started themselves, rather than lingering as a dead pane.
+   */
+  async releaseHold(runtime: TmuxRuntimeRef, current?: () => boolean, server?: string): Promise<void> {
+    // The pane's own option where tmux has one (`paneOptionScope`): restarting an agent the person had
+    // moved into a window of their own must not switch remain-on-exit off for their panes there.
+    const scope = paneOptionScope(await this.features())
+    if (current?.() === false) return
+    await this.onServer(server, ['set-option', scope, '-t', runtime.paneId, 'remain-on-exit', 'off'], 'tmux remain-on-exit release')
   }
 
-  paneState(runtime: TmuxRuntimeRef): Promise<TerminalPaneRead> {
-    return tmuxPaneState(runtime.paneId)
+  paneState(runtime: TmuxRuntimeRef, server?: string): Promise<TerminalPaneRead> {
+    return tmuxPaneState(runtime.paneId, server)
   }
 
-  paneInfo(runtime: TmuxRuntimeRef): Promise<TerminalPaneInfo | null> {
-    return tmuxPaneInfo(runtime.paneId)
+  async paneInfo(runtime: TmuxRuntimeRef, server?: string): Promise<TerminalPaneInfo | null> {
+    return server ? tmuxPaneInfo(runtime.paneId, server) : null
   }
 
-  rootProcess(runtime: TmuxRuntimeRef): Promise<number | 'missing' | null> {
-    return tmuxPanePid(runtime.paneId)
+  rootProcess(runtime: TmuxRuntimeRef, server?: string): Promise<number | 'missing' | null> {
+    return tmuxPanePid(runtime.paneId, server)
   }
 
-  async capture(runtime: TmuxRuntimeRef, options: TerminalCaptureOptions = {}): Promise<TerminalReadResult<string>> {
-    const captured = await captureTmuxPane(runtime.paneId, options.historyLines, {
+  async capture(runtime: TmuxRuntimeRef, options: TerminalCaptureOptions = {}, server?: string): Promise<TerminalReadResult<string>> {
+    if (!server) return { state: 'failed', reason: NO_SERVER_ON_RECORD }
+    const captured = await captureTmuxPane(runtime.paneId, server, options.historyLines, {
       visible: options.mode === 'visible',
       ansi: options.ansi,
       sized: options.sized,
@@ -702,23 +756,8 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     return legacyActionResult(await sendKeyToTmux(runtime.paneId, TMUX_KEYS[key], allowed, leaveScroll), 'tmux key input')
   }
 
-  async setTitle(runtime: TmuxRuntimeRef, title: string): Promise<TerminalActionResult> {
-    const ok = await new Promise<boolean>((resolve) => {
-      run('tmux', ['select-pane', '-t', runtime.paneId, '-T', title.slice(0, 200)], { timeout: 2_000 }, (error) => {
-        resolve(!error)
-      })
-    })
-    return legacyActionResult(ok, 'tmux title update')
-  }
-
-  async notify(runtime: TmuxRuntimeRef, title: string, body: string): Promise<TerminalActionResult> {
-    const message = `${title.slice(0, 200)}: ${body.slice(0, 1_000)}`
-    const ok = await new Promise<boolean>((resolve) => {
-      run('tmux', ['display-message', '-t', runtime.paneId, '--', message], { timeout: 2_000 }, (error) => {
-        resolve(!error)
-      })
-    })
-    return legacyActionResult(ok, 'tmux notification')
+  setTitle(runtime: TmuxRuntimeRef, title: string, server?: string): Promise<TerminalActionResult> {
+    return this.onServer(server, ['select-pane', '-t', runtime.paneId, '-T', title.slice(0, 200)], 'tmux title update')
   }
 
   /**

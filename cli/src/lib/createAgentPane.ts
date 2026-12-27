@@ -196,7 +196,7 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
         ...(deps.creationId ? { creationId: deps.creationId } : {}),
       })
     } catch (error) {
-      const closed = await deps.tmuxBackend.kill(spawned.runtime)
+      const closed = await deps.tmuxBackend.kill(spawned.runtime, undefined, spawned.server)
       if (!(error instanceof RegistryPersistenceUnavailable || error instanceof AtomicWriteUnconfirmed)) throw error
       console.warn(`[agent] create ${deps.engine} not saved · pane ${spawned.runtime.paneId} `
         + (closed?.state === 'succeeded' ? 'closed' : `close ${closed?.state ?? 'unknown'}`) + ` · ${errorKind(error)}`)
@@ -208,7 +208,7 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
     }
     console.warn(`[agent] create ${deps.engine} registration failed · pane ${spawned.runtime.paneId} · `
       + `attempt ${attempt}/${maxAttempts}`)
-    await deps.tmuxBackend.kill(spawned.runtime)
+    await deps.tmuxBackend.kill(spawned.runtime, undefined, spawned.server)
   }
   console.warn(`[agent] create ${deps.engine} registration failed · giving up after ${maxAttempts} attempts`)
   return {

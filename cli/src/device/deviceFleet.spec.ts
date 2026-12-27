@@ -3,7 +3,7 @@
 // The cases here are the ones that fail SILENTLY: a machine with no pinned key answering an empty
 // carousel instead of an instruction, and another machine's turn card painting a tile on the machine the
 // dial is actually showing.
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DeviceFleet } from './deviceFleet.js'
 import { FleetRouter } from '../services/fleetRouter.js'
@@ -175,6 +175,38 @@ describe('DeviceFleet', () => {
     expect(resets).toEqual(['m1'])
     expect(fleet.reachable('m1')).toMatchObject({ ok: false })
     expect(fleet.reachable('m2')).toMatchObject({ ok: true })
+  })
+
+  describe('a Stop on another computer', () => {
+    afterEach(() => vi.useRealTimers())
+    const asked = (sent: DeviceFrame[]) => sent.map((frame) => (frame.payload as { requestId: string }).requestId)
+
+    it('is told by its own computer how it ended, each press for itself', async () => {
+      const { fleet, sent, say } = make({ rows: [{}, { machineId: 'm2' }] })
+      const presses = [1, 2, 3].map(() => fleet.stopTurn('m1', 'a1'))
+      const [stopped, failed, refused] = asked(sent)
+      expect(sent[0]).toEqual({ type: 'cancel', machineId: 'm1', payload: { agentId: 'a1', requestId: expect.any(String) } })
+      expect(new Set(asked(sent)).size).toBe(3)
+      // Another computer can't answer for it.
+      say({ type: 'cancel_result', machineId: 'm2', payload: { requestId: stopped, ok: false } })
+      say({ type: 'cancel_result', machineId: 'm1', payload: { requestId: refused, error: 'FORBIDDEN' } })
+      say({ type: 'cancel_result', machineId: 'm1', payload: { requestId: failed, ok: false } })
+      say({ type: 'cancel_result', machineId: 'm1', payload: { requestId: stopped, ok: true } })
+      expect(await Promise.all(presses)).toEqual([true, false, false])
+    })
+
+    // An older computer answers no Stop, and one that may not have arrived is on the agent's tile already.
+    it('says nothing failed where no answer comes, and counts it against nobody', async () => {
+      vi.useFakeTimers()
+      const { fleet, link, sent, resets, undelivered } = make()
+      const silent = [fleet.stopTurn('m1', 'a1'), fleet.stopTurn('m1', 'a1')], lost = fleet.stopTurn('m1', 'a2')
+      undelivered({ machineId: 'm1', type: 'cancel', agentId: 'a2', requestId: asked(sent)[2] })
+      expect(await lost).toBe(true)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await Promise.all(silent)).toEqual([true, true])
+      expect(vi.getTimerCount()).toBe(0)
+      expect([fleet.reachable('m1'), resets, link.resetSession.mock.calls]).toEqual([null, [], []])
+    })
   })
 
   it('shows a turn, a stop or an answer that may not have reached its machine on that agent\'s tile, never inviting a blind resend', async () => {

@@ -1,10 +1,12 @@
 import type { AgentEngine } from '../engines/types.js'
 import type { FoundDialog, PaneView, QuestionView } from '../engines/facets/screen.js'
-import { approvalOnComputer, isApprovalDialog, offersApproval, recardCommand, REJECT_RE, locateQuestionPane, parseQuestionPane, parseRow, stripAnsi } from '../engines/kit/questionPane.js'
+import { approvalOnComputer, approves, declines, HIDDEN_ROW, recardCommand, locateQuestionPane, parseQuestionPane, parseRow } from '../engines/kit/questionPane.js'
+import { stripAnsi, stripColours } from '../engines/kit/pane.js'
 import { earlierDialogEnd } from './dialogEnd.js'
+import { isOwnQuestion, unfoldKeys } from './ownQuestion.js'
 import { locateMuseQuestion } from '../engines/muse/askQuestion.js'
 import { parseAmpQuestionPane } from '../engines/amp/askQuestion.js'
-import { locateKiloQuestion, parseKiloQuestionPane } from '../engines/kilo/askQuestion.js'
+import { locateKiloQuestion, parseKiloQuestionPane, permissionTitle } from '../engines/kilo/askQuestion.js'
 import { parseCursorPermissionPane } from '../engines/cursor/askQuestion.js'
 import { locateDevinPermission, locateDevinQuestion } from '../engines/devin/askQuestion.js'
 import { parseGrokQuestionPane } from '../engines/grok/askQuestion.js'
@@ -34,22 +36,27 @@ function lowest(...found: Array<FoundDialog | null>): PaneView {
 /**
  * The dialog on screen, as `engineDialog` reads it, with the one rule Claude Code's, Codex's and agy's permission cards
  * keep (#6251), at the one place every engine read here goes through, so that an engine added later has it too. An
- * approval, by its words (`isApprovalDialog`) or by its rows (the first approving, another declining), is told as a
- * permission; a card whose reader does not know its command whole answers its approving rows on the computer. agy's
- * reader makes its own card by the same rule (`permissionCard`). The row that declines stays free where it is the one
- * row that does; else no row is pressed from afar.
+ * approval, by its words or by a row that says yes (`approves`), is told as a permission; a card whose reader does not
+ * know its command whole answers its approving rows on the computer. agy's reader makes its own card by the same rule
+ * (`permissionCard`). The row that declines stays free where it is the one row that does; else no row is pressed from
+ * afar. The agent's own question, known by how its engine draws one (`isOwnQuestion`), is no approval, whatever its
+ * choices say.
  */
 export function parseEngineQuestionPane(engine: AgentEngine, capture: string, waiting?: readonly string[] | null): PaneView {
   const view = engineDialog(engine, capture, waiting)
-  if (engine === 'agy' || view?.kind !== 'question' || !(offersApproval(view.rows) || isApprovalDialog(view))) return view
+  if (engine === 'agy' || view?.kind !== 'question') return view
+  // One row that approves is enough: the row that declines may not be read, or the list be two read as one.
+  if (!approves(view) || isOwnQuestion(engine, capture, view)) return view
   // The rows as read, with no mark of where they are answered: the rule marks each.
   const rows = view.rows.map(({ onComputer: _, ...row }) => row)
   const card = view.command === undefined ? { ...view, rows } : { ...recardCommand({ ...view, command: view.command }, view.command, false), rows }
   const numbers = new Set(view.rows.map((row) => row.number))
-  const declines = view.rows.filter((row) => REJECT_RE.test(row.label))
-  // One row that declines, each number once, and no row to type in, which an approval has none of.
-  const sure = !view.typeRow && numbers.size === view.rows.length && declines.length === 1
-  return approvalOnComputer({ ...card, permission: true, typeRow: null }, sure ? declines[0].number : undefined)
+  const declining = view.rows.filter((row) => declines(row.label))
+  // One row that declines, each number once, no row to type in, which an approval has none of, and a reader that left
+  // some row to be answered from afar.
+  const held = view.rows.every((row) => row.onComputer)
+  const sure = !held && !view.typeRow && numbers.size === view.rows.length && declining.length === 1
+  return approvalOnComputer({ ...card, permission: true, typeRow: null }, sure ? declining[0].number : undefined)
 }
 
 /**
@@ -87,13 +94,17 @@ function engineDialog(engine: AgentEngine, capture: string, waiting?: readonly s
   // Hermes, OpenCode and Copilot paint the dialog inside a box; peel the border and the shared parser
   // fits. Measured on Copilot: framed it returns null, unframed it reads the question, the three
   // options AND spots `4. Other (type your answer)` as the free-text row rather than an option.
-  if (engine === 'hermes') return parseQuestionPane(questionText(engine, capture))
+  if (engine === 'hermes') return hermesDialog(capture)
   // Copilot boxes its dialog the same way, but names the SUBJECT of a permission prompt above the
   // question — "attempting to access the following URL:" over a boxed value. Without it the device
   // shows "Do you want to allow this access?" and a bare "Yes", with nothing to judge.
   if (engine === 'copilot') {
     const found = locateQuestionPane(questionText(engine, capture))
-    return found ? withCopilotSubject(found.view, capture, found.at) : null
+    if (!found) return null
+    // Its box scrolls, and its edge, from the pane's first column, is the last line drawn: with none there, its own
+    // rows may be under the pane's end.
+    const whole = /^╰─+╯$/.test(stripAnsi(capture).trimEnd().split('\n').at(-1)!)
+    return withCopilotSubject(whole ? found.view : onComputerWhole(found.view), capture, found.at)
   }
   if (engine === 'opencode') {
     // OpenCode's PERMISSION prompt is the horizontal one kilo inherited from it — same `△ Permission
@@ -102,10 +113,52 @@ function engineDialog(engine: AgentEngine, capture: string, waiting?: readonly s
     // than copied. Listed FIRST because that dialog numbers nothing: on its own dialog the shared parser
     // still matches the `enter confirm` footer and walks up into whatever numbered rows are above, and
     // the tie goes to kilo's reader.
-    const plain = questionText(engine, capture)
-    return lowest(asPermission(locateKiloQuestion(capture)), locateOpencodeReview(plain), locateQuestionPane(plain))
+    const plain = unfoldKeys(questionText(engine, capture))
+    const permission = asPermission(locateKiloQuestion(capture)), raw = stripAnsi(capture).split('\n')
+    // In a permission's rail, any other dialog is answered on the computer.
+    const held = (found: FoundDialog | null) => found && permissionTitle(raw, found.at, true) >= 0
+      ? { ...found, view: onComputerWhole(found.view) } : found
+    return lowest(permission, held(locateOpencodeReview(plain)), held(locateQuestionPane(plain)))
+  }
+  if (engine === 'commandcode') {
+    const found = locateQuestionPane(capture)
+    // Its permission's rows and then its keys are drawn last: with them under the dialog read, that one is the computer's.
+    const under = found ? stripAnsi(capture).split('\n').slice(found.at + 1) : []
+    const keys = under.findLastIndex((line) => /^\s*↑\/↓ navigate · enter\b/.test(line))
+    const over = under.some((line, i) => i < keys && parseRow(line)?.number === '1')
+    return found && (over ? onComputerWhole(found.view) : found.view)
   }
   return parseQuestionPane(capture)
+}
+
+/** A dialog answered on the computer whole: no row of it is pressed from afar, and nothing is typed. A form's last
+ *  screen is told so, its rows not known. */
+function onComputerWhole(view: NonNullable<PaneView>): QuestionView {
+  return view.kind === 'question' ? { ...view, typeRow: null, rows: view.rows.map((row) => ({ ...row, onComputer: true as const })) }
+    : { kind: 'question', permission: true, question: 'Permission required', rows: [HIDDEN_ROW], multi: false, typeRow: null }
+}
+
+/**
+ * Hermes's dialog, a box: its list is the one its highlight is on. Its rows are answered from afar only where one
+ * numbered row in a box is highlighted over the dialog's keys, that box is whole on the pane, and the list read holds
+ * it; else each is answered on the computer (#6251).
+ */
+function hermesDialog(capture: string): PaneView {
+  const text = questionText('hermes', capture)
+  const found = locateQuestionPane(text)
+  if (!found) return null
+  if (found.view.kind !== 'question') return onComputerWhole(found.view)
+  const raw = stripAnsi(capture).split('\n').slice(0, found.at), lines = stripAnsi(text).split('\n').slice(0, found.at)
+  const marked = lines.flatMap((line, i) => /^\s*│\s*[❯›>]/.test(raw[i]) && parseRow(line) ? [i] : [])
+  const edge = (from: number, step: 1 | -1) => {
+    let i = from
+    while (/^\s*│.*│\s*$/.test(raw[i] ?? '')) i += step
+    return raw[i] ?? ''
+  }
+  // The list read starts at the lowest row numbered 1.
+  const own = marked.length === 1 && marked[0] >= lines.findLastIndex((line) => parseRow(line)?.number === '1')
+    && /^\s*╭.*╮\s*$/.test(edge(marked[0], -1)) && /^\s*╰.*╯\s*$/.test(edge(marked[0], 1))
+  return own ? found.view : onComputerWhole(found.view)
 }
 
 function locateOpencodeReview(plain: string): FoundDialog | null {
@@ -133,7 +186,7 @@ export function questionText(engine: AgentEngine, capture: string): string {
 function unframe(capture: string): string {
   // stripAnsi FIRST: on a real capture the border is preceded by SGR codes, so matching `^│` against the
   // raw text silently never fired — hermes read as "no dialog open" with the dialog plainly on screen.
-  return stripAnsi(capture)
+  return stripColours(capture)
     .split('\n')
     .map((line) => {
       const left = line.replace(/^(\s*)[│┃|]\s?/, '$1')

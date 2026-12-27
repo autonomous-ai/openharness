@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -728,6 +728,18 @@ has no bubble: sent while a question is open, or while the chat's lines are
 being read or couldn't be. A `/` or `!` command has none either: the line says
 only why it waits. The terminal view, which has no bubbles, says all of it.
 
+**Phone chat's model chip** (`mobile/lib/chat/chat_composer.dart`, #6271): the
+model by the pane header's rule, never `Auto`: alone where the model is its engine's
+own family (a Claude model on Claude Code, a GPT one on Codex: `Opus 5.6 · High`),
+after the engine's word anywhere else, a local model too (`OpenCode Big Pickle`,
+`Claude Qwen-35B`); with no model named, the engine (`Claude`). A local model's name or
+OpenCode's footer that a model id's bound refuses counts as no name. The Model
+sheet it opens names the same model under its Model heading, and nothing there
+when none is named. Short of room, with Bold Text too, the effort goes first, then
+the name is cut at its end, so the engine's word stays; VoiceOver and TalkBack read
+the whole label. Pictures:
+`mobile/test/chat/chat_model_label_test.dart` with `HARNESS_PHONE_PICTURES`.
+
 **Phone chat's waiting message** (`mobile/lib/chat/chat_view.dart`, #6149): a
 message the agent hasn't read yet stands at the chat's foot, under `Working…`,
 as the person's own bubble with `Waiting` under its right edge, in the meta size
@@ -980,14 +992,21 @@ are the one palette; the header, the shared bar and the account's card then
 have the terminal's ground over a chat too, and with it the colors chosen in
 Settings ▸ Terminal.
 
+**An open phone menu never moves its rows** (`showPhoneSheet`, `mobile/lib/phone/phone_sheet.dart`, #6277): a sheet
+whose rows wait on an answer keeps the rows it opened with, where they stand; only a value at the end of a row fills in
+or changes, on one line at any text size. A row that comes later is there the next time the sheet opens. A tap on one
+whose action is gone by then closes the sheet and says `Rename isn't available now.`
+
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
-value the account's name and what is used of it (`Work · 37% used`), with a
-chevron. Only for the person's own Claude Code and Codex agents, on a computer
-with two or more accounts of that engine. It is asked once as the menu opens
-(`accounts_list {agentId}`), never on a timer; with no answer, or one that
-names no account, there is no row. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
+value the account's name and what is used of its week (`Work · 37% used`; a
+plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
+with two or more accounts of that engine. It stands right under `Show chat` / `Show terminal`, the first row, and is
+there from the start or not at all: its computer's list is read ahead as the agent's page opens and kept in memory
+(#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer, and is empty until it
+comes; with no answer, or one that names no account, it stays empty, with no spinner, and a tap opens Settings ▸
+Accounts. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
 Codex agents switch (#5982). Else it opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
 #5897): a sheet titled `Account`, `Claude Code · Mac Studio` (or `Codex · Mac Studio`) under it, one row
 per account of the engine there with its usage line, the one it runs on saying
@@ -997,8 +1016,8 @@ this pane`, once until it is answered; the agent page's account card then says
 the rest (`Switches to Work when this turn ends`, or `once you answer`,
 `Now`, `Cancel`). Those it
 can't go on with are dimmed with the Accounts page's line
-(`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
-picker offers them no button. Where its background commands would stop, a
+(`Sign in to see usage`, `Limited · resets …` where an agent stopped there, `Uses an API key`), as the
+picker offers them no button. One Limited only by its reading says so and still switches (#6267). Where its background commands would stop, a
 dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
 sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
 
@@ -1026,7 +1045,7 @@ the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`, or `Close` alone
 where a second try from the phone ends the same (a removed account, `This
-account is already added.`, `Update Harness on this phone.`, and Codex's System default whose redirect the phone
+account is already added.`, `Update Tim on this phone.`, and Codex's System default whose redirect the phone
 can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 <computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
@@ -1073,7 +1092,7 @@ and `Refresh`. Until it is read, and from a backend without it, nothing is drawn
 Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
 An account's sheet has `Move all agents here` while agents run there on other accounts
-(dimmed, with `Limited · resets in 3h` as its value, at the account's limit), and `Use
+(with `Limited · resets in 3h` as its value at the account's limit, dimmed only where an agent stopped there), and `Use
 on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
 words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
 left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
@@ -1394,38 +1413,40 @@ dial on this computer: one button (`Install`, `Installing…`, `Retry`, `Open`),
 a failure line under its detail in the danger color, announced as a live
 region, and no row once the app is installed and running. `Not now` on the band
 leaves the row. Installed but not opened, `Retry` and `Open` only open it. The
-copy, exact: the band's `Your dial follows apps and terminal tabs with the
-Harness menu-bar app.`; the row's `Menu-bar app` and `Follows the app and
-terminal tab in front.` On Windows and Linux: the band's `Your dial follows
-apps with the Harness tray app.`; the row's `Tray app` and `Follows the app in
-front.` On every OS, the failure lines `Couldn’t download the app.`,
+copy, exact: the band's `Your dial follows apps and terminal tabs with
+Harness Device.`; the row's `Harness Device` and `In the menu bar. Follows the
+app and terminal tab in front.` On Windows and Linux: the band's `Your dial
+follows apps with Harness Device.`; the row's `Harness Device` and `In the
+tray. Follows the app in front.` On every OS, the failure lines `Couldn’t download the app.`,
 `Couldn’t verify the download.`, `Couldn’t install the app.` and `Installed.
 Couldn’t open it.`
 
 ```text
- ↓  Your dial follows apps and terminal tabs with the Harness menu-bar app.       Not now  [ Install ]
- ↓  Your dial follows apps and terminal tabs with the Harness menu-bar app.       Not now  [ Installing… ]
+ ↓  Your dial follows apps and terminal tabs with Harness Device.                 Not now  [ Install ]
+ ↓  Your dial follows apps and terminal tabs with Harness Device.                 Not now  [ Installing… ]
  ⚠  Couldn’t download the app.                                                    Not now  [ Retry ]
 
-┌────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
-│ Menu-bar app                                   [ Install ] │   │ Menu-bar app                        [ Retry ] │
-│ Follows the app and terminal tab in front.                 │   │ Follows the app and terminal tab in front.    │
-└────────────────────────────────────────────────────────────┘   │ Couldn’t verify the download.                 │
-                                                                 └───────────────────────────────────────────────┘
-┌────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
-│ Menu-bar app                                      [ Open ] │   │ Menu-bar app                         [ Open ] │
-│ Follows the app and terminal tab in front.                 │   │ Follows the app and terminal tab in front.    │
-└────────────────────────────────────────────────────────────┘   │ Installed. Couldn’t open it.                  │
-                                                                 └───────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ Harness Device                                   [ Install ] │   │ Harness Device                      [ Retry ] │
+│ In the menu bar. Follows the app and terminal tab in front.  │   │ In the menu bar. Follows the app and          │
+└──────────────────────────────────────────────────────────────┘   │ terminal tab in front.                        │
+                                                                   │ Couldn’t verify the download.                 │
+                                                                   └───────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐   ┌───────────────────────────────────────────────┐
+│ Harness Device                                      [ Open ] │   │ Harness Device                       [ Open ] │
+│ In the menu bar. Follows the app and terminal tab in front.  │   │ In the menu bar. Follows the app and          │
+└──────────────────────────────────────────────────────────────┘   │ terminal tab in front.                        │
+                                                                   │ Installed. Couldn’t open it.                  │
+                                                                   └───────────────────────────────────────────────┘
 
 Windows and Linux:
 
- ↓  Your dial follows apps with the Harness tray app.                             Not now  [ Install ]
+ ↓  Your dial follows apps with Harness Device.                                   Not now  [ Install ]
 
-┌────────────────────────────────────────────────────────────┐
-│ Tray app                                       [ Install ] │
-│ Follows the app in front.                                  │
-└────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│ Harness Device                                   [ Install ] │
+│ In the tray. Follows the app in front.                       │
+└──────────────────────────────────────────────────────────────┘
 ```
 
 **Device artwork** (`devices/device_artwork.dart`; gallery `device-max`) — a
@@ -1660,8 +1681,9 @@ inheriting the clicked pane's agent, machine,
 and project; the pane is created only after submission. Clicking the model focuses that
 pane and opens the Models picker for it (Models' accounts, below). The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
 harness; a closed or replaced pane cannot receive a stale selection. Long model
-names truncate and retain their full-name tooltip. Keep effort in the terminal,
-and keep the icon targets clear at narrow widths. Tab-strip close behavior is
+names truncate and retain their full-name tooltip. The model names its version and effort, "Opus 5.6 · High" or
+"GPT-6.2 Sol · High" (#6271; gallery `pane-model`): short of room, the effort goes first and then the name is cut, and the
+tooltip keeps the whole label. A local model shows its name alone. Keep the icon targets clear at narrow widths. Tab-strip close behavior is
 separate and remains hover-revealed.
 
 **Pane notes** (`PaneNote`) — one 30-point line under the header, in flow so it
@@ -1824,17 +1846,18 @@ action stays whole.
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised
 `SettingRow` for each Claude Code and Codex account of a computer. Left: its name,
 a green `Active` badge on the one new agents start on, and under it `Paused` first on
-one the person paused, then its email, organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
-over its Usage bar, then refresh and ⋯. With no figure the line says why and no
+one the person paused, then its email, organization and plan. Right, in a 300-point column: `8% used · resets in 3d 9h`
+over its Usage bar, then refresh and ⋯. The figure is the account's week, its one figure on every screen, however full
+its 5-hour window is; a plan with no week says which window it is, `Session 9% used · resets in 21m`. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
 also while its folder's disk doesn't answer. Where its computer says why, the line is
 the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
 waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
-0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
-in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
-no bar, as one with no reset named is after an hour. At its limit the line is
-`Limited · resets in 2h 5m` in `usageCritical`, until that reset. An account with
+0%; one read with nothing said of its limits is `Usage unavailable`. The week's figure stands until its reset and keeps its reset however old,
+`61% used · resets in 3d 9h`, never its age; then it is `Usage unavailable`, with
+no bar, as one with no reset named is after an hour: never the 5-hour figure in its place. At any limit, the 5-hour one
+too, or its 5-hour window or week is spent, the line is `Limited · resets in 21m` in `usageCritical`, over the week's bar, until the later reset; then the week's line again. An account with
 no name, or an email for one, also says its number, `Account 3`. One that is
 another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
@@ -1893,7 +1916,8 @@ to. System default's is `Use`, there also while it is signed out, and `Pause`; w
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
 computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,
-`Move all agents here` follows `Use`; at the account's limit it is dimmed, with `Limited · resets in 3h` under it.
+`Move all agents here` follows `Use`; at the account's limit it has `Limited · resets in 3h` under it, and is dimmed only where an
+agent stopped there: a spent reading is no refusal, as one who pays for more goes on past it, and the computer answers (#6267).
 
 **Move all** (`MoveAllPrompt`, `MoveProgress`; gallery `accounts`; #5820) — `Use` asks first, wherever it is offered
 (this page, the accounts menu, Models), while agents there run on other accounts: a prompt dialog, `Use Work on Mac
@@ -1975,13 +1999,15 @@ and opens local models. Exclude downloadable catalog, API, subscription and shar
 The picker and footer share cached model inventory; background reads never force a disk scan,
 set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in Monitor.
 
-Each engine has its authentic provider icon and the percentage used of the account in use on this
-computer. Until this computer has told its accounts, and where its Harness has none, each distinct
+Each engine has its authentic provider icon and the percentage used of the week of the account in use on this
+computer, as its Account row says it. Until this computer has told its accounts, and where its Harness has none, each distinct
 account the computers report has one instead. The account's name, what is used and each window with its
-reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on each window's line says
-its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
+reset stay in the tooltip, with the reading's age from 2 minutes, `Read 2h ago`: the one place that says it. The
+bar's figure and each line keep their reset however old, `61%` and `Session — 61% used · resets in 1h 5m`, until
 the window's reset, when the figure is `—`. Percentages use neutral ink below
-80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. Say a fraction
+80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. An account at any limit, the
+5-hour one too, or its 5-hour window or week is spent, says `Limited` in place of its percent, in `usageCritical`, until the later reset; its tooltip is as
+above. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
@@ -1989,9 +2015,10 @@ and expose overflow through `+N`.
 
 Where this computer has 2 or more accounts of an engine, its control shows each one's percent (gallery `footer`):
 `[Claude] 94% · 65% · 100% · 1%`. The one new agents use comes first in the bar's ink; the others follow
-in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading. The
+in the order of Settings ▸ Accounts, quieter, with the same amber and red; `—` for one with no reading, `Limited`
+for one at its limit, which a screen reader hears with its line, `Work, Limited · resets in 21m`. The
 same account in a second folder counts once. At most 4 figures, then `+2`. The bar shows no age there (it
-would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, named as the
+would read as a figure); each figure has its own tooltip, `Work · 65% used · resets in 3h 11m`, with `Read 2h ago` under it from 2 minutes, named as the
 Models picker names it (the first with its engine), and a screen reader hears it as `Work, 65% used`; `+2`'s
 lists the accounts it stands for. A click on any opens the accounts menu, as for one account. Where the bar
 has no room for every figure, each engine keeps its first alone; only then do engines go under `+N`. One
@@ -1999,10 +2026,10 @@ account, the one in use with its folder gone, and a computer that has not told i
 
 **The focused pane's account** (gallery `accounts` and `footer`) — first in the context at the right, before the machine:
 `Work 65%`, the account as its pane and buttons name it (`System default`, never an email) and what is used of
-its tightest window, in the context's face, ink and joins; Powerline themes give it its own segment, the
-machine's colours turned round. The percent has the footer's colours; with no reading, the name alone. The
-tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
-the tooltip.
+its week, in the context's face, ink and joins; Powerline themes give it its own segment, the
+machine's colours turned round. The percent has the footer's colours; with no reading, the name alone; at any
+limit, or its 5-hour window or week is spent, `Work Limited`, in `usageCritical`. The tooltip has the windows and resets, as a subscription icon's has; a
+screen reader hears `Work, 65% used` (`Work, Limited`), then the tooltip.
 A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
 computer has 2 or more accounts of that engine; a Codex one only shows where its computer's list doesn't say its
 Codex agents switch. Nothing
@@ -2031,8 +2058,8 @@ under the Accounts page's name in full (`System default · Personal`), which a s
 on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit
-  or uses an API key; none does where the pane's own uses an API key. The same sign-in in a second folder
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out, an agent stopped
+  at its limit there, or it uses an API key (a spent reading says `Limited` and still switches, #6267); none does where the pane's own uses an API key. The same sign-in in a second folder
   is another account, so the pane can go there and its own can be removed.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
@@ -2049,7 +2076,19 @@ on a row selects it, and Return does what its button says. Who opened the picker
 
 The list opens on the account in use. Where it was open before its computer had told its accounts, that one
 is selected as they come, and a press within a double click of it does nothing: it was for what was there
-before. Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
+before. Where the computer's Harness has no accounts, the subscriptions read as Models does, `12% used`
+(`Session 9% used` for a plan with no week).
+
+**Subscription rows** (`ProviderUsage.figureLine`) — where the lab's own answer is printed, an account's figure is its
+week, `8% used`, its bar at the week: Models' Subscriptions, the pane's model picker, the accounts listed where an
+agent is changed and in New Harness, and on the phone the model sheet, the Usage page's card and the Settings ▸ Usage
+row. While its 5-hour window or its week is spent and resets ahead (one model's own week, as Fable's, never counts), it
+says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
+and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
+figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
+heads with `Weekly` and that line; under the week's bar it says `Resets in 3d 8h`, and while Limited the week's own
+figure with its reset, `8% used · resets in 3d 8h`, so the card never says two resets. It says `Expired. Pull down to refresh.` only once its week has started over, not a
+shorter window, which is left out of its list until the next read.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

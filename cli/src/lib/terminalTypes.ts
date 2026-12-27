@@ -92,8 +92,8 @@ export interface TerminalBackendCapabilities {
  */
 export type TerminalActionResult =
   /** `over`: the pane as read right before a message's paste, when its box held a draft (core/input.ts `messageWriter`).
-   *  It holds the person's words: never logged, and let go with the message. */
-  | { state: 'succeeded'; dispatch: 'executed'; over?: string }
+   *  It holds the person's words: never logged, and let go with the message. `server`: the tmux server a respawn ran on. */
+  | { state: 'succeeded'; dispatch: 'executed'; over?: string; server?: string }
   | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
@@ -101,9 +101,13 @@ export type TerminalActionResult =
 export interface TerminalDispatchControl {
   current?: () => boolean
   onDispatch?: () => void | Promise<void>
-  /** A held adoption may replace only its exact inert shell, checked inside tmux. */
-  expectedHeldToken?: string
+  /** What the pane must have been started as, checked in the same terminal command as the dispatch (nativePaneHold.ts). */
+  expects?: PaneStart
 }
+
+/** What the daemon started a pane as, told by the pane's own start command: the shell an agent waits in, under its token
+ *  where it has one, or the native launch of [token]. */
+export type PaneStart = { is: 'waiting'; token?: string } | { is: 'launch'; token: string }
 
 /**
  * What a pane runs once its command exits by itself, in the same pane, with that exit recorded as the pane's
@@ -147,6 +151,8 @@ export interface TerminalCreateRequest extends TerminalDispatchControl {
  * its environment is the thing being changed and a process's environment cannot be edited in place.
  */
 export interface TerminalRespawnRequest extends TerminalDispatchControl {
+  /** The tmux server the pane is on (paneServers.ts): with neither this nor [expects], nothing there is replaced. */
+  server?: string
   cwd?: string
   command: string[]
   /** This child's own variables, on top of what the pane was created with (tmux's session environment, the pty
@@ -217,8 +223,9 @@ export interface TerminalCaptureOptions {
   sized?: boolean
 }
 
-/** How a pane was drawn as it was captured: its size, and whether on its alternate screen. */
-export interface PaneDrawn { cols: number; rows: number; alternate: boolean }
+/** How a pane was drawn as it was captured: its size, and whether on its alternate screen. [edge]: a row the pane cut shows
+ *  what stood in its last column, a blank too, as tmux's capture does (measured on 3.7c). */
+export interface PaneDrawn { cols: number; rows: number; alternate: boolean; edge?: true }
 
 /** A pane's text and how it was drawn; no `pane` where its terminal can't say it. */
 export interface SizedCapture { text: string; pane?: PaneDrawn }
@@ -226,7 +233,7 @@ export interface SizedCapture { text: string; pane?: PaneDrawn }
 export interface TerminalProcessExpectation {
   engine: AgentEngine
   processIdentity?: ProcessIdentity
-  /** The tmux server the agent's pane is on (paneServers.ts); a stream opens on no other. */
+  /** The tmux server the agent's pane is on (paneServers.ts): a stream opens, and its engine is looked for, on no other. */
   server?: string
 }
 
@@ -312,6 +319,16 @@ export const TERMINAL_ACTION_SUCCEEDED: TerminalActionResult = {
   state: 'succeeded',
   dispatch: 'executed',
 }
+
+/** A pane's title, and the tmux server whose listing gave it (paneServers.ts). */
+export interface PaneTitle { title: string; server?: string }
+
+/** Why a pane was not closed: another tmux server answers, and the pane's own still runs, out of reach (paneServers.ts). */
+export const PANE_OUT_OF_REACH = 'the pane is on a tmux server that no longer answers'
+
+/** Why a respawn was refused before it replaced anything: the pane is gone, is on another tmux server, or was not started as
+ *  the one it `expects`. */
+export const PANE_CHANGED = 'the pane is gone or is another\'s'
 
 /** The reason a write is refused when the pane's control lease cannot be taken: the agent's process is
  *  not the one the registry holds (just relaunched, not yet confirmed) or another writer holds it. */

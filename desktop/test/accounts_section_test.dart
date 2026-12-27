@@ -33,7 +33,7 @@ _Json _read(
   double used, {
   Duration resets = const Duration(hours: 3, minutes: 11),
 }) => {
-  'window': 'five_hour',
+  'window': 'seven_day',
   'usedPercent': used,
   'resetsAt': _now.add(resets).millisecondsSinceEpoch,
   'at': _now.millisecondsSinceEpoch,
@@ -371,7 +371,8 @@ void main() {
       ..has('gone', 'Active')
       ..has('odd', "Couldn't check the sign-in")
       ..has('full', 'me@example.invalid · Account 4')
-      ..has('full', 'Limited · resets in 2h 5m');
+      // Its week is spent too: Limited until the later reset (#6267).
+      ..has('full', 'Limited · resets in 3h 11m');
     expect(f.within('default', find.textContaining('%')), findsNothing);
     expect(f.within('default', find.byType(UsageBar)), findsNothing);
   });
@@ -766,7 +767,7 @@ void main() {
   );
 
   testWidgets(
-    'a reading says its age from an hour on, and is none once its window has reset',
+    'a reading says its reset however old, and is none once its window has reset',
     (tester) async {
       final f = _Fixture(tester);
       _Json ago(Duration ago) => {
@@ -795,7 +796,7 @@ void main() {
       await f.show();
       f
         ..has('default', '61% used · resets in 3h 11m')
-        ..has('work', '61% used · 1h ago')
+        ..has('work', '61% used · resets in 3h 11m')
         ..has('lab', 'Usage unavailable');
       expect(f.within('default', find.byType(UsageBar)), findsOneWidget);
       expect(f.within('work', find.byType(UsageBar)), findsOneWidget);

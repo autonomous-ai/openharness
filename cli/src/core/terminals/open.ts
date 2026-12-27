@@ -35,7 +35,7 @@ export function createTerminalOpener({ createBackend, recoverBackend, registry, 
       argv: () => [...argv], sessionLabel: `harness-shell-${randomUUID()}`, bypassPermission: false,
     })
     if (!result.ok) return result
-    await createBackend.releaseHold(result.spawned.runtime)
+    await createBackend.releaseHold(result.spawned.runtime, undefined, result.spawned.server)
     const ready = registry.setLaunch(result.pending.agentId, { state: 'ready' })
     if (!ready) return { ok: false, error: 'TERMINAL_CLOSED' }
     announceSession(ready)

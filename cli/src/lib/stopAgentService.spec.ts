@@ -35,7 +35,8 @@ let deps: StopAgentServiceDeps
 // The tmux pane's backend; a pty host's is only there when a case adds it (`withPtyHost`).
 const tmuxKill = vi.fn<NonNullable<ReturnType<StopAgentServiceDeps['backendFor']>>['kill']>()
 const ptyKill = vi.fn<NonNullable<ReturnType<StopAgentServiceDeps['backendFor']>>['kill']>()
-const withPtyHost = () => { deps.backendFor = runtime => ({ kill: runtime.backend === 'tmux' ? tmuxKill : ptyKill }) }
+const paneState = vi.fn<NonNullable<ReturnType<StopAgentServiceDeps['backendFor']>>['paneState']>()
+const withPtyHost = () => { deps.backendFor = runtime => ({ kill: runtime.backend === 'tmux' ? tmuxKill : ptyKill, paneState }) }
 const pty = { backend: 'ptyhost' as const, instance: 'p1', paneId: '%1' }
 beforeEach(async () => {
   vi.clearAllMocks()
@@ -45,7 +46,8 @@ beforeEach(async () => {
   row = registry.byAgent(row.agentId)!
   Object.assign(row, { sessionId: 'saved', processIdentity: { pid: 77, executable: 'codex', startMarker: 'fixture' } })
   deps = { registry, stoppedAgents, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: runtime => runtime.backend === 'tmux' ? { kill: tmuxKill } : undefined,
+    backendFor: runtime => runtime.backend === 'tmux' ? { kill: tmuxKill, paneState } : undefined,
+    serverOf: async (_agentId, runtime) => runtime.backend === 'tmux' ? '41:9' : undefined,
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: vi.fn(async (id, options) => { await registry.confirmEngineExit(id, 'remove', options.authority) }), markDeleted: vi.fn(), clearDeleted: vi.fn(),
     stopNative: vi.fn(async () => {}),
@@ -120,7 +122,54 @@ it('cancels immediately, then joins the core pane commit before capturing the ru
   row.runtimes = [{ backend: 'tmux', paneId: '%90' }]
   committed()
   await stopping
-  expect(tmuxKill).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%90' }, expect.any(Function))
+  expect(tmuxKill).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%90' }, expect.any(Function), '41:9')
+})
+it.each(['a terminal', 'an agent with no process saved', 'an agent that waits for its engine on no named server'] as const)('closes nothing and keeps the row of %s whose pane has no server on record, until that pane is gone', async what => {
+  Object.assign(row, { processIdentity: null }, what === 'a terminal' ? { engine: 'terminal' } : what.includes('waits') ? { launch: { state: 'ready' }, awaitsEngine: true } : {})
+  deps.serverOf = async () => undefined
+  paneState.mockResolvedValueOnce('unknown')
+  await expect(createStopAgentService(deps)(row.agentId)).rejects.toThrow('Could not confirm that the harness stopped.')
+  expect(paneState).toHaveBeenCalledWith({ backend: 'tmux', paneId: '%44' })
+  expect(tmuxKill).not.toHaveBeenCalled(); expect(terminateDeletedAgent).not.toHaveBeenCalled(); expect(deps.markDeleted).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBe(row)
+  paneState.mockResolvedValueOnce('gone')
+  await createStopAgentService(deps)(row.agentId)
+  expect(registry.byAgent(row.agentId)).toBeUndefined()
+})
+it('closes the pane of an agent that waits for its engine on the server it waits on, where none is on record', async () => {
+  Object.assign(row, { processIdentity: null, launch: { state: 'ready' }, awaitsEngine: '41:9' })
+  deps.serverOf = async () => undefined
+  await createStopAgentService(deps)(row.agentId)
+  expect(tmuxKill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%44' }, expect.any(Function), '41:9')
+  expect(paneState).not.toHaveBeenCalled()
+  expect(registry.byAgent(row.agentId)).toBeUndefined()
+})
+it('ends the process of an agent whose pane has no server on record, and leaves that pane open', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  deps.serverOf = async () => undefined
+  paneState.mockResolvedValueOnce('unknown')
+  await createStopAgentService(deps)(row.agentId)
+  expect(terminateDeletedAgent).toHaveBeenCalledOnce(); expect(tmuxKill).not.toHaveBeenCalled()
+  expect(log).toHaveBeenCalledWith(expect.stringMatching(/ · pane left open · no server on record$/))
+  expect(registry.byAgent(row.agentId)).toBeUndefined(); expect(stoppedAgents.get(row.agentId)).toMatchObject({ active: false, sessionId: 'saved' })
+})
+it('ends no process that another agent names, nor closes a pane, until it alone names it', async () => {
+  const other = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%45' }], cwd: '/tmp' }))!
+  registry.updateProcessIdentity(other.agentId, row.processIdentity!)
+  const signal = vi.fn(); setAgentSignaller(signal)
+  // As the product's: a signal that was refused is a process that was not ended.
+  vi.mocked(terminateDeletedAgent).mockImplementation(async (session, actions) => {
+    try { actions.kill(session.processIdentity!.pid, 'SIGTERM'); return 'terminated' } catch { return 'failed' }
+  })
+  try {
+    await expect(createStopAgentService(deps)(row.agentId)).rejects.toThrow('Could not confirm that the harness stopped.')
+    expect(signal).not.toHaveBeenCalled(); expect(tmuxKill).not.toHaveBeenCalled()
+    expect(registry.byAgent(row.agentId)).toBeDefined(); expect(registry.byAgent(other.agentId)).toBeDefined()
+    await removeRegistryAgent(registry, other.agentId)
+    await createStopAgentService(deps)(row.agentId)
+    expect(signal).toHaveBeenCalledExactlyOnceWith(77, 'SIGTERM'); expect(tmuxKill).toHaveBeenCalledOnce()
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+  } finally { setAgentSignaller(null) }
 })
 it('storage failure leaves the live process and registry untouched', async () => {
   vi.spyOn(stoppedAgents, 'save').mockImplementation(() => { throw new Error('disk full') })
@@ -334,7 +383,7 @@ it.each(['codex', 'terminal'] as const)('stops a pty host %s through its own bac
   Object.assign(row, { runtimes: [pty], tmuxPane: '%1', primaryRuntimeKey: 'ptyhost\u0000p1\u0000%1',
     ...(engine === 'terminal' ? { engine, sessionId: '', processIdentity: null } : {}) })
   await createStopAgentService(deps)(row.agentId)
-  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, expect.any(Function))
+  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, expect.any(Function), undefined)
   expect(tmuxKill).not.toHaveBeenCalled()
   expect(registry.byAgent(row.agentId)).toBeUndefined()
   expect(stoppedAgents.get(row.agentId)).toMatchObject({ active: false })
@@ -344,8 +393,8 @@ it('closes each pane of a mixed row on its own backend, the tmux one as before',
   const tmux = { backend: 'tmux' as const, paneId: '%44' }
   row.runtimes = [pty, tmux]
   await createStopAgentService(deps)(row.agentId)
-  expect(tmuxKill).toHaveBeenCalledExactlyOnceWith(tmux, expect.any(Function))
-  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, expect.any(Function))
+  expect(tmuxKill).toHaveBeenCalledExactlyOnceWith(tmux, expect.any(Function), '41:9')
+  expect(ptyKill).toHaveBeenCalledExactlyOnceWith(pty, expect.any(Function), undefined)
   expect(registry.byAgent(row.agentId)).toBeUndefined()
 })
 // The core keeps an agent whose terminal server ended for a second look (#5708, core/agents/discovery.ts), on the pane
@@ -544,7 +593,7 @@ it('only signals through the validated process deleter and does not erase a newe
   row.runtimes.push({ backend: 'ptyhost', instance: 'p1', paneId: '%2' })
   await createStopAgentService(deps)(row.agentId)
   expect(signal).toHaveBeenCalledExactlyOnceWith(77, 'SIGTERM'); expect(deps.stopJobs.has(row.agentId)).toBe(true)
-  expect(tmuxKill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%44' }, expect.any(Function))
+  expect(tmuxKill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%44' }, expect.any(Function), '41:9')
 })
 
 it.each(['claude', 'codex'] as const)('captures an unbound %s conversation before deleting its process', async engine => {

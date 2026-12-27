@@ -18,19 +18,16 @@ import 'tty.dart';
 import 'tty_controls.dart';
 
 /// [pub]'s page, from what the log itself lists: the row carries the log's own `suspended` and
-/// `pending` flags, so the page says what the log says (a row made up from a notice would not — and
-/// its "It's mine" would vouch for a key the page never showed as suspended). A device the log no
-/// longer lists opens the list, which says so by not showing it; so does one that is not news when
-/// [onlyWhileNew] (a removal's signer is only worth a page while nobody has looked at it).
+/// `pending` flags, so the page says what the log says. A device the log no longer lists opens the list,
+/// which says so by not showing it.
 ///
 /// Never throws: a listing that cannot be read opens the list, and a navigator that went away while
 /// the log was being read (the app was signed out, the screen closed) is left alone.
 Future<void> openDeviceFromLog(
   NavigatorState navigator,
   AppNotifier notifier,
-  String pub, {
-  bool onlyWhileNew = false,
-}) async {
+  String pub,
+) async {
   try {
     DeviceLogListing listing;
     try {
@@ -39,19 +36,12 @@ Future<void> openDeviceFromLog(
       listing = DeviceLogListing.empty;
     }
     if (!navigator.mounted) return;
-    DeviceLogRow? found;
-    for (final row in listing.members) {
-      if (row.member.pub == pub) found = row;
-    }
-    final isNew =
-        found != null &&
-        (found.pending || notifier.newDevices.any((d) => d.pub == pub));
-    final row = found != null && (isNew || !onlyWhileNew) ? found : null;
+    final row = listing.members.where((r) => r.member.pub == pub).firstOrNull;
     await navigator.push(
       phoneRoute(
         (_) => row == null
             ? DevicesPage(notifier: notifier)
-            : DeviceDetailPage(notifier: notifier, row: row, isNew: isNew),
+            : DeviceDetailPage(notifier: notifier, row: row),
       ),
     );
   } catch (error) {
@@ -78,6 +68,9 @@ class DevicesPage extends StatefulWidget {
 
 class _DevicesPageState extends State<DevicesPage> {
   DeviceLogListing? _listing;
+
+  /// The reads begun: only the newest one shows.
+  int _loads = 0;
   Map<String, int> _seen = const {};
   bool _removingUnused = false;
   int _revision = -1;
@@ -85,13 +78,6 @@ class _DevicesPageState extends State<DevicesPage> {
 
   /// [_error] is advice rather than a failure (amber, not red).
   bool _errorWarns = false;
-
-  /// The devices that were new when this page opened: they keep their `New` badge for the visit,
-  /// though opening the page clears the banner that announced them.
-  late final Set<String> _newPubs;
-
-  /// The visit's devices were marked seen (once, after the first read of the list).
-  bool _seenMarked = false;
 
   /// "Already on your account" was dismissed on this visit, saved or not.
   bool _baselineHidden = false;
@@ -102,7 +88,6 @@ class _DevicesPageState extends State<DevicesPage> {
   void initState() {
     super.initState();
     _app.addListener(_changed);
-    _newPubs = {for (final m in _app.newDevices) m.pub};
     unawaited(_load());
   }
 
@@ -118,34 +103,17 @@ class _DevicesPageState extends State<DevicesPage> {
 
   Future<void> _load() async {
     _revision = _app.devicesRevision;
+    final load = ++_loads;
     final listing = await _app.deviceListing();
-    // The banner as it is while the list is read: what the visit reviews. A device announced during the
-    // awaits below was never shown, and must stay.
-    final banner = [for (final d in _app.newDevices) d.pub];
+    // Read again, the list does not wait for the times, which the backend can take long over.
+    if (!mounted || load != _loads) return;
+    if (_listing != null) setState(() => _listing = listing);
     final seen = await _app.devicesLastSeen();
-    if (!mounted) return;
+    if (!mounted || load != _loads) return;
     setState(() {
       _listing = listing;
       _seen = seen;
-      // What was pending when the list loaded keeps its badge for the visit, though the visit clears it.
-      _newPubs.addAll(listing.pending);
     });
-    // Looking at the list IS reviewing the new devices: the banner that pointed here is done. Only
-    // once the list has been read, so the badges above were taken first.
-    if (!_seenMarked) {
-      _seenMarked = true;
-      // A key that joined and left before anyone looked is cleared by its own "Got it" only. At startup
-      // the app may not have read it as departed yet (a replayed notice put it on the banner); this
-      // list did.
-      final gone = {for (final d in listing.departed) d.pub};
-      _app.seenNewDevices(
-        pending: listing.pending,
-        shown: [
-          for (final p in banner)
-            if (!gone.contains(p)) p,
-        ],
-      );
-    }
   }
 
   Future<void> _gotIt() async {
@@ -168,8 +136,6 @@ class _DevicesPageState extends State<DevicesPage> {
           notifier: _app,
           row: row,
           lastSeen: _seen[row.member.pub],
-          isNew: _newPubs.contains(row.member.pub),
-          onMine: () => setState(() => _newPubs.remove(row.member.pub)),
         ),
       ),
     ),
@@ -320,7 +286,7 @@ class _DevicesPageState extends State<DevicesPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Always pushed — from Settings, the new-device banner or its notification — so it
+            // Always pushed — from Settings or the History — so it
             // carries the way back as Settings does: above the title, and outside the list, so a
             // long list scrolled down keeps it.
             if (canPop)
@@ -451,7 +417,6 @@ class _DevicesPageState extends State<DevicesPage> {
                         for (final row in orderDeviceRows(
                           listing.members,
                           _seen,
-                          _newPubs,
                         ))
                           SettingsRow(
                             key: ValueKey('account-device-${row.member.pub}'),
@@ -467,7 +432,7 @@ class _DevicesPageState extends State<DevicesPage> {
                             ),
                             value: row.suspended
                                 ? 'Suspended'
-                                : _newPubs.contains(row.member.pub)
+                                : row.pending
                                 ? 'New'
                                 : null,
                             onTap: () => _open(row),

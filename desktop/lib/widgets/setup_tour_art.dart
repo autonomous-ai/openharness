@@ -873,7 +873,7 @@ class TourSessionsArt extends StatelessWidget {
   }
 }
 
-/// 6 · The Harness phone app: an agent asking from a phone.
+/// 6 · Tim on a phone: an agent asking from a phone.
 class TourPhoneArt extends StatelessWidget {
   const TourPhoneArt({super.key});
 

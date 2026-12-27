@@ -8,7 +8,8 @@ import { psEnv } from './childLocale.js'
 import { errorKind } from './log.js'
 import { neutralizePasteControls } from './pasteText.js'
 import { submitContent, submitSettleMs } from './submitTiming.js'
-import { patientDeadline, patientExec } from './patientExec.js'
+import { patientDeadline, patientExec, timedOut, type ExecDone } from './patientExec.js'
+import { TMUX_SERVER_FORMAT, tmuxServerIn, tmuxServerRuns } from './paneServers.js'
 import { inTmuxRoom } from './tmuxControlGate.js'
 import { tmuxFeatures, type TmuxFeatures } from './tmuxVersion.js'
 import type { SubmitOptions, TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
@@ -18,7 +19,7 @@ export { captureTmuxPane, tmuxCaptureArgs } from './tmuxCapture.js'
 
 // Every tmux and `ps` call here: a held event loop must not turn a timeout into an empty answer
 // (patientExec.ts).
-const run = patientExec(execFile)
+const run = asksTmux(patientExec(execFile))
 
 /** A pane's title as a harness name, or none: a kitty graphics query tmux took as a title is none (terminalTitle.ts). */
 export function cleanPaneTitle(title: string): string | null {
@@ -63,10 +64,16 @@ export const NO_SERVER_RECHECK_MS = 60_000
  */
 let noServer: { socket: string; at: number } | null = null
 
+/** The socket tmux named in [error] as one it could not reach, when its file is missing; else null. */
+function missingSocket(error: string): string | null {
+  const connecting = /error connecting to (.+) \(([^)]*)\)\s*$/im.exec(error)
+  return connecting && !existsSync(connecting[1]) ? connecting[1] : null
+}
+
 /** Note a failed tmux read: "no server" on a socket whose file is missing holds off the next reads (`noTmuxServerYet`). */
 export function heardFromTmux(error: string | null): void {
-  const connecting = error === null ? null : /error connecting to (.+) \(([^)]*)\)\s*$/im.exec(error)
-  noServer = connecting && !existsSync(connecting[1]) ? { socket: connecting[1], at: Date.now() } : null
+  const socket = error === null ? null : missingSocket(error)
+  noServer = socket === null ? null : { socket, at: Date.now() }
 }
 
 /** Whether tmux said, under a minute ago, that no server runs, and the socket it named is still missing. */
@@ -74,85 +81,120 @@ export function noTmuxServerYet(): boolean {
   return noServer !== null && !existsSync(noServer.socket) && Date.now() - noServer.at < NO_SERVER_RECHECK_MS
 }
 
-/** The tmux server the last inventory was read from (`rememberTmuxServer`); null until one was. */
-let knownServer: number | null = null
+/** The tmux server last read from, as it says itself (`TMUX_SERVER_FORMAT`): the last listing's, or the one that made a
+ *  pane. Null until one was, and once it is known to have ended. */
+let knownServer: string | null = null
+
+/** Note which server answered. */
+export function heardTmuxServer(server: string | undefined): void { if (server) knownServer = server }
+
+/** Whether a server was read from that is not known to have ended: then none is started (tmuxBackend.ts `create`). */
+export const tmuxServerKnown = (): boolean => knownServer !== null
+
+/** How far a server's start as `ps` prints it, to the second, may be from the one tmux took a moment later. */
+const START_DIFFERS_MS = 5_000
 
 /**
- * Whether `pid` is a running tmux server: never a pid since reused by something else. macOS names it by
- * its executable (`/opt/homebrew/bin/tmux`). Linux names it as tmux names itself, `tmux: server`
- * (`prctl(PR_SET_NAME)` in tmux's compat/setproctitle.c), so a check for `tmux` alone never revived a
- * socket on Linux, where systemd-tmpfiles is the cleaner that removes it. A client (`tmux: client`) is
- * not the server.
+ * Whether [server] still runs: a tmux server has its pid, and started when it did, never another program or another tmux
+ * that got the pid since, nor one that ended and is still listed. Null when `ps` does not answer, which proves neither.
+ * macOS names a server by its executable (`/opt/homebrew/bin/tmux`). Linux names it as tmux names itself, `tmux: server`
+ * (`prctl(PR_SET_NAME)` in tmux's compat/setproctitle.c), and there a client (`tmux: client`) is not the server.
+ * The start counts on macOS alone: on Linux a clock set since moves what `ps` says of it, and not what tmux says.
  */
-function isTmuxProcess(pid: number): Promise<boolean> {
-  try { process.kill(pid, 0) } catch { return Promise.resolve(false) }
+function serverRuns(server: string): Promise<boolean | null> {
+  const [pid, start] = server.split(':')
+  try { process.kill(Number(pid), 0) } catch { return Promise.resolve(false) }
   return new Promise((resolve) => {
-    run('ps', ['-o', 'comm=', '-p', String(pid)], { timeout: 2_000, env: psEnv() }, (err, stdout) => {
-      const name = basename(String(stdout ?? '').trim())
-      resolve(!err && (name === 'tmux' || name === 'tmux: server'))
+    run('ps', ['-o', 'stat=,lstart=,comm=', '-p', pid!], { timeout: 2_000, env: { ...psEnv(), TZ: 'UTC' } }, (error, stdout) => {
+      if (error) { resolve(typeof error.code === 'number' ? false : null); return }
+      const row = /^(\S+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(stdout.trim())
+      const name = basename(row?.[3] ?? '')
+      resolve(!!row && !row[1]!.startsWith('Z') && (name === 'tmux' || name === 'tmux: server')
+        // Before tmux 2.2 a server does not say its start.
+        && (process.platform === 'linux' || !start || Math.abs(Date.parse(`${row[2]} UTC`) - Number(start) * 1_000) <= START_DIFFERS_MS))
     })
   })
 }
 
+/** How long a server that took no client is not asked for its socket again. */
+const REFUSED_ASK_MS = 60_000
+/** The server last asked for a socket whose file was there, and when: by the monotonic clock, which nobody sets. */
+let refusedAsk: { server: string; at: number } | null = null
+
+/** Whether [server], which runs, is asked to make its socket again after tmux [said] that none does: at once where the
+ *  file is missing, and once a minute where a client was refused, for a stalled one hears it only as it goes on. */
+function asksForSocket(server: string, said: string): boolean {
+  if (missingSocket(said) !== null) return true
+  const at = performance.now()
+  if (refusedAsk?.server === server && at - refusedAsk.at < REFUSED_ASK_MS) return false
+  refusedAsk = { server, at }
+  return true
+}
+
 /**
- * Note which server answered, after an inventory read from it. Asked of tmux only while unknown or
- * gone, so a steady daemon spends one `kill(pid, 0)` an inventory on it.
+ * [call], a run of tmux with [args], where "no server" is believed only once the server last read from has ended: the
+ * one place that decides it, as tmux can say it of one that lives (#6185, e2e/tmuxsocket.e2e.ts). That one is asked to
+ * make its socket again ([asksForSocket]; SIGUSR1, tmux(1)), and [call] is made once more.
+ * Still none: it did not answer, and that is what [done] hears.
+ *
+ * [allowed]: asked again before the second [call], as what a key or words were for may be over by then.
  */
-export async function rememberTmuxServer(): Promise<void> {
-  if (knownServer !== null) {
-    try { process.kill(knownServer, 0); return } catch { knownServer = null }
+export function tmuxCall(call: (heard: ExecDone) => void, args: readonly string[], timeout: number, done: ExecDone, allowed?: () => boolean, revived = false): void {
+  call((error, stdout, stderr) => {
+    const server = knownServer, said = stderr || error?.message || ''
+    if (!error || server === null || !isNoTmuxServerError(said)) { done(error, stdout, stderr); return }
+    void serverRuns(server).then(async (runs) => {
+      if (runs === false) {
+        if (knownServer === server) knownServer = null
+        done(error, stdout, stderr)
+      } else if (runs && !revived && asksForSocket(server, said) && await askForSocket(server, missingSocket(said) !== null) && allowed?.() !== false) tmuxCall(call, args, timeout, done, allowed, true)
+      else done(timedOut('tmux', args, timeout, 'SIGKILL'), '', '')
+    })
+  })
+}
+
+/** [exec], its runs of tmux through [tmuxCall]. */
+export function asksTmux(exec: ReturnType<typeof patientExec>): (...run: [...Parameters<typeof exec>, allowed?: () => boolean]) => void {
+  return (file, args, options, done, allowed) => {
+    if (file === 'tmux') tmuxCall((heard) => exec(file, args, options, heard), args, options.timeout ?? 0, done, allowed)
+    else exec(file, args, options, done)
   }
-  await new Promise<void>((resolve) => {
-    run('tmux', ['display-message', '-p', '#{pid}'], { timeout: 2_000 }, (err, stdout) => {
-      const pid = Number(String(stdout ?? '').trim())
-      if (!err && Number.isSafeInteger(pid) && pid > 0) knownServer = pid
-      resolve()
-    })
-  })
 }
 
-/**
- * ⚠️ "No server" is also what tmux says when its socket was removed from under a server that still runs
- * every agent: a cleaner of /tmp (systemd-tmpfiles ages entries out after ten days) does that to a
- * daemon that runs for weeks. Taken for a dead server, every live agent read as stopped within 25 s
- * (e2e/tmuxsocket.e2e.ts), and resuming them would have started each engine a second time beside
- * itself. tmux makes its socket again on SIGUSR1 (tmux(1)), so the server last read from is asked to,
- * when it is still a running tmux. True when it was asked: the caller reads again, once.
- */
-export async function reviveRemovedTmuxSocket(): Promise<boolean> {
-  const pid = knownServer
-  if (pid === null || !(await isTmuxProcess(pid))) return false
+/** Has [server] make its socket again, whose file is [missing] or takes no client: false when it has ended meanwhile. */
+async function askForSocket(server: string, missing: boolean): Promise<boolean> {
+  const pid = Number(server.split(':')[0])
   try { process.kill(pid, 'SIGUSR1') } catch { return false }
   // tmux makes the socket when it handles the signal, on its next turn of its loop.
   await new Promise((resolve) => setTimeout(resolve, 200))
-  console.log(`[terminal] tmux's socket was removed while its server (pid ${pid}) still ran — asked it to make a new one`)
+  console.log(`[terminal] tmux's socket ${missing ? 'was removed' : 'took no client'} while its server (pid ${pid}) still ran — asked it to make a new one`)
   return true
 }
 
 /** Test seam. */
-export function forgetTmuxServer(): void { knownServer = null; noServer = null }
+export function forgetTmuxServer(): void { knownServer = null; noServer = null; refusedAsk = null }
 
 /**
  * The pane's root pid; `'missing'` when tmux answered that it has no such pane, or that no server is
  * running (then no pane is); null when tmux could not be asked (a timeout, a socket it cannot reach),
  * which says nothing about the pane. tmux 3.7 answers `display-message -t` for an unknown pane with an
- * empty line and exit 0; older versions say "can't find pane".
+ * empty line and exit 0; older versions say "can't find pane". With [server], its own pane alone, as `tmuxPaneState`.
  */
-export function tmuxPanePid(pane: string, revived = false): Promise<number | 'missing' | null> {
+export function tmuxPanePid(pane: string, server?: string): Promise<number | 'missing' | null> {
   return new Promise((resolve) => {
-    run('tmux', ['display-message', '-p', '-t', pane, '#{pane_pid}'], { timeout: 2000 }, (err, stdout, stderr) => {
-      const text = String(stdout ?? '').trim()
+    run('tmux', ['display-message', '-p', '-t', pane, `${server ? `${TMUX_SERVER_FORMAT}|` : ''}#{pane_pid}`], { timeout: 2000 }, (err, stdout, stderr) => {
+      const [said, own] = String(stdout ?? '').trim().split('|')
+      const answers = server && !err ? tmuxServerIn(said) : undefined
+      if (server && !err && answers !== server) { resolve(answers && !tmuxServerRuns(server, answers) ? 'missing' : null); return }
+      const text = (server ? own : said) ?? ''
       const pid = Number(text)
       if (!err && Number.isSafeInteger(pid) && pid > 0) resolve(pid)
       // A pane tmux does not know is an empty LINE: tmux always ends its answer with a newline, and no
       // bytes at all is an answer that was lost (patientExec.ts), never "no such pane".
       else if (!err && text === '' && String(stdout ?? '') !== '') resolve('missing')
       else if (err && /can't find pane/.test(String(stderr ?? ''))) resolve('missing')
-      else if (err && isNoTmuxServerError(String(stderr ?? ''))) {
-        // A server whose socket was removed is still running this pane: ask it back, then read again.
-        if (revived) { resolve('missing'); return }
-        void reviveRemovedTmuxSocket().then((asked) => { if (asked) void tmuxPanePid(pane, true).then(resolve); else resolve('missing') })
-      } else resolve(null)
+      else if (err && isNoTmuxServerError(String(stderr ?? ''))) resolve('missing')
+      else resolve(null)
     })
   })
 }
@@ -209,12 +251,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms))
 }
 
-function tmuxEnter(pane: string): Promise<boolean> {
+function tmuxEnter(pane: string, allowed?: () => boolean): Promise<boolean> {
   return new Promise((resolve) => {
     run('tmux', ['send-keys', '-t', pane, 'Enter'], { timeout: 2000 }, (err) => {
       if (err) console.error(`[tmux] Enter to ${pane} failed:`, errorKind(err))
       resolve(!err)
-    })
+    }, allowed)
   })
 }
 
@@ -324,28 +366,20 @@ export type TmuxPaneState = TerminalPaneState
  */
 export type TmuxPaneRead = TerminalPaneRead
 
-/** Pane liveness plus, for a pane kept alive by `remain-on-exit`, how its process ended (see TmuxPaneRead). */
-export function tmuxPaneState(pane: string): Promise<TmuxPaneRead> {
-  return readPaneState(pane, false)
-}
-
-function readPaneState(pane: string, revived: boolean): Promise<TmuxPaneRead> {
+/** Pane liveness plus, for a pane kept alive by `remain-on-exit`, how its process ended (see TmuxPaneRead). With [server],
+ *  its own (paneServers.ts), never another's of that number: the pane is gone once its server runs no more. */
+export function tmuxPaneState(pane: string, server?: string): Promise<TmuxPaneRead> {
   return new Promise((resolve) => {
-    const format = `#{pane_dead}|#{pane_dead_status}|#{${ENGINE_EXIT_PANE_OPTION}}|#{pane_current_command}`
+    const format = `${TMUX_SERVER_FORMAT}|#{pane_dead}|#{pane_dead_status}|#{${ENGINE_EXIT_PANE_OPTION}}|#{pane_current_command}`
     run('tmux', ['display-message', '-p', '-t', pane, format], { timeout: 2_000 }, (err, stdout, stderr) => {
       if (err) {
         const said = String(stderr ?? '')
-        if (/can't find pane/.test(said)) { resolve('gone'); return }
-        if (!isNoTmuxServerError(said)) { resolve('unknown'); return }
-        // A server whose socket was removed is still running this pane: ask it back, then read again.
-        if (revived) { resolve('gone'); return }
-        void reviveRemovedTmuxSocket().then((asked) => {
-          if (asked) void readPaneState(pane, true).then(resolve)
-          else resolve('gone')
-        })
+        resolve(/can't find pane/.test(said) || isNoTmuxServerError(said) ? 'gone' : 'unknown')
         return
       }
-      const fields = String(stdout ?? '').trim().split('|')
+      const [said, ...fields] = String(stdout ?? '').trim().split('|')
+      const answers = tmuxServerIn(said)
+      if (server && answers !== server) { resolve(answers && !tmuxServerRuns(server, answers) ? 'gone' : 'unknown'); return }
       // Not the four fields asked for (no bytes at all is an answer that was lost): nothing to go on.
       if (fields.length < 4) { resolve('unknown'); return }
       // tmux 3.7 answers a pane it does not know with the four fields empty and exit 0; a pane it knows
@@ -371,38 +405,22 @@ export type TmuxPaneInfo = TerminalPaneInfo
 /**
  * The foreground command, live working directory, pid, tty and height of a pane — tmux's
  * `#{pane_current_command}` and `#{pane_current_path}`, which a terminal client (hn) shows and a
- * vim-tmux-navigator style check asks. Null when tmux does not know the pane.
+ * vim-tmux-navigator style check asks. Null when tmux does not know the pane, or is not [server], the pane's own.
  */
-export function tmuxPaneInfo(pane: string, socket?: string): Promise<TmuxPaneInfo | null> {
+export function tmuxPaneInfo(pane: string, server: string, socket?: string): Promise<TmuxPaneInfo | null> {
   return new Promise((resolve) => {
     // A path can hold any character but a newline; the command, pid, tty and height cannot hold one either.
-    const format = '#{pane_current_command}\n#{pane_pid}\n#{pane_tty}\n#{pane_height}\n#{pane_current_path}'
+    const format = `${TMUX_SERVER_FORMAT}\n#{pane_current_command}\n#{pane_pid}\n#{pane_tty}\n#{pane_height}\n#{pane_current_path}`
     // `socket` names a server outright (tests pass their own); without it, the daemon's server.
     const args = [...(socket ? ['-S', socket] : []), 'display-message', '-p', '-t', pane, format]
     run('tmux', args, { timeout: 2_000 }, (err, stdout) => {
       if (err) { resolve(null); return }
-      const [command = '', pid = '', tty = '', rows = '', ...path] = stdout.replace(/\n$/, '').split('\n')
+      const [said, command = '', pid = '', tty = '', rows = '', ...path] = stdout.replace(/\n$/, '').split('\n')
       const n = Number(pid)
       // tmux 3.5 answers a pane it does not know with empty fields rather than an error.
-      if (pid === '' || !Number.isSafeInteger(n)) { resolve(null); return }
+      if (tmuxServerIn(said) !== server || pid === '' || !Number.isSafeInteger(n)) { resolve(null); return }
       resolve({ command, path: path.join('\n'), pid: n, tty, rows: Number(rows) || null })
     })
-  })
-}
-
-/**
- * Hand a pane back to tmux's default disposal after `create()` asked tmux to keep it when dead.
- *
- * Called as soon as a created pane becomes a real agent: from then on it must vanish when its engine
- * exits, exactly like a pane the user started themselves, rather than lingering as a dead pane.
- */
-export async function clearPaneRemainOnExit(pane: string, current?: () => boolean): Promise<void> {
-  // The pane's own option where tmux has one (`paneOptionScope`): restarting an agent the person had
-  // moved into a window of their own must not switch remain-on-exit off for their panes there.
-  const scope = paneOptionScope(await tmuxFeatures())
-  if (current?.() === false) return
-  return new Promise((resolve) => {
-    run('tmux', ['set-option', scope, '-t', pane, 'remain-on-exit', 'off'], { timeout: 2_000 }, () => resolve())
   })
 }
 
@@ -451,7 +469,7 @@ async function pasteThroughBuffer(pane: string, content: string, bracketed: bool
     run('tmux', args, { timeout: 2_000 }, (err) => {
       if (err) console.error(`[tmux] paste-buffer to ${pane} failed:`, errorKind(err))
       resolve(!err)
-    })
+    }, allowed)
   })
   if (pasted) at?.('pasted')
   else await tmuxDeleteBuffer(bufferName)
@@ -484,7 +502,7 @@ export function sendToTmux(pane: string, text: string, { beforeEnter, allowed, a
     if (withheld) return { withheld }
     if (allowed && !allowed()) return { withheld: 'terminal control revoked' }
     at?.('entering')
-    return tmuxEnter(pane)
+    return tmuxEnter(pane, allowed)
   })()
 }
 
@@ -523,6 +541,6 @@ export function sendKeyToTmux(pane: string, key: string, allowed?: () => boolean
   if (allowed?.() === false) return Promise.resolve(false)
   const leave = leaveScroll ? ['if-shell', '-F', '-t', pane, '#{pane_in_mode}', `send-keys -t ${pane} -X cancel`, ';'] : []
   return new Promise((resolve) => {
-    run('tmux', [...leave, 'send-keys', '-t', pane, key], { timeout: 2000 }, (err) => resolve(!err))
+    run('tmux', [...leave, 'send-keys', '-t', pane, key], { timeout: 2000 }, (err) => resolve(!err), allowed)
   })
 }

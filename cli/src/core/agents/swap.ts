@@ -36,6 +36,8 @@ export interface PaneSwapDeps {
   prepareSessionResume: (session: RegisteredSession, current: () => boolean) => Promise<unknown>
   /** Keeps a conversation a swap had to leave for a new one as a stopped harness (lib/keepAbandonedConversation.ts). */
   keepAbandonedConversation: (left: RegisteredSession) => void
+  /** The tmux server the agent's pane is on (`terminals.serverOf`): the pane is held, and its engine replaced, on that one only. */
+  serverOf: StopAgentServiceDeps['serverOf']
   /** Release the conversation on its engine's server before replacing the terminal client. */
   stopNative: StopAgentServiceDeps['stopNative']
   /** Stops a Claude Code background job holding the session before it is resumed, in its worker (core/engines/backgroundJobs.ts). */
@@ -44,11 +46,9 @@ export interface PaneSwapDeps {
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
   /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
   askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
-  /** `TerminalAgentReconciler.serverOf`. */
-  serverOf: (backend: RestartTarget['backend']) => Promise<string | true | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, serverOf, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, serverOf, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -101,15 +101,19 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
-    /** The server the pane is on, null when the pane may be someone else's: a new server gives its number out again. */
+    /** The server the agent's pane is on, `true` where it needs none (`TerminalBackend.server`). Null when the pane of its
+     *  number may be someone else's: another server answers, or none is on record. */
     const server = async () => {
-      const on = await serverOf(backend)
-      return stopped.awaitsEngine && on !== stopped.awaitsEngine ? null : on
+      if (!backend.server) return true
+      const on = await serverOf(session.agentId, runtime)
+      if (!on || (stopped.awaitsEngine && on !== stopped.awaitsEngine)) return null
+      const now = await backend.server()
+      return now && now !== on ? null : on
     }
     /** Why the pane of a row that waits for its engine is left as it is: that engine has ended, and what the shell it left
      *  runs is the person's (#6146), or it can't be told. */
     const left = async () => {
-      const state = stopped.awaitsEngine ? await backend.paneState(runtime) : null
+      const state = stopped.awaitsEngine ? await backend.paneState(runtime, await serverOf(session.agentId, runtime)) : null
       return state === 'unknown' ? 'failed' : state && engineEnded(state) ? 'not-ours' : null
     }
     const relaunchOptions = (opts: RelaunchArgvOptions) => ({
@@ -147,12 +151,12 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       },
       // The conversation the swap meant to reopen: the one a fallback to a fresh start leaves behind.
       keepAbandoned: () => keepAbandonedConversation(target),
-      engineEnded: async () => engineEnded(await backend.paneState(runtime)),
+      engineEnded: async () => engineEnded(await backend.paneState(runtime, await serverOf(session.agentId, runtime))),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
       ...(backend.respawnRefusal ? { respawnRefusal: async () => await server() ? backend.respawnRefusal!(launch.env ? { env: launch.env } : {}) : 'Its terminal did not answer.' } : {}),
       server,
       holdOpen: async () => {
-        const result = await backend.holdOpen(runtime, current)
+        const result = await backend.holdOpen(runtime, current, await serverOf(session.agentId, runtime))
         return result.state === 'succeeded'
           ? { ok: true }
           : { ok: false, reason: 'reason' in result ? result.reason : 'could not re-arm remain-on-exit' }
@@ -167,7 +171,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         if (!ownsOriginal()) return 'not-ours'
         // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
         if (!stopped.processIdentity) {
-          const found = await lookupPaneEngineProcess(backend, runtime, session.engine)
+          const found = await lookupPaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
           const since = await left()
           if (since || !ownsOriginal()) return since ?? 'not-ours'
           if (!found.ok) return found.unknown ? 'failed' : 'gone'
@@ -188,6 +192,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         const result = await backend.respawn(runtime, {
           command: argv,
           ...(current ? { current } : {}),
+          server: await serverOf(session.agentId, runtime),
           cwd: accountHome(),
           // Windows: the workspace to start in, what this launch alone must not inherit from the host (its own
           // `clearEnv`, a grid's keys: none for a swap that sets no grid), and the shell the pane becomes after the
@@ -210,14 +215,14 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         while (waited < SWAP_DISCOVERY_BUDGET_MS) {
           await new Promise((resolve) => setTimeout(resolve, delayMs))
           waited += delayMs
-          const found = await resolvePaneEngineProcess(backend, runtime, session.engine)
+          const found = await resolvePaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
           if (found) {
             // Up means still up a moment later: a launch the engine refuses (`codex resume` after an update
             // dropped it) runs for an instant, and seen then, the restart said "resumed" and never fell back
             // to a fresh start (e2e/updates.e2e.ts on Linux, whose faster start put it in the first look).
             await new Promise((resolve) => setTimeout(resolve, ENGINE_SETTLE_MS))
             waited += ENGINE_SETTLE_MS
-            const still = await resolvePaneEngineProcess(backend, runtime, session.engine)
+            const still = await resolvePaneEngineProcess(backend, runtime, session.engine, await serverOf(session.agentId, runtime))
             // The later look: a Node engine started as `node` (Claude Code installed with npm) renames itself
             // (process.title) while settling, which on Linux changes its `comm`, the row's executable, and the
             // publication's refresh compares the executable.

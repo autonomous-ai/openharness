@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { tailOf } from '../accounts/files.js'
 import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
@@ -24,6 +25,12 @@ import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { MESSAGE_LINES, type MessageLineKind } from './messageLines.js'
 import { TELL_OFF_TEXT, tellRefusal, type TellCheck } from './tell.js'
 import { PERSON_AGENT_ID, REPLY_OFF_TEXT, replyRefusal } from './replyLocal.js'
+
+// The real one, but where a test has a disk that never answers.
+vi.mock('../accounts/files.js', async (original) => {
+  const actual = await original<typeof import('../accounts/files.js')>()
+  return { ...actual, tailOf: vi.fn(actual.tailOf) }
+})
 
 let root: string
 beforeEach(() => {
@@ -59,6 +66,9 @@ const session =(agentId: string, pane: string, engine = 'claude', cwd = `/work/$
 const ptySession = (agentId: string, pane: string, engine = 'claude', instance = 'p1') =>
   ({ ...session(agentId, pane, engine), runtimes: [{ backend: 'ptyhost', instance, paneId: pane }] }) as unknown as RegisteredSession
 
+/** An agent's row in the list this computer's own local API gives. */
+type Listed = { id: string; status: string; sessionId?: string; lastTurn?: 'failed' }
+
 interface Setup {
   tabs?: Array<{ id: string; name: string; panes: Array<{ machineId: string; agentId: string }>; leader?: { machineId: string; agentId: string } | null }>
   agents?: RegisteredSession[]
@@ -72,8 +82,8 @@ interface Setup {
   activityDown?: boolean
   /** The core's counter: none unless a test gives one, as only a core that offers it has one. */
   count?: (metric: string) => void
-  /** This computer's agents as its own local API lists them, stopped included. */
-  ownAgents?: () => Promise<Array<{ id: string; status: string }> | null>
+  /** This computer's agents as its own local API lists them: none unless a test says. */
+  ownAgents?: (includeStopped: boolean) => Promise<Listed[] | null>
   /** The account's machines by id and name, as a close's warning names them. */
   machines?: () => Promise<Array<{ machineId: string; name: string }> | null>
   /** How long `send` waits for each recipient's first word: none unless a test of that wait gives it (#5747). */
@@ -128,7 +138,7 @@ function setup(over: Setup = {}) {
     ...(over.count ? { count: over.count } : {}),
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
-    ownAgents: over.ownAgents, machines: over.machines, answerWaitMs: over.answerWaitMs ?? 0,
+    ownAgents: over.ownAgents ?? (async () => []), machines: over.machines, answerWaitMs: over.answerWaitMs ?? 0,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
@@ -942,6 +952,128 @@ describe('a starter stopped on another computer (#5693)', () => {
     expect(await t.ask(stop(), OWNER_LAPTOP)).toEqual({ heard: true })
     expect(await t.ask(stop(), OWNER_LAPTOP)).toEqual({ heard: true })
     expect(readStarterStops(root, NOW)).toEqual([{ machineId: 'm2', agentId: 'lead', at: 1000 }])
+  })
+})
+
+describe('a receiver whose last turn failed (#6228)', () => {
+  const recorded = (name: string): string => join(import.meta.dirname, '../accounts/__fixtures__/stops', `${name}.jsonl`)
+  const failedRow = (id: string, sessionId = `s-${id}`): Listed => ({ id, status: 'active', sessionId, lastTurn: 'failed' })
+  const idleRow = (id: string): Listed => ({ id, status: 'active', sessionId: `s-${id}` })
+  /** `api` and `web`, each with its conversation at [paths]; how often each path was asked for. */
+  const teammates = (paths: Record<string, string | null>, engines: Record<string, string> = {}) => {
+    const reads: string[] = []
+    const withPath = (agentId: string, pane: string) => Object.defineProperty(session(agentId, pane, engines[agentId]), 'transcriptPath',
+      { get: () => { reads.push(agentId); return paths[agentId] ?? null } })
+    return { reads, agents: [session('lead', '%1', 'codex'), withPath('api', '%2'), withPath('web', '%3')] }
+  }
+  const tabs = [{ id: 'app', name: 'app', panes: ['lead', 'api', 'web'].map((agentId) => ({ machineId: 'm1', agentId })) }]
+  const say = { action: 'send', pane: '%1', text: 'Is the build green?' }
+
+  it('is named with its reason, in the answer, on that one alone: asked once for all of them, before any text is typed', async () => {
+    const { agents } = teammates({ api: recorded('claude-2.1.358-not-logged-in') })
+    const typed: number[] = []
+    const ownAgents = vi.fn(async (_includeStopped: boolean) => { typed.push(t.delivered.length); return [failedRow('api'), idleRow('web')] })
+    const t = setup({ agents, tabs, ownAgents })
+    const reply = await t.ask({ ...say, to: ['api', 'web'] })
+    expect(reply.recipients).toEqual([
+      { name: 'api-api', state: 'queued', lastTurn: 'failed', lastTurnReason: 'signed out, run /login' }, { name: 'web-web', state: 'queued' }])
+    // None of the stopped agents, which may be hundreds: only what runs is asked for.
+    expect(ownAgents.mock.calls).toEqual([[false]])
+    expect(typed).toEqual([0])
+    expect(t.delivered.map(([agentId]) => agentId)).toEqual(['api', 'web'])
+    // Said to the sender alone: neither the log nor the windows keep it.
+    expect(JSON.stringify([await t.ask({ action: 'history', tabId: 'app' }), t.windows])).not.toContain('astTurn')
+  })
+
+  it('has the reason its engine wrote, and none where that is not known here', async () => {
+    const codex = join(root, 'codex.jsonl'), other = join(root, 'other.jsonl'), good = join(root, 'good.jsonl')
+    const end = (error?: object): string => `${JSON.stringify({ timestamp: '2026-12-25T08:00:00.000Z', type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', ...(error ? { error } : {}) } })}\n`
+    writeFileSync(codex, end({ message: 'Your access token could not be refreshed.', codex_error_info: 'unauthorized' }))
+    writeFileSync(other, end({ message: 'stream disconnected', codex_error_info: 'other' }))
+    writeFileSync(good, end())
+    const told = async (path: string | null, engine: string, row = failedRow('api')) => {
+      const { agents } = teammates({ api: path }, { api: engine })
+      return (await setup({ agents, tabs, ownAgents: async () => [row] }).ask({ ...say, to: 'api' }) as { recipients: Record<string, unknown>[] }).recipients[0]
+    }
+    expect(await told(codex, 'codex')).toMatchObject({ lastTurn: 'failed', lastTurnReason: 'signed out, run codex login' })
+    // Another error, an engine whose conversation is not read, a file that is gone, none yet; and where the lines say
+    // other than the agents' list, as a limit or a good end, the list is right and the reason stays unsaid.
+    for (const [path, engine] of [[other, 'codex'], [recorded('claude-2.1.357-login-401'), 'claude'], [codex, 'opencode'], [join(root, 'gone.jsonl'), 'claude'],
+      [null, 'claude'], [recorded('claude-five-hour'), 'claude'], [good, 'codex']] as const) {
+      expect(await told(path, engine), `${engine} ${path}`).toEqual({ name: 'api-api', state: 'queued', lastTurn: 'failed' })
+    }
+    // One whose file is gone doesn't take the other's reason away.
+    const both = setup({ agents: teammates({ api: join(root, 'gone.jsonl'), web: codex }, { web: 'codex' }).agents, tabs, ownAgents: async () => [failedRow('api'), failedRow('web')] })
+    expect((await both.ask({ ...say, to: ['api', 'web'] })).recipients).toEqual([{ name: 'api-api', state: 'queued', lastTurn: 'failed' },
+      { name: 'web-web', state: 'queued', lastTurn: 'failed', lastTurnReason: 'signed out, run codex login' }])
+    // The list names another conversation than this process last read: its file is not that turn's.
+    expect(await told(codex, 'codex', failedRow('api', 's-next'))).toEqual({ name: 'api-api', state: 'queued', lastTurn: 'failed' })
+  })
+
+  it('adds nothing, and reads no conversation, when none failed or the list cannot be read', async () => {
+    for (const ownAgents of [async () => [idleRow('api'), idleRow('web')], async () => [failedRow('lead')], async () => [], async () => null,
+      async () => { throw new Error('DAEMON_UNREACHABLE') }]) {
+      const { agents, reads } = teammates({ api: recorded('claude-2.1.358-not-logged-in') })
+      const t = setup({ agents, tabs, ownAgents })
+      expect((await t.ask({ ...say, to: ['api', 'web'] })).recipients).toEqual([{ name: 'api-api', state: 'queued' }, { name: 'web-web', state: 'queued' }])
+      expect(t.delivered).toHaveLength(2)
+      expect(reads).toEqual([])
+    }
+  })
+
+  it('is seen when it failed after this process last read the agents, and no more once its next turn began', async () => {
+    const { agents } = teammates({ api: recorded('claude-2.1.358-not-logged-in') })
+    let row = idleRow('api')
+    const t = setup({ agents, tabs, ownAgents: async () => [row] })
+    const told = async () => (await t.ask({ ...say, to: 'api' }) as { recipients: Record<string, unknown>[] }).recipients[0]
+    expect(await told()).not.toHaveProperty('lastTurn')
+    // The agents this process holds are the same objects all along: only the list says it.
+    row = failedRow('api')
+    expect(await told()).toMatchObject({ lastTurn: 'failed', lastTurnReason: 'signed out, run /login' })
+    row = idleRow('api')
+    expect(await told()).not.toHaveProperty('lastTurn')
+  })
+
+  it('holds the message 1 s at most in all, whether the list or a conversation does not answer', async () => {
+    vi.useFakeTimers()
+    const { agents } = teammates({ api: recorded('claude-2.1.358-not-logged-in') })
+    const answers = async (ownAgents: NonNullable<Setup['ownAgents']>) => {
+      const t = setup({ agents, tabs, ownAgents })
+      let reply: Record<string, unknown> | undefined
+      void t.ask({ ...say, to: 'api' }).then((r) => { reply = r })
+      await vi.advanceTimersByTimeAsync(999)
+      expect(t.delivered).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.delivered).toHaveLength(1)
+      return reply!.recipients
+    }
+    expect(await answers(() => new Promise(() => {}))).toEqual([{ name: 'api-api', state: 'queued' }])
+    // The list came after 900 ms: it failed, and why is not waited for past the same second.
+    vi.mocked(tailOf).mockImplementationOnce(() => new Promise(() => {}))
+    expect(await answers(() => new Promise((done) => { setTimeout(() => done([failedRow('api')]), 900) }))).toEqual([{ name: 'api-api', state: 'queued', lastTurn: 'failed' }])
+  })
+
+  it('is not written to once Agent Messages are turned off while it is looked up: nothing is sent', async () => {
+    const { agents } = teammates({})
+    const t = setup({ agents, tabs, ownAgents: async () => { t.setting(false); return [failedRow('api')] } })
+    expect(await t.ask({ ...say, to: 'api' })).toMatchObject({ error: 'MESSAGES_OFF' })
+    expect(t.delivered).toEqual([])
+    expect((await t.ask({ action: 'history', limit: 10 })).messages).toEqual([])
+  })
+
+  it('asks once for messages sent at the same time, and nothing for one that goes only to another computer or to no one', async () => {
+    const { agents } = teammates({})
+    const ownAgents = vi.fn(async () => [failedRow('api')])
+    const t = setup({ agents, ownAgents, tabs: [{ ...tabs[0], panes: [...tabs[0].panes, { machineId: 'm2', agentId: 'phone' }] }] })
+    await t.ask({ ...say, to: 'phone' })
+    expect(await t.ask({ ...say, to: 'nobody' })).toMatchObject({ error: 'UNKNOWN_RECIPIENT' })
+    await t.ask({ action: 'send', pane: '%1' })
+    expect(ownAgents).not.toHaveBeenCalled()
+    const replies = await Promise.all([t.ask({ ...say, to: 'api' }), t.ask({ ...say, to: 'api' })])
+    expect(replies.map((r) => (r.recipients as Record<string, unknown>[])[0].lastTurn)).toEqual(['failed', 'failed'])
+    expect(ownAgents).toHaveBeenCalledTimes(1)
+    await t.ask({ ...say, to: 'api' })
+    expect(ownAgents).toHaveBeenCalledTimes(2)
   })
 })
 

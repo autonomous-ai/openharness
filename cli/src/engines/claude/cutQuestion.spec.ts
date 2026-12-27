@@ -53,9 +53,9 @@ describe('Claude Code 2.1.339 question dialogs', () => {
     expect(viewOf(read)?.partial).toBe(true)
   })
 
-  // A short pane marks the row that runs off its bottom (`↓ 2. Postgres`): still an option.
-  it('reads a row under its scroll marker as an option', () => {
-    expect(viewOf(own('question-2opt-2.1.339-60x13.txt'))?.rows.map((row) => row.label)).toEqual(['Redis', 'Postgres'])
+  // A short pane marks the last row it draws (`↓ 2. Postgres`): more are under its edge, so none is offered (#6258).
+  it('offers no answer of a dialog whose rows run off its bottom', () => {
+    expect(viewOf(own('question-2opt-2.1.339-60x13.txt'))).toMatchObject({ question: expect.stringMatching(/^Which cache/), rows: [{ label: 'Choose', onComputer: true }] })
   })
 
   // 2.1.339 names its free-text row `Type something else` (earlier versions `Type something.`). It opens an editor,

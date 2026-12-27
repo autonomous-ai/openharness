@@ -204,12 +204,6 @@ class WorkspacePaneContext {
   final bool shared;
   String? get agentId => pane.isViewer ? pane.ownerAgentId : pane.agentId;
   String? get engine => agent?.engine ?? pane.session?.engineId;
-  String get modelLabel => modelLabelWithEffort(
-    provider,
-    agent?.gridModel == null && agent?.modelName != null
-        ? agent?.modelEffort
-        : null,
-  );
   String get suffix => branch == null ? '' : '  ($branch)';
   String get text => '$location$suffix';
 
@@ -270,15 +264,20 @@ class WorkspacePaneContext {
         machine?.machine.displayName ??
         pane.machineId;
     final engine = agent?.engine ?? pane.session?.engineId;
-    final provider =
-        agent?.gridModel ??
-        agent?.modelName ??
-        switch (engine) {
-          'codex' => 'OpenAI',
-          'claude' => 'Anthropic',
-          'terminal' || null => '',
-          _ => engineIdentity(engine).label,
-        };
+    // The model as its pane's header names it (#6271).
+    final model = agentModel(
+      local: agent?.gridModel,
+      observed: agent?.modelName,
+      effort: agent?.modelEffort,
+    );
+    final provider = model != null
+        ? modelLabelWithEffort(model.name, model.effort)
+        : switch (engine) {
+            'codex' => 'OpenAI',
+            'claude' => 'Anthropic',
+            'terminal' || null => '',
+            _ => engineIdentity(engine).label,
+          };
     final projectName = project?.label ?? '';
     final branch = agent?.gitContext?.branchLabel ?? project?.shownBranch;
     return WorkspacePaneContext(

@@ -27,7 +27,7 @@ import 'swarm_state_test.dart' show createApp;
 /// A tab of [count] harnesses, Main left, each session recording the type of
 /// every message it sends.
 class _Tab {
-  _Tab(int count, {int focus = 0}) {
+  _Tab(int count, {int focus = 0, DateTime Function()? now}) {
     app.machineStates['m']!.nodeOnline = true;
     for (var i = 0; i < count; i++) {
       final types = <String>[];
@@ -37,7 +37,15 @@ class _Tab {
               agentId: 'a$i',
               agentName: 'Session a$i',
               engineId: 'codex',
-              send: (type, _) async {
+              now: now,
+              send: (type, data) async {
+                if (type == 'terminal_resize') {
+                  final sizes = resizePayloads.putIfAbsent(i + 1, () => []);
+                  sizes.add((
+                    cols: data['cols'] as int,
+                    rows: data['rows'] as int,
+                  ));
+                }
                 types.add(type);
                 return true;
               },
@@ -56,6 +64,7 @@ class _Tab {
   final AppNotifier app = createApp();
   final panes = <TerminalPane>[];
   final sent = <int, List<String>>{};
+  final resizePayloads = <int, List<({int cols, int rows})>>{};
 
   int resizes(TerminalPane pane) =>
       sent[pane.id]!.where((type) => type == 'terminal_resize').length;
@@ -162,7 +171,261 @@ List<TerminalPane> _inView(WidgetTester tester, _Tab tab) => [
     if (_rect(tester, pane).overlaps(_area(tester))) pane,
 ];
 
+// The pane cell's LayoutBuilder records its constraints once per layout.
+class _MeasuredPane extends TerminalPane {
+  _MeasuredPane(TerminalPane pane)
+    : super(id: pane.id, machineId: pane.machineId, agentId: pane.agentId) {
+    session = pane.session;
+  }
+
+  int layouts = 0;
+  VoidCallback? onLayout;
+
+  @override
+  set lastViewSize(Size? size) {
+    layouts++;
+    onLayout?.call();
+    super.lastViewSize = size;
+  }
+}
+
 void main() {
+  testWidgets('only onstage tiles lay out on each resize step', (tester) async {
+    final tab = _Tab(48);
+    final panes = <_MeasuredPane>[
+      for (final pane in tab.panes) _MeasuredPane(pane),
+    ];
+    tab.app.panes.setAll(0, panes);
+    tab.panes.setAll(0, panes);
+    try {
+      await _mount(tester, tab.app);
+      for (final width in [1460.0, 1480.0, 1500.0]) {
+        for (final pane in panes) {
+          pane.layouts = 0;
+        }
+        tester.view.physicalSize = Size(width, 900);
+        await tester.pump(const Duration(milliseconds: 16));
+        final painted = panes.where(_painted).length;
+        expect(painted, lessThan(panes.length));
+        expect(panes.fold(0, (sum, p) => sum + p.layouts), painted);
+        for (final pane in panes) {
+          expect(
+            pane.layouts,
+            _painted(pane) ? 1 : 0,
+            reason: 'pane ${pane.id}',
+          );
+        }
+      }
+    } finally {
+      await _close(tester, tab.app);
+    }
+  });
+
+  testWidgets('a busy frame does not count as idle time during a drag', (
+    tester,
+  ) async {
+    final tab = _Tab(48, now: tester.binding.clock.now);
+    final panes = [for (final pane in tab.panes) _MeasuredPane(pane)];
+    tab.app.panes.setAll(0, panes);
+    tab.panes.setAll(0, panes);
+    try {
+      await _mount(tester, tab.app);
+      for (final pane in panes) {
+        pane.layouts = 0;
+      }
+      final binding = tester.binding as AutomatedTestWidgetsFlutterBinding;
+      panes.first.onLayout = () {
+        binding.elapseBlocking(const Duration(milliseconds: 300));
+      };
+      var expected = 0;
+      for (var step = 1; step <= 20; step++) {
+        tester.view.physicalSize = Size(1440 + 16.0 * step, 900);
+        await tester.pump();
+        expected += panes.where(_painted).length;
+        // Let any overdue timer run before the next window event arrives.
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      int layouts() => panes.fold(0, (sum, pane) => sum + pane.layouts);
+      expect(layouts(), expected);
+      // The last gap was 16 ms. Hold through 149 ms, settle at 150.
+      await tester.pump(const Duration(milliseconds: 133));
+      expect(layouts(), expected);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(layouts(), expected + panes.where((p) => !_painted(p)).length);
+    } finally {
+      await _close(tester, tab.app);
+    }
+  });
+
+  for (final steps in [1, 6]) {
+    testWidgets('$steps window changes settle each final remote size once', (
+      tester,
+    ) async {
+      final tab = _Tab(48, now: tester.binding.clock.now);
+      try {
+        await _mount(tester, tab.app);
+        final old = {for (final p in tab.panes) p.id: p.lastViewSize};
+        tab.resizePayloads.clear();
+
+        for (var step = 1; step <= steps; step++) {
+          tester.view.physicalSize = Size.lerp(
+            const Size(1440, 900),
+            const Size(2400, 1350),
+            step / steps,
+          )!;
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final culled = tab.panes.where((p) => !_painted(p)).toList();
+        expect(culled, isNotEmpty);
+        for (final p in culled) {
+          expect(p.lastViewSize, old[p.id]);
+          expect(tab.resizePayloads[p.id], isNull);
+        }
+
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.pump(const Duration(milliseconds: 50));
+        for (final p in tab.panes) {
+          expect(p.lastViewSize, isNot(old[p.id]));
+          final terminal = tester
+              .state<TerminalViewState>(
+                find.descendant(
+                  of: _frame(p, skipOffstage: false),
+                  matching: find.byType(TerminalView, skipOffstage: false),
+                ),
+              )
+              .renderTerminal;
+          final cols = terminal.size.width ~/ terminal.cellSize.width;
+          final rows = terminal.size.height ~/ terminal.cellSize.height;
+          final finalSize = (
+            cols: cols.clamp(TerminalSession.minCols, TerminalSession.maxCols),
+            rows: rows.clamp(TerminalSession.minRows, TerminalSession.maxRows),
+          );
+          final sizes = tab.resizePayloads[p.id]!;
+          expect(sizes.last, finalSize, reason: 'pane ${p.id}');
+          expect(sizes.where((s) => s == finalSize), hasLength(1));
+          if (steps == 1 || culled.contains(p)) expect(sizes, hasLength(1));
+        }
+      } finally {
+        await _close(tester, tab.app);
+      }
+    });
+  }
+
+  testWidgets(
+    'scroll brings a half-visible tile to its newest size in one frame',
+    (tester) async {
+      final tab = _Tab(48, now: tester.binding.clock.now);
+      final far = tab.panes[21];
+      try {
+        await _mount(tester, tab.app);
+        final mouse = await _mouseOver(tester, tab);
+        final old = far.lastViewSize;
+        final initial = _rect(tester, far);
+        for (final width in [1480.0, 1520.0]) {
+          tester.view.physicalSize = Size(width, 900);
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(far.lastViewSize, old);
+        }
+        final latest = tab.panes[1].lastViewSize!;
+        expect(latest, isNot(old));
+        final area = _area(tester);
+        final scroll = _scroll(tester);
+        final target = initial.top - area.bottom + latest.height / 2;
+        await _wheel(tester, mouse, target - scroll.offset);
+        expect(_painted(far), isTrue);
+        final frame = _rect(tester, far);
+        expect(frame.width, closeTo(latest.width, 0.001));
+        expect(frame.height, closeTo(latest.height, 0.001));
+        expect(frame.intersect(area).height, closeTo(frame.height / 2, 1));
+
+        // No new canvas build between scrolls. Each tile keeps the size it
+        // took on screen, even if it goes offstage before the drag settles.
+        final near = tab.panes[1];
+        expect(_painted(near), isFalse);
+        expect(near.lastViewSize, latest);
+        await _wheel(tester, mouse, -scroll.offset);
+        expect(_painted(far), isFalse);
+        expect(far.lastViewSize, frame.size);
+        await _wheel(tester, mouse, target);
+        expect(_rect(tester, far), frame);
+      } finally {
+        await _close(tester, tab.app);
+      }
+    },
+  );
+
+  testWidgets('keyboard reveal during a resize lays out before painting', (
+    tester,
+  ) async {
+    final tab = _Tab(48, focus: 1);
+    final far = tab.panes[41];
+    try {
+      await _mount(tester, tab.app);
+      tab.app.focusPane(far.id, reveal: true);
+      await tester.pump();
+      await tester.pump();
+      await chord(tester, LogicalKeyboardKey.bracketLeft);
+      expect(tab.app.focusedPaneId, tab.panes[1].id);
+      final old = far.lastViewSize;
+      tester.view.physicalSize = const Size(1520, 900);
+      await tester.pump();
+      expect(far.lastViewSize, old);
+      final latest = tab.panes[1].lastViewSize;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.meta);
+      await tester.sendKeyEvent(LogicalKeyboardKey.bracketRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.meta);
+      await tester.pump();
+      expect(tab.app.focusedPaneId, far.id);
+      expect(_painted(far), isTrue);
+      expect(_rect(tester, far).width, closeTo(latest!.width, 0.001));
+      expect(_rect(tester, far).height, closeTo(latest.height, 0.001));
+      expect(
+        focusIsIn(
+          find.descendant(of: _frame(far), matching: find.byType(TerminalView)),
+        ),
+        isTrue,
+      );
+    } finally {
+      await _close(tester, tab.app);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a tab switch mid-drag never applies another tab’s geometry', (
+    tester,
+  ) async {
+    final tab = _Tab(48);
+    final far = tab.panes[21];
+    try {
+      await _mount(tester, tab.app);
+      final first = tab.app.activeSwarmId;
+      final old = far.lastViewSize;
+      tester.view.physicalSize = const Size(1520, 900);
+      await tester.pump();
+      expect(far.lastViewSize, old);
+      tab.app.newSwarm(name: 'Other');
+      await tester.pump();
+      tester.view.physicalSize = const Size(1600, 900);
+      await tester.pump();
+      expect(far.lastViewSize, old);
+      tab.app.selectSwarm(first);
+      await tester.pump();
+      expect(_rect(tester, tab.panes.first).size, tab.panes.first.lastViewSize);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(
+        far.lastViewSize!.width,
+        closeTo(tab.panes[1].lastViewSize!.width, 0.001),
+      );
+      expect(
+        far.lastViewSize!.height,
+        closeTo(tab.panes[1].lastViewSize!.height, 0.001),
+      );
+      expect(far.lastViewSize, isNot(old));
+      expect(_painted(far), isFalse);
+    } finally {
+      await _close(tester, tab.app);
+    }
+  });
+
   testWidgets('Main left past 20 draws no dividers', (tester) async {
     final tab = _Tab(25);
     tab.app.setPreset(20, PanePreset.mainAndGrid);

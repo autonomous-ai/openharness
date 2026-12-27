@@ -14,6 +14,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'accounts_list_fixture.dart';
 import 'phone_edge/edge_fixture.dart' hide settle;
+import 'support/window_picture.dart';
 import 'viewer_app_fixture.dart';
 
 void main() {
@@ -44,12 +45,24 @@ void main() {
           name: 'Work',
           usage: [windowJson(61, at: justNow, resetsAt: inThreeHours)],
         ),
+        // Its 5-hour window is spent, before any agent stopped at it (#6267).
         accountJson(
           'side',
           number: 2,
           name: 'Side',
-          limitedUntil: inThreeHours,
-          usage: [windowJson(100, at: justNow, resetsAt: inThreeHours)],
+          usage: [
+            windowJson(
+              100,
+              at: justNow,
+              resetsAt: inThreeHours,
+              window: 'five_hour',
+            ),
+            windowJson(
+              8,
+              at: justNow,
+              resetsAt: now.add(const Duration(days: 3)),
+            ),
+          ],
         ),
         accountJson('third', number: 3, state: 'out'),
       ],
@@ -267,6 +280,98 @@ void main() {
       'Work | Usage unavailable | Active',
       'Side',
     ]);
+    await close(tester, rig);
+  });
+
+  // An account's one figure is its week, however full its 5-hour window is (#6267). Set HARNESS_PHONE_PICTURES to a
+  // folder to write what it draws.
+  testWidgets('an account says what is used of its week', (tester) async {
+    await loadPictureFonts(tester);
+    final rig = await phone(
+      tester,
+      first: FakeAccounts(
+        {
+          'claude': [
+            accountJson('system', name: 'Own'),
+            accountJson(
+              'work',
+              number: 1,
+              name: 'Work',
+              usage: [
+                windowJson(
+                  90,
+                  at: justNow,
+                  resetsAt: now.add(const Duration(minutes: 21, seconds: 50)),
+                  window: 'five_hour',
+                ),
+                windowJson(
+                  8,
+                  at: justNow,
+                  resetsAt: now.add(
+                    const Duration(days: 3, hours: 9, minutes: 50),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        },
+        newAgents: {'claude': 'work'},
+      ),
+    );
+    await openAccounts(tester, rig.app);
+    expect(rows(tester, 'm'), [
+      'System default · Own',
+      'Work | 8% used · resets in 3d 9h | Active',
+    ]);
+    await takePicture(tester, 'phone-accounts');
+    await close(tester, rig);
+  });
+
+  // An old reading says when its week starts over as a fresh one does: an hour count beside it read as nothing (#6267).
+  testWidgets('an old reading says its reset, not how old it is', (
+    tester,
+  ) async {
+    await loadPictureFonts(tester);
+    final week = now.add(const Duration(days: 3, hours: 9, minutes: 50));
+    final rig = await phone(
+      tester,
+      first: FakeAccounts(
+        {
+          'claude': [
+            accountJson(
+              'system',
+              name: 'Own',
+              usage: [
+                windowJson(
+                  4,
+                  at: now.subtract(const Duration(hours: 14)),
+                  resetsAt: week,
+                ),
+              ],
+            ),
+            accountJson(
+              'work',
+              number: 1,
+              name: 'Work',
+              usage: [
+                windowJson(
+                  1,
+                  at: now.subtract(const Duration(hours: 2)),
+                  resetsAt: week,
+                ),
+              ],
+            ),
+          ],
+        },
+        newAgents: {'claude': 'work'},
+      ),
+    );
+    await openAccounts(tester, rig.app);
+    expect(rows(tester, 'm'), [
+      'System default · Own | 4% used · resets in 3d 9h',
+      'Work | 1% used · resets in 3d 9h | Active',
+    ]);
+    await takePicture(tester, 'phone-accounts-old');
     await close(tester, rig);
   });
 

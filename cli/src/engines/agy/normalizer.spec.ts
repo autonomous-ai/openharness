@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import {
   AgyNormalizer,
   agyMessagesToEvents,
@@ -211,6 +212,19 @@ describe('agy pure mappings', () => {
     expect(agyUserText('<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nx\n</ADDITIONAL_METADATA>')).toBe('hello')
     expect(agyUserText('bare text')).toBe('bare text')
   })
+
+  it.each([
+    ['an empty request', '<USER_REQUEST>\n</USER_REQUEST><ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>', ''],
+    ['the request alone, not what is around it', 'a <USER_REQUEST>hello</USER_REQUEST> b', 'hello'],
+    ['no closing tag: all but the metadata', '<USER_REQUEST>hello<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>', '<USER_REQUEST>hello'],
+    ['a tag in small letters: all of it', '<user_request>hello</user_request>', '<user_request>hello</user_request>'],
+  ])('the user request: %s', (_name, content, text) => { expect(agyUserText(content)).toBe(text) })
+
+  it('the user request answers for a long text', () => {
+    // Only vm can hold the test's own thread to a limit, a generous one: the case asks for an answer, not a speed.
+    const content = `<USER_REQUEST>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => agyUserText(content) }, { timeout: 5_000 }) === content).toBe(true)
+  }, 30_000)
 })
 
 /** Real agy 1.6.3 runs (#6051), against a stand-in model server, ids made up: a wait, its wake and a cancel. */

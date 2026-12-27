@@ -58,6 +58,10 @@ describe('maskCut', () => {
     expect(maskCut(`AbC123+/xyz\nQwE456==\n${END}\nthen done`, { head: true })).toEqual({ text: 'then done', count: 0 })
   })
 
+  it('its END line may be over two rows', () => {
+    expect(maskCut(`AbC123+/xyz\nQwE456==\n${END.replace(' KEY', '\nKEY')}\nthen done`, { head: true })).toEqual({ text: 'then done', count: 0 })
+  })
+
   it('a head cut before a whole private key masks it', () => {
     const pem = fake('-----BEGIN ', 'PRIVATE KEY-----\nAbC123\n', END)
     expect(maskCut(`cut words ${pem} end`, { head: true }).text).toBe('words [secret] end')

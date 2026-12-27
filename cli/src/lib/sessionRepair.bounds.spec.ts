@@ -461,8 +461,8 @@ it.each(['Stop', 'checkpointed Stop', 'unknown process', 'unknown descriptors', 
   const { terminateDeletedAgent } = await import('./deleteAgentFallback.js')
   const checkpoint = vi.fn(), save = vi.fn(), kill = vi.fn()
   const deps: StopAgentServiceDeps = {
-    registry: { resolve: () => row }, stoppedAgents: { save } as unknown as StopAgentServiceDeps['stoppedAgents'],
-    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill }),
+    registry: { resolve: () => row, list: () => [row] }, stoppedAgents: { save } as unknown as StopAgentServiceDeps['stoppedAgents'],
+    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill, paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: vi.fn(), markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: vi.fn(),
   }

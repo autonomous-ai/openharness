@@ -187,10 +187,11 @@ describe('PaneDelivery', () => {
   // again" that cannot succeed until it is.
   it.each<[string, string]>([
     ['question_open', 'Not sent. Answer on the computer.'],
+    ['resume_open', 'Not sent. Answer on the computer.'],
     ['permission_open', 'Not sent. Allow on the computer.'],
     ...['menu_open', 'rewind_picker_open', 'transcript_open', 'search_open', 'trust_open', 'update_prompt_open',
       'model_prompt_open', 'sign_in_open', 'popup_open', 'prompt_hidden', 'bypass_open', 'api_key_open',
-      'org_settings_open', 'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open',
+      'org_settings_open', 'held_message_open', 'mcp_input_open', 'credits_open', 'auto_mode_open',
       'renderer_open', 'scrolled_open', 'daemon_open', 'sandbox_open', 'verify_open', 'safety_open']
       .map((hold): [string, string] => [hold, 'Not sent. Finish on the computer.']),
   ])('rejected for a screen open in its pane (%s) says what waits there', async (reason, message) => {

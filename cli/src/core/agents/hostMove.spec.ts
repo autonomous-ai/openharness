@@ -140,7 +140,7 @@ describe('the move, wired to the core', () => {
     expect(calls.map(call => call[1].runtimes)).toEqual([[NEW], [NEW]])
     expect(calls[0]![2]!.expires).toEqual(expect.any(Number))
     expect(calls[1]![2]!.expires).toBe(calls[0]![2]!.expires)
-    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude')
+    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude', 'a1')
     expect(w.invalidateControl).toHaveBeenCalledExactlyOnceWith('a1')
     expect(w.log).toHaveBeenCalledWith('[move] publication · engine renamed · a1')
     deps.complete()
@@ -216,7 +216,7 @@ describe('the move, wired to the core', () => {
     const deps = hostMoveDeps(session(), () => live, w)
     const launch = deferredLaunch()
     await deps.respawn(NEW, launch)
-    expect(w.restore.respawn).toHaveBeenCalledWith(NEW, launch, { current: expect.any(Function) })
+    expect(w.restore.respawn).toHaveBeenCalledWith(NEW, launch, { current: expect.any(Function) }, 'a1')
     const control = vi.mocked(w.restore.respawn).mock.calls[0]![2]!
     expect(control.current!()).toBe(true)
     live = false
@@ -340,7 +340,7 @@ describe('the move, wired to the core', () => {
     // active, the pane released, announced, and its grid assignment refreshed.
     expect(w.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.objectContaining({ processIdentity: { ...OLD_ID, pid: 44 }, grid: GRID }), expect.anything())
     expect(w.registry.confirmLaunch).toHaveBeenCalledWith('a1', expect.anything(), expect.anything())
-    expect(old.releaseHold).toHaveBeenCalledWith(OLD, expect.any(Function))
+    expect(old.releaseHold).toHaveBeenCalledWith(OLD, expect.any(Function), undefined)
     expect(w.announce).toHaveBeenCalled()
     expect(w.refreshGridAssignment).toHaveBeenCalledWith(row)
   })
@@ -397,7 +397,19 @@ describe('the move, wired to the core', () => {
     vi.mocked(target.kill).mockResolvedValue({ state: 'failed', dispatch: 'rejected', reason: 'busy' })
     expect(await deps.killPane(NEW)).toBe(false)
     await deps.releaseHold(NEW)
-    expect(target.releaseHold).toHaveBeenCalledWith(NEW, expect.any(Function))
+    expect(target.releaseHold).toHaveBeenCalledWith(NEW, expect.any(Function), undefined)
+  })
+
+  it('closes the old pane on the server it was on as the move began, once the row names it no more', async () => {
+    const { w, target, row } = wiring()
+    paneServers.made('a1', OLD, '41:9')
+    paneServers.keep([row])
+    const deps = hostMoveDeps(row, () => true, w)
+    paneServers.keep([{ agentId: 'a1', runtimes: [NEW] }])
+    expect(paneServers.of('a1', OLD)).toBeUndefined()
+    vi.mocked(w.terminals.backendFor).mockReturnValue(target)
+    expect(await deps.killPane(OLD)).toBe(true)
+    expect(target.kill).toHaveBeenCalledWith(OLD, expect.any(Function), '41:9')
   })
 
   it('the new pane waits printing nothing over its seed', () => {
@@ -461,7 +473,7 @@ describe('the move, wired to the core: the paths that do not go through', () => 
     const deps = hostMoveDeps(session(), () => true, w)
     expect(await deps.capture(session())).toBeNull()
     expect(await deps.probeProcess(NEW, 'claude')).toEqual(NEW_ID)
-    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude')
+    expect(w.restore.probeProcess).toHaveBeenCalledWith(NEW, 'claude', 'a1')
     await deps.retarget('a1', NEW)
     expect(w.retarget).toHaveBeenCalledWith('a1', NEW)
     deps.log('a line')

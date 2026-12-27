@@ -1016,7 +1016,7 @@ else
     echo "  Harness starts when you log in to the desktop."
     echo ""
   fi
-  echo "  Then, from a Harness terminal tile on any of your machines:"
+  echo "  Then, from a Tim terminal tile on any of your machines:"
   echo ""
   echo "      harness remote                 # pick a machine — the tile becomes a terminal on it"
   echo ""

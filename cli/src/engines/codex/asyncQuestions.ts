@@ -1,6 +1,7 @@
 import type { PaneView, QueuedReading } from '../facets/screen.js'
 import type { QueuedKey } from '../facets/questionControl.js'
-import { locateQuestionPane, parseRow, stripAnsi } from '../kit/questionPane.js'
+import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { stripAnsi } from '../kit/pane.js'
 import { QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 import { maskSecrets } from '../../lib/secretMask.js'
 import { QUEUED_HEADER, SUBMITTED_HEADER, WORKING_LINE } from './activity.js'

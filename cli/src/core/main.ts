@@ -126,7 +126,7 @@ import type { AgentGridTarget, GridAnnotation } from '../lib/gridAnnotation.js'
 import { confirmHomes, sessionCodexHome } from '../lib/engineHomes.js'
 import { sessionStoreContracts } from '../engines/sessionStoreContracts.js'
 import { paneServers } from '../lib/paneServers.js'
-import type { TerminalRuntimeRef } from '../lib/terminalTypes.js'
+import type { PaneTitle, TerminalRuntimeRef } from '../lib/terminalTypes.js'
 import { argvTokens, processRows } from '../lib/processTable.js'
 import { defaultTerminalBackends } from '../config/terminalConfig.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
@@ -275,7 +275,7 @@ import { type ActivityFrame } from '../lib/turnActivity.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
 import { AgentCreationReceipts } from '../lib/agentCreationReceipt.js'
-import { agentFrame, agentStarting, lastActivityAt, type AgentFrame } from '../lib/agentFrame.js'
+import { agentFrame, agentStarting, lastActivityAt, type AgentFrame, type AgentFrameContext } from '../lib/agentFrame.js'
 import { reconcilePass } from '../lib/sessionSync.js'
 import { transcriptActivityAt } from '../lib/transcriptActivity.js'
 import { createUsageLink } from './usageLink.js'
@@ -462,10 +462,11 @@ let usagePortRef: UsageSnapshots | null = null
 /** Set by runForeground once models can be asked: what an agent's frame says of its grid. */
 let gridAnnotationRef: ((grid: AgentGridTarget) => GridAnnotation | null) | null = null
 
-function projectFrame(s: RegisteredSession, selectedModel: string | null, workspace: string | null): Promise<AgentFrame> {
+function projectFrame(s: RegisteredSession, selectedModel: string | null, modelNames: AgentFrameContext['modelNames'], workspace: string | null): Promise<AgentFrame> {
   return agentFrame(s, {
     tokenUsage: usagePortRef?.get(s) ?? null,
     selectedModel,
+    modelNames,
     workspace,
     terminalAvailable: registry.terminalAvailable(s.agentId),
     parts: framePartsRef?.(s),
@@ -795,10 +796,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const screens = createScreens({ handles: isolatedScreen, transport: screenTransport, resolve: id => registry.resolve(id),
-    inline: (engine, capture, waiting) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture, waiting),
+    inline: (engine, capture, waiting, cols) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture, cols) : inProcessScreen(engine, capture, waiting, cols),
     waiting: async (session) => {
       const runtime = primaryRuntime(session)
-      return otherStreams.waiting(session.sessionId, (await terminals.backendFor(runtime)?.paneInfo(runtime))?.rows ?? null)
+      return otherStreams.waiting(session.sessionId, (await terminals.paneInfo(session.agentId, runtime))?.rows ?? null)
     } })
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
@@ -865,7 +866,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // Telling the app and the dial about agents (core/agents/events.ts). The socket is read when each
   // frame goes out: until it exists, frames are dropped, and start-up announces every agent again.
   const projectSession = (s: RegisteredSession): Promise<AgentFrame> =>
-    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.workspace(s))
+    projectFrame(s, runtimeProfiles.selectedModel(s), runtimeProfiles.modelNames(s), runtimeProfiles.workspace(s))
   const agentEvents = createAgentEvents({
     sink: () => backendRef,
     terminalAvailable: (agentId) => registry.terminalAvailable(agentId),
@@ -1076,10 +1077,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // What happens to agents, for the services in this process that follow it (core/agentLife.ts).
     follow: agentLife.follow,
     // The process a pane runs, as `terminal_info` reads it: `harness browser`'s parents are held to it (`agents.ofPane`).
-    panePid: (session) => {
-      const runtime = primaryRuntime(session)
-      return terminals.backendFor(runtime)?.paneInfo(runtime).then(info => info?.pid ?? null) ?? Promise.resolve(null)
-    },
+    panePid: async (session) => (await terminals.paneInfo(session.agentId, primaryRuntime(session)))?.pid ?? null,
     dsh: (session) => {
       const part = frameParts.read(session.agentId)
       return session.dsh && typeof part.dsh === 'string' ? { id: part.dsh, name: part.dshName, viewerUrl: part.viewerUrl,
@@ -1127,8 +1125,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   for (const service of frameParts.services) serviceHost.onOff(service, () => frameParts.disabled(service))
   // Models (services/models.ts), started below: what an agent's frame says of its grid, from memory.
   gridAnnotationRef = (grid) => (ports.models ?? MODELS_OFF).annotation(grid)
-  // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a resume, a
-  // start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
+  // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a restart, a
+  // resume, a start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
   const agentHere = (s: RegisteredSession): void => { agentLife.running(s); questionWatcher.readLaunch(s) }
   // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit. Its
   // launch read's record goes with it (#5650).
@@ -1137,7 +1135,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // The titles each discovery pass read from its own pane listing (lib/terminalAgentReconciler.ts `onTitles`). A title is
   // worked out only for an agent on a pane whose title or row changed, and for every Codex and omp agent, whose titles
   // live in files (Codex's thread name, omp's session file) that no pane's title tells of (#5674).
-  const syncTerminalTitles = (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>): void => {
+  const syncTerminalTitles = (titles: ReadonlyMap<string, PaneTitle>, changed: ReadonlySet<string>): void => {
     // The machine's name now, beside every name it has had: a title that is one of them is refused.
     machineNames.observe()
     for (const session of registry.list()) {
@@ -1198,7 +1196,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // client's frames go through, held at the same gate. In its own process by default (core/gatewayLink.ts),
   // or here (gateway/start.ts); the socket hears it through `fromGateway` and speaks to it in the clear.
   Object.assign(coreApi.terminals, createTerminalSessions({ agents: coreApi.agents,
-    paneState: (runtime) => terminals.backendFor(runtime)?.paneState(runtime) ?? Promise.resolve('unknown'),
+    paneState: (agentId, runtime) => terminals.paneState(agentId, runtime),
     processState: checkPidRuntime }))
   const account = (s = readAuthSession()): GatewayAccount => ({ machineId: s?.machineId ?? null, signIn: signInOf(s?.signInEpoch, s?.signInAcct), autonomousEnv: s?.autonomousEnv ?? env.AUTONOMOUS_ENV })
   const engineReaders = createEngineReaders({ isolated: othersHosted ? outOfProcess : new Set([...outOfProcess].filter(name => name !== OTHER_ENGINES_SERVICE)), inline: inline?.engineTranscriptFor,
@@ -1310,7 +1308,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
       if (typed) personTyped?.(agentId)
-      const grid = registry.resolve(agentId)?.grid
+      // An answer by hand, maybe, to the question its terminal stands at (#6250).
+      const row = registry.resolve(agentId)
+      if (typed && row) questionWatcher.typed(row)
+      const grid = row?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
       if (typed) ports.agentCleanup?.typed(agentId)
@@ -1319,11 +1320,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
-  /** An agent's open windows, opened again on [runtime] or ended. */
+  /** An agent's open windows, opened again on [runtime]. */
   const retargetWindows = async (agentId: string, runtime: TerminalRuntimeRef): Promise<void> => {
     await Promise.all([terminalStreams.retarget(agentId, runtime), terminalWatch.retarget(agentId, runtime)])
   }
-  paneServers.onMoved = (agentId, runtime) => { void retargetWindows(agentId, runtime) }
+  paneServers.onMoved = (agentId, runtime) => { void terminalStreams.end(agentId, runtime); void terminalWatch.end(agentId, runtime) }
   // An agent browser's screen, to the panels open on it, on the terminals' transport. The stream is the agent browser's
   // (services/agentBrowser/streams.ts): the core passes its frames on, decides who may open one, and holds each to the
   // connection that opened it (core/browserStreams.ts).
@@ -1338,7 +1339,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // theme is applied only for a frame, well after `agentReconciler` below exists (connect() comes last).
   const terminalRequests = createTerminalRequests({
     resolve: (id) => registry.resolve(id),
-    paneInfo: (runtime) => terminals.backendFor(runtime)?.paneInfo(runtime) ?? Promise.resolve(null),
+    paneInfo: (agentId, runtime) => terminals.paneInfo(agentId, runtime),
     applyTheme: (theme) => {
       if (theme.background === hostTheme.background && theme.foreground === hostTheme.foreground) return
       hostTheme = theme
@@ -1600,6 +1601,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     agentIdFor: (sessionId) => agentIdFor(sessionId),
     sessionTurnOpen,
     liveTurn: (sessionId) => normalizers.liveParsers.get(sessionId),
+    caughtUp: (sessionId) => watcher.caughtUp(sessionId),
     someoneCanAnswer,
     followedByTool: (agentId) => backend.followedByTool(agentId),
     deviceInput,
@@ -2007,6 +2009,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
 
 
   backend.runtimeProfileProvider = (session) => runtimeProfiles.selectedModel(session)
+  backend.modelNamesProvider = (session) => runtimeProfiles.modelNames(session)
   backend.workspaceProvider = (session) => runtimeProfiles.workspace(session)
   backend.framePartsProvider = frameParts.forFrame
   // `harness remote` names the tile it was typed in by its pane; the registry knows whose it is (lib/terminalHandoff.ts).
@@ -2161,7 +2164,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       platform: process.platform,
       defaultHome: env.HERMES_HOME,
       registry,
-      paneInfo: (runtime) => terminals.backendFor(runtime)?.paneInfo(runtime) ?? Promise.resolve(null),
+      paneInfo: (agentId, runtime) => terminals.paneInfo(agentId, runtime),
       names: hermesTerminalNames,
       stamp: hermesTerminalStamp,
       read: readHermesTerminal,
@@ -2710,8 +2713,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // pane read is.
   const restoreOn = restoreTerminals({
     backendFor: (runtime) => terminals.backendFor(runtime),
+    serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime),
+    log: (line) => console.log(line),
     newPanesOn: (backend) => isDrainBackend(backend) ? createBackend : null,
-    listTmuxPanes: () => listTmuxPanes(),
+    listTmuxPanes,
     cwd: accountHome(),
     label: (engine) => buildHarnessSessionLabel(engine),
   })
@@ -2938,7 +2943,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   cancelLate = cancelAgent
   backend.onCancel = id => cancelAgent(id)
-  backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
+  backend.cancelProvider = createCancelRequest((id) => cancelAgent(id))
 
   /**
    * Web requested a new agent (`agent_create`): spawn a fresh tmux session running the chosen engine in
@@ -3037,10 +3042,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     prepareSessionResume,
     stopBackgroundJob: backgroundJobs.stop,
     keepAbandonedConversation,
+    serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime),
     stopNative: (session, current) => nativeControls.stop(session, current),
     relaunchMarks,
     askRunning: launchHelpers.askRunning,
-    serverOf: (backend) => agentReconciler.serverOf(backend),
   })
   // A message sent while an engine is being replaced waits for the new one instead of being refused.
   terminals.whileChanging(runtimeChanging)
@@ -3082,6 +3087,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     createBackend,
     noBackendCode: createUnavailable,
     backendFor: (runtime) => terminals.backendFor(runtime),
+    serverOf: (agentId, runtime) => terminals.serverOf(agentId, runtime),
     agentReconciler,
     forgetSession,
     markDeleted,
@@ -3191,6 +3197,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     terminalHintMachineName,
     refreshGridAssignment: gridAssignments.refresh,
     announceSession,
+    attach: agentHere,
     relaunchOverrides,
     downgradedPermission,
     liveBypassPermission,

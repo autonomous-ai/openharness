@@ -148,7 +148,7 @@ async function readyBackend(home: string): Promise<PtyHostBackend> {
       current: () => [], backends: [], backendOrder: ['ptyhost'], titleHosts: () => [backend],
       probe: async () => ({ processTableAvailable: true, targets: [], agents: [], ambiguousPlacements: new Set() }),
       onDiscovered: (agent) => { found.push(agent) }, onObserved: () => {}, onDormant: () => {}, onRemoved: () => {},
-      onTitles: (titles, changed) => { for (const route of changed) told.set(route, titles.get(route) ?? '') },
+      onTitles: (titles, changed) => { for (const route of changed) told.set(route, titles.get(route)?.title ?? '') },
     })
     try {
       // Each line it reads becomes its title, as an engine sets one (OSC 0).

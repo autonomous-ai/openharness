@@ -355,9 +355,10 @@ class ChatTranscriptViewState extends State<ChatTranscriptView>
             if (widget.card != null ||
                 (question?.answerable ?? widget.needsYou))
               _QuestionCard(
-                // The next one is a card of its own, from its top.
+                // The next one is a card of its own, from its top: one in other words under the same id too, with
+                // nothing said of an answer to the words before.
                 key: ValueKey(
-                  widget.card?.requestId ??
+                  widget.card?.fingerprint ??
                       (question?.fingerprint, question?.message),
                 ),
                 view: widget.card == null ? question : null,

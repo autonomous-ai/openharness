@@ -11,6 +11,11 @@
     { "state": "offline", "desktop": "Offline", "phone": null }
   ],
   "unread": "Done · unread",
+  "lastTurn": {
+    "failed": "its last turn failed",
+    "reasons": { "signed_out": "signed out", "overloaded": "API overloaded or down" },
+    "waysOut": { "claude": "run /login", "codex": "run codex login" }
+  },
   "needsYouOnLight": "#875400",
   "old": {
     "desktop": ["Finished", "Finished · unread", "Needs your input", "Needs input", "Waiting on you", "Waiting for input", "Waiting for your answer"],

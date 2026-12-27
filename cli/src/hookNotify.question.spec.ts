@@ -52,6 +52,7 @@ const TOKEN = 'Zq8vR2xK9mP4tL7wB3nY6cF1hJ5gD0sA'
 /** One text for each rule of lib/secretMask.ts, and texts each keeps. */
 const RULES = [
   fake('got\n-----BEGIN RSA ', 'PRIVATE KEY-----\nF4keF4ke\n-----END RSA ', 'PRIVATE KEY-----\nthen'),
+  fake('got -----BEGIN\nRSA ', 'PRIVATE KEY-----\nF4keF4ke\n-----END RSA ', 'PRIVATE\nKEY-----\nthen'),
   fake('got -----BEGIN ', 'PRIVATE KEY-----\nF4keF4ke\nF4ke'),
   fake('got\n-----BEGIN PGP ', 'PRIVATE KEY BLOCK-----\nF4keF4ke\n-----END PGP ', 'PRIVATE KEY BLOCK-----'),
   `key ${KEY} here`,

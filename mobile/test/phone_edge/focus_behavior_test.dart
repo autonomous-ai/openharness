@@ -22,6 +22,7 @@ import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/question_pane.dart';
 import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
@@ -1609,6 +1610,8 @@ void main() {
       final semantics = tester.ensureSemantics();
       final focus = await asked(tester);
       tester.semantics.tap(find.semantics.byLabel(RegExp('^Answer 1 ')));
+      // The first never landed.
+      await tester.pump(const Duration(seconds: 2));
       tester.semantics.tap(find.semantics.byLabel(RegExp('^Answer 3 ')));
       await frames(tester);
       expect(focus.typed, containsAllInOrder(['1', '3']));
@@ -1621,6 +1624,57 @@ void main() {
       await focus.tapRow("don't ask again");
       await frames(tester);
       expect(focus.typed, contains('2'));
+      await focus.close();
+    });
+
+    testWidgets('a second tap before the screen follows presses nothing, and '
+        'the next dialog has its own', (tester) async {
+      final focus = await asked(tester);
+      await focus.tapRow("don't ask again");
+      await tester.pump(const Duration(milliseconds: 400));
+      await focus.tapRow("don't ask again");
+      await frames(tester);
+      expect(focus.typed.where((key) => key == '2'), hasLength(1));
+
+      focus.session.terminal.write(
+        '\x1b[2J\x1b[H${permissionDialog.replaceAll('rm -rf build/ && flutter build ios', 'rm -rf lib/')}',
+      );
+      await frames(tester);
+      await focus.tapRow("don't ask again");
+      await frames(tester);
+      expect(focus.typed.where((key) => key == '2'), hasLength(2));
+      await tester.pump(const Duration(seconds: 2));
+      await focus.close();
+    });
+
+    // The page keeps a dialog for a moment after it left the screen.
+    testWidgets('an answer whose dialog left the screen presses nothing', (
+      tester,
+    ) async {
+      final focus = await asked(tester);
+      focus.session.terminal.write(
+        '\x1b[2J\x1b[H Steps:\r\n'
+        ' 1. Yes\r\n'
+        " 2. Yes, and don't ask again for rm commands\r\n"
+        ' 3. No, and tell Claude what to do differently\r\n'
+        '\r\nprompt> ',
+      );
+      await focus.tapRow("don't ask again");
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('2')));
+      await focus.close();
+    });
+
+    testWidgets('nor one whose place another dialog took', (tester) async {
+      final focus = await asked(tester);
+      focus.session.terminal.write(
+        '\x1b[2J\x1b[H${permissionDialog.replaceAll('rm -rf build/ && flutter build ios', 'rm -rf lib/')}',
+      );
+      await focus.tapRow("don't ask again");
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('2')));
       await focus.close();
     });
 
@@ -1845,6 +1899,45 @@ void main() {
       await frames(tester);
       return focus;
     }
+
+    // The rows of what an approval shows, and of the talk over it, may be numbered too.
+    testWidgets('a tap on a numbered row that is no answer presses nothing', (
+      tester,
+    ) async {
+      final focus = await _Focus.open(
+        tester,
+        agents: [edgeAgent('a', engine: 'codex')],
+      );
+      focus.session.terminal.write(
+        [
+          '\x1b[2J\x1b[H• Two steps:',
+          '  1. Bread',
+          '',
+          '  Would you like to run the following command?',
+          '',
+          r"  $ cat > list.txt <<'E'",
+          '  1. Milk',
+          '  2. Eggs',
+          '  E',
+          '',
+          '› 1. Yes, proceed (y)',
+          '  2. No, and tell Codex what to do (esc)',
+          '',
+          '  Press enter to confirm or esc to cancel',
+        ].join('\r\n'),
+      );
+      await frames(tester);
+      final before = focus.typed.length;
+      for (final row in ['1. Bread', '1. Milk', '2. Eggs']) {
+        await focus.tapRow(row);
+        await frames(tester);
+      }
+      expect(focus.typed.skip(before), isEmpty);
+      await focus.tapRow('1. Yes');
+      await frames(tester);
+      expect(focus.typed.skip(before), ['1']);
+      await focus.close();
+    });
 
     testWidgets('a tap on "1. Update now" presses 1, with no Return after it', (
       tester,
@@ -2683,6 +2776,106 @@ void main() {
       await tester.tap(find.byType(VoiceMicCore));
       await frames(tester);
       expect(focus.typed, contains('1'));
+      await focus.close();
+    });
+
+    testWidgets('"yes" to one whose place another took before it was heard '
+        'presses nothing', (tester) async {
+      final focus = await asked(tester);
+      final heard = Completer<String>();
+      focus.stt.pending = heard;
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      focus.session.terminal.write(
+        '\x1b[2J\x1b[H${permissionDialog.replaceAll('rm -rf build/ && flutter build ios', 'rm -rf lib/')}',
+      );
+      await frames(tester);
+      // Nor does a touch of the mic, busy or with the words waiting, give them to it; the second lets them go.
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      heard.complete('Yes.');
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('1')));
+      await tester.tap(find.byType(VoiceMicCore));
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('1')));
+
+      // The mic is free for its own.
+      focus.stt.pending = null;
+      focus.stt.replies.add('Yes.');
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      await tester.tap(find.byType(VoiceMicCore));
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed.where((key) => key == '1'), hasLength(1));
+      await focus.close();
+    });
+
+    testWidgets('words that waited from another agent\'s page press nothing '
+        'here, and wait on', (tester) async {
+      final focus = await asked(tester);
+      final voice = tester
+          .widget<TerminalPage>(find.byType(TerminalPage))
+          .voice;
+      await voice.submitText('Yes.', (_) async => false);
+      await frames(tester);
+      voice.saidTo = (
+        machineId: 'm',
+        agentId: 'another',
+        asked: readQuestionPane(focus.session.terminal, QuestionEngine.claude),
+      );
+      expect(voice.saidTo?.asked, isNotNull);
+      await tester.tap(find.byType(VoiceMicCore));
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('1')));
+      expect(voice.transcript, 'Yes.');
+      voice.clear();
+      await focus.close();
+    });
+
+    testWidgets('one that is on the screen again is given the words that '
+        'waited', (tester) async {
+      final focus = await asked(tester);
+      final heard = Completer<String>();
+      focus.stt.pending = heard;
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      focus.session.terminal.write('\x1b[2J\x1b[H');
+      heard.complete('Yes.');
+      await tester.pump(const Duration(milliseconds: 10));
+      focus.session.terminal.write('\x1b[2J\x1b[H$permissionDialog');
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('1')));
+      await tester.tap(find.byType(VoiceMicCore));
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, contains('1'));
+      await focus.close();
+    });
+
+    testWidgets('"yes" to a dialog that left the screen presses nothing', (
+      tester,
+    ) async {
+      final focus = await asked(tester);
+      focus.stt.replies.add('Yes.');
+      await tester.tap(find.byType(VoiceMicCore));
+      await frames(tester);
+      focus.session.terminal.write('\x1b[2J\x1b[Hprompt> ');
+      await tester.tap(find.byType(VoiceMicCore));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(seconds: 1));
+      await frames(tester);
+      expect(focus.typed, isNot(contains('1')));
       await focus.close();
     });
 

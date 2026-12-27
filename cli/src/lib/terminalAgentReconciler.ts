@@ -11,8 +11,9 @@ import {
   type TerminalAgentProbe,
 } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
+import { LSTART_MARKER_RE } from './processTable.js'
 import { mergeTerminalRuntimes, processAmong, processIdentityKey, sameProcessIdentity, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
-import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
+import type { PaneTitle, TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
 import { errorKind } from './log.js'
 
 const MISS_LIMIT = 2
@@ -94,7 +95,7 @@ export interface TerminalAgentReconcilerDeps {
    * one), and [changed], the listed panes whose title, or whose row (its agent or its session), is not what the last
    * telling said. A title is worth working out again only there. One that throws is told the same panes changed again.
    */
-  onTitles?: (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>) => void | Promise<void>
+  onTitles?: (titles: ReadonlyMap<string, PaneTitle>, changed: ReadonlySet<string>) => void | Promise<void>
   /**
    * Hosts whose panes' titles a pass reads and tells with its own, but whose panes it never discovers: a Windows guest's
    * own host, which the coordinator routes (lib/windows/guestHostBackend.ts). One that cannot answer tells none.
@@ -251,9 +252,9 @@ export class TerminalAgentReconciler {
    */
   private applied = new Map<string, string>()
   /**
-   * What the last telling of the titles (`onTitles`) said of each listed pane, by route: its title and its row. Only the
-   * panes the last pass listed: one gone and back is told again. Read every 5 s and worked out for every agent, the
-   * titles cost the core 64 ms a minute at 128 idle harnesses (#5674).
+   * What the last telling of the titles (`onTitles`) said of each listed pane, by route: its title, its row and the server
+   * that row's pane is on. Only the panes the last pass listed: one gone and back is told again. Read every 5 s and
+   * worked out for every agent, the titles cost the core 64 ms a minute at 128 idle harnesses (#5674).
    */
   private toldTitles = new Map<string, string>()
 
@@ -325,14 +326,6 @@ export class TerminalAgentReconciler {
     return row.runtimes.some((runtime) => this.ended.get(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`) === processKey)
       // Whether it waits is asked of the row as it is now: a restart asks with the one it began with.
       && (processKey !== null || this.deps.current().some((live) => live.agentId === row.agentId && !!live.awaitsEngine))
-  }
-
-  /** The server [backend]'s panes are on now, `true` where they need none (`TerminalBackend.server`). Null when a pane there
-   *  may be someone else's: it is another server than the last pass saw, or neither says which. */
-  async serverOf(backend: Pick<TerminalBackend, 'instanceId' | 'server'>): Promise<string | true | null> {
-    if (!backend.server) return true
-    const now = await backend.server(), seen = this.servers.get(backend.instanceId) ?? null
-    return now && seen && now !== seen ? null : now ?? seen
   }
 
   /** Hide an explicitly deleted process until an authoritative scan proves that process exited. */
@@ -485,14 +478,14 @@ export class TerminalAgentReconciler {
     const roots = [...listed, ...await this.titleHostRoots()]
     const owners = new Map<string, RegisteredSession>()
     for (const row of this.deps.current()) for (const runtime of row.runtimes) owners.set(terminalRouteKey(runtime), row)
-    const titles = new Map<string, string>()
+    const titles = new Map<string, PaneTitle>()
     const told = new Map<string, string>()
     const changed = new Set<string>()
     for (const root of roots) {
       const route = terminalRouteKey(root.runtime)
       const owner = owners.get(route)
-      const said = JSON.stringify([root.title ?? '', owner?.agentId ?? '', owner?.sessionId ?? ''])
-      if (root.title) titles.set(route, root.title)
+      const said = JSON.stringify([root.title ?? '', owner?.agentId ?? '', owner?.sessionId ?? '', owner && paneServers.of(owner.agentId, root.runtime)])
+      if (root.title) titles.set(route, { title: root.title, server: this.servers.get(terminalInstanceId(root.runtime)) })
       told.set(route, said)
       if (this.toldTitles.get(route) !== said) changed.add(route)
     }
@@ -718,8 +711,10 @@ export class TerminalAgentReconciler {
               this.misses.delete(missKey)
               terminalVerified = true
               // Not listed as this daemon's: the number alone may be another agent's, so its own process must run there.
+              // Only a start that can be compared counts.
               const { server } = target.result
-              if (server && hadPane(current, placement) && !paneServers.of(current.agentId, runtime)
+              if (server && hadPane(current, placement) && paneServers.of(current.agentId, runtime) !== server
+                && LSTART_MARKER_RE.test(current.processIdentity.startMarker)
                 && (await backend.validate(runtime, { engine: current.engine, processIdentity: current.processIdentity })
                   .catch(() => null))?.state === 'alive') paneServers.seen(current.agentId, runtime, server, true)
               continue

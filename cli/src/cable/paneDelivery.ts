@@ -94,7 +94,7 @@ function refusal(reason?: string): string {
  *  A press again cannot pass it, so "Try again" is never the answer, as it was to every Reply after Claude Code's menu at
  *  a usage limit (#5324). A screen that could not be read is the one a press again can pass. */
 function heldBy(hold: MessageHold): string {
-  if (hold === 'question_open') return HELD_LINES.question
+  if (hold === 'question_open' || hold === 'resume_open') return HELD_LINES.question
   if (hold === 'permission_open') return HELD_LINES.permission
   return HELD_LINES.screen
 }

@@ -65,6 +65,53 @@ void main() {
     });
   });
 
+  group('a question is the same one by its id and what it asks', () {
+    test('said again as it was, or later, it is the same', () {
+      final asked = shape(permissionFrame(_approve))!;
+      expect(shape(permissionFrame(_approve))!.fingerprint, asked.fingerprint);
+      expect(asked.withSince(DateTime(2027)).fingerprint, asked.fingerprint);
+    });
+
+    test('under the same id, other words for an answer make it another', () {
+      final asked = shape(permissionFrame(_approve))!;
+      final reworded = shape(
+        permissionFrame({
+          ..._approve,
+          'options': ['Yes', 'Yes, and always allow access to build/', 'No'],
+        }),
+      )!;
+      expect(reworded.requestId, asked.requestId);
+      expect(reworded.fingerprint, isNot(asked.fingerprint));
+    });
+
+    test('under the same id, its words, its card or what its answer names '
+        'make it another', () {
+      final asked = shape(permissionFrame(_approve))!;
+      for (final (why, frame) in [
+        ('words', permissionFrame({..._approve, 'q': 'Approve Bash: rm -rf'})),
+        (
+          'answers in another order',
+          permissionFrame({
+            ..._approve,
+            'options': [...(_approve['options'] as List).reversed],
+          }),
+        ),
+        ('whole', permissionFrame(_approve, whole: false)),
+        (
+          'what the answer names back',
+          permissionFrame({..._approve, 'description': 'Deletes build'}),
+        ),
+        ('id', {...permissionFrame(_approve), 'requestId': 'q_2'}),
+      ]) {
+        expect(
+          shape(frame)!.fingerprint,
+          isNot(asked.fingerprint),
+          reason: why,
+        );
+      }
+    });
+  });
+
   test('each kind shows the line its daemon sent (#5694)', () {
     final lines = cliDialogLines();
     expect(lines, hasLength(23));

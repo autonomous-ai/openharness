@@ -40,14 +40,20 @@ export function screenCapture(value: unknown): value is string {
   return text(value) && Buffer.byteLength(value) <= SCREEN_CAPTURE_BYTES
 }
 
+/** How wide a pane is, where its terminal said it: no wider than the longest line a capture can hold. */
+export function screenCols(value: unknown): value is number | undefined {
+  return value === undefined || (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= SCREEN_CAPTURE_BYTES)
+}
+
 // A row walked to carries its index from 0 (facets/screen.ts `walk`), as Claude Code's teammate setup's first row does
 // (2.1.351, #5640): row 0 only with a walk. A row answered on the computer is marked `onComputer: true` alone (#5640).
 function questionRow(value: unknown): value is QuestionRow {
-  return record(value) && fields(value, ['number', 'label', 'checked', 'walk', 'onComputer'])
+  return record(value) && fields(value, ['number', 'label', 'checked', 'walk', 'onComputer', 'letters'])
     && typeof value.number === 'string' && (/^[1-9]\d?$/.test(value.number) || (value.number === '0' && value.walk !== undefined))
     && text(value.label) && typeof value.checked === 'boolean'
     && (value.walk === undefined || value.walk === 'right' || value.walk === 'down')
     && (value.onComputer === undefined || value.onComputer === true)
+    && (value.letters === undefined || (typeof value.letters === 'string' && /^[0-9a-f]{8}$/.test(value.letters)))
 }
 
 function questionView(value: unknown): value is PaneView {
@@ -57,16 +63,16 @@ function questionView(value: unknown): value is PaneView {
     && typeof value.submitRow === 'string' && /^(?:[1-9]\d?|Enter)$/.test(value.submitRow)
     && (value.unanswered === undefined || value.unanswered === true)
   // A command card carries its command and whether it is whole together, or neither (#6063).
-  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'frame', 'undrawn', 'unplaced', 'atSubmit'])
+  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'place', 'waiting', 'drawn', 'frame', 'undrawn', 'uncut', 'unplaced', 'atSubmit'])
     && flag(value.permission) && flag(value.partial) && flag(value.enterSubmits) && text(value.question)
     && (value.unplaced === undefined || value.unplaced === true) && (value.atSubmit === undefined || value.atSubmit === true)
     && (value.mark === undefined || (typeof value.mark === 'string' && /^[0-9a-f]{8}$/.test(value.mark)))
     && (value.place === undefined || value.place === null || (Number.isInteger(value.place) && Number(value.place) >= 0 && Number(value.place) <= 99))
     && (value.waiting === undefined || (Number.isInteger(value.waiting) && Number(value.waiting) >= 2 && Number(value.waiting) <= 99))
-    && (value.drawn === undefined || (record(value.drawn) && fields(value.drawn, ['width', 'rows']) && text(value.drawn.rows)
+    && (value.drawn === undefined || (record(value.drawn) && fields(value.drawn, ['width', 'rows']) && (value.drawn.rows === null || text(value.drawn.rows))
       && Number.isInteger(value.drawn.width) && Number(value.drawn.width) >= 1 && Number(value.drawn.width) <= SCREEN_CAPTURE_BYTES))
     && (value.frame === undefined || (Number.isInteger(value.frame) && Number(value.frame) >= 1 && Number(value.frame) <= SCREEN_CAPTURE_BYTES))
-    && (value.undrawn === undefined || value.undrawn === true)
+    && (value.undrawn === undefined || value.undrawn === true) && (value.uncut === undefined || (Number.isInteger(value.uncut) && Number(value.uncut) >= 1 && Number(value.uncut) <= SCREEN_CAPTURE_BYTES))
     && (value.command === undefined ? value.whole === undefined : text(value.command) && typeof value.whole === 'boolean')
     && Array.isArray(value.rows) && value.rows.length <= 99 && value.rows.every(questionRow)
     && typeof value.multi === 'boolean' && (value.typeRow === null || questionRow(value.typeRow))

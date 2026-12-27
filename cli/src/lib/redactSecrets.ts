@@ -10,5 +10,6 @@ export function redactSecretsInText(input: string): string {
     .replace(/(Bearer\s+)[A-Za-z0-9._-]{8,}/gi, '$1<redacted>')
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-<redacted>')
     .replace(/(["']?\b\w*(?:token|secret|password|passphrase|credential|api[_-]?key)\w*\b["']?\s*[:=]\s*["']?)([^\s"',}]{6,})/gi, '$1<redacted>')
-    .replace(/([?&][^=\s&]*(?:token|key|secret|sig|signature)[^=\s&]*=)[^\s&]+/gi, '$1<redacted>')
+    // Starts once in each name, at its first `?` or `&`, and only where a value follows, so a long text is read once.
+    .replace(/((?:&|(?<![?&][^=\s&?]*)\?)(?=[^=\s&]*=[^\s&])[^=\s&]*?(?:token|key|secret|sig|signature)[^=\s&]*=)[^\s&]+/gi, '$1<redacted>')
 }

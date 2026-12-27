@@ -106,9 +106,10 @@ cannot take the chat / presence subscriptions down with it.
 never makes Kubernetes restart pods. `/api/ready` is readiness (`src/lib/readiness.ts`): 200 while Mongo
 answers a `ping` and Redis a `PING` (Redis only where `REDIS_URL` is set), each within 1 s; 503 naming
 the failed or timed-out one otherwise. One answer serves every probe for 1 s, so probes add at most one
-ping per dependency per second per process. From the moment a process gets SIGTERM, `/api/ready` answers
-503 `draining`, and it keeps serving for `DRAIN_DELAY_MS` (default 0, closing at once as before) before it
-closes its listeners, drains its WebSockets and disconnects Mongo and Redis.
+ping per dependency per second per process. The Mongo ping has connections of its own (`pingDatabase`,
+`src/lib/prisma.ts`): a pod whose requests use their whole pool is busy, not unready. From the moment a
+process gets SIGTERM, `/api/ready` answers 503 `draining`, and it keeps serving for `DRAIN_DELAY_MS` (default 0,
+closing at once as before) before it closes its listeners, drains its WebSockets and disconnects Mongo and Redis.
 
 Set `DRAIN_DELAY_MS` only on the Kubernetes image (`Dockerfile.k8s`), never under pm2: in cluster mode a probe
 reaches whichever worker the master picks, so one worker's 503 says nothing, and pm2 kills a worker that has not

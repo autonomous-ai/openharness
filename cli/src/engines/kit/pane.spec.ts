@@ -109,6 +109,16 @@ describe("Claude Code's composer on Windows", () => {
   })
 })
 
+describe("Claude Code's box with an IDE's label before a dim suggestion (#6246)", () => {
+  const label = '❯\u00a0\u001b[38;5;74m[⧉ In notes.md]\u001b[39m \u001b[7mP\u001b[0;2mress up to edit\u001b[0m'
+  const screen = (...box: string[]) => ['● Hi', '', rule, ...box, rule, footer, ''].join('\n')
+
+  it('holds no message beside it, and one with words on the row under it, which the first row does not tell', () => {
+    expect(read(screen(label))).toMatchObject({ pane: { draft: false }, hold: null })
+    expect(read(screen(label, '  half a thought'))).toMatchObject({ pane: { draft: false }, hold: 'team_waiting_draft' })
+  })
+})
+
 describe("Devin's composer, 3000.11", () => {
   // Measured on devin 3000.11.228 (Linux, 2026-10-29): a fresh pane read as a dialog, from the footer's "available
   // models", and as a draft, from a placeholder greyed in truecolor alone, so `show` said needs-input and the mailbox

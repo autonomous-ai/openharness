@@ -1,5 +1,6 @@
+import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexNormalizer, codexMessagesToEvents, codexTaskError, codexTurnMark, lastCodexTurnText, windowCodexLines } from './normalizer.js'
+import { CodexNormalizer, codexGoalOf, codexMessagesToEvents, codexTaskError, codexTurnMark, lastCodexTurnText, windowCodexLines } from './normalizer.js'
 import type { CodexSubagentResolver } from './subagent.js'
 
 const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ type, payload })
@@ -494,6 +495,49 @@ describe('Codex `/goal` turns', () => {
     expect(w.window[0]).toBe(goalCtx('lay gia BTC'))
     expect(w.hasMore).toBe(true)
   })
+})
+
+describe('the tags in a message Codex writes itself', () => {
+  const message = (text: string) => line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] })
+  const goal = (body: string) => message(`<codex_internal_context source="goal">${body}</codex_internal_context>`)
+  const done = JSON.stringify({ agent_path: 'child-1', status: { completed: 'Built' } })
+  /** What a message closes after child-1 was launched. */
+  const closes = (text: string) => {
+    const normalizer = new CodexNormalizer('live')
+    for (const raw of [
+      line('event_msg', { type: 'task_started' }),
+      line('response_item', { type: 'function_call', call_id: 'spawn-1', name: 'spawn_agent', arguments: JSON.stringify({ message: 'Build.' }) }),
+      line('response_item', { type: 'function_call_output', call_id: 'spawn-1', output: JSON.stringify({ agent_id: 'child-1' }) }),
+    ]) normalizer.ingest(raw)
+    return normalizer.ingest(message(text)).map((event) => event.type)
+  }
+
+  it.each([
+    ['space around it', '<objective> \n ship it\n </objective>', 'ship it'],
+    ['an empty one', '<objective> \n </objective>', null],
+    ['two: the first', '<objective>a</objective><objective>b</objective>', 'a'],
+    ['a second opening tag, which is text', '<objective>a<objective>b</objective>', 'a<objective>b'],
+    ['a closing tag before the opening one', '</objective><objective>a</objective>', 'a'],
+    ['no closing tag', '<objective>a', null],
+  ])('the objective of a goal: %s', (_name, body, objective) => { expect(codexGoalOf(goal(body))).toBe(objective) })
+
+  it.each([
+    ['closes its Task', `<subagent_notification>\n${done}\n</subagent_notification>`, ['tool_end']],
+    ['is read with text around it', `a <subagent_notification>${done}</subagent_notification> b`, ['tool_end']],
+    ['closes nothing when it is empty', '<subagent_notification> </subagent_notification>', []],
+    ['closes nothing without its closing tag', `<subagent_notification>${done}`, []],
+  ])('the notice of a subagent %s', (_name, text, events) => { expect(closes(text)).toEqual(events) })
+
+  // Only vm can hold the test's own thread to a limit, a generous one: they ask for an answer, not a speed.
+  it('the objective of a goal answers for a long text', () => {
+    const raw = goal(`<objective>${' '.repeat(64_000)}x`)
+    expect(runInNewContext('read()', { read: () => codexGoalOf(raw) }, { timeout: 5_000 })).toBeNull()
+  }, 30_000)
+
+  it('the notice of a subagent answers for a long text', () => {
+    const text = `<subagent_notification>${' '.repeat(64_000)}x`
+    expect(runInNewContext('read()', { read: () => closes(text) }, { timeout: 5_000 })).toEqual([])
+  }, 30_000)
 })
 
 describe('codex turn failure', () => {

@@ -18,13 +18,15 @@ In the app, as before:
   turn until the person goes to the agent (`lib/notify/agent_announcer.dart`, `agent_unread.dart`). A finished turn
   is a mark only (#3607); a `silent` turn, one that said nothing and one of the agent on screen are none. A usage
   limit waits as a question (#5661). A Team account's agents are not marked.
-- **The bands.** A device that joins, leaves or is removed: a band at the top (`lib/phone/new_device_banner.dart`).
-  Each stays until the person has seen it, also over a restart and when it came while the app was closed, kept in the
-  phone's own device log (`lib/viewer/device_log_sync.dart`) for the account it is of. A joined device is seen on its
-  band or in Your devices, a removal on its band.
+- **Your devices.** Nothing is said over the app about the account's devices (#6276): no band and no dot. Settings
+  counts the new ones, and Your devices says the rest: "New" on a device's row until It's mine or Remove, the list
+  that froze with its review. Its History flags a removal by a device nobody had looked at (red, Review and Got it)
+  and a device that left before anyone looked (Got it), each until its Got it. All of it holds over a restart and when
+  it came while the app was closed, kept in the phone's own device log (`lib/viewer/device_log_sync.dart`) for the
+  account it is of. This phone's own removal signs it out, and the sign-in says why.
 
 Test evidence: `mobile/test/notify/` (the marks), `mobile/test/phone_edge/focus_behavior_test.dart` "agents asking: no
-tap and no notice…", `mobile/test/state/device_pending_sync_test.dart` "a device that joined while the app was closed…".
+tap and no notice…", `mobile/test/state/device_pending_sync_test.dart` "on screen".
 
 ## What an older build left
 

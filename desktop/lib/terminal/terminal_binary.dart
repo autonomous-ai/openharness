@@ -176,6 +176,8 @@ Uint8List? encodeTerminalPlain(TerminalBinaryFrame frame) {
   return output;
 }
 
+/// The frame in [plaintext]. Its bytes are a view of [plaintext], not a copy: they live as long as
+/// the message they came in, so whoever keeps some of them past the frame copies those.
 TerminalBinaryFrame? decodeTerminalPlain(
   TerminalBinaryKind kind,
   int flags,
@@ -215,7 +217,7 @@ TerminalBinaryFrame? decodeTerminalPlain(
     kind: kind,
     streamId: _uuidString(Uint8List.sublistView(plaintext, 0, 16)),
     seq: seq,
-    bytes: Uint8List.fromList(plaintext.sublist(metaBytes)),
+    bytes: Uint8List.sublistView(plaintext, metaBytes),
     compressed: (flags & _flagZlib) != 0,
     tabId: tabId,
     cols: kind == TerminalBinaryKind.keyframe
@@ -242,7 +244,9 @@ Uint8List? encodeTerminalLocal(TerminalBinaryFrame frame) {
   header[5] = frame.kind.code;
   header[6] = terminalFrameFlags(frame);
   ByteData.sublistView(header).setUint32(8, payload.length, Endian.big);
-  return Uint8List.fromList([...header, ...payload]);
+  return Uint8List(header.length + payload.length)
+    ..setAll(0, header)
+    ..setAll(header.length, payload);
 }
 
 /// Kind and stream of a loopback (HTRL) frame from its headers alone — enough to
@@ -269,8 +273,8 @@ Uint8List? encodeTerminalLocal(TerminalBinaryFrame frame) {
   );
 }
 
-TerminalBinaryFrame? decodeTerminalLocal(List<int> raw) {
-  final bytes = Uint8List.fromList(raw);
+/// The frame in the loopback message [bytes], read in place (see [decodeTerminalPlain]).
+TerminalBinaryFrame? decodeTerminalLocal(Uint8List bytes) {
   if (bytes.length < terminalLocalHeaderBytes) return null;
   for (var index = 0; index < _localMagic.length; index++) {
     if (bytes[index] != _localMagic[index]) return null;
@@ -287,7 +291,7 @@ TerminalBinaryFrame? decodeTerminalLocal(List<int> raw) {
   return decodeTerminalPlain(
     kind,
     bytes[6],
-    Uint8List.fromList(bytes.sublist(terminalLocalHeaderBytes)),
+    Uint8List.sublistView(bytes, terminalLocalHeaderBytes),
   );
 }
 

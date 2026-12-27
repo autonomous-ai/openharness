@@ -10,7 +10,6 @@ import 'agent_home.dart';
 import 'approve_sign_in.dart';
 import 'browser_handoff.dart';
 import 'exit_app.dart';
-import 'new_device_banner.dart';
 import 'phone_shell_scope.dart';
 import 'welcome/connect_code.dart';
 
@@ -315,11 +314,10 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
             // `MaterialApp` installs one controller for the ROOT navigator only; a nested
             // `Navigator` inherits nothing, so its routes have no observer to drive a flight.
             //
-            // ⚠️ **Only the bands and the inset under them are rebuilt by the notifier, and the
-            // page stack is not — while the home screen is all there is.** This used to wrap the
-            // whole shell, so every tick of the notifier (an agent synced on any machine, a turn
-            // starting) handed the [Navigator] a new widget, which rebuilds EVERY route on it:
-            // the home screen down to the terminal being typed into, several times a second in a
+            // ⚠️ **The page stack is not rebuilt by the notifier while the home screen is all there
+            // is.** This used to wrap the whole shell, so every tick of the notifier (an agent
+            // synced on any machine, a turn starting) handed the [Navigator] a new widget, which
+            // rebuilds EVERY route on it: the home screen down to the terminal being typed into, several times a second in a
             // burst. The home screen listens to the notifier for itself ([AgentHome]), so at the
             // root the stack is handed through untouched. A page PUSHED over it may not listen —
             // it may read the notifier in `build` and count on being rebuilt — so while one is up
@@ -327,36 +325,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
             body: ListenableBuilder(
               listenable: widget.notifier,
               child: _stack,
-              builder: (context, pages) => Column(
-                children: [
-                  // A device this phone had never trusted joined the account (device key log).
-                  NewDeviceBanner(
-                    notifier: widget.notifier,
-                    navigator: _navigator,
-                  ),
-                  Expanded(
-                    // While a band shows it has taken the status-bar inset, so the pages under it must
-                    // not take it again (a blank gap the height of the notch otherwise).
-                    //
-                    // ⚠️ **Read under the Scaffold, through this Builder — never through the shell's
-                    // own context.** The Scaffold has resized its body for the keyboard, and hands the
-                    // body a MediaQuery with the keyboard's inset taken out so nothing below takes it
-                    // again. The shell's context sits ABOVE the Scaffold and still holds that inset:
-                    // rebuilt from it, every page in this navigator read the keyboard afresh and its
-                    // own Scaffold shrank for it a second time. The terminal page lost twice the
-                    // keyboard's height, its key bar left floating halfway up the screen over an
-                    // empty band. See `TerminalPage.didChangeMetrics`, which relies on the inset
-                    // being gone here.
-                    child: Builder(
-                      builder: (context) => MediaQuery.removePadding(
-                        context: context,
-                        removeTop: NewDeviceBanner.showing(widget.notifier),
-                        child: _leaning.any ? _pages() : pages!,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              builder: (_, pages) => _leaning.any ? _pages() : pages!,
             ),
           ),
         ),

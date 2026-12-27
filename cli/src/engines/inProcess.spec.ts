@@ -89,7 +89,7 @@ async function fresh(screens: 'counted' | 'broken') {
   vi.doMock('../lib/legacyScreen.js', () => {
     evaluated.count++
     if (screens === 'broken') throw new Error('the screens chunk is gone')
-    return { legacyScreen: (engine: string, capture: string | null) => ({ read: engine, capture }) }
+    return { legacyScreen: (engine: string, capture: string | null, _waiting?: unknown, cols?: number) => ({ read: engine, capture, cols }) }
   })
   const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
   return { inProcess: await import('./inProcess.js'), evaluated, error }
@@ -158,6 +158,7 @@ describe('the core\'s side', () => {
     expect(await inProcess.inProcessScreen('codex', null)).toBeUndefined()
     expect(evaluated.count).toBe(0)
     expect(await inProcess.inProcessScreen('kilo', 'pane')).toEqual({ read: 'kilo', capture: 'pane' })
+    expect(await inProcess.inProcessScreen('kilo', 'pane', null, 80)).toEqual({ read: 'kilo', capture: 'pane', cols: 80 })
     expect(await inProcess.inProcessScreen('grok', null)).toEqual({ read: 'grok', capture: null })
     expect(evaluated.count).toBe(1)
   })

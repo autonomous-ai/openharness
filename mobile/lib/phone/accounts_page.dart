@@ -653,7 +653,7 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final place = engine.accounts.indexOf(account);
-    final limit = limitLine(account, DateTime.now());
+    final limit = limitLine(account, accounts.usageOf(account), DateTime.now());
     return [
       if (account.canUse && account.id != engine.newAgents)
         PhoneSheetAction(
@@ -665,8 +665,8 @@ class _ComputerAccounts extends StatelessWidget {
         PhoneSheetAction(
           icon: LucideIcons.arrowRightLeft300,
           label: kMoveAllHere,
-          // At its limit it is dimmed, with its reset.
-          enabled: limit == null,
+          // At its limit it says its reset; only a recorded stop dims it.
+          enabled: !stoppedThere(account, DateTime.now()),
           value: limit,
           onTap: () => unawaited(_moveAll(context, engine, account)),
         ),

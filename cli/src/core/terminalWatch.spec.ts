@@ -21,10 +21,11 @@ function manager() {
       stop,
       isLookedAt: vi.fn(() => false),
       retarget: vi.fn(async (agentId: string, to: unknown) => { retargeted.push([agentId, to]) }),
+      end: vi.fn(async (agentId: string, on: unknown) => { ended.push([agentId, on]) }),
     }
   }
-  const retargeted: Array<[string, unknown]> = []
-  return { built, handled, closed, stop, make, retargeted }
+  const retargeted: Array<[string, unknown]> = [], ended: Array<[string, unknown]> = []
+  return { built, handled, closed, stop, make, retargeted, ended }
 }
 
 const setup = (over: Partial<TerminalWatchDeps> = {}) => {
@@ -65,6 +66,15 @@ describe('a read-only view of agents\' terminals', () => {
     expect(m.built[0]!.moveGate).toBe(gate)
     await watch.retarget('agent-1', pane)
     expect(m.retargeted).toEqual([['agent-1', pane]])
+  })
+
+  it('ends its viewers\' streams on a pane that is another agent\'s', async () => {
+    const { watch, m } = setup(), pane = { backend: 'tmux', paneId: '%7' } as const
+    await watch.end('agent-1', pane)
+    expect(m.built).toHaveLength(0)
+    await watch.watch.frame('observer:ken', 'terminal_open', { agentId: 'agent-1' })
+    await watch.end('agent-1', pane)
+    expect(m.ended).toEqual([['agent-1', pane]])
   })
 
   it('builds no stream manager until its first viewer, and a read-only one then', async () => {

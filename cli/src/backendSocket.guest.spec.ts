@@ -164,7 +164,7 @@ describe('a guest session', () => {
       resolve: (id) => ({ agentId: id, sessionId: id, engine: 'claude' }) as RegisteredSession,
       terminal: { captureSized: async () => null, submitTerminal: async () => true, keyTerminal: async () => true },
       acquireTerminalControl: () => null, clients: socket, agentIdFor: (sessionId) => sessionId, sessionTurnOpen: () => true,
-      liveTurn: () => undefined,
+      liveTurn: () => undefined, caughtUp: async () => true,
       someoneCanAnswer: () => socket.hasRemoteApp(), followedByTool: () => false, deviceInput: { setUserAction: () => {} }, waitOver: () => {},
     })
     socket.onRemoteAppJoined = asking.reannounceRemote

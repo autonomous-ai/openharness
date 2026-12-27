@@ -44,7 +44,7 @@ function fleetOf(machines: FleetMachine[], byMachine: Record<string, Array<{ id:
     select: async () => {},
     release: vi.fn(),
     listAgents: vi.fn(async (machineId: string) => (byMachine[machineId] ?? []) as never),
-    sendTurn: vi.fn(), stopTurn: vi.fn(), answer: vi.fn(), updateAgent: vi.fn(),
+    sendTurn: vi.fn(), stopTurn: vi.fn(async () => true), answer: vi.fn(), updateAgent: vi.fn(),
     listModels: vi.fn(async () => ['m1']),
     recentSummaries: vi.fn(async () => []),
     recentAsks: vi.fn(async () => []),
@@ -541,7 +541,7 @@ describe('a turn, delivered and said so', () => {
     expect(log).toHaveBeenCalledWith('cable: refused an answer for r1 — other last failed 4s ago')
     // Never asked is not a refusal.
     fleet.reachable = () => null
-    expect(router.stopTurn('r1')).toBe(true)
+    expect(await router.stopTurn('r1')).toBe(true)
     expect(router.answer('r1', 'q', { k: 'v' })).toBe(true)
   })
 
@@ -551,7 +551,10 @@ describe('a turn, delivered and said so', () => {
     const local = localOf({ updateAgent }, [session('a1', 1, 'claude')])
     const router = new FleetRouter(local, fleet)
     await settled(router)
-    expect(router.stopTurn('r1')).toBe(true); expect(await router.stopTurn('a1')).toBe(true)
+    expect(await router.stopTurn('r1')).toBe(true); expect(await router.stopTurn('a1')).toBe(true)
+    // Its own computer says how it ended.
+    fleet.stopTurn = vi.fn(async () => false)
+    expect(await router.stopTurn('r1')).toBe(false)
     expect(fleet.stopTurn).toHaveBeenCalledWith('other', 'r1')
     expect(local.stopTurn).toHaveBeenCalledWith('a1')
     expect(router.answer('r1', 'q', { k: 'v' })).toBe(true); expect(router.answer('a1', 'q', { k: 'v' })).toBe(true)

@@ -19,7 +19,8 @@ export const policy: SubmissionPolicy = {
  * Ctrl-C (#6141), its view scrolled up over them too (#6144), or drawn over words in the box (`draft_open`), where a
  * dialog's own keys go into the box (#6173). A list open over the box takes the first, and so does an MCP server's form,
  * which it closes. A message in its own queue goes at once as the next turn, with either key. With its view scrolled up over
- * words in the box, an idle one takes no notice of it.
+ * words in the box, an idle one takes no notice of it. Its question on resuming (`resume_open`) stands in neither list, as
+ * no turn runs there, its Esc resumes, and so does a second Ctrl-C (#6257): a Stop presses nothing.
  */
 export const stop: StopPolicy = {
   key: 'Escape', over: ['permission_open', 'question_open', 'scrolled_open', 'draft_open', 'mcp_input_open'], closes: ['popup_open'],

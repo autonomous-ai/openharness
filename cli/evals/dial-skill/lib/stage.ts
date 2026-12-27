@@ -1037,7 +1037,7 @@ const VERBS = {
     const asked = after ?? flags['--task'] ?? flags['--prompt'] ?? null
     kept.started.push({ name, engine, part: kept.started.length, asked, at: Date.now(), closed: false, told: null })
     console.log(name + ' on this computer: starting. ' + (ENGINES.get(engine) ?? engine) + ', in ' + process.cwd() + '.')
-    console.log('The person sees it in Harness, beside you.')
+    console.log('The person sees it in Tim, beside you.')
     waitNext(name)
     return 0
   },

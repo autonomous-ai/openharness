@@ -118,14 +118,12 @@ import 'voice_input_controller.dart';
 /// rest (#5676).
 const _sharedChatEngines = {'claude', 'codex'};
 
-/// The chip in Chat UI's composer: the engine as people know it, then the model and effort the daemon saw it running
-/// (`Claude Opus 5.5 · Medium`) — read the way the desktop reads it — or the grid model it was moved to.
-///
-/// OpenCode's own footer comes first for an OpenCode agent ([opencodeOnScreen], `terminal/opencode_footer.dart`): it
-/// names the model as people know it (`DeepSeek V4.1 Flash Free`) where the machine has only its id
-/// (`opencode/deepseek-v4.1-flash-free`), and it is the one place that names any before OpenCode's first session.
+/// The chip in Chat UI's composer: the model and effort as the Model sheet names them ([chatAgentModel]), after the
+/// engine's word wherever the model doesn't say it (`OpenCode Big Pickle`, `Claude Qwen-35B`); alone where it does
+/// ([_modelSaysEngine]: `Opus 5.6` and `high`, drawn `Opus 5.6 · High`). Where nothing names a model, the engine as
+/// people know it (`Claude`).
 @visibleForTesting
-String? chatModelChip(
+({String name, String? effort})? chatModelChip(
   Agent? agent,
   ({String name, String? effort})? Function() opencodeOnScreen,
 ) {
@@ -134,21 +132,26 @@ String? chatModelChip(
     agent.engine,
     displayName: agent.engineDisplayName,
   ).label;
-  final grid = agent.gridModel;
-  if (grid != null && grid.isNotEmpty) return '$engine $grid';
-  final reported = runtimeModelDetails(
-    agent.selectedModel,
-    agentId: agent.id,
-    engine: agent.engine,
-  );
-  final running =
-      (agent.engine == 'opencode' ? opencodeOnScreen() : null) ??
-      (reported == null
-          ? null
-          : (name: reported.name, effort: reported.effort as String?));
-  return running == null
-      ? engine
-      : '$engine ${modelLabelWithEffort(running.name, running.effort)}';
+  final model = chatAgentModel(agent, opencodeOnScreen);
+  if (model == null) return (name: engine, effort: null);
+  return _modelSaysEngine(agent)
+      ? model
+      : (name: '$engine ${model.name}', effort: model.effort);
+}
+
+/// Whether [agent]'s model is its engine's own family, which names the engine without its word: a Claude model on
+/// Claude Code, a GPT one on Codex. Told by the id the way [modelDisplayName] tells them, which renames only the ids it
+/// knows; a local model never is.
+bool _modelSaysEngine(Agent agent) {
+  final id = agent.modelId;
+  if (id == null || agent.gridModel != null) return false;
+  final name = modelDisplayName(id);
+  final gpt = name.startsWith('GPT-');
+  return switch (agent.engine) {
+    'claude' => name != id && !gpt,
+    'codex' => name != id && gpt,
+    _ => false,
+  };
 }
 
 /// One agent's terminal, filling the phone. The header says whose it is and whether it is live;
@@ -333,6 +336,11 @@ typedef _PageFacts = ({
   String? branch,
   String? agentName,
   String? agentEngine,
+  String? agentEngineName,
+  String? agentModelId,
+  String? agentModelName,
+  String? agentModelEffort,
+  String? agentGridModel,
   AgentProject? agentProject,
   String? agentConversation,
   bool agentPresent,
@@ -982,6 +990,14 @@ class _TerminalPageState extends State<TerminalPage>
       branch: agent?.gitContext?.branchLabel,
       agentName: agent?.displayName,
       agentEngine: agent?.engine,
+      // The chat's model chip ([chatModelChip]). Left out, it named the model the chat opened on after a switch made
+      // in the Model sheet, until the chat was opened again (phone 107, Claude Code 2.1.358). OpenCode's footer redraws
+      // the chip through the terminal's own ticks.
+      agentEngineName: agent?.engineDisplayName,
+      agentModelId: agent?.modelId,
+      agentModelName: agent?.modelName,
+      agentModelEffort: agent?.modelEffort,
+      agentGridModel: agent?.gridModel,
       agentProject: agent?.displayProject,
       agentConversation: agent?.sessionId,
       agentPresent: agent != null,
@@ -989,7 +1005,9 @@ class _TerminalPageState extends State<TerminalPage>
       accountSaid:
           agent != null &&
           notifier.accountLine(widget.machineId, agent, h24: false) != null,
-      asked: _askedBy(machine, agent)?.requestId,
+      // What it asks, not only its id: the computer may tell other answers under the same one, and the card drawn and
+      // the answer sent are the ones it tells now.
+      asked: _askedBy(machine, agent)?.fingerprint,
       agentsFromCache: machine?.agentsFromCache ?? true,
       agentLoadStatus: machine?.agentLoadStatus,
       machinePresent: machine != null,
@@ -1051,6 +1069,7 @@ class _TerminalPageState extends State<TerminalPage>
       }
     }
     if (facts == _facts) return;
+    _readAccounts();
     // A conversation begun meanwhile, on the computer say, is no new session: no task is offered in it.
     if (facts.agentConversation != null && _offersFirstTask) {
       _spendFirstSessionLine();
@@ -1075,11 +1094,7 @@ class _TerminalPageState extends State<TerminalPage>
     _chatChosen = _chatViewStore.showsChat(widget.machineId, widget.agentId);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
-    final listed = widget.notifier
-        .stateOf(widget.machineId)
-        ?.agents
-        .where((a) => a.id == widget.agentId)
-        .firstOrNull;
+    final listed = _listed;
     // After the first frame: the probe notifies as it starts, and a page built inside another
     // widget's build would mark that one dirty mid-build.
     if (listed != null && AppNotifier.changeAgentTarget(listed) != null) {
@@ -1103,9 +1118,35 @@ class _TerminalPageState extends State<TerminalPage>
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     // A session already taking input when the page comes ticks nothing to raise from.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _raiseForFirstSession();
+      if (!mounted) return;
+      _raiseForFirstSession();
+      _readAccounts();
     });
   }
+
+  /// Whether this agent's computer was asked for its accounts, for its menu: see [_showActions].
+  bool _accountsRead = false;
+
+  void _readAccounts() {
+    if (_accountsRead || _shared) return;
+    final machine = widget.notifier.stateOf(widget.machineId);
+    final agent = _listed;
+    if (agent == null) return;
+    _accountsRead = AgentAccountLine.readAhead(
+      widget.notifier.accounts,
+      this,
+      widget.machineId,
+      agent,
+      own: machine?.machine.isOwn ?? false,
+    );
+  }
+
+  /// This agent as its computer lists it now.
+  Agent? get _listed => widget.notifier
+      .stateOf(widget.machineId)
+      ?.agents
+      .where((a) => a.id == widget.agentId)
+      .firstOrNull;
 
   @override
   void didChangeDependencies() {
@@ -1210,6 +1251,7 @@ class _TerminalPageState extends State<TerminalPage>
 
   @override
   void dispose() {
+    if (_accountsRead) widget.notifier.accounts.closeFor(this);
     _ownChat?.removeListener(_readOwed);
     _tickerMode?.removeListener(_readOwed);
     _chatViewStore.removeListener(_onChatView);
@@ -1986,7 +2028,8 @@ class _TerminalPageState extends State<TerminalPage>
     ];
   }
 
-  /// A tap on an answer's band: it presses that answer, as a tap on its row does ([_onLineTap]).
+  /// A tap on an answer's band: it presses that answer. No other row does: one of what the dialog shows, or of the talk
+  /// over it, may be numbered alike.
   void _onAnswerBand(TerminalLineBand band) {
     final view = _questionWatcher?.view;
     if (view == null || !_answersTappable(view)) return;
@@ -1998,25 +2041,6 @@ class _TerminalPageState extends State<TerminalPage>
       }
     }
   }
-
-  /// A tap on a row of the terminal while a question is open: on an answer's own line —
-  /// `❯ 1. Yes`, `  2. Yes, and don't ask again` — it presses that answer.
-  bool _onLineTap(String line) {
-    final view = _questionWatcher?.view;
-    if (view == null || !view.tappable) return false;
-    final number = _optionLine.firstMatch(line)?.group(1);
-    if (number == null) return false;
-    for (final key in questionKeys(view)) {
-      if (key.number == number) {
-        HapticFeedback.selectionClick();
-        _tapAnswer(view, key);
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static final _optionLine = RegExp(r'^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s');
 
   /// The dialog [view] as [session]'s screen has it now, or null where an answer to [view] is no answer to it: it went,
   /// another came, or less of it is there.
@@ -2056,8 +2080,8 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// A tapped answer: pressed at once on a terminal this phone holds, else once it is taken back.
   ///
-  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that. In
-  /// a chat that only watches its terminal, through the computer where it can: [_answerByComputer].
+  /// Only while the screen still asks what the card or the band says ([_stillAsked]). In a chat that only watches its
+  /// terminal, through the computer where it can: [_answerByComputer].
   ///
   /// ⚠️ **A tap on an answer is a claim on the terminal, as speaking one is ([_sessionForInput]).**
   /// The bands are drawn on a terminal only being watched too — after the computer took it, or
@@ -2073,7 +2097,8 @@ class _TerminalPageState extends State<TerminalPage>
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (!_showsChat && session != null && session.acceptsInput) {
-      _answer(view, key);
+      final now = _stillAsked(session, view);
+      if (now != null) _answer(now, key);
       return;
     }
     unawaited(_answerOnceTaken(view, key));
@@ -2196,15 +2221,14 @@ class _TerminalPageState extends State<TerminalPage>
   /// Presses an answer: its digit, alone. An MCP server's Accept or Decline has no digit: the caret is
   /// moved onto it and Enter pressed — see [ElicitationPress].
   ///
-  /// ⚠️ **In the chat once a card.** The screen here is behind the agent by the way there and back, and until it follows,
-  /// a second tap on the card that still stands would answer whatever comes next. Over the terminal too in a Codex form,
-  /// whose next question stands in the same place.
+  /// ⚠️ **Once a dialog.** The screen here is behind the agent by the way there and back, and until it follows, a second
+  /// tap on the one that still stands would answer whatever comes next.
   void _answer(QuestionPaneView view, QuestionKey key) {
     final session = widget.notifier
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null) return;
-    if ((_showsChat || view.enterSubmits) && _answeredJustNow()) return;
+    if (_answeredJustNow()) return;
     if (view.kind == QuestionPaneKind.elicitation) {
       _elicitationPress.press(key.number);
       return;
@@ -2401,8 +2425,31 @@ class _TerminalPageState extends State<TerminalPage>
   int _acts = 0;
 
   /// [_acts], and the question open, as the mic was last let go of: its words can go seconds later, once they are heard.
-  /// Null where no finger was on it: a screen reader's press.
-  ({int acts, QuestionPaneView? asked})? _atMic;
+  /// Or, where its words waited to be sent again, the question they were said to. Null where no finger was on it: a
+  /// screen reader's press.
+  ({int acts, QuestionPaneView? asked, bool waited})? _atMic;
+
+  void _letGoOfMic(PointerUpEvent _) {
+    final voice = widget.voice;
+    // Its words are on their way, and this touch does nothing.
+    if (voice.isSending || voice.status == VoiceInputStatus.transcribing) {
+      return;
+    }
+    final waited =
+        voice.status == VoiceInputStatus.idle &&
+        (voice.transcript.isNotEmpty || voice.kept != null);
+    final TerminalPage(:machineId, :agentId) = widget;
+    if (!waited) {
+      voice.saidTo = (
+        machineId: machineId,
+        agentId: agentId,
+        asked: _questionWatcher?.view,
+      );
+    }
+    final said = voice.saidTo;
+    final here = said?.machineId == machineId && said?.agentId == agentId;
+    _atMic = (acts: _acts, asked: here ? said?.asked : null, waited: waited);
+  }
 
   /// The message box lets the keyboard go, its words kept. Nobody else's: a field over the chat keeps its own.
   void _leaveMessageBox() {
@@ -2572,9 +2619,6 @@ class _TerminalPageState extends State<TerminalPage>
       ],
     ),
   );
-
-  String? _chatModelOnScreen(Agent? agent) =>
-      chatModelChip(agent, _opencodeOnScreen);
 
   /// The model and effort OpenCode's footer names, kept between reads: the footer is off the screen while OpenCode
   /// redraws, as the terminal first fills and each time the keyboard resizes it (45 rows to 24 and back, measured on a
@@ -2924,21 +2968,26 @@ class _TerminalPageState extends State<TerminalPage>
     TerminalSession session,
     String text,
     String engine,
-    ({int acts, QuestionPaneView? asked})? atMic,
+    ({int acts, QuestionPaneView? asked, bool waited})? atMic,
   ) async {
     final view = _questionWatcher?.view;
     if (view == null) return session.sendComposerText(text, engine: engine);
     var seen = view.tappable;
-    if (seen && _showsChat) {
-      // Nor one the chat doesn't show whole, that went under its card or that came after the words: "yes" there is to
+    if (seen) {
+      // Nor one that left the screen or came after the words, nor one the chat doesn't show whole: "yes" there is to
       // what was not seen.
       seen =
-          view.whole &&
+          (!_showsChat || view.whole) &&
           (atMic == null || (atMic.asked?.isSameAs(view) ?? false)) &&
           await _askedOnceDrawn(session, view) != null;
       if (!mounted) return false;
     }
     if (!seen) {
+      // An answer to a question that is gone: the mic is for the one that is here.
+      if (atMic case (:final asked?, waited: true, acts: _)
+          when !asked.isSameAs(view)) {
+        widget.voice.clear();
+      }
       _flash('✗ answer on screen', error: true);
       return false;
     }
@@ -4503,7 +4552,6 @@ class _TerminalPageState extends State<TerminalPage>
                                                             session,
                                                           ),
                                                         ),
-                                                  onLineTap: _onLineTap,
                                                   // The open question's answers, each a band
                                                   // across its lines — see [_answersOnScreen].
                                                   // Not under Chat UI, whose card
@@ -4730,6 +4778,10 @@ class _TerminalPageState extends State<TerminalPage>
                                 // would go into them.
                                 final blocked = _chatBlocked = signInNow();
                                 final said = _sentLine(blocked ? null : chat);
+                                final chip = chatModelChip(
+                                  agent,
+                                  _opencodeOnScreen,
+                                );
                                 final composer = ChatComposer(
                                   working: chat.working,
                                   focusNode: _messageBox,
@@ -4756,7 +4808,13 @@ class _TerminalPageState extends State<TerminalPage>
                                       : null,
                                   onAttached: blocked ? null : _onAttached,
                                   onRemoveAttached: _attachments.remove,
-                                  model: _chatModelOnScreen(agent),
+                                  model: chip == null
+                                      ? null
+                                      : modelLabelWithEffort(
+                                          chip.name,
+                                          chip.effort,
+                                        ),
+                                  modelShort: chip?.name,
                                   onModel: blocked
                                       ? null
                                       : () => unawaited(
@@ -4784,10 +4842,7 @@ class _TerminalPageState extends State<TerminalPage>
                                   mic: session == null || blocked
                                       ? null
                                       : Listener(
-                                          onPointerUp: (_) => _atMic = (
-                                            acts: _acts,
-                                            asked: _questionWatcher?.view,
-                                          ),
+                                          onPointerUp: _letGoOfMic,
                                           child: ChatMicButton(
                                             voice: widget.voice,
                                             session: session,
@@ -4936,13 +4991,7 @@ class _TerminalPageState extends State<TerminalPage>
                             // The agent as it is NOW, not as this build read it: a fact the
                             // page does not rebuild for (a Stop queued for after it finishes)
                             // still has to be right in the menu that opens.
-                            final current =
-                                widget.notifier
-                                    .stateOf(widget.machineId)
-                                    ?.agents
-                                    .where((a) => a.id == widget.agentId)
-                                    .firstOrNull ??
-                                agent;
+                            final current = _listed ?? agent;
                             if (current == null) return;
                             _showActions(
                               machineName: machine?.machine.displayName ?? '',
@@ -5029,11 +5078,14 @@ class _TerminalPageState extends State<TerminalPage>
                           alignment: Alignment.bottomCenter,
                           heightFactor: 1,
                           // Always there, reading or not: what is read is what gets answered.
-                          child: TerminalActionColumn(
-                            voice: widget.voice,
-                            session: session,
-                            working: _agentWorking,
-                            onResend: _resend,
+                          child: Listener(
+                            onPointerUp: _letGoOfMic,
+                            child: TerminalActionColumn(
+                              voice: widget.voice,
+                              session: session,
+                              working: _agentWorking,
+                              onResend: _resend,
+                            ),
                           ),
                         ),
                       ),
@@ -5162,7 +5214,8 @@ class _TerminalPageState extends State<TerminalPage>
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
     // The account it runs on: the phone has no footer to say it, and a switch that went through leaves the page no line
-    // (#5852). Filled in once its computer has said it; a door to its accounts.
+    // (#5852). A door to its accounts, there from the start or not at all (#6277): where the phone knows already that its
+    // computer has two ([_readAccounts]). Its value fills in once its computer has said it.
     final account = shared
         ? null
         : AgentAccountLine.of(
@@ -5173,44 +5226,13 @@ class _TerminalPageState extends State<TerminalPage>
                 widget.notifier.stateOf(widget.machineId)?.machine.isOwn ??
                 false,
           );
+    final hasAccount = account?.hasChoice ?? false;
     // Handed on to its accounts' sheet, which closes it.
     var accountHandedOn = false;
     // Another account's agent: chat or terminal, and Paste while this phone controls it. Nothing
     // else that reads or changes the owner's harness, as the Desktop's shared pane offers none
     // (#5592).
-    List<PhoneSheetAction> agentRows() => [
-      if (account?.line(DateTime.now()) case final line?)
-        PhoneSheetAction(
-          icon: LucideIcons.userRound300,
-          label: 'Account',
-          value: line,
-          chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them, where its
-          // computer doesn't say they switch (#5982).
-          onTap: () {
-            final line = account!, engine = line.engine;
-            if (widget.notifier.accounts.switchesAgents(
-              widget.machineId,
-              engine,
-            )) {
-              accountHandedOn = true;
-              unawaited(
-                showAgentAccounts(
-                  context,
-                  notifier: widget.notifier,
-                  machineId: widget.machineId,
-                  agentId: agent.id,
-                  engine: engine,
-                  line: line,
-                ),
-              );
-            } else {
-              Navigator.of(context).push(
-                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
-              );
-            }
-          },
-        ),
+    List<PhoneSheetAction> agentRows(Agent agent) => [
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
       if (_showsChat)
         PhoneSheetAction(
@@ -5224,7 +5246,40 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Show chat',
           onTap: () => _setShowsChat(true),
         ),
-      // First, because it is the one used mid-conversation: iOS has no paste gesture on a
+      if (hasAccount)
+        PhoneSheetAction(
+          icon: LucideIcons.userRound300,
+          label: 'Account',
+          value: account!.line(DateTime.now()),
+          chevron: true,
+          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them: where its
+          // computer doesn't say they switch (#5982), or hasn't said which it runs on.
+          onTap: () {
+            final engine = account.engine;
+            if (account.line(DateTime.now()) != null &&
+                widget.notifier.accounts.switchesAgents(
+                  widget.machineId,
+                  engine,
+                )) {
+              accountHandedOn = true;
+              unawaited(
+                showAgentAccounts(
+                  context,
+                  notifier: widget.notifier,
+                  machineId: widget.machineId,
+                  agentId: agent.id,
+                  engine: engine,
+                  line: account,
+                ),
+              );
+            } else {
+              Navigator.of(context).push(
+                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
+              );
+            }
+          },
+        ),
+      // High up, because it is the one used mid-conversation: iOS has no paste gesture on a
       // terminal (long-press is selection there), and the soft keyboard has no paste key.
       // Hidden rather than dimmed while the stream is read-only: reclaiming is the header's
       // job, and a paste that silently goes nowhere is worse than no row.
@@ -5263,61 +5318,64 @@ class _TerminalPageState extends State<TerminalPage>
       // Each screen is a door rather than a list of its own — the lists belong on the pages behind
       // them, where they have room for every row and do not push the rest of this sheet down. The
       // chevron is what tells a door from an action.
-      rows: () => (
-        actions: const [],
-        sections: [
-          if (agentRows() case final rows when rows.isNotEmpty)
-            PhoneSheetSection(actions: rows),
-          // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
-          // the computers are a row in Settings.
-          PhoneSheetSection(
-            actions: [
-              // In the sample: the way back out, where a person looks for "what else can I do".
-              if (SampleMode.maybeOf(context) case final sample?)
-                PhoneSheetAction(
-                  icon: LucideIcons.logOut300,
-                  label: 'Leave the sample',
-                  onTap: () => sample.leave(),
-                ),
-              if (SampleMode.maybeOf(context) == null)
-                PhoneSheetAction(
-                  icon: LucideIcons.messageSquareText300,
-                  label: 'Rate task outcome',
-                  onTap: () => showTaskFeedback(
-                    context,
-                    choice: () => widget.notifier.api.productUsageSettings(),
-                    send: widget.notifier.api.productUsageFeedback,
-                  ),
-                ),
-              PhoneSheetAction(
-                icon: LucideIcons.settings300,
-                label: 'Settings',
-                chevron: true,
-                onTap: () => Navigator.of(context).push(
-                  phoneRoute(
-                    (_) =>
-                        SettingsPage(notifier: widget.notifier, large: false),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (!shared)
+      rows: () {
+        final now = _listed ?? agent;
+        return (
+          actions: const [],
+          sections: [
+            if (agentRows(now) case final rows when rows.isNotEmpty)
+              PhoneSheetSection(actions: rows),
+            // Harnesses and Machines went: Find (a swipe right) is every agent on every computer, and
+            // the computers are a row in Settings.
             PhoneSheetSection(
               actions: [
-                // Above Stop while it works: stopping once it is done, rather than mid-task — and,
-                // once queued, the way to call it off.
-                if (AppNotifier.canStopAfterTask(agent) &&
-                    (agent.closePlanState == 'waiting' || _agentWorking))
-                  _stopAfterAction(agent),
-                _stopAction(agent),
-                // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
-                // leaves the list ([confirmPurgeAgent]).
-                _purgeAction(agent),
+                // In the sample: the way back out, where a person looks for "what else can I do".
+                if (SampleMode.maybeOf(context) case final sample?)
+                  PhoneSheetAction(
+                    icon: LucideIcons.logOut300,
+                    label: 'Leave the sample',
+                    onTap: () => sample.leave(),
+                  ),
+                if (SampleMode.maybeOf(context) == null)
+                  PhoneSheetAction(
+                    icon: LucideIcons.messageSquareText300,
+                    label: 'Rate task outcome',
+                    onTap: () => showTaskFeedback(
+                      context,
+                      choice: () => widget.notifier.api.productUsageSettings(),
+                      send: widget.notifier.api.productUsageFeedback,
+                    ),
+                  ),
+                PhoneSheetAction(
+                  icon: LucideIcons.settings300,
+                  label: 'Settings',
+                  chevron: true,
+                  onTap: () => Navigator.of(context).push(
+                    phoneRoute(
+                      (_) =>
+                          SettingsPage(notifier: widget.notifier, large: false),
+                    ),
+                  ),
+                ),
               ],
             ),
-        ],
-      ),
+            if (!shared)
+              PhoneSheetSection(
+                actions: [
+                  // Above Stop while it works: stopping once it is done, rather than mid-task — and,
+                  // once queued, the way to call it off.
+                  if (AppNotifier.canStopAfterTask(now) &&
+                      (now.closePlanState == 'waiting' || _agentWorking))
+                    _stopAfterAction(now),
+                  _stopAction(now),
+                  // Stop's harder sibling, under it: the conversation goes too, and a stopped terminal
+                  // leaves the list ([confirmPurgeAgent]).
+                  _purgeAction(now),
+                ],
+              ),
+          ],
+        );
+      },
     );
     unawaited(
       closed.whenComplete(() {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/usage/usage_accounts.dart';
 import 'package:harness_mobile/usage/usage_summary.dart';
 
 import 'phone_navigation.dart';
@@ -17,19 +18,26 @@ import 'usage_page.dart';
 /// says.
 ///
 /// The value is what the account closest to running out has used of its
-/// tightest window, worded as the Usage page heads its card — the one worth a
+/// week, or "Limited · resets in …" while a spent limit stops it (#6267),
+/// worded as the Usage page heads its card — the one worth a
 /// glance from a list of rows, since that account is the one that will stop
 /// the work. Nothing when nothing has been read yet, never a zero — `0% used`
 /// is a measurement, and this has none.
+///
+/// [now] is the clock the row words the accounts by, the system's unless a test
+/// sets it.
 Widget buildUsageSettingsRow(
   BuildContext context,
-  AppNotifier notifier,
-) => ValueListenableBuilder<String?>(
-  valueListenable: lastUsageSummary,
-  builder: (context, summary, _) => SettingsRow(
+  AppNotifier notifier, {
+  DateTime Function()? now,
+}) => ValueListenableBuilder<List<UsageAccount>?>(
+  valueListenable: lastUsageRead,
+  builder: (context, accounts, _) => SettingsRow(
     title: 'Usage',
     // Nothing until something has been read: a dash was a dead word on the row.
-    value: summary,
+    // Worded as it is drawn: a Limited said when the page read it ends with its
+    // reset (#6267).
+    value: usageSummaryLabel(accounts ?? const [], (now ?? DateTime.now)()),
     onTap: () =>
         Navigator.of(context)
             .push(phoneRoute((_) => UsagePage(notifier: notifier))),

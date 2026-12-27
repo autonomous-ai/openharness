@@ -418,7 +418,7 @@ class NewHarnessOption {
     this.meta,
   });
 
-  /// What the row says of itself at its end — a subscription's allowance left ("79% remaining"),
+  /// What the row says of itself at its end — what is used of a subscription ("21% used"),
   /// where the Models picker shows it too, rather than run on after the account in its detail.
   final String? meta;
 

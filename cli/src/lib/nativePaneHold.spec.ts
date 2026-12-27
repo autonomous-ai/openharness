@@ -7,6 +7,7 @@ import { isolatedTmux, type IsolatedTmux } from '../testing/isolatedTmux.js'
 import { resolveBinaryOnPath } from './binaryOnPath.js'
 import { nativePaneHold, NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
 import { shellSingleQuote } from './shellQuote.js'
+import type { PaneStart } from './terminalTypes.js'
 import { TmuxBackend } from './tmuxBackend.js'
 import { resetTmuxVersionCache } from './tmuxVersion.js'
 import { paneOwnerFormat, paneOwnerOf } from './harnessSessionLabel.js'
@@ -42,7 +43,7 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     const script = `while [ ! -f ${shellSingleQuote(release)} ]; do sleep 0.01; done\n` + hold(token, binary!, held(token))
     const pane = await start(token, script, sourced)
     expect(await backend.isHeld(pane, token)).toBe(false)
-    expect(await backend.respawn(pane, { command: ['/bin/false'], expectedHeldToken: token })).toMatchObject({ dispatch: 'not_started' })
+    expect(await backend.respawn(pane, { command: ['/bin/false'], expects: { is: 'waiting', token: token } })).toMatchObject({ dispatch: 'not_started' })
     expect(await backend.killHeld(pane, token, () => true)).toMatchObject({ dispatch: 'not_started' })
     writeFileSync(release, '')
     await vi.waitFor(async () => expect(await backend.isHeld(pane, token)).toBe(true))
@@ -51,6 +52,28 @@ describe.skipIf(!binary)('native guard publication on private tmux servers', () 
     await tmux.run('rename-session', '-t', session, 'foreign-' + randomUUID())
     expect(paneOwnerOf(await tmux.run('display-message', '-p', '-t', pane.paneId, paneOwnerFormat(false)))).toBe(owner)
     expect(await backend.killHeld(pane, token, () => true)).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('replaces a launch by its own token, and a waiting shell with or without one, no server on record', async () => {
+    const token = randomUUID(), pane = await start(token, 'exec cat'), before = () => tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid} #{remain-on-exit}')
+    const into = (expects: PaneStart, command = ['/bin/cat']) => backend.respawn(pane, { command, expects })
+    const launch = await before()
+    for (const other of [{ is: 'launch', token: randomUUID() }, { is: 'launch', token: `${token.slice(0, -1)}*` }, { is: 'waiting' }, { is: 'waiting', token }] as const) {
+      expect(await into(other)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    }
+    expect(await before()).toBe(launch)
+    expect(await into({ is: 'launch', token }, heldPaneArgv('No token.'))).toMatchObject({ state: 'succeeded' })
+    const waiting = await before()
+    for (const other of [{ is: 'launch', token }, { is: 'waiting', token }] as const) expect(await into(other)).toMatchObject({ dispatch: 'not_started' })
+    expect(await before()).toBe(waiting)
+    expect(await into({ is: 'waiting' }, heldPaneArgv('Its token.', token))).toMatchObject({ state: 'succeeded' })
+    expect(await into({ is: 'waiting' })).toMatchObject({ state: 'succeeded' })
+    // What a person starts there is neither.
+    const theirs = await before()
+    expect(await backend.killHeld(pane, `${token.slice(0, -1)}*`, () => true)).toMatchObject({ reason: 'invalid waiting pane identity' })
+    expect(await backend.killHeld(pane, undefined, () => true)).toMatchObject({ dispatch: 'not_started' })
+    expect(await into({ is: 'waiting' })).toMatchObject({ dispatch: 'not_started' })
+    expect(await before()).toBe(theirs)
   })
 
   it.each(['pane', 'socket'] as const)('does not replace a foreign pane when rc changes the %s', async changed => {
@@ -101,7 +124,7 @@ fs.renameSync(part, ${JSON.stringify(pidFile)}); setInterval(() => {}, 1000);\n`
     const args = readFileSync(invocation, 'utf8').split('\0').slice(0, -1)
     // Preserve the old nonce in the new start command too: PID must independently fence it.
     const replacementCommand = heldPaneArgv(`Replacement ${NATIVE_LAUNCH_MARKER}=${token}`, replacement)
-    expect(await backend.respawn(pane, { command: replacementCommand })).toMatchObject({ state: 'succeeded' })
+    expect(await backend.respawn(pane, { command: replacementCommand, expects: { is: 'launch', token } })).toMatchObject({ state: 'succeeded' })
     const before = await tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid}')
     await tmux.run(...args)
     expect(await tmux.run('display-message', '-p', '-t', pane.paneId, '#{pane_pid}')).toBe(before)

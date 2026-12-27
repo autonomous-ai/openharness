@@ -1778,7 +1778,7 @@ describe('agent_restart with launchArgs', () => {
     const run = setup()
     for (const type of ['agent_restart', 'agent_resume']) {
       expect(await run.relaunch(type, { agentId: 'a1', launchArgs: '--chrome' }, { ownerApp: false }))
-        .toStrictEqual({ error: 'INVALID_LAUNCH_ARGS', detail: 'Launch flags can only be changed from your own Harness app.' })
+        .toStrictEqual({ error: 'INVALID_LAUNCH_ARGS', detail: 'Only its owner can change launch flags, in Tim.' })
       expect(await run.relaunch(type, { agentId: 'a1', launchArgs: '--chrome', creationId: CREATION }, { ownerApp: false })).toMatchObject({ error: 'INVALID_LAUNCH_ARGS' })
     }
     expect(run.restart).not.toHaveBeenCalled()

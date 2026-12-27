@@ -8,11 +8,12 @@
  * listing keeps a remain-on-exit pane.
  *
  * On the pty host a native launch's held shell has no tmux to replace itself with (`nativePaneHold`'s tmux
- * binary is null there): it stays inert, and restore's `respawn` with `expectedHeldToken` is what replaces it,
+ * binary is null there): it stays inert, and restore's `respawn`, which `expects` it, is what replaces it,
  * checked by the host in the same op, as tmux's `if-shell` does.
  */
 import type { AgentEngine } from '../engines/types.js'
 import { lookupPaneEngineProcess, resolvePaneEngineProcess } from './paneEngineProcess.js'
+import { codeOrLength } from './log.js'
 import { paneServers } from './paneServers.js'
 import { restoreRuntimeOf, terminalSurvey, type RestoreAgentsDeps, type SurveyListing } from './restoreAgents.js'
 import { canRestart, type RestartableBackend, type TerminalBackend } from './terminalBackend.js'
@@ -22,8 +23,11 @@ import type { TerminalRuntimeRef } from './terminalTypes.js'
 export interface RestoreTerminalsOptions {
   /** Each runtime's own backend (`TerminalBackendCoordinator.backendFor`). */
   backendFor(runtime: TerminalRuntimeRef): TerminalBackend | undefined
-  /** tmux's harness panes (`listTmuxPanes`). */
-  listTmuxPanes(): Promise<{ ok: true; panes: ReadonlyArray<{ tmuxPane: string }> } | { ok: false }>
+  /** The tmux server the agent's pane is on (`TerminalBackendCoordinator.serverOf`). */
+  serverOf(agentId: string, runtime: TerminalRuntimeRef): Promise<string | undefined>
+  log(line: string): void
+  /** tmux's harness panes (`listTmuxPanes`), and, asked to say so, which are waiting shells. */
+  listTmuxPanes(owner: undefined, waiting: true): Promise<{ ok: true; panes: ReadonlyArray<{ tmuxPane: string; server?: string; waiting?: boolean }> } | { ok: false }>
   /** The backend a rebuilt pane opens on when [backend], the row's own, takes no new panes (a draining pty host); else null. */
   newPanesOn?(backend: TerminalBackend): TerminalBackend | null
   /** Where a rebuilt pane opens (the home folder: the launch `cd`s into the row's own). */
@@ -49,14 +53,14 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
   }
   const listPanes = async (runtime: TerminalRuntimeRef): Promise<SurveyListing> => {
     if (runtime.backend === 'tmux') {
-      const read = await options.listTmuxPanes()
-      return read.ok ? { ok: true, panes: read.panes.map((pane) => ({ backend: 'tmux' as const, paneId: pane.tmuxPane })) } : { ok: false }
+      const read = await options.listTmuxPanes(undefined, true)
+      return read.ok ? { ok: true, panes: read.panes.map((pane) => ({ backend: 'tmux' as const, paneId: pane.tmuxPane, server: pane.server, waiting: pane.waiting })) } : { ok: false }
     }
     const inventory = await backendOf(runtime).inventory()
     return inventory.state === 'available' ? { ok: true, panes: inventory.roots.map((root) => root.runtime) } : { ok: false }
   }
   const lookup = async (runtime: TerminalRuntimeRef, engine: AgentEngine) => lookupPaneEngineProcess(backendOf(runtime), runtime, engine)
-  const survey = () => terminalSurvey(listPanes, lookup)
+  const survey = () => terminalSurvey(listPanes, lookup, paneServers.of)
   const restorable = (runtime: TerminalRuntimeRef): boolean => !!restoring(runtime)
   /** The backend of the row's own runtime restore rebuilds (`restoreRuntimeOf`): a new pane opens there, unless that
    *  one takes none any more (a draining host refuses them for good), when it opens where new panes go. */
@@ -86,19 +90,27 @@ export function restoreTerminals(options: RestoreTerminalsOptions): RestoreTermi
       paneServers.made(entry.agentId, created.runtime, created.server)
       return { ok: true, runtime: created.runtime }
     },
-    respawn: async (runtime, launch, control) => {
+    respawn: async (runtime, launch, control, agentId) => {
+      const server = paneServers.of(agentId, runtime)
       const result = await backendOf(runtime).respawn(runtime, {
         command: launch.argv,
         ...control,
+        ...(server ? { server } : {}),
         cwd: options.cwd,
         ...(launch.env ? { env: launch.env } : {}),
         ...launch.paneLaunch,
       })
+      // As the core starts no pass has named the server of a pane older than it: the respawn did, and proved the pane.
+      if (result.state === 'succeeded' && !server) paneServers.made(agentId, runtime, result.server)
       return result.state === 'succeeded' ? { ok: true } : { ok: false, reason: result.reason }
     },
-    probeProcess: async (runtime, engine) => resolvePaneEngineProcess(backendOf(runtime), runtime, engine),
-    paneState: async (runtime) => backendOf(runtime).paneState(runtime),
-    clearRemainOnExit: async (runtime, current) => backendOf(runtime).releaseHold(runtime, current),
-    killPane: async (runtime) => { await backendOf(runtime).kill(runtime) },
+    // On the server on record, where there is one.
+    probeProcess: async (runtime, engine, agentId) => resolvePaneEngineProcess(backendOf(runtime), runtime, engine, paneServers.of(agentId, runtime)),
+    paneState: async (runtime, agentId) => backendOf(runtime).paneState(runtime, paneServers.of(agentId, runtime)),
+    clearRemainOnExit: async (runtime, agentId, current) => backendOf(runtime).releaseHold(runtime, current, await options.serverOf(agentId, runtime)),
+    killPane: async (runtime, agentId, current, token) => {
+      const closed = await backendOf(runtime).killHeld?.(runtime, token, current, paneServers.of(agentId, runtime))
+      if (closed?.state !== 'succeeded' && current()) options.log(`[restore] agent ${agentId} · its waiting pane stays open · ${codeOrLength(closed?.reason ?? 'UNSUPPORTED')}`)
+    },
   }
 }

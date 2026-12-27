@@ -473,3 +473,29 @@ it if one is dropped.
   one too high; it is the cell's own. Regression:
   `test/terminal_mouse_reports_test.dart`,
   `test/terminal_program_drag_test.dart` (#6037).
+
+19. **Laid-out text is kept once for the whole app, within a bound in bytes**
+    (`lib/src/ui/terminal_text_cache.dart`, `lib/src/ui/painter.dart`,
+    `lib/src/ui/line_picture_cache.dart`, `lib/src/ui/render.dart`). Upstream
+    gives each painter a cache of 10240 single cells, to which the runs of
+    patch 14 added 2048 more: counted, not measured, kept while the pane was
+    hidden, and what they dropped was left to the garbage collector, which does
+    not see the 16 KB and more of native memory behind each paragraph. 60 panes
+    held about 2.3 GB (#6256). `TerminalTextCache.shared` now lays a text out
+    once for each way it can look, for every pane. Its key is all of that
+    (face, size, resolved colour, bold, italic, underline, text) and is
+    compared whole: upstream's was a hash, so two cells whose hashes met drew
+    as one of them. A recorded line (patch 12) holds the text it was drawn with
+    until it is replaced or its pane stops rendering, so text on screen is
+    never laid out again; a pane painted while it is not rendering (in the
+    frame that hides it, or muted under a panel) keeps nothing of that. Text
+    nobody holds stays for reuse, up to 64 MB or twice what is held, whichever
+    is more, estimated from its length, so two screens that alternate on every
+    pane both stay, also when one is up to twice the other. Past that the
+    longest unused is disposed at once. A change of the system's fonts empties
+    the cache, also while no terminal is attached, and so does the first icon
+    drawn once its face has resolved. `ParagraphCache`, `CellData.getHash`,
+    `hash_values.dart` and the `quiver` dependency are gone. Regressions:
+    `test/terminal_text_cache_test.dart`,
+    `test/terminal_text_sharing_test.dart`,
+    `test/terminal_render_suspension_test.dart`.

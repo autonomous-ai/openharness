@@ -3,9 +3,18 @@ import type { AgentEngine } from '../types.js'
 import type { PaneInspection, PaneTakeover } from '../facets/screen.js'
 
 type Takeover = (capture: string, currentUi: string) => PaneTakeover | null
-export function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
-}
+const COLOURS = '\\u001b\\[[0-9;:]*[A-Za-z]'
+const COLOURS_RE = new RegExp(COLOURS, 'g')
+/** A link's code (OSC 8), whole, by either of its endings: one cut short takes nothing after it. */
+const LINK = '\\u001b\\]8;[^\\u0007\\u001b\\n]*(?:\\u0007|\\u001b\\\\)'
+const LINKS_RE = new RegExp(LINK, 'g'), COLOURS_AND_LINKS_RE = new RegExp(`${COLOURS}|${LINK}`, 'g')
+
+/** [value] as its letters: no colours, no codes of a link. */
+export const stripAnsi = (value: string): string => value.replace(COLOURS_AND_LINKS_RE, '')
+/** The same with its links' codes kept, for a reader that asks where they lead. */
+export const stripColours = (value: string): string => value.replace(COLOURS_RE, '')
+/** The same with its colours kept, for a reader that asks how a row is drawn. */
+export const stripLinks = (value: string): string => value.replace(LINKS_RE, '')
 
 /**
  * A screen's last [count] rows, up to its last row with words. Codex and Claude Code draw from the pane's top, so a short
@@ -329,19 +338,37 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
   const rawTail = rawMarker >= 0 ? prompt.slice(rawMarker + 1) : ''
   // Devin 3000.11 greys its placeholder in truecolor, with no dim or italic: all of it muted, it is the placeholder.
   const placeholder = hasPlaceholderSgr(rawTail) || (engine === 'devin' && allVisibleTextIsMuted(rawTail))
-  if (placeholder || IDE_CONTEXT_CHIPS.test(visible)) visible = ''
+  if (placeholder) visible = ''
+  else visible = (pastLabels(rawLines, promptIndex)?.join(' ') ?? pastIdeLabels(visible)).trim()
   const draft = visible.length > 0
   return { idle: !!prompt && !dialog && !draft, plan, dialog, draft }
 }
 
+/** What a connected IDE has open or selected, which Claude Code draws first in its box, `[⧉ In .env]` or `[⧉ 3 lines selected]`,
+ *  in a colour of its own (neither dim nor grey). It goes with the next message, and changes as the person opens something else:
+ *  nobody typed it. A long name is cut in its middle and its `]` drawn as `)`, so the first `]` ends it (2.1.358, #6246). */
+const IDE_LABELS = /^\s*(?:\[⧉[^\]]+\]\s*)+/u
+/** One such label, in a row with its colours. */
+const IDE_LABEL = /\[⧉[^\]⧉]+\]/gu
+/** The [text] of a box without such labels at its start; its rows stay as many. */
+export function pastIdeLabels(text: string): string {
+  return text.replace(IDE_LABELS, (labels) => labels.replace(/[^\n]/g, ''))
+}
+
 /**
- * Claude Code shows what the connected IDE has open or selected as a chip in the empty composer, `❯ [⧉ In .env]` or
- * `❯ [⧉ Selected 3 lines from a.ts]`, in a colour of its own (not dim, not grey). It is context sent with the next
- * message, not text anyone typed. Read as a draft, an idle pane held every delivery as
- * `team_waiting_draft`, and the same message was retried every second (2026-10-21, 10:44-10:49, 266 times).
- * ONLY chips and nothing else: any word typed beside one is a real draft and still holds.
+ * The rows of Claude Code's box from its prompt row at [at] to its bottom rule, the marker off and the labels of a connected IDE
+ * left out ([pastIdeLabels]); null where it begins with none, or no rule ends it. Read as a draft, such a label held every
+ * delivery to an idle pane, retried each second (2026-10-21, 266 times). It is read over all its rows: a name takes two of a
+ * narrow pane, and words that don't fit beside it stand on the next (#6246). Any word there is a draft and still holds.
  */
-const IDE_CONTEXT_CHIPS = /^(?:\[⧉ [^\]]+\]\s*)+$/u
+export function pastLabels(rawLines: string[], at: number): string[] | null {
+  if (at < 0 || !rawLines[at]!.includes('[⧉')) return null
+  const clean = (line: string) => stripAnsi(line).replace(/\u00a0/g, ' ')
+  const first = clean(rawLines[at]!).replace(/^[❯>] ?/, '')
+  const bottom = rawLines.findIndex((line, index) => index > at && ruled(line))
+  if (!first.trimStart().startsWith('[⧉') || bottom < 0) return null
+  return pastIdeLabels([first, ...rawLines.slice(at + 1, bottom).map(clean)].join('\n')).split('\n')
+}
 
 /** The rows drawn as the engine's prompt, in order: its prompt markers, and Claude Code's boxed `>` on Windows. The last is
  *  the prompt; a list row can be drawn as one (Claude Code's agent list under its prompt, a row selected). */
@@ -414,10 +441,9 @@ export function claudeBox(rawLines: string[]): { top: number; typed: boolean } |
   const prompt = claudePromptRow(rawLines)
   if (prompt >= 1) {
     const row = rawLines[prompt]!, tail = row.slice(row.search(/[❯>]/) + 1)
-    const first = placeholderAlone(tail) ? '' : stripAnsi(tail).replace(/\u00a0/g, ' ').trim()
     const bottom = rawLines.findIndex((line, index) => index > prompt && ruled(line))
-    const more = bottom > prompt && rawLines.slice(prompt + 1, bottom).some((line) => stripAnsi(line).trim())
-    return { top: prompt - 1, typed: (first.length > 0 && !IDE_CONTEXT_CHIPS.test(first)) || more }
+    const [first, ...more] = pastLabels(rawLines, prompt) ?? [tail, ...rawLines.slice(prompt + 1, Math.max(bottom, prompt + 1))].map(stripAnsi)
+    return { top: prompt - 1, typed: (!placeholderAlone(tail.replace(IDE_LABEL, '')) && !!first!.trim()) || more.some((line) => line.trim()) }
   }
   const capped = claudeCappedRule(rawLines)
   return capped >= 0 ? { top: capped, typed: true } : null

@@ -448,6 +448,37 @@ describe('report totals wait in memory', () => {
     (command as { updates: Array<{ q: { dayUtc: { $date: string }; metric: string }; u: { $inc: { value: number } } }> }).updates
       .map(u => [u.q.dayUtc.$date.slice(0, 10), u.q.metric, u.u.$inc.value] as [string, string, number])).sort()
 
+  it('keeps stall counts behind the current preference and receipt', async () => {
+    const context = { surface: 'desktop', release: '1.2.73', platform: 'macos', channel: 'production' } as const
+    const counters = { health_desktop_stall_watched: 1, health_desktop_stall_dart_over_5s: 3 }
+    const payload = { ...report, context, counters }
+    for (const choice of [{ enabled: false, revision: 0 }, { enabled: true, revision: 1 }]) {
+      choices({ userId: 'account', ...choice })
+      expect(await ingestProductUsage('account', payload, now)).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', ...choice })
+    }
+    expect(await ingestProductUsage('account', { ...payload, context: { ...context, channel: 'development' } }, now))
+      .toEqual({ accepted: true, reason: 'DEVELOPMENT' })
+    await flushRelayUsage()
+    expect(receipts()).toEqual([])
+    expect(updates()).toEqual([])
+
+    choices({ userId: 'account', enabled: true, revision: 0 })
+    expect(await ingestProductUsage('account', payload, now)).toEqual({ accepted: true })
+    db.productUsageReceipt.findMany.mockResolvedValueOnce([{ id: report.id }])
+    choices({ userId: 'account', enabled: true, revision: 0 })
+    expect(await ingestProductUsage('account', payload, now)).toEqual({ accepted: true })
+    await flushRelayUsage()
+    expect(receipts()).toEqual([report.id, expect.stringMatching(/^relay:/)])
+    expect(updates()).toEqual([
+      ['2026-10-13', 'breakdown:platform:desktop:macos:health_desktop_stall_dart_over_5s', 3],
+      ['2026-10-13', 'breakdown:platform:desktop:macos:health_desktop_stall_watched', 1],
+      ['2026-10-13', 'breakdown:release:desktop:1.2.73:health_desktop_stall_dart_over_5s', 3],
+      ['2026-10-13', 'breakdown:release:desktop:1.2.73:health_desktop_stall_watched', 1],
+      ['2026-10-13', 'health_desktop_stall_dart_over_5s', 3],
+      ['2026-10-13', 'health_desktop_stall_watched', 1],
+    ])
+  })
+
   it('N reports cost no totals write, then one write per counter a minute later, with no read before it', async () => {
     for (let i = 0; i < 40; i++) expect(await ingestProductUsage('a', { ...report, id: `receipt-${i}` }, now)).toEqual({ accepted: true })
     expect(db.$runCommandRaw).not.toHaveBeenCalled()

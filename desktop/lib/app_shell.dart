@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 
+import 'clipboard/clipboard_unread.dart';
 import 'core/crash_log.dart';
 import 'core/desktop_window.dart';
 import 'core/linux_app_image.dart';
@@ -50,6 +51,7 @@ import 'core/startup.dart';
 import 'core/swarm_leftovers.dart';
 import 'logging/app_log.dart';
 import 'logging/install.dart';
+import 'logging/stall_log.dart';
 import 'shortcuts/app_keymap.dart';
 import 'shortcuts/keymap_native.dart';
 import 'shortcuts/keyboard_practice.dart';
@@ -107,7 +109,8 @@ Future<void> startHarness({
   // Before anything else can fail. The file sinks come first so CrashLog's own
   // install has somewhere to mirror to — see CrashLog.record.
   installFileLogs();
-  CrashLog.install();
+  startStallLog();
+  CrashLog.install(handled: sayIfClipboardUnread);
   appLog.info('app', 'launched');
   // A Harness-named install becomes Tim's before anything is drawn, and this
   // copy quits for the renamed one (desktop only; the phone has no install).
@@ -192,6 +195,7 @@ class HarnessApp extends StatelessWidget {
     grid.AppTheme.brightness.value = prefs.palette.brightness;
     return MaterialApp(
       title: desktopAppName,
+      scaffoldMessengerKey: appMessengerKey,
       // OAuth callback paths are consumed by the sign-in adapter during boot.
       initialRoute: '/',
       themeAnimationDuration: Duration.zero,
@@ -453,6 +457,22 @@ class _RootShellState extends ConsumerState<RootShell>
 
   Future<Object?> _onAppMenu(MethodCall call) async {
     if (call.method == 'copy') return _copyFromMenuBar();
+    if (call.method == 'paste') {
+      final focus = FocusManager.instance.primaryFocus;
+      final pane = TerminalEditActions.forFocus(focus);
+      if (pane != null) {
+        await pane.paste();
+        return null;
+      }
+      final context = focus?.context;
+      if (context != null && context.mounted) {
+        Actions.maybeInvoke(
+          context,
+          const PasteTextIntent(SelectionChangedCause.keyboard),
+        );
+      }
+      return null;
+    }
     await runAppMenuAction(call.method);
     return null;
   }

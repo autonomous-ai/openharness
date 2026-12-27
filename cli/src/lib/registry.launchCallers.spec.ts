@@ -232,7 +232,7 @@ it('retarget keeps provider success and terminal release behind the complete dur
   const held = holdImage(rows => rows.some(entry => entry.agentId === row.agentId && entry.processIdentity?.pid === newProcess.pid))
   const grid = { networkId: 'fixture-grid', networkName: 'Fixture', baseUrl: 'https://fixture.invalid/v1', apiKey: 'fixture-key', model: 'fixture-model' }
   const deps: RetargetDeps = {
-    registry, terminals: { backendFor: () => terminal, instances: () => [terminal] }, sessionTurnOpen: () => false, purgeBusy: () => false,
+    registry, terminals: { backendFor: () => terminal, instances: () => [terminal], serverOf: async () => '41:9' }, sessionTurnOpen: () => false, purgeBusy: () => false,
     runtimeProfiles: { selectedModel: () => null }, launchOverridesDeps: {} as never, acquireTerminalControl: () => () => {},
     relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [], gridLaunchRecord: { override: grid, webSearch: 'on' } } }),
     downgradedPermission: async () => ({ bypassPermission: false, permissionMode: null }), agentReconciler: { holdRoute: () => () => {} },
@@ -381,7 +381,7 @@ it('binding revalidation cannot change Stop evidence while its prepared image wa
   binding.whileChanging(id => jobs.has(id))
   const nativeEntered = deferred(), nativeDone = deferred(), deleted = vi.fn()
   const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: jobs,
-    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) }),
+    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }), paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: () => {} },
     forgetSession: async (_id, options) => { await registry.confirmEngineExit(row.agentId, 'remove', options?.authority); deleted() },
     markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => { nativeEntered.resolve(); await nativeDone.promise } })
@@ -414,7 +414,7 @@ it('Stop keeps its reply, deletion and resume reservation pending until removal 
     watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn(), rebound: vi.fn() }, deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(), mirror: { forget: vi.fn() }, clients: { send, sendCommander: vi.fn() } })
   const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) }),
+    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }), paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: () => {} },
     forgetSession, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => {} })
   const held = holdImage(rows => !rows.some(entry => entry.agentId === row.agentId))
@@ -444,7 +444,7 @@ it.each(['prepare', 'directory sync'] as const)('Stop keeps a failed %s removal 
     watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn(), rebound: vi.fn() }, deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(), mirror: { forget: vi.fn() }, clients: { send, sendCommander: vi.fn() } })
   const stop = createStopAgentService({ registry, stoppedAgents: store, restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(),
-    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }) }),
+    backendFor: () => ({ kill: async () => ({ state: 'succeeded', dispatch: 'executed' }), paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: () => {} },
     forgetSession, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => {} })
   if (phase === 'prepare') {

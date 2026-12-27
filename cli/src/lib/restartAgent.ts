@@ -6,7 +6,7 @@
  * kill sequence: a small, dependency-injected core so the kill → respawn → verify → fallback ordering
  * can be exercised without the daemon's registry, tmux, and reconciler wiring. cli.ts owns everything
  * registry-shaped around a call to this function — resolving the session, `agentReconciler.holdRoute` /
- * `releaseRoute`, `registry.updateProcessIdentity`, `clearPaneRemainOnExit`, and `announceSession`.
+ * `releaseRoute`, `registry.updateProcessIdentity`, the backend's `releaseHold`, and `announceSession`.
  */
 
 import { ResumePreparationError } from '../engines/facets/resumeRepair.js'
@@ -143,7 +143,7 @@ export interface RestartAgentDeps {
   /** Why `respawn` would be refused here (a tmux too old for what the relaunch needs), asked before
    *  anything is stopped; null when it would try. Left out, never refused. */
   respawnRefusal?: () => Promise<string | null>
-  /** The terminal server the pane is on now (`TerminalAgentReconciler.serverOf`), null when the pane may be someone else's. */
+  /** The terminal server the pane is on now (swap.ts), null when the pane may be someone else's. */
   server?: () => Promise<string | true | null>
   /** Poll the pane for a recognizable engine process, up to an internal budget. Null on timeout. */
   waitForProcess: () => Promise<ProcessIdentity | null>

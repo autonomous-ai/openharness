@@ -1970,7 +1970,7 @@ const DEVICE_LINK_DOWN = deviceDown(503, 'UNAVAILABLE', 'The Wi-Fi device link i
  * (`ui_desktop_layout_chosen_*`, #5144). Raise it with each name the Desktop gates on it (`ProductHealthMeasure.vocabulary`,
  * `ProductFlow.vocabulary`), in the pull request that lets the gateway take it.
  */
-export const APP_USAGE_VOCABULARY = 11
+export const APP_USAGE_VOCABULARY = 12
 export const APP_USAGE_VOCABULARY_HEADER = 'x-harness-usage-vocabulary'
 
 /** What a route of the account answers while the gateway is down or does not answer in time, as it did in the core. */

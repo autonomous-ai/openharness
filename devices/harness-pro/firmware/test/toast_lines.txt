@@ -82,6 +82,7 @@ Not sent: WWWWWWWWWWW… is gone.
 Sent to WWWWWWWWWWW….
 Not sent: WWWWWWWWWWW… stayed busy.
 Not sent: WWWWWWWWWWW… did not answer.
+WWWWWWWWWWW… didn't stop.
 Not sent: Tim refused it.
 Not sent: Orca refused it.
 Not sent: herdr refused it.

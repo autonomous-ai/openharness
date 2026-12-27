@@ -1,0 +1,12 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+[0m 
+[48;5;236m                                                                                
+  [1mWould you like to run the following command?[0m[48;5;236m                                  
+                                                                                
+  Environment: [1mlocal[0m[48;5;236m                                                            
+  [2m[… 8 lines] [0;1m[38;5;255m[48;5;236m^a[0;2m[48;5;236m view all                                                     [0m[48;5;236m  
+  1. Yes, proceed ([1m[38;5;255my[0m[48;5;236m)                                                           
+  2. Yes, and don't ask again for commands that start with `touch notes.txt` ([1m[38;5;255mp[0m[48;5;236m)
+[1m[38;5;232m[48;5;75m› 3. No, and tell Codex what to do differently ([38;5;237mesc[38;5;232m)                            
+[0m  [2mPress [0;1m[38;5;255menter[0;2m to confirm or [0;1m[38;5;255mesc[0;2m to cancel

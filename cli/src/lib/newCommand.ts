@@ -912,7 +912,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const where = typeof project.cwd === 'string' ? ` in ${project.cwd}` : cwd ? ` in ${cwd}` : ''
         const name = String(agent.name ?? agent.id ?? 'a harness')
         deps.output(shownOneLine(`Created ${name} on ${machineLabel}${where}.`))
-        deps.output(shownOneLine(effect ?? 'Open it in Harness with ⌘O.'))
+        deps.output(shownOneLine(effect ?? 'Open it in Tim with ⌘O.'))
         // Started on another machine by a person or a program, it is read and waited for through that machine, named as
         // it was here. The lamp (lamp-4ace, 2026-10-14 21:36), a program outside Harness, started `lamp-first-task` on
         // office this way and was told only ⌘O, which it has not got.

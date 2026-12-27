@@ -97,6 +97,7 @@ import 'package:harness/widgets/workspace_share_button.dart';
 import 'package:harness/widgets/workspace_status_line.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:harness/widgets/pane_header_text_button.dart';
 
 import 'support/device_app.dart';
 import 'support/fake_browser_view.dart';
@@ -582,7 +583,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 20400);
+  tester.view.physicalSize = const Size(760, 20600);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1157,6 +1158,39 @@ class _Gallery extends StatelessWidget {
                         compactHeader: true,
                         onClose: () {},
                         newView: _Screen.new,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          section(
+            'pane-model',
+            'A pane header\'s model (#6271): Claude Code and Codex with their effort, a local model by its name, and a narrow header without the effort',
+            [
+              Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                children: [
+                  for (final (text, short, width)
+                      in <(String, String?, double)>[
+                        ('Opus 5.6 · High', 'Opus 5.6', 200),
+                        ('GPT-6.2 Sol · High', 'GPT-6.2 Sol', 200),
+                        ('Qwen-35B', null, 200),
+                        ('Opus 5.6 · High', 'Opus 5.6', 90),
+                      ])
+                    // As tall as a pane header.
+                    SizedBox(
+                      width: width,
+                      height: 38,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: PaneHeaderTextButton(
+                          text: text,
+                          shortText: short,
+                          label: 'Model: $text',
+                          onPressed: () {},
+                        ),
                       ),
                     ),
                 ],
@@ -2556,7 +2590,7 @@ class _AccountsDaemon extends WsConn {
       'usage': [
         if (used != null)
           {
-            'window': 'five_hour',
+            'window': 'seven_day',
             'usedPercent': used,
             'resetsAt': resets,
             'at': now.subtract(read).millisecondsSinceEpoch,

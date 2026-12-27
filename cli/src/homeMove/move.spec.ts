@@ -68,8 +68,8 @@ interface Home {
   /** Every systemctl call. */
   systemctl: string[][]
   logs: string[]
-  /** How many daemon-reloads fail, from the next; the next retag of this pane fails. */
-  fail: { reloads: number; pane: string | null }
+  /** How many daemon-reloads fail, from the next; the next retag of this pane fails; tmux answers nothing from this command on. */
+  fail: { reloads: number; pane: string | null; silentFrom: string | null }
   deps(over?: Partial<MoveDeps>): MoveDeps
 }
 
@@ -105,9 +105,12 @@ async function legacyHome({ env: envOf = () => ({}), bases = true, absent = [] }
 
   const oldTag = harnessPaneOwner(dataDir)
   const panes = new Map([['%1', oldTag], ['%2', oldTag], ['%3', OTHER_TAG]])
-  const fail: Home['fail'] = { reloads: 0, pane: null }
+  const fail: Home['fail'] = { reloads: 0, pane: null, silentFrom: null }
+  let silent = false
   const tmux = defaultTmux((args) => {
     if (args[0] === '-V') return { status: 0, stdout: 'tmux 3.4\n' }
+    silent = fail.silentFrom !== null && (silent || args[0] === fail.silentFrom)
+    if (silent) return { status: null, stdout: '', error: failure('ETIMEDOUT') }
     if (args[0] === 'list-panes') {
       const withId = args[3].startsWith('#{pane_id}|')
       return { status: 0, stdout: [...panes].map(([id, tag]) => withId ? `${id}|${tag}\n` : `${tag}\n`).join('') }
@@ -488,6 +491,28 @@ describe('a failed move', () => {
     expect(await runMove(t.check, t.env, deps)).toEqual({ state: 'failed', reason })
     expect(failedRecord(t)).toMatchObject({ state: 'failed', reason, failedAt: NOW })
     // The tree, the launcher and the unit, and the panes' tags, as they were.
+    expect(snapshot(t)).toEqual(before)
+  })
+
+  it('a tmux that does not answer fails the move: its panes keep the tag of the folder that stays', async () => {
+    const t = await legacyHome(), before = snapshot(t)
+    t.fail.silentFrom = 'list-panes'
+    expect(await runMove(t.check, t.env, t.deps())).toEqual({ state: 'failed', reason: 'io' })
+    expect(failedRecord(t)).toMatchObject({ state: 'failed', reason: 'io' })
+    expect(snapshot(t)).toEqual(before)
+  })
+
+  it('a tmux that stops answering at a pane\'s tag: all else is undone, and the next start sees to the pane', async () => {
+    const t = await legacyHome(), before = snapshot(t)
+    t.fail.silentFrom = 'set-option'
+    expect(await runMove(t.check, t.env, t.deps())).toEqual({ state: 'failed', reason: 'io' })
+    expect(readJournal(t.legacy)).not.toBeNull()
+    expect(readFileSync(join(t.legacy, 'computer-id'), 'utf8')).toBe('c0ffee-machine')
+    // What the client had sent by its limit, tmux still does.
+    t.panes.set('%1', t.check.newTag)
+    t.fail.silentFrom = null
+    expect(await recoverMove(t.home, t.env, t.deps())).toEqual({ state: 'failed', reason: 'io' })
+    failedRecord(t)
     expect(snapshot(t)).toEqual(before)
   })
 

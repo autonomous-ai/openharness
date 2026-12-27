@@ -1,0 +1,22 @@
+
+  [1mWould you like to run the following[0m
+  [1mcommand?
+[0m
+  Environment: [1mlocal[0m
+
+  Reason: [3mPrint it?[0m
+
+  $ [38;2;137;180;250mecho[39m
+  [38;2;205;214;244mw0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw2xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw3xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw4xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw5xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw6xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244mw7xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[39m
+  [38;2;205;214;244m1. Type something[39m
+[1;7m› 2. Yes, and don't ask again for commands
+     that start with `echo
+     w0xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+[0m  [2mPress [0;1menter[0;2m to confirm or [0;1mesc[0;2m to cancel

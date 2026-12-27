@@ -75,6 +75,8 @@ function snapshot(session: RegisteredSession): RegisteredSession {
 export function hostMoveDeps(session: RegisteredSession, current: () => boolean, w: HostMoveWiring): MoveAgentDeps {
   const { agentId } = session
   const recorded = snapshot(session)
+  /** Kept from the start: once the row names the new pane, a pass forgets the old one's server. */
+  const servers = new Map(recorded.runtimes.map((runtime) => [terminalRouteKey(runtime), paneServers.of(agentId, runtime)]))
   /** The launch step 2 built, and whether its preparation has run. */
   let launch: RestoreLaunch | null = null
   let prepared = false
@@ -101,7 +103,7 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       paneServers.made(agentId, made.runtime, made.server)
       return { ok: true, runtime: made.runtime }
     },
-    respawn: (runtime, built) => w.restore.respawn(runtime, built, { current: () => owns() && built.current?.() !== false }),
+    respawn: (runtime, built) => w.restore.respawn(runtime, built, { current: () => owns() && built.current?.() !== false }, agentId),
     prepareResume: async (_row, waiting) => {
       const deferred = launch?.deferred
       if (!deferred) throw new Error('the launch was not built for a move')
@@ -122,11 +124,11 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
       }
       return swap.terminate()
     },
-    probeProcess: (runtime, engine) => w.restore.probeProcess(runtime, engine),
+    probeProcess: (runtime, engine) => w.restore.probeProcess(runtime, engine, agentId),
     swap: async (id, runtime, identity) => {
       const backend = w.terminals.backendFor(runtime)
       const changed = 'the move destination changed before publication'
-      const publication = await publishEngine(identity, () => w.restore.probeProcess(runtime, recorded.engine), { gone: changed, changed },
+      const publication = await publishEngine(identity, () => w.restore.probeProcess(runtime, recorded.engine, agentId), { gone: changed, changed },
         (process, refresh, expires) => {
           if (process !== identity) w.log(`[move] publication · engine renamed · ${sid(id)}`)
           return w.registry.confirmLaunch(id, { processIdentity: process, runtimes: [runtime], grid: launch?.grid }, {
@@ -150,11 +152,12 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
     releaseHold: async (runtime) => {
       const backend = w.terminals.backendFor(runtime)
       if (!backend) throw new Error('no backend for the new pane')
-      await backend.releaseHold(runtime, owns)
+      await backend.releaseHold(runtime, owns, paneServers.of(agentId, runtime))
     },
     killPane: async (runtime) => {
       const backend = w.terminals.backendFor(runtime)
-      return !!backend && (await backend.kill(runtime, () => owns() && w.terminals.backendFor(runtime) === backend)).state === 'succeeded'
+      const server = paneServers.of(agentId, runtime) ?? servers.get(terminalRouteKey(runtime))
+      return !!backend && (await backend.kill(runtime, () => owns() && w.terminals.backendFor(runtime) === backend, server)).state === 'succeeded'
     },
     relaunchOld: async (row) => {
       const deferred = launch?.deferred

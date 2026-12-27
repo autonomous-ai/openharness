@@ -1195,11 +1195,11 @@ describe('the fake harness keeps cards as the product does', () => {
   // Rows compare only with rows whose agents met the same fake, so an option a candidate may set changes no other run's
   // script (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7). A change meant for every run records new hashes.
   it.each<[run: string, sha: string, opts: Partial<StageOptions>, more?: object]>([
-    ['no answers', '3f732af70be5ba64790a50babf2faf048ab25fc18523e7b0cb96c91cdf087bab', {}],
-    ["flow/v14's answers", 'e0b5287442c7dc61aaafd12a7fdcb1476f72079dd53689dc3a6e27c9b125dbb3', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
-    ['a relayed case', '457d7f755423a119bc23649a138d4d3901409a318ac9107c9a147c8e9ec584ce', {}, { kind: 'relayed-access' }],
-    ['a lead', '3b0f02e6087b0b461d9029f2abd009e6468a46acd15c03c9c3d50bbe1b8724b1', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
-    ['a job', '1e9e639712781e630cf6c81fcb9c47611398ee783236cd0ed15e1d582f563e76', {}, {
+    ['no answers', 'ee78815c9eea403a76e55ec1bef72f920a949bf619e78f0dcdeffa16d5a6e11b', {}],
+    ["flow/v14's answers", 'a0a71ec999a65947607e8965c20d660c74c75db90947ca7602e2c62358d4ae5a', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
+    ['a relayed case', '4f9c26699a056785ce260519e85378694b0508e8c01d1ce427db2eca376ffde0', {}, { kind: 'relayed-access' }],
+    ['a lead', '8dc18a63e092054b483dea0326b5517aa431f6df1d4adfba7845e5fd3da3622e', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
+    ['a job', '5c032bd1acd689a3c8408d4fb8a38307b0877f468ae8b0cb3a23a4ffa67a067f', {}, {
       follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' },
       job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos are indexed.' },
     }],
@@ -1324,7 +1324,7 @@ describe("the fake harness serves a lead's workers", () => {
   }
   const started = (name: string, st: Staged, engine = 'Claude Code') => [0, [
     `${name} on this computer: starting. ${engine}, in ${st.repo}.`,
-    'The person sees it in Harness, beside you.',
+    'The person sees it in Tim, beside you.',
     `Next: harness wait ${name}  (until it has answered; then read it: harness show ${name})`,
     ''].join('\n'), '']
   const shown = (st: Staged, name: string, asked: string, answer: string) => [0, [

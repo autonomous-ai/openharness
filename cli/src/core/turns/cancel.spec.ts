@@ -218,12 +218,23 @@ describe('cancelling a turn', () => {
 
 describe('a cancel frame', () => {
   it('interrupts the agent it names by agent id, or by session id, and takes a frame naming neither as nothing', () => {
-    const cancel = vi.fn()
+    const cancel = vi.fn(async () => true), answer = vi.fn()
     const request = createCancelRequest(cancel)
-    request({ agentId: 'a1', sessionId: 's1' })
-    request({ sessionId: 's2' })
-    request({ agentId: '' })
-    request({})
+    request({ agentId: 'a1', sessionId: 's1' }, answer)
+    request({ sessionId: 's2' }, answer)
+    request({ agentId: '' }, answer)
+    request({}, answer)
     expect(cancel.mock.calls).toEqual([['a1'], ['s2']])
+  })
+
+  // The dial's Stop from another computer names its request (device/deviceFleet.ts); an app's, and an older computer's, names none.
+  it('answers how it ended where the frame names its request, and nothing where it does not', async () => {
+    const answer = vi.fn(), cancel = vi.fn(async (id: string) => { if (id === 'broke') throw new Error('x'); return id === 'a1' })
+    const request = createCancelRequest(cancel)
+    for (const agentId of ['a1', 'a2', 'broke', '']) request({ agentId, requestId: 'r1' }, answer)
+    request({ agentId: 'a1' }, answer)
+    await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(4))
+    expect(cancel).toHaveBeenCalledTimes(4)
+    expect(answer.mock.calls.map(([said]) => said.ok).sort()).toEqual([false, false, false, true])
   })
 })

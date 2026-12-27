@@ -44,6 +44,7 @@ function setup(over: Partial<LifecycleDeps> = {}) {
     restartJobs: { busy: vi.fn(() => false) } as unknown as LifecycleDeps['restartJobs'],
     createBackend: null,
     backendFor: vi.fn(() => undefined),
+    serverOf: vi.fn(async () => undefined),
     agentReconciler: {} as never,
     forgetSession: vi.fn(),
     markDeleted: vi.fn(),
@@ -77,7 +78,7 @@ describe('stopping, purging and resuming an agent', () => {
     const { deps, lifecycle } = setup()
     expect(createStopAgentService).toHaveBeenCalledWith({
       registry: deps.registry, stoppedAgents: deps.stoppedAgents, restartJobs: deps.restartJobs, stopJobs: lifecycle.stopJobs,
-      backendFor: deps.backendFor, agentReconciler: deps.agentReconciler, forgetSession: deps.forgetSession,
+      backendFor: deps.backendFor, serverOf: deps.serverOf, agentReconciler: deps.agentReconciler, forgetSession: deps.forgetSession,
       markDeleted: deps.markDeleted, clearDeleted: deps.clearDeleted, stopNative: deps.stopNative,
     })
     expect(createResumeAgentService).toHaveBeenCalledWith({

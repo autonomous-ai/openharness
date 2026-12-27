@@ -29,7 +29,6 @@ import { registry } from '../lib/registry.js'
 import { openclawSessionDb } from '../lib/openclawStore.js'
 import { stoppedAgents } from '../lib/stoppedAgents.js'
 import { TranscriptPager } from '../lib/transcriptPages.js'
-import { tmuxPaneInfo } from '../lib/tmux.js'
 
 /** `session_get` and `sessions_list` (core/transcripts/history.ts), over the registry and the saved
  *  harnesses, and a pager of their own. */
@@ -76,7 +75,7 @@ export function bindAgentList(socket: BackendSocket, over: Partial<AgentListDeps
 /** `terminal_info` and `theme_set` (core/terminals/requests.ts). A bare socket paints no panes: a spec
  *  that checks a theme says where it goes. */
 export function bindTerminalRequests(socket: BackendSocket, over: Partial<TerminalRequestDeps> = {}): void {
-  const requests = createTerminalRequests({ resolve: (id) => registry.resolve(id), paneInfo: (runtime) => tmuxPaneInfo(runtime.paneId), applyTheme: () => {}, ...over })
+  const requests = createTerminalRequests({ resolve: (id) => registry.resolve(id), paneInfo: async () => null, applyTheme: () => {}, ...over })
   socket.terminalInfoProvider = requests.terminalInfo
   socket.themeProvider = requests.themeSet
 }

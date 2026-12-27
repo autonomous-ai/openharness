@@ -179,6 +179,19 @@ describe('what harness send prints', () => {
     expect(formatSent({})).toBe('')
   })
 
+  it('says whose last turn failed on that one\'s own line, after what became of the message (#6228)', () => {
+    expect(formatSent({ id: 'm1', recipients: [
+      { name: 'api', state: 'delivered', via: 'prompt', lastTurn: 'failed', lastTurnReason: 'signed out, run /login' },
+      { name: 'web', state: 'delivered', via: 'prompt' },
+      { name: 'db', state: 'queued', reason: 'waiting for its prompt', lastTurn: 'failed' },
+    ] })).toBe([
+      'm1 → api: delivered (as a prompt) · its last turn failed: signed out, run /login',
+      'm1 → web: delivered (as a prompt)',
+      'm1 → db: queued · waiting for its prompt · its last turn failed',
+      SEND_NEXT,
+    ].join('\n'))
+  })
+
   it('says where a reply comes after a message is sent, and nothing more for the roster', () => {
     const text = formatSent({ id: 'm1', recipients: [{ name: 'mate', state: 'delivered', via: 'hook' }] })
     expect(text.split('\n').at(-1)).toBe('Next: harness send  (alone: who is here, and any reply to you)')

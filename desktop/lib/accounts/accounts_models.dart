@@ -278,7 +278,7 @@ class AccountWindow extends UsageWindow {
     required this.at,
     super.resetsAt,
     this.model,
-  });
+  }) : super(oneModel: limit == AccountLimit.model);
 
   final AccountLimit limit;
   final String? model;
@@ -333,15 +333,22 @@ class AccountUsage {
   Iterable<AccountWindow> current(DateTime now) =>
       windows.where((each) => !each.isOver(now));
 
-  /// The fuller of the account's two limits, which is the one that stops it first. Null with neither [current]. One
-  /// model's week is not among them: it leaves the account its other models.
-  AccountWindow? shown(DateTime now) => current(now)
-      .where((each) => each.limit != AccountLimit.model)
-      .fold(
-        null,
-        (most, each) =>
-            most == null || each.usedPercent > most.usedPercent ? each : most,
-      );
+  /// The account's one figure (#6267): its week while that still says what is used [now]. With a week read that is
+  /// over, null: the 5-hour figure never stands in for it. Only a plan with no week at all shows its 5-hour window. One
+  /// model's week is never the figure: it leaves the account its other models.
+  AccountWindow? shown(DateTime now) {
+    final window =
+        windows
+            .where((each) => each.limit == AccountLimit.weekly)
+            .firstOrNull ??
+        windows
+            .where((each) => each.limit == AccountLimit.fiveHour)
+            .firstOrNull;
+    return window == null || window.isOver(now) ? null : window;
+  }
+
+  /// Until when its 5-hour window or week stops the account as of [now] ([spentUntil]); null while neither does.
+  DateTime? limitedUntil(DateTime now) => spentUntil(windows, now);
 
   /// Whether one of the account's two limits has been read.
   bool get isOfAccount =>

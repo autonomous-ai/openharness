@@ -1,4 +1,3 @@
-export { codexRowKeys } from '../engines/codex/questionControl.js'
 import { questionControlFor } from '../engines/questionControls.js'
 export { isApprovalDialog, parsePermissionPane, parseQuestionPane } from '../engines/kit/questionPane.js'
 /** Explicit inline compatibility for direct users and recorded-screen fixtures. */

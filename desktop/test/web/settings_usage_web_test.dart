@@ -30,11 +30,9 @@ Map<String, Object?> _claude({required num used}) => {
   'accountKey': 'k1',
   'local': false,
   'machines': ['Studio Mac'],
-  'status': '${100 - used}% remaining',
-  'remainingPercent': 100 - used,
+  'status': '$used% used',
   'usedPercent': used,
-  'details': ['Weekly — ${100 - used}% remaining'],
-  'usedDetails': ['Resets in 3 hours'],
+  'details': ['Resets in 3 hours'],
   'engine': 'claude',
 };
 

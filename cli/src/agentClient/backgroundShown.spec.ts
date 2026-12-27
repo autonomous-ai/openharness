@@ -1,10 +1,12 @@
-/** `harness ps` and `harness show` on an agent whose turn is over while commands it started still run (#6127). */
+/** `harness ps` and `harness show` on an agent whose turn is over: commands it started still run (#6127), or the turn
+ *  failed (#6228). */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MISSING_HELPER } from '../engines/kit/identityScan.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
-import { EXIT, psCommand, showCommand, type ClientDeps } from './commands.js'
+import { EXIT, psCommand, showCommand, waitCommand, type ClientDeps } from './commands.js'
 import { AgentClientError, type Daemon } from './daemon.js'
 import { Ledger, ledgerPath } from './ledger.js'
 import { backgroundOf, stateShown, type Frame } from './model.js'
@@ -54,7 +56,7 @@ async function printed(command: typeof psCommand, argv: string[], daemon: FakeDa
       return over.office
     },
     machines: async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true }, { machineId: 'office-id', label: 'office', status: 'online', current: false }],
-    ledger: (d) => new Ledger(ledgerPath(d)), out: (line) => out.push(line), err: (line) => out.push(line), now: () => NOW,
+    ledger: (d) => new Ledger(ledgerPath(d)), out: (line) => out.push(line), err: (line) => out.push(line), now: () => NOW, sleep: async () => {},
   }
   expect(await command(argv, deps)).toBe(EXIT.ok)
   return out.join('\n')
@@ -218,6 +220,82 @@ describe('harness show', () => {
     const d = new FakeDaemon([frame('kid')], () => ({ activity: 'idle', background: { count: 1 } }))
     expect(await printed(showCommand, ['kid', '--work'], d)).toMatch(/^kid on studio: background · Codex · started by person\n/)
     expect(JSON.parse(await printed(showCommand, ['kid', '--work', '--json'], d))).toMatchObject({ state: 'idle', background: { count: 1 } })
+  })
+})
+
+describe('a last turn that failed', () => {
+  const failed = (over: Partial<Frame> = {}): Frame => frame('kid', { lastTurn: 'failed', ...over })
+  const idle = (): Reply => ({ activity: 'idle', background: { count: 0 } })
+  const both = async (d: FakeDaemon): Promise<Array<Record<string, unknown>>> =>
+    [rowsIn(await printed(psCommand, ['--json'], d))[0], JSON.parse(await printed(showCommand, ['kid', '--json'], d))]
+
+  it('is failed in ps, show and show --work, and idle with lastTurn in their JSON', async () => {
+    const d = new FakeDaemon([failed()], idle)
+    expect(await printed(psCommand, [], d)).toMatch(/^kid +Codex +failed +person +4m +\/work\/kid \(main\)$/m)
+    expect((await printed(showCommand, ['kid'], d)).split('\n')[0]).toBe('kid on studio: failed · Codex · started by person')
+    expect(await printed(showCommand, ['kid', '--work'], d)).toMatch(/^kid on studio: failed · Codex · started by person\n/)
+    for (const json of [...await both(d), JSON.parse(await printed(showCommand, ['kid', '--work', '--json'], d))]) {
+      expect(json).toMatchObject({ state: 'idle', lastTurn: 'failed' })
+      expect(json).not.toHaveProperty('failure')
+    }
+  })
+
+  // The count stays beside it: what it runs is still what a close would stop.
+  it.each([
+    ['idle', { activity: 'idle', background: { count: 1 } }, 'idle', { count: 1 }],
+    ['waiting for them', { activity: 'working', background: { count: 1 } }, 'working', { count: 1, waits: true }],
+  ])('comes before background, %s with a command running, and keeps the count', async (_how, reply, state, background) => {
+    const d = new FakeDaemon([failed()], () => reply)
+    expect(await printed(psCommand, [], d)).toMatch(/^kid +Codex +failed /m)
+    const lines = (await printed(showCommand, ['kid'], d)).split('\n')
+    expect(lines[0]).toMatch(/^kid on studio: failed · /)
+    expect(lines).toContain('1 background command running')
+    for (const json of await both(d)) expect(json).toMatchObject({ state, background, lastTurn: 'failed' })
+  })
+
+  it.each([
+    ['at work again', { activity: 'working' }, 'working', 'working'],
+    ['a question', { activity: 'needs_input' }, 'needs-input', 'needs the person'],
+  ])('gives way to %s on its screen, and its JSON has no lastTurn', async (_how, reply, state, said) => {
+    const d = new FakeDaemon([failed()], () => reply)
+    expect(await printed(psCommand, [], d)).toMatch(new RegExp(`^kid +Codex +${state} `, 'm'))
+    expect((await printed(showCommand, ['kid'], d)).split('\n')[0]).toBe(`kid on studio: ${said} · Codex · started by person`)
+    for (const json of await both(d)) {
+      expect(json.state).toBe(state)
+      expect(json).not.toHaveProperty('lastTurn')
+    }
+  })
+
+  it.each([
+    ['stopped', { status: 'stopped' }, 'stopped'],
+    ['starting', { starting: true }, 'starting'],
+    ['held', { namedState: MISSING_HELPER }, 'held'],
+  ])('gives way to %s', async (_how, over, state) => {
+    const d = new FakeDaemon([failed(over)], idle)
+    expect(await printed(psCommand, ['--all'], d)).toMatch(new RegExp(`^kid +Codex +${state} `, 'm'))
+    expect(rowsIn(await printed(psCommand, ['--all', '--json'], d))[0]).not.toHaveProperty('lastTurn')
+  })
+
+  it('goes by the frame where no screen is read: a failed read, and every machine at once', async () => {
+    const unread = new FakeDaemon([failed({ background: { count: 1 } })])
+    expect(await printed(psCommand, [], unread)).toMatch(/^kid +Codex +failed /m)
+    expect(await printed(showCommand, ['kid'], unread)).toMatch(/^kid on studio: failed · /)
+    const here = new FakeDaemon([]), office = new FakeDaemon([failed()], idle)
+    expect(await printed(psCommand, ['--machines'], here, { office })).toMatch(/^kid +Codex +failed /m)
+    const { machines } = JSON.parse(await printed(psCommand, ['--machines', '--json'], here, { office }))
+    expect(machines[1].harnesses[0]).toMatchObject({ state: 'idle', lastTurn: 'failed' })
+    const working = new FakeDaemon([failed({ activity: { state: 'working' } })])
+    expect(await printed(psCommand, [], working)).toMatch(/^kid +Codex +working /m)
+  })
+
+  it.each([['ok'], [true], [null], [{ failed: true }]])('a lastTurn that is %j says nothing', async (lastTurn) => {
+    const d = new FakeDaemon([failed({ lastTurn })], idle)
+    expect(await printed(psCommand, [], d)).toMatch(/^kid +Codex +idle /m)
+    for (const json of await both(d)) expect(json).not.toHaveProperty('lastTurn')
+  })
+
+  it('ends wait as an idle one does', async () => {
+    expect(await printed(waitCommand, ['kid'], new FakeDaemon([failed()], idle))).toBe('kid: idle · read it: harness show kid')
   })
 })
 

@@ -46,6 +46,8 @@ export interface DiscoveredTerminalAgent {
   resumeSessionId: string | null
   runtimes: TerminalRuntimeRef[]
   primaryRuntimeKey: string
+  /** The tmux server whose listing had its primary pane (paneServers.ts). */
+  server?: string
   /**
    * Codex: 'ori' when its argv names the OpenRouter provider (`ori codex`), null when it does not.
    * undefined for Claude Code, OpenCode and Hermes, whose routing is not in their argv: the registry keeps
@@ -359,6 +361,8 @@ export async function probeTerminalAgents(
   // backend, as argv is the process's, not the pane's.
   await Promise.all(discovered.agents.map(async (agent) => {
     agent.gateway = gatewayFromArgv(agent.engine, agent.args)
+    const listing = targets.find((target) => target.instanceId === terminalInstanceId(agent.runtimes[0]))?.result
+    if (listing?.state === 'available') agent.server = listing.server
     // Only the marker read is core work. Models classifies it after reconciliation, without blocking binding.
     // Read from how it was launched, which for Pi is its launcher's command line (tmux.ts `launchArgs`).
     const row = enrichedRows.find((candidate) => sameProcessIdentity(candidate, agent.processIdentity))

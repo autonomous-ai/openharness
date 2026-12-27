@@ -1325,7 +1325,10 @@ function execFileText(cmd, args, timeout, env, options = {}) {
     // step threw, and the offline registration it was part of was dropped.
     const budget = Math.floor(Math.min(stepLimit(timeout), remainingBudget()))
     if (budget < 50) { resolve(null); return }
-    execFile(cmd, args, { timeout: budget, ...(env && { env }), ...options }, (err, stdout) => {
+    // SIGKILL as in src/lib/patientExec.ts: a tmux client still sending, from an agent's large environment, hears no
+    // SIGTERM, and the engine waited for this hook.
+    const killSignal = cmd === 'tmux' ? 'SIGKILL' : 'SIGTERM'
+    execFile(cmd, args, { timeout: budget, killSignal, ...(env && { env }), ...options }, (err, stdout) => {
       resolve(err ? null : stdout)
     })
   })
@@ -2462,7 +2465,7 @@ const QUESTION_BOUNDS = { questions: 4, options: 8, question: 2000, label: 200, 
 const MASK = '[secret]'
 
 const SHAPES = new RegExp([
-  /-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/,
+  /-----BEGIN[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----[\s\S]*?(?:-----END[A-Z\s]*PRIVATE\s+KEY(?:\s+BLOCK)?-----|$)/,
   /(?<![A-Za-z0-9])sk-[\w-]{20,}/,
   /(?<![A-Za-z0-9])gh[opsur]_[A-Za-z0-9]{36,}/,
   /(?<![A-Za-z0-9])github_pat_\w{22,}/,

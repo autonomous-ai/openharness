@@ -166,7 +166,7 @@ export class BackendSocket {
   /** Cancels an agent's turn, for `turns.stop` (core/main.ts binds core/turns/cancel.ts); false when it failed. */
   onCancel: ((sessionId: string) => Promise<boolean>) | null = null
   /** Takes a `cancel` frame, the person's Stop (core/main.ts binds core/turns/cancel.ts). */
-  cancelProvider: ((payload: Record<string, unknown>) => void) | null = null
+  cancelProvider: ((payload: Record<string, unknown>, answer: (result: { ok: boolean }) => void) => void) | null = null
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session
    *  forgotten, its recap and name kept (cli.ts binds core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
   stopProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
@@ -366,6 +366,8 @@ export class BackendSocket {
   } | null = null
   tokenUsageProvider: ((session: RegisteredSession) => AgentTokenUsage | null) | null = null
   runtimeProfileProvider: ((session: RegisteredSession) => string | null) | null = null
+  /** The model's version and level, as its frame carries them beside `selectedModel`. */
+  modelNamesProvider: ((session: RegisteredSession) => { modelId?: string; modelEffort?: string }) | null = null
   /** The engine's own workspace, when its tools do not run in the pane's folder (OpenClaw's). */
   workspaceProvider: ((session: RegisteredSession) => string | null) | null = null
   /** Backend-resolved machine id, persisted by the SSO login preflight. */
@@ -1476,7 +1478,7 @@ export class BackendSocket {
           return
 
         // A person interrupting an agent's turn (core/turns/cancel.ts, bound by cli.ts).
-        case 'cancel': this.cancelProvider?.(payload); return
+        case 'cancel': this.cancelProvider?.(payload, answer); return
 
         // A person's answer to an agent's question, keyed into its dialog (core/questions.ts, bound by cli.ts).
         case 'question_response':
@@ -1532,6 +1534,7 @@ export class BackendSocket {
     return agentFrame(s, {
       tokenUsage: this.tokenUsageProvider?.(s) ?? null,
       selectedModel: this.runtimeProfileProvider?.(s) ?? null,
+      modelNames: this.modelNamesProvider?.(s),
       workspace: this.workspaceProvider?.(s) ?? null,
       terminalAvailable: registry.terminalAvailable(s.agentId),
       parts: this.framePartsProvider?.(s),

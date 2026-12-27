@@ -75,6 +75,8 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
   activity?: () => Record<string, 'working' | 'idle' | 'unknown'>
   /** The one-line summaries this computer's core reports for the harnesses asked about (core `agents.summaries`), read at each ask. */
   summaries?: () => Record<string, string>
+  /** This computer's agents as its own local API lists them: none unless a test says. */
+  ownAgents?: () => Promise<Array<{ id: string; status: string; sessionId?: string; lastTurn?: 'failed' }> | null>
   now?: () => number } = {}) {
   const identity = newIdentity(), phone = newIdentity()
   const key = new TabSessions(() => identity, () => 'm1')
@@ -138,7 +140,7 @@ function setup(over: { me?: { accountId: string; email: string } | null; stateDi
       tabKey: key, tabRelay: relay, onNotice: (l) => { notices.add(l); return () => notices.delete(l) } },
   })
   const receivedDir = join(root, 'received')
-  const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc, answerWaitMs: 0,
+  const service = startAgentMessages(core, { stateDir: over.stateDir ?? join(root, 'state'), inboxRoot: join(root, 'inbox'), receivedRoot: receivedDir, rpc, answerWaitMs: 0, ownAgents: over.ownAgents ?? (async () => []),
     watchSetting: () => () => {}, onTabFrame: (l) => { listeners.add(l); return () => listeners.delete(l) }, project: over.project ?? (async () => null),
     tasks: over.tasks ?? (async () => { throw new MessageError('GH_MISSING') }), ...(over.now ? { now: over.now } : {}), ...(over.observers ? { observers: over.observers } : {}) })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
@@ -1302,6 +1304,21 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     t.service.stop()
   })
 
+  it('says between the accounts of a tab, both ways, that the receiver\'s last turn failed, by code (#6228)', async () => {
+    const t = memberOfTheirs({ ownAgents: async () => [{ id: 'lead', status: 'active', sessionId: 's-lead', lastTurn: 'failed' }] })
+    t.service.start()
+    await t.settle()
+    const bob = await bobConnects(t)
+    const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'the build is green' })
+    await bob.answer('deliver', (r) => ({ statuses: [{ messageId: (r.message as { id: string }).id, agentId: 'b0b00001', state: 'queued' }],
+      lastTurns: [{ agentId: 'b0b00001', engine: 'claude', reason: 'signed_out' }, { agentId: 'lead', engine: 'claude' }] }))
+    expect((await sending).recipients).toEqual([{ name: 'bob/api-b0b0', state: 'queued', lastTurn: 'failed', lastTurnReason: 'signed out, run /login' }])
+    const queued = { statuses: [expect.objectContaining({ agentId: 'lead', state: 'queued' })], pushes: true }
+    expect(await bob.ask(fromBob('m00000e1'))).toEqual({ ...queued, lastTurns: [{ agentId: 'lead', engine: 'claude' }] })
+    expect(await bob.ask(fromBob('m00000e1'))).toEqual(queued)
+    t.service.stop()
+  })
+
   /** Dave's tab, which this computer is a member of beside Carol's: its lead and Dave's `ops` on his machine `md`. */
   const DAVES = 'd'.repeat(24)
   const daveKey = newIdentity()
@@ -1479,7 +1496,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
   })
 
   it('fails the 121st message in 10 minutes from one shared tab RATE_LIMITED, and the 31st from one of its harnesses', async () => {
-    const t = memberOfTheirs({ bobs: 5 })
+    const ownAgents = vi.fn(async () => [])
+    const t = memberOfTheirs({ bobs: 5, ownAgents })
     t.service.start()
     await t.settle()
     const bob = await bobConnects(t)
@@ -1499,6 +1517,8 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
     const kept = await historyOf(t)
     expect(kept).toHaveLength(120)
     expect(kept.map((m) => m.id)).not.toContain((over.message as { id: string }).id)
+    // Nor is a receiver's last turn looked up for one.
+    expect(ownAgents).toHaveBeenCalledTimes(120)
     t.service.stop()
   }, 60_000)
 

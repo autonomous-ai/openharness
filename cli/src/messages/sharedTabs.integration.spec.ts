@@ -480,7 +480,7 @@ describe('Agent Messages between two accounts, each daemon\'s whole service over
         onNotice: (l) => { notices.add(l); return () => notices.delete(l) },
       },
     })
-    const service = startAgentMessages(core, { stateDir: join(dataDir, 'agent-messages'), inboxRoot: join(dataDir, 'inbox'), dataDir, answerWaitMs: 0,
+    const service = startAgentMessages(core, { stateDir: join(dataDir, 'agent-messages'), inboxRoot: join(dataDir, 'inbox'), dataDir, answerWaitMs: 0, ownAgents: async () => [],
       // Each account here has one machine: nothing goes over a paired relay.
       rpc: async () => { throw new MessageError('NO_PEER_LINK') },
       watchSetting: () => () => {}, onTabFrame: (l) => { frames.add(l); return () => frames.delete(l) }, now: () => clock,

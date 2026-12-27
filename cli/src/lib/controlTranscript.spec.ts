@@ -306,7 +306,8 @@ it('preserves a repaired parent through Stop and the final real forget archive',
     stopHeartbeat: vi.fn(), input: { forget: vi.fn(), rebound: vi.fn() }, deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(), mirror: { forget: vi.fn() }, clients: { send: vi.fn(), sendCommander: vi.fn() } })
   const stop = createStopAgentService({ registry, stoppedAgents: stopped, restartJobs: new AgentRestartCoordinator(),
-    stopJobs: new Map(), backendFor: () => ({ kill: vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })) }),
+    stopJobs: new Map(), serverOf: async () => '1:1',
+    backendFor: () => ({ kill: vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })), paneState: vi.fn() }),
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: forget, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => {} })
   const checkpoint = async (session: typeof row) => {
@@ -333,7 +334,8 @@ it.each(['prepared image', 'process refresh'] as const)('retains a typed Stop ho
     watcher: { removeSession: vi.fn(async () => {}) }, stopHeartbeat: vi.fn(), input: { forget: vi.fn(), rebound: vi.fn() }, deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(), mirror: { forget: vi.fn() }, clients: { send, sendCommander: vi.fn() } })
   const stop = createStopAgentService({ registry, stoppedAgents: stopped, restartJobs: new AgentRestartCoordinator(),
-    stopJobs: new Map(), backendFor: () => ({ kill: vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })) }),
+    stopJobs: new Map(), serverOf: async () => '1:1',
+    backendFor: () => ({ kill: vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })), paneState: vi.fn() }),
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: forget, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async () => {} })
   let prepared!: () => void, release!: () => void
@@ -381,7 +383,7 @@ it('retains a typed Stop hold when the native broker contains a failed grant che
   core.connected('engine-codex')
   const kill = vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })), forget = vi.fn()
   const stop = createStopAgentService({ registry, stoppedAgents: new StoppedAgentStore(join(root, 'stopped')),
-    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill }),
+    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill, paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: forget, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: core.stop })
   await expect(stop(row.agentId)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
@@ -399,7 +401,7 @@ it.each(['checkpoint', 'native drain'])('holds Stop when its transcript changes 
   const forget = vi.fn()
   const stopNative = vi.fn(async () => { if (phase === 'native drain') writeFileSync(transcript, header(B)) })
   const stop = createStopAgentService({ registry, stoppedAgents: new StoppedAgentStore(join(root, 'stopped')),
-    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill }),
+    restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill, paneState: vi.fn() }), serverOf: async () => '1:1',
     agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
     forgetSession: forget, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative })
   await expect(stop(row.agentId, { checkpoint: async () => {
@@ -433,7 +435,7 @@ it.each(['binding', 'process birth', 'native grant', 'contained grant', 'process
     })
     const forget = vi.fn(), nativeMutation = vi.fn()
     const stop = createStopAgentService({ registry, stoppedAgents: new StoppedAgentStore(join(root, 'stopped')),
-      restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill }),
+      restartJobs: new AgentRestartCoordinator(), stopJobs: new Map(), backendFor: () => ({ kill, paneState: vi.fn() }), serverOf: async () => '1:1',
       agentReconciler: { suppress: vi.fn(), holdRoute: vi.fn(), releaseRoute: vi.fn(), nudge: vi.fn() },
       forgetSession: forget, markDeleted: vi.fn(), clearDeleted: vi.fn(), stopNative: async (_session, current) => {
         if (phase === 'native grant' || phase === 'contained grant') writeFileSync(transcript, header(B))
@@ -510,7 +512,7 @@ it.each(['before', 'configuration', 'history repair', 'permission', 'tmux dispat
       expect(writeConfiguration).not.toHaveBeenCalled()
       expect(prepare).not.toHaveBeenCalled()
     }
-    if (phase === 'allocation') expect(kill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%99' })
+    if (phase === 'allocation') expect(kill).toHaveBeenCalledExactlyOnceWith({ backend: 'tmux', paneId: '%99' }, undefined, undefined)
     else { expect(create).not.toHaveBeenCalled(); expect(stopped.resumeReservedAt(row.agentId)).toBeNull() }
   },
 )

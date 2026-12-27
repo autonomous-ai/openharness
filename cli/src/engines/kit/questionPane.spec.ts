@@ -177,8 +177,9 @@ it('changes no recorded question of any engine but the approval under Codex\'s h
     const before = JSON.stringify(parseEngineQuestionPane(engine, text.replaceAll('◦', '▫'))).replaceAll('▫', '◦')
     return JSON.stringify(parseEngineQuestionPane(engine, text)) !== before
   }))
-  // Both an approval under Codex's `◦ Running` line, as the rule is for.
+  // Each an approval under Codex's `◦ Running` line, as the rule is for.
   expect(changed.map(({ id }) => id).sort()).toEqual(['engines/codex/__fixtures__/aborted-message-back-open-0.180.0-80x24.txt',
+    'engines/codex/__fixtures__/approval-asked-twice-first-0.180.0-48x40.txt',
     'engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
 })
 

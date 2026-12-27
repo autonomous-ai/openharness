@@ -12,7 +12,7 @@ import { accountHome } from './accountHome.js'
  *   app-YYYYMMDD.log, cli-YYYYMMDD.log   the desktop app's own log and its CLI transcript
  *   dial-YYYYMMDD.log                    the dial's console + the daemon's cable events (dialLog.ts),
  *                                        and usb-<serial>/dial-YYYYMMDD.log, one folder per device
- *   harness-device/app-YYYYMMDD.log      the Harness menu-bar app's own log
+ *   harness-device/app-YYYYMMDD.log      Harness Device's own log
  *   harness.log (tail)                   the daemon's console — the last few MB, which is where today is
  *   sign-in-removals.log                 the last 20 sign-in removals, kept apart from harness.log (signOut.ts)
  *                                        in both, a removal says each process by its program, whichever version wrote it
@@ -245,7 +245,7 @@ export function buildLogBundle(opts: LogBundleOptions): { zip: Buffer; included:
     `Blanked before writing: secrets (tokens, keys, passwords, signed URLs), email addresses (<email>) and the home folder (~).`,
     `Never included: conversations and transcripts, prompts, voice, tokens, keys, passwords and sign-in files, any process's environment, project files.`,
     'status.txt: what `harness status` and `harness device claude|codex|vscode|cursor status --json` printed.',
-    `logs/harness-device/: the Harness menu-bar app's own log.`,
+    `logs/harness-device/: Harness Device's own log.`,
     'The dial\'s firmware version is in harness.log: the `fw` on the `cable: dial … on fw …` line of each dial greeting.',
     `dial-*.log: the dial's own console (I/W/E lines, ticks since boot) interleaved with the daemon's`,
     `[daemon] cable events. 'alive up=' once a minute is the UI task's heartbeat; a gap in it while`,

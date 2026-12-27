@@ -38,7 +38,7 @@ realDescribe.sequential('the move retags panes on a real tmux', () => {
     expect(defaultTmux().retag(OLD, NEW, { add: (step) => done.push(step) })).toEqual([pane])
     expect(await tagged()).toContain(`${pane}|${NEW}`)
     expect(done).toEqual([{ did: 'pane', id: pane }])
-    defaultTmux().tag([pane], OLD)
+    defaultTmux().tag([pane], NEW, OLD)
     expect(await tagged()).toContain(`${pane}|${OLD}`)
   })
 

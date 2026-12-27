@@ -30,7 +30,7 @@ export const live: EngineLive = {
       },
       snapshot: () => ({ identity: `${generation}:${turn}`, turnOpen: normalizer.turnOpen, continued: false,
         ...(openedAt === undefined ? {} : { openedAt }), ...(normalizer.asking === undefined ? {} : { asking: normalizer.asking }),
-        ...(normalizer.openCall === undefined ? {} : { call: normalizer.openCall }) }),
+        ...(normalizer.openCall === undefined ? {} : { call: normalizer.openCall }), commands: normalizer.openCommands }),
       closeTurn: () => { normalizer.closeTurn() },
       windowStart: (offset) => { normalizer.thinkingPrefix = `thinking-codex-${offset.toString(36)}-` },
     }

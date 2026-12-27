@@ -1699,7 +1699,7 @@ void main() {
     });
   });
 
-  test('a window whose reset has passed says nothing of now; the fuller of the two that is left does', () {
+  test('a window whose reset has passed says nothing of now; the week is the figure, else a plan\'s only window', () {
     AccountUsage usage(List<Object?> windows) =>
         EngineAccounts.listFrom(_list([_account('work', usage: windows)]))!
             .single
@@ -1710,6 +1710,12 @@ void main() {
     double? shown(List<Object?> windows) =>
         usage(windows).shown(now)?.usedPercent;
     expect(shown([_window(4), _window(61, window: 'seven_day')]), 61);
+    // The week, however full the 5-hour window is (#6267); and once the week is over, nothing in its place.
+    expect(shown([_window(90), _window(8, window: 'seven_day')]), 8);
+    expect(
+      shown([_window(9), _window(8, window: 'seven_day', resetsAt: _now - 1)]),
+      isNull,
+    );
     expect(
       shown([
         _window(90, resetsAt: _now - 1),

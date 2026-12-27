@@ -38,6 +38,7 @@ void main() {
     int running = 3,
     bool names = true,
     DateTime? limitedUntil,
+    DateTime? sessionSpentUntil,
     String engine = 'claude',
   }) => FakeAccounts({
     engine: [
@@ -51,6 +52,15 @@ void main() {
           number: 1,
           name: 'Work',
           limitedUntil: limitedUntil,
+          usage: [
+            if (sessionSpentUntil != null)
+              windowJson(
+                100,
+                at: DateTime.now(),
+                resetsAt: sessionSpentUntil,
+                window: 'five_hour',
+              ),
+          ],
         ),
         if (names) 'agents': <String>[],
       },
@@ -262,18 +272,38 @@ void main() {
     },
   );
 
-  testWidgets('at its limit, Move all agents here is dimmed, with its reset', (
-    tester,
-  ) async {
-    final rig = await phone(
-      tester,
-      studio(limitedUntil: DateTime.now().add(const Duration(hours: 3))),
+  // At its limit by an agent that stopped there, or by its 5-hour window spent before any did (#6267). Only the stop dims
+  // it: a reading is no refusal, and one who pays for more goes on past it.
+  for (final (why, recorded) in [
+    ('an agent stopped', true),
+    ('its 5-hour window spent', false),
+  ]) {
+    testWidgets(
+      'at its limit ($why), Move all agents here ${recorded ? 'is dimmed' : 'still moves them'}, with its reset',
+      (tester) async {
+        final until = DateTime.now().add(const Duration(hours: 3));
+        final rig = await phone(
+          tester,
+          studio(
+            limitedUntil: recorded ? until : null,
+            sessionSpentUntil: recorded ? null : until,
+          ),
+        );
+        await openAccounts(tester, rig.app);
+        await tapInView(tester, find.text('Work'));
+        await frames(tester);
+        // Its reset, on the sheet's row, either way.
+        expect(find.textContaining('Limited · resets in'), findsWidgets);
+        await tester.tap(find.text(_here));
+        await frames(tester);
+        expect(
+          find.text('Move 3 agents to Work?'),
+          recorded ? findsNothing : findsOneWidget,
+        );
+        await close(tester, rig);
+      },
     );
-    await openAccounts(tester, rig.app);
-    await sheet(tester, _here);
-    expect(find.text('Move 3 agents to Work?'), findsNothing);
-    await close(tester, rig);
-  });
+  }
 
   testWidgets(
     'with none to move, or an older Harness: no Move all, and Use asks nothing',

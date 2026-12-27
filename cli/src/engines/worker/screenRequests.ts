@@ -1,7 +1,7 @@
 import type { ServiceRequests } from '../../core/api.js'
 import type { EngineScreen } from '../facets/screen.js'
 import type { ReaderEngine } from './protocol.js'
-import { screenCapture, screenReading, SCREEN_CAPABILITIES, SCREEN_IN_FLIGHT, SCREEN_READ,
+import { screenCapture, screenCols, screenReading, SCREEN_CAPABILITIES, SCREEN_IN_FLIGHT, SCREEN_READ,
   SCREEN_REPLY_BYTES, SCREEN_VERSION, SCREEN_WAIT_MS } from './screenProtocol.js'
 import { snapshotRequests } from './snapshotRequests.js'
 
@@ -18,8 +18,8 @@ export function engineScreenRequests(engine: ReaderEngine, deps: ScreenRequestDe
     load: deps.load ?? loadScreen[engine], recycle: () => (deps.recycle ?? (() => process.exit(1)))(),
     methods: {
       [SCREEN_READ]: {
-        fields: ['capture'], accepts: payload => screenCapture(payload.capture),
-        answer: (adapter, payload) => adapter.inspect(payload.capture as string),
+        fields: ['capture', 'cols'], accepts: payload => screenCapture(payload.capture) && screenCols(payload.cols),
+        answer: (adapter, payload) => adapter.inspect(payload.capture as string, payload.cols as number | undefined),
         valid: answer => screenReading(answer),
       },
     },

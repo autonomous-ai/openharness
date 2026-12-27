@@ -24,8 +24,8 @@ class ReviewSubscriptions extends ModelsMenuController {
     {
       'title': 'OpenAI',
       'account': 'aabbcc',
-      'status': '76% remaining',
-      'remainingPercent': 76.0,
+      'status': '24% used',
+      'usedPercent': 24.0,
       'iconAsset': 'assets/engine-icons/codex.png',
     },
     {'title': 'Anthropic', 'status': 'Usage unavailable'},

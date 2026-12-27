@@ -1630,7 +1630,7 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** False when the router refused it: its agent's machine is not known, has no lane, or did not answer its last
-   *  request (#5598); or when it failed on this computer (#6216). True for an agent outside Harness, which nothing
+   *  request (#5598); or when it failed on its computer (#6216). True for an agent outside Harness, which nothing
    *  reaches: the dial has its in-app line for it, never "did not answer", which a dial on a window's tab, not
    *  knowing it is another app's, would show (#5598 review). */
   stopTurn(agentId: string): boolean | Promise<boolean> {

@@ -12,6 +12,15 @@ private func checkMenuCopy(_ condition: @autoclosure () -> Bool, _ message: Stri
 /// writes its selection, an empty one too, over the clipboard. Only the pasteboard it writes to is its own.
 private final class MenuCopyCheckField: NSTextView {
   var board: NSPasteboard!
+  override func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == NSSelectorFromString("paste:") {
+      return isEditable && board.string(forType: .string) != nil
+    }
+    return super.validateMenuItem(item)
+  }
+  override func paste(_ sender: Any?) {
+    string = board.string(forType: .string) ?? ""
+  }
   override func copy(_ sender: Any?) {
     board.clearContents()
     board.setString((string as NSString).substring(with: selectedRange()), forType: .string)
@@ -32,7 +41,7 @@ menuCopyCheckApp.setActivationPolicy(.prohibited)
 let menuCopyBoard = NSPasteboard(name: NSPasteboard.Name("harness.menu-copy-check.\(UUID().uuidString)"))
 defer { menuCopyBoard.releaseGlobally() }
 do {
-  // The Edit menu's Copy as takeOverCopyItem leaves it: copyFromMenuBar: is its action, not copy:.
+  // The retargeted Copy item runs copyFromMenuBar: instead of copy:.
   let item = NSMenuItem(title: "Copy", action: NSSelectorFromString("copyFromMenuBar:"), keyEquivalent: "")
   let field = MenuCopyCheckField(frame: NSRect(x: 0, y: 0, width: 200, height: 20))
   field.board = menuCopyBoard
@@ -41,25 +50,34 @@ do {
   menuCopyBoard.clearContents()
   menuCopyBoard.setString("copied before", forType: .string)
   field.setSelectedRange(NSRange(location: 4, length: 0))
-  MenuBarCopy.send(to: field, from: item)
+  MenuBarEdit.send(to: field, from: item)
   try checkMenuCopy(menuCopyBoard.string(forType: .string) == "copied before",
     "a field with nothing chosen leaves the clipboard as it was, got \(String(describing: menuCopyBoard.string(forType: .string)))")
 
   field.setSelectedRange(NSRange(location: 0, length: 6))
-  MenuBarCopy.send(to: field, from: item)
+  MenuBarEdit.send(to: field, from: item)
   try checkMenuCopy(menuCopyBoard.string(forType: .string) == "chosen",
     "a field's chosen text is copied, got \(String(describing: menuCopyBoard.string(forType: .string)))")
 
+  let paste = NSMenuItem(title: "Paste", action: NSSelectorFromString("pasteFromMenuBar:"), keyEquivalent: "")
+  field.string = "before"
+  MenuBarEdit.send(to: field, from: paste, action: "paste:")
+  try checkMenuCopy(field.string == "chosen", "a native field gets its own paste")
+  field.isEditable = false
+  field.string = "read only"
+  MenuBarEdit.send(to: field, from: paste, action: "paste:")
+  try checkMenuCopy(field.string == "read only", "a read-only native field cannot paste")
+
   let plain = MenuCopyCheckPlainTarget()
   plain.board = menuCopyBoard
-  MenuBarCopy.send(to: plain, from: item)
+  MenuBarEdit.send(to: plain, from: item)
   try checkMenuCopy(menuCopyBoard.string(forType: .string) == "plain",
     "a target that validates nothing is sent copy:, as AppKit's menu sends it")
 
   // Nothing in this process answers copy: (no key window, no delegate): nothing happens and nothing breaks.
   menuCopyBoard.clearContents()
   menuCopyBoard.setString("copied before", forType: .string)
-  MenuBarCopy.send(from: item)
+  MenuBarEdit.send(from: item)
   try checkMenuCopy(menuCopyBoard.string(forType: .string) == "copied before",
     "with no target the clipboard is left as it was")
 

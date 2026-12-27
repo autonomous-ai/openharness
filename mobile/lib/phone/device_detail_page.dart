@@ -14,21 +14,18 @@ import 'settings_row.dart';
 import 'tty.dart';
 import 'tty_controls.dart';
 
-/// The answer to a new device — on its page here and on the "New device" banner, as the desktop's
-/// own band and page say it (`desktop/lib/widgets/new_device_notice.dart`,
-/// `account_device_detail.dart`).
+/// The answer to a new device, as the desktop's own page says it
+/// (`desktop/lib/widgets/account_device_detail.dart`).
 const kItsMine = 'It’s mine';
 
 /// One device in full: its facts, its whole key code to compare on that device, and what to do about
-/// it. [isNew] offers "It’s mine"; [onMine] tells the page that opened this one it was used.
+/// it: "It’s mine" while it is new.
 class DeviceDetailPage extends StatefulWidget {
   const DeviceDetailPage({
     super.key,
     required this.notifier,
     required this.row,
     this.lastSeen,
-    this.isNew = false,
-    this.onMine,
   });
 
   final AppNotifier notifier;
@@ -36,8 +33,6 @@ class DeviceDetailPage extends StatefulWidget {
 
   /// When this key last opened a session (ms since the epoch), when the backend said.
   final int? lastSeen;
-  final bool isNew;
-  final VoidCallback? onMine;
 
   @override
   State<DeviceDetailPage> createState() => _DeviceDetailPageState();
@@ -86,7 +81,6 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
       _row.member.pub,
       liftSuspension: _row.suspended,
     );
-    widget.onMine?.call();
     Navigator.of(context).pop();
   }
 
@@ -107,7 +101,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Always pushed — from Your devices, the new-device banner or its notification — so it
+            // Always pushed — from Your devices or its History — so it
             // carries the way back as Your devices does: above the title, outside the list.
             if (canPop)
               Align(
@@ -135,17 +129,12 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       ),
                       SettingsRow(
                         title: 'Added',
-                        value: fullDateTime(
-                          DateTime.fromMillisecondsSinceEpoch(member.addedAt),
-                        ),
+                        value: fullDateTime(signedTime(member.addedAt)),
                       ),
                       if (lastSeen != null)
                         SettingsRow(
                           title: 'Last active',
-                          value: relativeAgo(
-                            DateTime.fromMillisecondsSinceEpoch(lastSeen),
-                            now,
-                          ),
+                          value: relativeAgo(signedTime(lastSeen), now),
                         ),
                       if (isMachine && member.machineId.isNotEmpty)
                         SettingsRow(
@@ -158,7 +147,7 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                           ),
                         ),
                       // Another of the person's devices said "It's mine" for it while it was new
-                      // here: where the banner would have been, the page says where it was settled.
+                      // here: the page says where it was settled.
                       if (_row.confirmed case final confirmed?)
                         SettingsRow(
                           key: const Key('device-detail-confirmed'),
@@ -194,11 +183,11 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     const SizedBox(height: 12),
                     Text(error, style: tty.style(color: tty.red)),
                   ],
-                  if (widget.isNew || !_row.self) ...[
+                  if (_row.pending || !_row.self) ...[
                     const SizedBox(height: 16),
                     SettingsGroup(
                       children: [
-                        if (widget.isNew)
+                        if (_row.pending)
                           SettingsRow(
                             key: const Key('device-detail-mine'),
                             title: kItsMine,

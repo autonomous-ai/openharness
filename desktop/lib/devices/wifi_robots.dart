@@ -346,7 +346,7 @@ class WifiRobotsList extends StatelessWidget {
           Text('Paired over Wi-Fi', style: grid.AppType.title()),
           const SizedBox(height: 5),
           Text(
-            'Harness CLI keeps the connection running when you close Desktop.',
+            'Harness keeps the connection running when you close Tim.',
             style: DesktopChrome.metadata(),
           ),
           const SizedBox(height: 14),
@@ -663,7 +663,7 @@ class _WifiPairDialogState extends State<WifiPairDialog> {
                     ],
                     const SizedBox(height: 12),
                     Text(
-                      'Harness CLI keeps the connection running when you close Desktop.',
+                      'Harness keeps the connection running when you close Tim.',
                       style: DesktopChrome.metadata(),
                     ),
                     const SizedBox(height: 24),

@@ -16,6 +16,7 @@ import 'package:harness/models/models_panel.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/swarm_catalog.dart';
+import 'package:harness/theme/app_theme.dart' show AppColors;
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/usage/remote_usage.dart';
 import 'package:harness/usage/usage_accounts.dart';
@@ -26,7 +27,7 @@ import 'support/model_manager.dart';
 import 'support/real_fonts.dart';
 import 'swarm_screen_test.dart' show terminal;
 
-/// One Codex subscription, as this computer's daemon reports it.
+/// One Codex subscription, as this computer's daemon reports it: its session fuller than its week.
 ModelsMenuController _subscription() => ModelsMenuController(
   machines: () => const ['local'],
   readMachine: (_) async => MachineUsageRead(
@@ -40,7 +41,10 @@ ModelsMenuController _subscription() => ModelsMenuController(
           status: UsageStatus.ok,
           account: 'aabbccddeeff0011',
           fetchedAt: DateTime.now(),
-          windows: const [UsageWindow(label: 'Session', usedPercent: 24)],
+          windows: const [
+            UsageWindow(label: 'Session', usedPercent: 90),
+            UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+          ],
         ),
       ],
     ),
@@ -53,8 +57,8 @@ class _SubscriptionRows extends ModelsMenuController {
       {
         'title': 'OpenAI',
         'account': 'abc123',
-        'status': '0% remaining',
-        'remainingPercent': 0.0,
+        'status': '100% used',
+        'usedPercent': 100.0,
       },
       {'title': 'OpenAI', 'account': 'def456', 'status': 'Usage unavailable'},
     ],
@@ -76,6 +80,83 @@ void main() {
           rootBundle.load('packages/lucide_icons_flutter/assets/lucide.ttf'),
         ))
         .load();
+  });
+
+  // A spent 5-hour window stops the account though its week is low (#6267): its row says Limited in the warning colour,
+  // over the week's bar.
+  testWidgets('a limited account says Limited, over its week', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(700, 500);
+    addTearDown(tester.view.reset);
+    final app = ModelManagerTestApp(ModelManagerConnection());
+    final controller = ModelManagerController(app, poll: false);
+    final now = DateTime.now();
+    final subscriptions = ModelsMenuController(
+      machines: () => const ['local'],
+      now: () => now,
+      readMachine: (_) async => MachineUsageRead(
+        MachineUsageOutcome.answered,
+        MachineUsage(
+          machineName: 'This Mac',
+          isLocal: true,
+          readings: [
+            ProviderUsage(
+              provider: UsageProvider.claude,
+              status: UsageStatus.ok,
+              account: 'aabbccddeeff0011',
+              fetchedAt: now,
+              windows: [
+                UsageWindow(
+                  label: 'Session',
+                  usedPercent: 100,
+                  resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+                ),
+                UsageWindow(
+                  label: kWeeklyWindowLabel,
+                  usedPercent: 8,
+                  resetsAt: now.add(const Duration(days: 3, hours: 9)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    addTearDown(() {
+      controller.dispose();
+      subscriptions.dispose();
+      app.dispose();
+    });
+    await subscriptions.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 640,
+              child: ModelsPanel(
+                controller: controller,
+                subscriptions: subscriptions,
+                initialTab: ModelsTab.subscriptions,
+                onClose: () {},
+                onManage: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final status = find.text('Limited · resets in 21m');
+    expect(status, findsOneWidget);
+    expect(tester.widget<Text>(status).style?.color, AppColors.warning);
+    expect(find.textContaining('% used'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) => widget is LinearProgressIndicator && widget.value == .08,
+      ),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(
@@ -119,7 +200,7 @@ void main() {
       expect(find.textContaining('Running '), findsNothing);
       expect(find.text('Account abc123'), findsOneWidget);
       expect(find.text('Account def456'), findsOneWidget);
-      expect(find.text('0% left'), findsOneWidget);
+      expect(find.text('100% used'), findsOneWidget);
       expect(find.text('This computer'), findsNothing);
       final search = find.byKey(const ValueKey('models-search'));
       await tester.enterText(search, 'ABC123');
@@ -649,7 +730,8 @@ void main() {
           );
         }
         final output = Platform.environment['HARNESS_MODELS_CAPTURE_DIR'];
-        if (output != null) {
+        Future<void> capture(String name) async {
+          if (output == null) return;
           await tester.runAsync(() async {
             final rendered =
                 boundary.currentContext!.findRenderObject()
@@ -659,11 +741,13 @@ void main() {
               format: ui.ImageByteFormat.png,
             );
             await Directory(output).create(recursive: true);
-            await File('$output/${brightness.name}-$scenario.png')
+            await File('$output/${brightness.name}-$name.png')
                 .writeAsBytes(bytes!.buffer.asUint8List());
             image.dispose();
           });
         }
+
+        await capture(scenario);
         if (scenario == 'first') {
           await tester.tap(find.byKey(const ValueKey('model-action-qwen')));
           await tester.pump();
@@ -683,9 +767,20 @@ void main() {
           await tester.tap(find.text('Subscriptions 1'));
           await tester.pump();
           expect(find.text('OpenAI'), findsOneWidget);
-          expect(find.text('76% left'), findsOneWidget);
+          // The week, as used: the word, the number and the bar say the same, never the session's 90 or a 92 left
+          // (#6267).
+          expect(find.text('8% used'), findsOneWidget);
+          expect(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is LinearProgressIndicator && widget.value == .08,
+            ),
+            findsOneWidget,
+          );
+          expect(find.textContaining(RegExp('90|92|left')), findsNothing);
           expect(find.text('Qwen3.8-27B'), findsNothing);
           expect(find.text('gemma-4-12B'), findsNothing);
+          await capture('subscriptions');
         }
         await tester.tap(find.text('Your models'));
         expect(manages, 1);

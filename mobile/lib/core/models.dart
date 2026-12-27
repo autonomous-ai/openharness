@@ -4,6 +4,7 @@ library;
 import '../accounts/accounts_models.dart' show AgentAccountState;
 import 'agent_output_stats.dart';
 import 'agent_git_context.dart';
+import 'runtime_model_name.dart';
 import 'shared_text.dart';
 
 enum MachineAuthMode { managed, remote, self, provider }
@@ -290,6 +291,17 @@ class Agent {
   /// when the daemon has none to report.
   final String? selectedModel;
 
+  /// Model observed in this session by the daemon, when available, as people know it — the desktop's `Agent.modelName`.
+  /// Independent of [gridModel], which determines subscription versus local-model routing.
+  final String? modelName;
+
+  /// Effort reported with [modelName], never inferred from a model default: the frame's `modelEffort` where
+  /// `selectedModel` says auto (#6271).
+  final String? modelEffort;
+
+  /// [modelName] as the engine names it (`claude-opus-5-6`): the frame's `modelId`, else `selectedModel`'s (#6271).
+  final String? modelId;
+
   /// The domain-specific harness this agent was made from (`autonomous/kicad`), null for a plain
   /// engine — the desktop's `Agent.dsh`, read the same way ([_safeDsh]).
   final String? dsh;
@@ -389,6 +401,9 @@ class Agent {
     this.gridModel,
     this.gridWebSearch,
     this.selectedModel,
+    this.modelName,
+    this.modelEffort,
+    this.modelId,
     this.dsh,
     this.dshName,
     this.parentAgentId,
@@ -446,6 +461,13 @@ class Agent {
     // JavaScript number could have held.
     final usage = j['tokenUsage'];
     final tokens = usage is Map ? wireCount(usage['totalTokens']) : null;
+    final model = runtimeModelDetails(
+      j['selectedModel'],
+      agentId: j['id'] as String,
+      engine: _safeEngine(j['engine']),
+    );
+    // The full id the engine named (#6271); absent or null, `selectedModel`'s, as an older CLI sends.
+    final modelId = runtimeModelId(j['modelId']) ?? model?.id;
     return Agent(
       id: j['id'] as String,
       sessionId: _safeLabel(j['sessionId']),
@@ -465,6 +487,11 @@ class Agent {
           ? GridWebSearch.fromWire(grid['webSearch'])
           : null,
       selectedModel: _safeModel(j['selectedModel']),
+      modelName: modelId == null ? null : modelDisplayName(modelId),
+      modelEffort: model?.effort == null || model?.effort == 'auto'
+          ? runtimeEffort(j['modelEffort'])
+          : runtimeEffort(model?.effort),
+      modelId: modelId,
       dsh: _safeDsh(j['dsh']),
       dshName: _safeLabel(j['dshName']),
       parentAgentId: _safeLabel(j['parentAgentId'] ?? j['parentId']),
@@ -529,6 +556,9 @@ class Agent {
     gridModel: gridModel,
     gridWebSearch: gridWebSearch,
     selectedModel: selectedModel,
+    modelName: modelName,
+    modelEffort: modelEffort,
+    modelId: modelId,
     dsh: dsh,
     dshName: dshName,
     parentAgentId: parentAgentId,
@@ -690,7 +720,8 @@ class Agent {
 
   static String? _safeLabel(Object? raw) {
     if (raw is! String || raw.isEmpty) return null;
-    return raw.length <= 80 ? raw : raw.substring(0, 80);
+    // Cut by characters: a cut by UTF-16 units can leave half of a pair, which draws as a box.
+    return raw.length <= 80 ? raw : String.fromCharCodes(raw.runes.take(80));
   }
 
   static DateTime? _safeTime(Object? raw) =>

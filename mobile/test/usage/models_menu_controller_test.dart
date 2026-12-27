@@ -60,26 +60,21 @@ void main() {
     expect(menu(() => [reading()]).rows, isEmpty);
   });
 
-  test(
-    'a live figure: what is used of the limiting window, then each one',
-    () async {
-      final controller = menu(() => [reading(account: '0123456789abcdef')]);
-      await controller.refresh();
-      final row = controller.rows.single;
-      expect(row['title'], 'Anthropic');
-      expect(row['engine'], 'claude');
-      // The opaque account key, shortened — never an email.
-      expect(row['account'], '012345');
-      // The SESSION window: the weekly one reads healthier while the shorter
-      // window is what stops work first.
-      expect(row['status'], '71% used');
-      expect(row['details'], [
-        'Limiting window: Session',
-        'Session — 71% used · resets in 2h 5m',
-        'Weekly — 40% used',
-      ]);
-    },
-  );
+  test("a live figure: what is used of the account's week, then each window", () async {
+    final controller = menu(() => [reading(account: '0123456789abcdef')]);
+    await controller.refresh();
+    final row = controller.rows.single;
+    expect(row['title'], 'Anthropic');
+    expect(row['engine'], 'claude');
+    // The opaque account key, shortened — never an email.
+    expect(row['account'], '012345');
+    // The week, an account's one figure, though the session is fuller (#6267).
+    expect(row['status'], '40% used');
+    expect(row['details'], [
+      'Session — 71% used · resets in 2h 5m',
+      'Weekly — 40% used',
+    ]);
+  });
 
   test(
     'Codex rows are OpenAI\'s, and a key that is not ours shows nothing',
@@ -95,6 +90,26 @@ void main() {
       expect(row['account'], '');
     },
   );
+
+  // A spent 5-hour window stops the account though its week is low (#6267): the row says so, as Accounts does.
+  test('a spent 5-hour window says Limited', () async {
+    final controller = menu(
+      () => [
+        reading(
+          windows: [
+            UsageWindow(
+              label: 'Session',
+              usedPercent: 100,
+              resetsAt: now.add(const Duration(minutes: 21, seconds: 30)),
+            ),
+            const UsageWindow(label: kWeeklyWindowLabel, usedPercent: 8),
+          ],
+        ),
+      ],
+    );
+    await controller.refresh();
+    expect(controller.rows.single['status'], 'Limited · resets in 21m');
+  });
 
   test('a sliver left is 99%, never rounded up to spent', () async {
     final controller = menu(
@@ -121,7 +136,6 @@ void main() {
     );
     await controller.refresh();
     expect(controller.rows.single['details'], [
-      'Limiting window: Session',
       'Session — 100% used',
       'Weekly — <1% used',
     ]);
@@ -153,7 +167,8 @@ void main() {
         ],
       );
       await controller.refresh();
-      expect(controller.rows.single['status'], '71% used');
+      // A plan with no week says which window its figure is, as Accounts does (#6267).
+      expect(controller.rows.single['status'], 'Session 71% used');
       // The reading is barely a minute old, but the session window reset
       // after it was taken: its 71% describes a window that is gone.
       now = now.add(const Duration(seconds: 45));

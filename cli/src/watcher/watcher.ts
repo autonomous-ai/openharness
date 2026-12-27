@@ -471,6 +471,16 @@ export class Watcher extends EventEmitter {
     }
   }
 
+  /** pollSession, and whether all its transcript had as it was asked is delivered (LiveSessions.caughtUp). */
+  async caughtUp(sessionId: string): Promise<boolean> {
+    const filePath = this.bySession.get(sessionId)
+    if (!filePath) return false
+    const { size } = await transcriptStat(filePath)
+    await this.pollSession(sessionId)
+    const state = this.files.get(filePath)
+    return !!state && this.bySession.get(sessionId) === filePath && state.deliveryAllowed?.() !== false && state.offset >= size && !state.partialBytes
+  }
+
   /** Chokidar told us the file moved. Logged for commandcode/devin only, whose whole turn lifecycle rides
    *  on these reads — for claude the hooks say the same thing and this would just be noise. */
   private noteChange(filePath: string): void {

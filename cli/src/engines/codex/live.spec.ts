@@ -144,3 +144,102 @@ describe('which asking an approval of Codex is', () => {
     expect(asking(go(), call('s', tool), output('s'), line(START, { type: 'task_complete', turn_id: 't' }), go('next'))).toBeUndefined()
   })
 })
+
+// What an approval's card is read beside (kit/questionPane.ts `besideRecord`, #6258).
+describe('the commands open in a turn of Codex', () => {
+  const at = '2026-12-24T01:00:00.000Z'
+  const item = (payload: object) => JSON.stringify({ timestamp: at, type: 'response_item', payload })
+  const begun = line(at, { type: 'task_started' })
+  const go = `${begun}\n${line(at, { type: 'user_message', message: 'go' })}`
+  const call = (id: string, cmd: unknown, name = 'exec_command') => item({ type: 'function_call', call_id: id, name, arguments: JSON.stringify({ cmd }) })
+  const script = (id: string, input: string) => item({ type: 'custom_tool_call', call_id: id, name: 'exec', input })
+  const output = (id: string, type = 'function_call_output') => item({ type, call_id: id, output: 'ok' })
+  const commands = (...lines: string[]) => {
+    const parser = live.create({ engine: 'codex', codexHome: undefined })
+    for (const text of lines.join('\n').split('\n')) parser.ingest(text)
+    return parser.snapshot().commands
+  }
+
+  it('are those not settled yet, beside a subagent too', () => {
+    expect(commands(go)).toEqual([])
+    expect(commands(go, call('a', 'npm test'))).toEqual(['npm test'])
+    expect(commands(go, call('a', 'npm test'), call('b', 'ls'))).toEqual(['npm test', 'ls'])
+    expect(commands(go, call('a', 'npm test'), call('b', 'ls'), output('a'))).toEqual(['ls'])
+    expect(commands(go, call('s', undefined, 'spawn_agent'), output('s'), call('w', undefined, 'wait_agent'), call('a', 'ls'))).toEqual(['ls'])
+    // Words sent while a call waits end no call of it; a turn that ended has none.
+    const next = line(at, { type: 'user_message', message: 'next' })
+    expect(commands(go, call('a', 'npm test'), next)).toEqual(['npm test'])
+    expect(commands(go, call('a', 'npm test'), line(at, { type: 'turn_aborted', reason: 'interrupted' }), begun, next)).toEqual([])
+  })
+
+  it('are a script\'s own, where every call of it is written out', () => {
+    expect(commands(go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));'))).toEqual(['touch a'])
+    expect(commands(go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));\ntext(await tools.exec_command({cmd:"touch b"}));'))).toEqual(['touch a', 'touch b'])
+    expect(commands(go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));'), item({ type: 'custom_tool_call_output', call_id: 'x', output: 'Script completed' }))).toEqual([])
+    expect(commands(go, script('x', 'for (const f of files) await tools.exec_command({cmd: f})'))).toBeNull()
+    // Whatever stands round its calls; one made of an earlier output is not known.
+    expect(commands(go, script('x', 'const name = "a";\nconst [one, two] = await Promise.all([tools.exec_command({cmd:"touch " + name}), tools.exec_command({cmd:"ls"})]);\ntext(one.output); text(two.output);'))).toEqual(['touch a', 'ls'])
+    expect(commands(go, script('x', 'const one = await tools.exec_command({cmd:"ls"});\ntext(await tools.exec_command({cmd:"touch " + one.output}));'))).toBeNull()
+    // The same one many times is one.
+    expect(commands(go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));\n'.repeat(12)))).toEqual(['touch a'])
+  })
+
+  // Its output is written at once where it goes on: its later commands ask then, in the turn or after it.
+  it('are a script\'s until it is over, though it was answered as running', () => {
+    const running = (id: string, type?: string) => item({ type: type ?? 'custom_tool_call_output', call_id: id,
+      output: [{ type: 'input_text', text: 'Script running with cell ID 7\nWall time 1s\nOutput:\n' }] })
+    const wait = (id: string, cell = '7') => item({ type: 'function_call', call_id: id, name: 'wait', arguments: JSON.stringify({ cell_id: cell }) })
+    const start = [go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));'), running('x')]
+    expect(commands(...start)).toEqual(['touch a'])
+    expect(commands(...start, wait('w'))).toEqual(['touch a'])
+    expect(commands(...start, wait('w'), running('w', 'function_call_output'))).toEqual(['touch a'])
+    expect(commands(...start, wait('w', '8'), item({ type: 'function_call_output', call_id: 'w', output: 'Script completed' }))).toEqual(['touch a'])
+    expect(commands(...start, line(at, { type: 'task_complete' }), go)).toEqual(['touch a'])
+    const said = (id: string, text: string, type = 'function_call_output') => item({ type, call_id: id, output: [{ type: 'input_text', text }] })
+    const over = said('w', 'Script completed\nWall time 7.0 seconds\nOutput:\n')
+    expect(commands(...start, wait('w'), over)).toEqual([])
+    // Not by a wait that failed, one of another tool's, or what the script says as it goes.
+    expect(commands(...start, wait('w'), said('w', 'failed to parse function arguments: invalid type'))).toEqual(['touch a'])
+    const other = item({ type: 'function_call', call_id: 'w', name: 'wait', namespace: 'mcp__x', arguments: '{"cell_id":"7"}' })
+    expect(commands(...start, other, over)).toEqual(['touch a'])
+    expect(commands(go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));'), said('x', 'hi there', 'custom_tool_call_output'), said('x', 'more', 'custom_tool_call_output'))).toEqual(['touch a'])
+    // More than are said, then over again; another tool of the name is no script.
+    const many = [...Array(9).keys()].map((n) => String(n + 20))
+    const cells = many.flatMap((n) => [script(`s${n}`, `text(await tools.exec_command({cmd:"touch ${n}"}));`), said(`s${n}`, `Script running with cell ID ${n}`, 'custom_tool_call_output')])
+    expect(commands(go, ...cells)).toBeNull()
+    expect(commands(go, ...cells, ...many.flatMap((n) => [wait(`w${n}`, n), said(`w${n}`, 'Script completed')]))).toEqual([])
+    const docker = item({ type: 'function_call', call_id: 'd', name: 'exec', namespace: 'mcp__docker', arguments: '{}' })
+    expect(commands(go, docker, output('d'), call('b', 'ls'))).toEqual(['ls'])
+    // A cell whose script isn't known: what it runs isn't either.
+    expect(commands(go, wait('w', '9'), running('w', 'function_call_output'))).toBeNull()
+    expect(commands(go, script('x', 'text(await tools.exec_command({cmd:"touch a"}));'), said('x', 'Script completed', 'custom_tool_call_output'), running('x'))).toBeNull()
+    // An interrupt ends it. A second under its id leaves both unknown.
+    expect(commands(...start, line(at, { type: 'turn_aborted', reason: 'interrupted' }), go)).toEqual([])
+    expect(commands(...start, line(at, { type: 'turn_aborted', reason: 'replaced' }), go)).toEqual(['touch a'])
+    expect(commands(...start, script('y', 'text(await tools.exec_command({cmd:"touch b"}));'), running('y'))).toBeNull()
+    expect(commands(go, script('x', 'for (const f of files) await tools.exec_command({cmd: f})'), running('x'), call('b', 'ls'))).toBeNull()
+  })
+
+  it('are not told where a call runs one in a way not known', () => {
+    for (const name of ['shell', 'shell_command', 'container.exec', 'unified_exec', 'functions.exec_command']) {
+      expect(commands(go, call('a', 'ls', name), call('b', 'npm test')), name).toBeNull()
+    }
+    expect(commands(go, script('x', 'await tools.shell_command({command:"ls"});\nawait tools.exec_command({cmd:"npm test"});'))).toBeNull()
+    expect(commands(go, item({ type: 'local_shell_call', call_id: 'l', action: { command: ['ls'] } }))).toBeNull()
+    expect(commands(go, item({ type: 'function_call', call_id: 'a', name: 'exec_command', arguments: JSON.stringify({ cmd: 'ls', shell: '/tmp/x' }) }))).toBeNull()
+    expect(commands(go, call('a', 'ls'), call('a', 'npm test'))).toBeNull()
+  })
+
+  it('are not told before a turn opens, past a cut record or a call with no id, or when too long to send', () => {
+    expect(commands()).toBeNull()
+    expect(commands(call('a', 'ls'))).toBeNull()
+    // Calls made before a turn's first words, as where it began on a picture alone, are its own.
+    expect(commands(begun, call('a', 'ls'), line(at, { type: 'user_message', message: 'and this' }), call('b', 'npm test'))).toEqual(['ls', 'npm test'])
+    // A turn read from words sent in its middle, its start not found: the calls before them aren't known.
+    expect(commands(line(at, { type: 'user_message', message: 'and this' }), call('a', 'ls'))).toBeNull()
+    expect(commands(go, call('a', 'ls'), '{"timestamp":"2026-12-24T01:00')).toBeNull()
+    expect(commands(go, call('', 'ls'))).toBeNull()
+    expect(commands(go, call('a', ['ls']))).toBeNull()
+    expect(commands(go, call('a', 'x'.repeat(8193)))).toBeNull()
+  })
+})

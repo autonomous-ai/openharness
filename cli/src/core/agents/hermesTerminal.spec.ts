@@ -31,7 +31,7 @@ function setup(platform: NodeJS.Platform = 'linux') {
     platform,
     defaultHome: HOME,
     registry: { byAgent: vi.fn((agentId: string): RegisteredSession | undefined => agent({ agentId })) },
-    paneInfo: vi.fn(async (_runtime: TerminalRuntimeRef): Promise<TerminalPaneInfo | null> => ({ command: 'hermes', path: '/work', pid: 42, tty: '/dev/pts/3', rows: 24 })),
+    paneInfo: vi.fn(async (_agentId: string, _runtime: TerminalRuntimeRef): Promise<TerminalPaneInfo | null> => ({ command: 'hermes', path: '/work', pid: 42, tty: '/dev/pts/3', rows: 24 })),
     names: vi.fn((terminal: Terminal) => terminalRecordNames(HERMES_TERMINAL_RECORD, terminal)),
     stamp: vi.fn(async (_home: string, _names: readonly string[]) => '7:60:1000'),
     read: vi.fn(async (_home: string, _names: readonly string[], _sinceMs: number) => RECORD),
@@ -64,19 +64,19 @@ describe('following a Hermes from its terminal record', () => {
     await t.follow(agent(), observed(), pass())
     await t.follow(agent(), observed(), pass())
     expect(deps.names).toHaveBeenCalledExactlyOnceWith({ tty: '/dev/pts/3', tmuxPane: '%5' })
-    expect(deps.paneInfo).toHaveBeenCalledExactlyOnceWith(TMUX)
+    expect(deps.paneInfo).toHaveBeenCalledExactlyOnceWith(agent().agentId, TMUX)
 
     // The primary runtime is the one asked, and a pty host's pane has no tmux pane id.
     const pty = setup()
     await pty.t.follow(agent(), observed({ runtimes: [TMUX, PTY], primaryRuntimeKey: terminalRouteKey(PTY) }), pass())
-    expect(pty.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(PTY)
+    expect(pty.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(agent().agentId, PTY)
     expect(pty.deps.names).toHaveBeenCalledExactlyOnceWith({ tty: '/dev/pts/3', tmuxPane: null })
     expect(pty.deps.read).toHaveBeenCalledWith(HOME, ['tty-dev-pts-3'], expect.any(Number))
 
     // A runtime no longer primary falls back to the first.
     const first = setup()
     await first.t.follow(agent(), observed({ runtimes: [PTY, TMUX], primaryRuntimeKey: 'gone' }), pass())
-    expect(first.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(PTY)
+    expect(first.deps.paneInfo).toHaveBeenCalledExactlyOnceWith(agent().agentId, PTY)
 
     // A tty the backend does not name is asked for again on the next pass.
     const unnamed = setup()

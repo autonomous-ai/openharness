@@ -55,6 +55,8 @@ export type ResumePreparationKind = typeof RESUME_PREPARATION_KINDS[number]
 export const NODE_MAJORS = ['22', '24', 'other'] as const
 export const NODE_PIN_STANDINGS = ['on', 'behind'] as const
 export const NODE_HELD_REASONS = ['no_manifest_entry', 'manifest_unreachable', 'download_failed', 'does_not_run', 'unmanaged', 'rolled_back', 'cannot_switch'] as const
+export const DESKTOP_STALL_PLACES = ['clipboard', 'process_start', 'file_io', 'file_sync', 'socket_wait', 'webview',
+  'text_layout', 'raster_wait', 'swift_handler', 'dart', 'other'] as const
 export const PRODUCT_HEALTH_METRICS = [
   ...CLI_REPORT_FAILURES.map(reason => `health_cli_report_failure_${reason}` as const),
   ...CLI_REPORT_FAILURES.map(reason => `health_desktop_report_failure_${reason}` as const),
@@ -62,6 +64,11 @@ export const PRODUCT_HEALTH_METRICS = [
   ...HEALTH_SOURCES.flatMap(source => RESUME_PREPARATION_KINDS.map(kind => `request_${source}_resume_preparation_${kind}` as const)),
   // hn's (`tui`) come through its daemon's queue, under that daemon's context, never one of their own.
   ...(['cli', 'desktop', 'tui'] as const).flatMap(surface => HEALTH_MEASURES.map(m => `health_${surface}_${m}` as const)),
+  // Only Desktop watches stalls, so these names stay outside the shared measures.
+  ...DESKTOP_STALL_PLACES.flatMap(place => [
+    `health_desktop_stall_${place}_1s_to_5s` as const, `health_desktop_stall_${place}_over_5s` as const,
+  ]),
+  'health_desktop_stall_watched', 'health_desktop_stall_day_over_1s', 'health_desktop_stall_day_over_5s',
   // The phone reports only its coverage (the threshold its breakdowns need) and late deliveries.
   'health_phone_collector_days', 'health_phone_report_late',
   ...NODE_MAJORS.map(major => `health_cli_node_${major}` as const),

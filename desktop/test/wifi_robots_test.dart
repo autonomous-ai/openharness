@@ -184,9 +184,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text(
-          'Harness CLI keeps the connection running when you close Desktop.',
-        ),
+        find.text('Harness keeps the connection running when you close Tim.'),
         findsOneWidget,
       );
     } finally {

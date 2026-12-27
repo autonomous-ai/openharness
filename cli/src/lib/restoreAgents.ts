@@ -40,7 +40,7 @@ import { launchedGrid, type GridAssignment } from './gridAssignmentWire.js'
 import type { LaunchOverrides } from './launchOverrides.js'
 import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
-import type { TerminalDispatchControl, TerminalRuntimeRef } from './terminalTypes.js'
+import { PANE_CHANGED, type TerminalDispatchControl, type TerminalRuntimeRef } from './terminalTypes.js'
 import { windowsHeldPaneArgv, type WindowsPaneLaunch } from './windows/engineStart.js'
 import type { NativeLaunch } from '../engines/nativeLaunch.js'
 import { processAmong, sameProcessIdentity, sameTerminalPlacement, terminalInstanceId, terminalRouteKey } from './terminalRuntime.js'
@@ -187,7 +187,8 @@ export interface RestoreAgentsDeps {
    * inventory could not be read.
    */
   waitingPane?: (runtime: TerminalRuntimeRef, token: string) => Promise<boolean | 'unknown'>
-  livePane?: (runtime: TerminalRuntimeRef) => Promise<boolean | 'unknown'>
+  /** [waiting]: the agent that waits there. Only while it is a waiting shell on that agent's server, where these are known. */
+  livePane?: (runtime: TerminalRuntimeRef, waiting?: string) => Promise<boolean | 'unknown'>
   /** The engine process still running in this row's pane, or the process the row recorded when it still runs there
    *  under another name (`terminalSurvey`); null when tmux does not know the pane at all — including when no tmux
    *  server is running — or the pane has become something else. `'unknown'` when tmux or `ps` could not be asked. */
@@ -202,17 +203,18 @@ export interface RestoreAgentsDeps {
     | { ok: true; runtime: TerminalRuntimeRef }
     | { ok: false; reason: string }
   >
-  /** `tmux respawn-pane` over the restored pane — the resume → fresh fallback. */
-  respawn: (runtime: TerminalRuntimeRef, launch: RestoreLaunch, control?: TerminalDispatchControl) => Promise<{ ok: boolean; reason?: string }>
+  /** `tmux respawn-pane` over the restored pane — the resume → fresh fallback. Only on the server the agent's pane is on,
+   *  where that is known, and only in one started as [control] `expects`. Its `reason` is PANE_CHANGED where the pane is not that one. */
+  respawn: (runtime: TerminalRuntimeRef, launch: RestoreLaunch, control: TerminalDispatchControl, agentId: string) => Promise<{ ok: boolean; reason?: string }>
   /** A pane was rebuilt on this conversation: its engine is a new one (core/transcripts/relaunch.ts). */
   engineStarted?: (sessionId: string) => void
   /** One probe of the pane for a recognizable engine process. */
-  probeProcess: (runtime: TerminalRuntimeRef, engine: AgentEngine) => Promise<ProcessIdentity | null>
+  probeProcess: (runtime: TerminalRuntimeRef, engine: AgentEngine, agentId: string) => Promise<ProcessIdentity | null>
   /** `'gone'` when tmux no longer knows the pane, `'unknown'` when it could not be asked (`tmuxPaneState`).
    *  `engineExit` set: the engine left and the pane is a shell now (`ENGINE_EXIT_PANE_OPTION`), which for
    *  a restore is the same news as `dead`. */
-  paneState: (runtime: TerminalRuntimeRef) => Promise<{ dead: boolean; engineExit?: number | null } | 'gone' | 'unknown'>
-  clearRemainOnExit: (runtime: TerminalRuntimeRef, current?: () => boolean) => Promise<void>
+  paneState: (runtime: TerminalRuntimeRef, agentId: string) => Promise<{ dead: boolean; engineExit?: number | null } | 'gone' | 'unknown'>
+  clearRemainOnExit: (runtime: TerminalRuntimeRef, agentId: string, current?: () => boolean) => Promise<void>
   holdRoute: (routeKey: string, autoReleaseMs: number) => void | (() => void)
   releaseRoute: (routeKey: string) => void
   triggerHint: (runtime: TerminalRuntimeRef, engine: AgentEngine) => Promise<void>
@@ -225,8 +227,9 @@ export interface RestoreAgentsDeps {
   only?: ReadonlySet<string>
   /** What a held agent's pane runs while it waits: the reason, and nothing else. */
   waitingLaunch?: (entry: RegisteredSession, launch: Extract<AgentLaunch, { state: 'held' }>) => RestoreLaunch
-  /** Close a held agent's pane whose launch then failed: it would otherwise go on saying it waits. */
-  killPane?: (runtime: TerminalRuntimeRef) => Promise<void>
+  /** Close a held agent's pane, its waiting shell under [token] where it has one, whose launch then failed: it would
+   *  otherwise go on saying it waits. While [current]: the row is that failed one still. */
+  killPane?: (runtime: TerminalRuntimeRef, agentId: string, current: () => boolean, token?: string) => Promise<void>
   /** The held passes, asked to try that agent again: the guard held its launch (`guardHold`), and nothing else wakes
    *  a hold seen outside a pass (core/agents/heldLaunches.ts). */
   startAgain?: (agentId: string) => void
@@ -280,7 +283,7 @@ async function surveyed<T>(deps: RestoreAgentsDeps, patience: { left: boolean },
 }
 
 /** One backend's harness panes, for a survey: tmux's whitelist (`listTmuxPanes`), the pty host's own panes. */
-export type SurveyListing = { ok: true; panes: readonly TerminalRuntimeRef[] } | { ok: false }
+export type SurveyListing = { ok: true; panes: ReadonlyArray<TerminalRuntimeRef & { server?: string; waiting?: boolean }> } | { ok: false }
 
 /**
  * The survey's two questions, each asked of the runtime's own backend: one pane listing per backend for the whole
@@ -295,10 +298,11 @@ export function terminalSurvey(
   lookup: (runtime: TerminalRuntimeRef, engine: AgentEngine) => Promise<
     { ok: true; identity: ProcessIdentity } | { ok: false; unknown: boolean; paneProcesses?: readonly ProcessIdentity[] }
   >,
+  serverOf: (agentId: string, runtime: TerminalRuntimeRef) => string | undefined = () => undefined,
 ): Pick<RestoreAgentsDeps, 'livePane' | 'liveProcess'> {
   const inventories = new Map<string, Promise<SurveyListing>>()
   return {
-    livePane: async (runtime) => {
+    livePane: async (runtime, waiting) => {
       // One inventory per backend for the whole restore, not one `tmux list-panes` per row: this runs between
       // the control port binding and the first reconcile pass, i.e. on the app's "starting" screen.
       const backend = terminalInstanceId(runtime)
@@ -307,8 +311,12 @@ export function terminalSurvey(
       const read = await inventory
       if (!read.ok) { inventories.delete(backend); return 'unknown' }
       // Only a harness pane counts (the inventory is already that whitelist): a new tmux server hands
-      // out `%N` from zero again, and a stale id can name somebody's own shell.
-      return read.panes.some((pane) => sameTerminalPlacement(pane, runtime))
+      // out `%N` from zero again, and a stale id can name somebody's own shell. An
+      // agent that waits counts only in a waiting shell, on its own server.
+      const pane = read.panes.find((pane) => sameTerminalPlacement(pane, runtime))
+      if (!pane || waiting === undefined) return !!pane
+      const own = serverOf(waiting, runtime)
+      return pane.waiting !== false && (!own || !pane.server || pane.server === own)
     },
     liveProcess: async (entry, runtime) => {
       const found = await lookup(runtime, entry.engine)
@@ -332,6 +340,10 @@ export function restoreRuntimeOf(entry: { readonly runtimes: readonly TerminalRu
   const ordered = [...entry.runtimes].sort((a, b) => Number(b.backend === 'tmux') - Number(a.backend === 'tmux'))
   return ordered.find(restorable) ?? null
 }
+
+/** The token of the shell [entry] waits in (`waitingLaunch`), if it has one. */
+const waitingToken = (entry: RegisteredSession): string | undefined =>
+  entry.externalResume?.token ?? (entry.launch?.state === 'held' ? entry.launch.nativeToken : undefined)
 
 /** A service or tmux answer cannot act on a newer binding, launch, route or in-progress Stop. */
 function restoreOwner(deps: RestoreAgentsDeps, entry: RegisteredSession, committing = false): () => boolean {
@@ -366,12 +378,12 @@ function defaultSleep(ms: number): Promise<void> {
 /** Watch a pane whose engine just appeared: 'settled' once it has stayed up for `settleMs`, 'gone' the
  *  moment tmux reports it dead or forgotten. A read that could not answer is no news: the relaunch it
  *  used to set off killed a resumed engine that was working, and started its conversation over. */
-async function waitForSettle(deps: RestoreAgentsDeps, runtime: TerminalRuntimeRef, settleMs: number): Promise<'settled' | 'gone'> {
+async function waitForSettle(deps: RestoreAgentsDeps, runtime: TerminalRuntimeRef, agentId: string, settleMs: number): Promise<'settled' | 'gone'> {
   const sleep = deps.sleep ?? defaultSleep
   const until = Date.now() + settleMs
   while (Date.now() < until) {
     await sleep(Math.min(SETTLE_POLL_MS, until - Date.now()))
-    if (engineEnded(await deps.paneState(runtime))) return 'gone'
+    if (engineEnded(await deps.paneState(runtime, agentId))) return 'gone'
   }
   return 'settled'
 }
@@ -546,12 +558,14 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
       // DID_NOT_START).
       const legacy = legacyNativeHold(entry)
       const first = heldFirstLaunch(entry) || legacy
-      if (entry.launch.nativeToken && !entry.sessionId && !first) {
+      const launchToken = entry.launch.nativeToken
+      if (launchToken && !entry.sessionId && !first) {
         summary.skipped.push({ agentId: entry.agentId, reason: 'original native launch awaits recovery' })
         continue
       }
-      const alive = deps.livePane ? await surveyed(deps, patience, () => deps.livePane!(runtime)) : false
-      const waiting = alive && entry.launch.nativeToken ? await deps.waitingPane?.(runtime, entry.launch.nativeToken) : undefined
+      // The guard's token is asked for below: a pane that is not its waiting shell may run its launch.
+      const alive = deps.livePane ? await surveyed(deps, patience, () => deps.livePane!(runtime, launchToken ? undefined : entry.agentId)) : false
+      const waiting = alive && launchToken ? await deps.waitingPane?.(runtime, launchToken) : undefined
       if (first && (!alive || waiting === false)) {
         // Its own held shell is the one pane it may start in, and the proof that its task reached no engine: gone, or
         // surely something else now, it did not start. Never a pane of the restore's: that would prove nothing.
@@ -561,12 +575,12 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
         deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · failed · ${DID_NOT_START.error}`)
         continue
       }
-      if (alive && entry.launch.nativeToken && waiting !== true) {
+      if (alive && launchToken && waiting !== true) {
         if (current()) unread(entry)
         continue
       }
       if (!current()) continue
-      if (legacy) heldByGuard(entry, runtime, entry.launch.nativeToken!)
+      if (legacy) heldByGuard(entry, runtime, launchToken!)
       else missing.push({ entry, runtime, current, ...(alive ? { alive: true as const } : {}) })
       continue
     }
@@ -596,7 +610,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
           const route = terminalRouteKey(runtime)
           const release = deps.holdRoute(route, (deps.budgetMs ?? DEFAULT_BUDGET_MS) + HOLD_SLACK_MS) ?? (() => deps.releaseRoute(route))
           void watchRestoredPane(deps, entry, runtime, !!entry.sessionId, deps.budgetMs ?? DEFAULT_BUDGET_MS, current, release,
-            launchedGrid(entry.gridLaunch))
+            launchedGrid(entry.gridLaunch), entry.launch.nativeToken)
         }
       } else if (entry.externalResume?.phase === 'admitted' && entry.launch?.state === 'starting') {
         // The dispatch journal precedes tmux. If its exact waiting shell remains, no engine ran;
@@ -734,7 +748,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
     } else if (!guard && entry.launch?.state === 'held' && entry.launch.detail !== launch.detail && deps.waitingLaunch) {
       // A grid harness can finish waiting for models and then wait for Store preparation. Its pane
       // must show the current reason as well as its row, including an unconfirmed workspace write.
-      await deps.respawn(pane, deps.waitingLaunch(entry, launch), { current, ...(entry.externalResume ? { expectedHeldToken: entry.externalResume.token } : {}) })
+      await deps.respawn(pane, deps.waitingLaunch(entry, launch), { current, expects: { is: 'waiting', token: waitingToken(entry) } }, entry.agentId)
       if (!owns()) return false
     }
     // A held pass every 30 s would print a row held for days on every pass, and rewrite registry.json while a share is
@@ -747,6 +761,13 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
     if (!guard && !again) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · held in pane ${pane.paneId} · waiting for ${service}`)
     return true
   }, false)
+  /** Closes the pane the agent waited in, its row as its failure has just left it. */
+  const closeFailed = async (entry: RegisteredSession, runtime: TerminalRuntimeRef): Promise<void> => {
+    const { agentId } = entry
+    const failed = { ...deps.registry.byAgent(agentId)! }
+    const owns = restoreOwner(deps, failed)
+    await deps.killPane?.(runtime, agentId, () => owns() && matchesLaunchReceipt(deps.registry.byAgent(agentId), failed), waitingToken(entry))
+  }
   // Waiting panes already own their committed routes. No service or engine preparation holds saves.
   {
     for (const { entry, runtime: dead, alive, current } of missing) {
@@ -759,7 +780,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
         const reason = 'The saved conversation is no longer available. Start a new conversation separately.'
         summary.failed.push({ agentId: entry.agentId, code: 'RESUME_UNAVAILABLE', reason })
         deps.registry.setLaunch(entry.agentId, { state: 'failed', error: 'RESUME_UNAVAILABLE', detail: reason })
-        if (alive) await deps.killPane?.(dead)
+        if (alive) await closeFailed(entry, dead)
         continue
       }
       // Never asked at boot, and asked at most once a pass: the core's readiness never waits on a service.
@@ -784,7 +805,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
         deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · could not build its launch · ${codeOrLength(launch.error)}`)
         // A first launch's held shell stays: closed, its tile would read Unavailable and discovery would remove the
         // row, and the words that say what to do with it.
-        if (alive && !heldFirstLaunch(entry)) await deps.killPane?.(dead)
+        if (alive && !heldFirstLaunch(entry)) await closeFailed(entry, dead)
         continue
       }
       await inPane(deps, entry, current, async initialOwner => {
@@ -801,7 +822,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
         let watching = false
         let journaled = false
         try {
-          const control = { current: dispatchCurrent, ...(entry.externalResume ? { expectedHeldToken: entry.externalResume.token } : entry.launch?.state === 'held' && entry.launch.nativeToken ? { expectedHeldToken: entry.launch.nativeToken } : {}), onDispatch: async () => {
+          const control = { current: dispatchCurrent, onDispatch: async () => {
             if (entry.externalResume?.phase === 'admitted') {
               const committed = await deps.registry.beginExternalDispatch?.(entry.agentId, launch.firstTask, { current: dispatchCurrent })
               if (!committed) throw new Error('External resume dispatch could not be committed')
@@ -817,29 +838,30 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             if (resumeSessionId) deps.engineStarted?.(resumeSessionId)
           } }
           const created = await (existing
-            ? deps.respawn(pane, launch, control).then(spawned => spawned.ok
+            ? deps.respawn(pane, launch, { ...control, expects: { is: 'waiting', token: waitingToken(entry) } }, entry.agentId).then(spawned => spawned.ok
               ? { ok: true as const, runtime: pane } : { ok: false as const, reason: spawned.reason ?? 'the pane could not be reused' })
             : deps.createPane(entry, launch, control)).catch(error => ({ ok: false as const, reason: String(error) }))
           if (!owns()) return
           if (!created.ok) {
             // A native dispatch the terminal turned away after its journal: the row is starting under its new token.
             // Its pane still the held shell under the token it waited under (its evidence changed between the journal
-            // and the respawn), no engine ran and no pane has the new token: the row goes back to that hold, for the
-            // next attempt. Otherwise tmux may have run it: it is watched as boot watches one, never respawned over,
-            // and never left starting with nothing watching it.
+            // and the respawn), or with no such token, that pane not its shell, no engine ran and no pane has the new token:
+            // the row goes back to that hold, for the next attempt, which looks at the pane again. Otherwise tmux may have
+            // run it: it is watched as boot watches one, never respawned over, and never left starting with nothing watching it.
             const journal = journaled && !entry.externalResume && !deps.cancelled?.(entry.agentId) ? release : undefined
             if (!journal && !dispatchCurrent()) return
             const waited = journal && entry.launch?.state === 'held' ? entry.launch : undefined
-            if (waited?.nativeToken && await deps.waitingPane?.(pane, waited.nativeToken) === true) {
+            if (waited && (waited.nativeToken ? await deps.waitingPane?.(pane, waited.nativeToken) === true : created.reason === PANE_CHANGED)) {
               if (!owns()) return
               deps.registry.setLaunch(entry.agentId, waited)
               summary.held.push(entry.agentId)
+              if (created.reason === PANE_CHANGED) deps.log(`[restore] ${entry.engine} · agent ${entry.agentId} · its waiting pane is gone or another's · WAITING_PANE_CHANGED`)
               return
             }
             if (journal) {
               const currentWatch = restoreOwner(deps, deps.registry.byAgent(entry.agentId)!)
               watching = true
-              watches.push(() => watchRestoredPane(deps, entry, pane, !!resumeSessionId, budgetMs, currentWatch, journal, launch.grid))
+              watches.push(() => watchRestoredPane(deps, entry, pane, !!resumeSessionId, budgetMs, currentWatch, journal, launch.grid, launch.nativeToken))
             } else if (entry.externalResume) {
               const row = deps.registry.byAgent(entry.agentId)!
               if (row.launch?.state === 'held') summary.retry = true
@@ -855,7 +877,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
                   const currentWatch = restoreOwner(deps, deps.registry.byAgent(entry.agentId)!)
                   const releaseWatch = release!
                   watching = true
-                  watches.push(() => watchRestoredPane(deps, entry, pane, true, budgetMs, currentWatch, releaseWatch, launch.grid))
+                  watches.push(() => watchRestoredPane(deps, entry, pane, true, budgetMs, currentWatch, releaseWatch, launch.grid, launch.nativeToken))
                 }
               }
             }
@@ -869,7 +891,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             const revision = deps.revision?.(entry.agentId)
             const publication = await deps.registry.confirmLaunch(entry.agentId, { processIdentity: null }, {
               current: owns, refresh: async () => {
-                const pane = await deps.paneState(created.runtime)
+                const pane = await deps.paneState(created.runtime, entry.agentId)
                 if (pane === 'gone' || pane === 'unknown' || pane.dead) throw new IdentityReadUnavailable('the restored shell could not be confirmed')
               },
             })
@@ -877,7 +899,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             const committed = () => !!ready && !deps.cancelled?.(entry.agentId) && deps.revision?.(entry.agentId) === revision
               && matchesLaunchReceipt(deps.registry.byAgent(entry.agentId), ready)
             if (!committed()) return
-            await deps.clearRemainOnExit(created.runtime, committed)
+            await deps.clearRemainOnExit(created.runtime, entry.agentId, committed)
             if (!committed()) return
             summary.restored.push(entry.agentId)
             deps.log(`[restore] terminal · agent ${entry.agentId} · pane ${dead.paneId} → ${created.runtime.paneId}`)
@@ -892,7 +914,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
           const currentWatch = restoreOwner(deps, deps.registry.byAgent(entry.agentId)!)
           const releaseWatch = release!
           watching = true
-          watches.push(() => watchRestoredPane(deps, entry, created.runtime, !!resumeSessionId, budgetMs, currentWatch, releaseWatch, launch.grid))
+          watches.push(() => watchRestoredPane(deps, entry, created.runtime, !!resumeSessionId, budgetMs, currentWatch, releaseWatch, launch.grid, launch.nativeToken))
         } finally { if (!watching) release?.() }
       }, undefined)
     }
@@ -902,7 +924,7 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
 }
 
 /** [launched]: the grid of the launch in [runtime]. For one an earlier daemon dispatched, its record is the row's: that
- *  launch wrote it before it dispatched (`refreshGridWebSearch`). */
+ *  launch wrote it before it dispatched (`refreshGridWebSearch`). [token]: that launch's, which its pane was started with. */
 async function watchRestoredPane(
   deps: RestoreAgentsDeps,
   entry: RegisteredSession,
@@ -912,6 +934,7 @@ async function watchRestoredPane(
   current: () => boolean,
   release: () => void,
   launched: GridAssignment | null | undefined,
+  token?: string,
 ): Promise<void> {
   const { agentId, engine } = entry
   const generation = deps.revision?.(agentId)
@@ -937,6 +960,8 @@ async function watchRestoredPane(
     return current()
   }
   let grid = launched
+  // The one relaunch this watch makes, into whatever it starts there, is over the launch it follows.
+  const expects = token ? { expects: { is: 'launch' as const, token } } : {}
   const key = terminalRouteKey(runtime)
   const sleep = deps.sleep ?? defaultSleep
   const fail = (error: string, detail: string): void => {
@@ -948,7 +973,7 @@ async function watchRestoredPane(
   const holdHere = async ({ held: service, detail }: Extract<RestoreLaunchResult, { held: string }>): Promise<false> => inPane(deps, entry, current, async owns => {
     if (!current()) return false
     const launch = { ...heldLaunch(service), ...(detail ? { detail } : {}) } as Extract<AgentLaunch, { state: 'held' }>
-    const spawned = await deps.respawn(runtime, deps.waitingLaunch?.(entry, launch) ?? { argv: [] }, { current })
+    const spawned = await deps.respawn(runtime, deps.waitingLaunch?.(entry, launch) ?? { argv: [] }, { current, ...expects }, agentId)
       .catch(error => ({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
     if (!owns()) return false
     if (!spawned.ok) {
@@ -972,9 +997,9 @@ async function watchRestoredPane(
       // a failed row with none can be neither restarted nor resumed. It ends as a stopped harness, in the home it was in.
       const row = deps.registry.byAgent(agentId)
       if (pendingHome(entry) && row && deps.retainStopped) {
-        const pane = await deps.paneState(runtime)
+        const pane = await deps.paneState(runtime, agentId)
         await deps.retainStopped({ ...row }, pane !== 'gone' && (pane === 'unknown' || !pane.dead), { current: restoreOwner(deps, row), refresh: async () => {
-          if (await deps.probeProcess(runtime, engine)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
+          if (await deps.probeProcess(runtime, engine, agentId)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
         } })
       }
       return false
@@ -1002,7 +1027,7 @@ async function watchRestoredPane(
       return inPane(deps, entry, dispatchCurrent, async () => {
         deps.keepAbandoned?.({ ...entry })
         const owns = restoreOwner(deps, deps.registry.byAgent(agentId)!, !!deps.paneOperation)
-        const spawned = await deps.respawn(runtime, launch, { current: dispatchCurrent })
+        const spawned = await deps.respawn(runtime, launch, { current: dispatchCurrent, ...expects }, agentId)
         if (!owns()) return false
         if (!spawned.ok) {
           fail('ENGINE_DID_NOT_START', `The terminal could not be reopened: ${spawned.reason ?? 'unknown reason'}`)
@@ -1010,8 +1035,8 @@ async function watchRestoredPane(
         }
         const publication = await deps.registry.confirmEngineExit(agentId, 'shell', {
           current: owns, refresh: async () => {
-            const pane = await deps.paneState(runtime)
-            if (pane === 'gone' || pane === 'unknown' || pane.dead || await deps.probeProcess(runtime, engine)) {
+            const pane = await deps.paneState(runtime, agentId)
+            if (pane === 'gone' || pane === 'unknown' || pane.dead || await deps.probeProcess(runtime, engine, agentId)) {
               throw new IdentityReadUnavailable('the fallback shell changed before publication')
             }
           },
@@ -1019,7 +1044,7 @@ async function watchRestoredPane(
         const shell = publication.state === 'confirmed' ? publication.entry : null
         const committed = () => lifecycle() && !!shell && matchesLaunchReceipt(deps.registry.byAgent(agentId), shell)
         if (!committed()) return false
-        await deps.clearRemainOnExit(runtime, committed)
+        await deps.clearRemainOnExit(runtime, agentId, committed)
         return false
       }, false)
     }
@@ -1042,7 +1067,7 @@ async function watchRestoredPane(
       deps.registry.inheritName(entry.sessionId, agentId)
       const publication = await deps.registry.confirmSessionUnbound(agentId, entry.sessionId, {
         current: dispatchCurrent, refresh: async () => {
-          if (await deps.probeProcess(runtime, engine)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
+          if (await deps.probeProcess(runtime, engine, agentId)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
         },
       })
       if (publication.state !== 'confirmed' || !publication.entry || !lifecycle()
@@ -1054,7 +1079,7 @@ async function watchRestoredPane(
       let owns = restoreOwner(deps, deps.registry.byAgent(agentId)!, !!deps.paneOperation)
       // Renew before dispatch, so discovery cannot bind the new engine before its tmux reply.
       release = deps.holdRoute(key, budgetMs + HOLD_SLACK_MS) ?? (() => deps.releaseRoute(key))
-      const spawned = await deps.respawn(runtime, launch, { current: dispatchCurrent, onDispatch: async () => {
+      const spawned = await deps.respawn(runtime, launch, { current: dispatchCurrent, ...expects, onDispatch: async () => {
         if (launch.nativeToken) {
           const committed = await deps.registry.beginNativeDispatch(agentId, launch.nativeToken, { current: dispatchCurrent })
           if (!committed) throw new Error('Native fallback dispatch could not be committed')
@@ -1063,8 +1088,8 @@ async function watchRestoredPane(
           current = restoreOwner(deps, committed)
           owns = restoreOwner(deps, committed, !!deps.paneOperation)
         }
-      } })
-      if (!owns() && !selectFirstHook(await deps.probeProcess(runtime, engine))) return false
+      } }, agentId)
+      if (!owns() && !selectFirstHook(await deps.probeProcess(runtime, engine, agentId))) return false
       if (!spawned.ok) {
         fail('ENGINE_DID_NOT_START', `${engine} could not be relaunched fresh: ${spawned.reason ?? 'unknown reason'}`)
         return false
@@ -1078,7 +1103,7 @@ async function watchRestoredPane(
     let delayMs = 50
     while (Date.now() - startedAt < budgetMs) {
       if (!current() && !maySelectFirstHook()) return
-      const identity = await deps.probeProcess(runtime, engine)
+      const identity = await deps.probeProcess(runtime, engine, agentId)
       if (!current() && !selectFirstHook(identity)) return
       if (identity) {
         const selected = deps.registry.byAgent(agentId)?.processIdentity
@@ -1090,7 +1115,7 @@ async function watchRestoredPane(
         // Recorded at first sight, before the settle window: the engine's hooks wait for a recorded process
         // (core/engines/hooks.ts), and recorded only after the window, a turn sent in it was folded as history
         // and no live turn_ended reached the person (e2e/adopt.e2e.ts, 2026-11-17).
-        const publication = await publishEngine(identity, () => deps.probeProcess(runtime, engine), { gone: changed, changed }, async (process, refresh, expires) => {
+        const publication = await publishEngine(identity, () => deps.probeProcess(runtime, engine, agentId), { gone: changed, changed }, async (process, refresh, expires) => {
           if (process !== identity) deps.log(`[restore] publication · engine renamed · ${sid(agentId)}`)
           published = process
           try { return await deps.registry.confirmLaunch(agentId, { processIdentity: process, grid }, { current, refresh, expires }) }
@@ -1113,7 +1138,7 @@ async function watchRestoredPane(
         // it over; a pane let go at first sight of the process vanished with the engine and took
         // the agent with it (measured: claude resuming a conversation another client still held).
         // The pane's and the route's holds keep it through the window, not the record.
-        const settled = await waitForSettle(deps, runtime, settleMs)
+        const settled = await waitForSettle(deps, runtime, agentId, settleMs)
         if (!current() && !selectFirstHook(published)) return
         if (settled === 'gone') {
           // The row goes back to how it read before this engine was seen. Its process left on it, the guard above
@@ -1126,7 +1151,7 @@ async function watchRestoredPane(
           delayMs = 50
           continue
         }
-        await deps.clearRemainOnExit(runtime, current)
+        await deps.clearRemainOnExit(runtime, agentId, current)
         if (!current()) return
         // Release BEFORE the hint: the pass it triggers is the one that must see this route again.
         release()
@@ -1134,7 +1159,7 @@ async function watchRestoredPane(
         deps.log(`[restore] ${engine} · agent ${agentId} · engine up · ${Date.now() - startedAt}ms`)
         return
       }
-      const state = await deps.paneState(runtime)
+      const state = await deps.paneState(runtime, agentId)
       if (!current()) return
       if (state === 'gone') {
         fail('ENGINE_DID_NOT_START', `${engine}'s restored pane disappeared before its engine process became ready.`)

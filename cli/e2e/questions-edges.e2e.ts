@@ -35,11 +35,8 @@ async function answer(client: LocalClient, agentId: string, requestId: string, a
   client.send('question_response', { requestId, agentId, answers })
   return (await reply).payload as Record<string, any>
 }
-/** The digit that picks Coffee in each engine's own dialog: Claude takes it, Codex takes it then Enter. */
-async function pickInPane(daemon: IsolatedDaemon, engine: Engine, pane: string, keys: string[]): Promise<void> {
-  for (const key of keys) await daemon.tmux.run('send-keys', '-t', pane, key)
-  if (engine === 'codex' && keys[0] !== 'Escape') await daemon.tmux.run('send-keys', '-t', pane, 'Enter')
-}
+/** A key pressed in the agent's own dialog: `2` picks Coffee in both engines'. */
+const pressInPane = (daemon: IsolatedDaemon, pane: string, key: string) => daemon.tmux.run('send-keys', '-t', pane, key)
 
 describe('a question at its edges', () => {
   let daemon: IsolatedDaemon | undefined
@@ -117,7 +114,7 @@ describe('a question at its edges', () => {
     await until('the daemon to pass over the cut dialog', () => d.log().includes('cut dialog not announced · no hook question matches') || null, 30_000, 100)
     expect(client.frames.slice(since).filter(asked(agent.id))).toEqual([])
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    await pickInPane(d, 'claude', agent.tmuxPane, ['Escape'])
+    await pressInPane(d, agent.tmuxPane, 'Escape')
     await ended
     expect(await d.capture(agent.tmuxPane)).toContain('(question cancelled)')
     client.close()
@@ -157,7 +154,7 @@ describe('a question at its edges', () => {
     const closedHere = client.next(closed(requestId), 30_000, 'commander_question_close')
     const closedThere = other.next(closed(requestId), 30_000, 'commander_question_close in the other window')
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    await pickInPane(d, engine, agent.tmuxPane, ['2'])
+    await pressInPane(d, agent.tmuxPane, '2')
     await Promise.all([closedHere, closedThere, ended])
     expect(await d.capture(agent.tmuxPane)).toContain('you chose Coffee')
     const late = await answer(client, agent.id, requestId, { [shown.payload!.questions[0].q]: 'Tea' })
@@ -202,7 +199,7 @@ describe('a question at its edges', () => {
     const shown = await question
     const gone = client.next(closed(shown.payload!.requestId), 30_000, 'commander_question_close')
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    await pickInPane(d, engine, agent.tmuxPane, ['Escape'])
+    await pressInPane(d, agent.tmuxPane, 'Escape')
     await Promise.all([gone, ended])
     expect(await d.capture(agent.tmuxPane)).toContain('(question cancelled)')
     client.close()
@@ -247,7 +244,7 @@ describe('a question at its edges', () => {
     await d.stop()
     // Answered in the terminal while nobody watches, and asked again.
     const open = async () => /enter to submit answer/i.test(await d.capture(agent.tmuxPane))
-    await pickInPane(d, 'codex', agent.tmuxPane, ['2'])
+    await pressInPane(d, agent.tmuxPane, '2')
     await until('the first answer to be taken', async () => (await d.capture(agent.tmuxPane)).includes('you chose Coffee') || null, 15_000, 100)
     expect(await open()).toBe(false)
     await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', '!ask')

@@ -33,9 +33,26 @@ class AgentAccountLine extends ChangeNotifier {
     Agent agent, {
     required bool own,
   }) {
-    final engine = AccountEngine.of(agent.engine);
-    if (!own || engine == null || agent.gridModel != null) return null;
+    final engine = _engineOf(agent, own: own);
+    if (engine == null) return null;
     return AgentAccountLine._(accounts, machineId, agent.id, engine);
+  }
+
+  static AccountEngine? _engineOf(Agent agent, {required bool own}) =>
+      own && agent.gridModel == null ? AccountEngine.of(agent.engine) : null;
+
+  /// Has [agent]'s computer read ahead for [page], its page, so that its menu knows as it opens whether there is a
+  /// choice (#6277). Whether there is anything to read; [AccountsController.closeFor] once the page is gone.
+  static bool readAhead(
+    AccountsController accounts,
+    Object page,
+    String machineId,
+    Agent agent, {
+    required bool own,
+  }) {
+    if (_engineOf(agent, own: own) == null) return false;
+    accounts.openForNames(page, machineId);
+    return true;
   }
 
   final AccountsController _accounts;
@@ -46,19 +63,27 @@ class AgentAccountLine extends ChangeNotifier {
 
   String? line(DateTime now) {
     final accounts = _accountsOf();
-    if (_id == null || accounts.length < 2) return null;
+    if (_id == null || !hasChoice) return null;
     final account = accounts.where((each) => each.id == _id).firstOrNull;
     if (account == null) return null;
-    // What is used now, never when it resets: the row is one line on a narrow phone (#5852).
-    final used = _accounts.usageOf(account)?.shown(now)?.usedPercent;
+    // What is used now, never when it resets: the row is one line on a narrow phone (#5852). While Limited, that and
+    // no figure: a low week beside a stopped account reads as room to run (#6267).
+    final usage = _accounts.usageOf(account);
+    final shown = usage?.shown(now);
     return [
       accountName(account),
-      if (used != null) '${percentUsed(used)} used',
+      if (limitedUntil(account, usage, now) != null)
+        'Limited'
+      else if (shown != null)
+        figureUsed(shown),
     ].join(' · ');
   }
 
   /// The accounts of its engine on its computer, System default first.
   List<EngineAccount> get accounts => _accountsOf();
+
+  /// Whether its computer has two or more, as far as it was read.
+  bool get hasChoice => _accountsOf().length >= 2;
 
   /// Whether it runs on [account].
   bool isOn(EngineAccount account) => _id != null && account.id == _id;
@@ -73,7 +98,7 @@ class AgentAccountLine extends ChangeNotifier {
         !_accounts.switchesAgents(_machineId, engine) ||
         !account.hasLogin ||
         account.state == AccountState.apiKey ||
-        (account.limitedUntil?.isAfter(now) ?? false) ||
+        stoppedThere(account, now) ||
         own.state == AccountState.apiKey) {
       return false;
     }
@@ -91,7 +116,7 @@ class AgentAccountLine extends ChangeNotifier {
 
   Future<void> _read() async {
     await _accounts.openFor(this, _machineId);
-    if (_closed || _accountsOf().length < 2) return;
+    if (_closed || !hasChoice) return;
     final said = await _accounts.accountOf(_machineId, _agentId);
     if (_closed || said == null) return;
     _id = said.id;

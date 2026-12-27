@@ -115,7 +115,10 @@ void main() {
       (tester) => _menu(tester, daemon(), codexHome: '/home/me/.codex-a', (
         connection,
       ) async {
-        expect(_row('Claude · System default', '88% used'), findsOneWidget);
+        expect(
+          _row('Claude · System default', 'Session 88% used'),
+          findsOneWidget,
+        );
         expect(connection.asked, isNotEmpty);
         expect(connection.asked, everyElement(isIn(connection._ids)));
       }),
@@ -158,7 +161,10 @@ void main() {
       (tester) => _menu(tester, daemon(), codexHome: '/home/me/.codex-a', (
         connection,
       ) async {
-        expect(_row('Claude · System default', '88% used'), findsOneWidget);
+        expect(
+          _row('Claude · System default', 'Session 88% used'),
+          findsOneWidget,
+        );
         expect(connection.asked, isNotEmpty);
         expect(connection.asked, everyElement(isIn(connection._ids)));
       }),

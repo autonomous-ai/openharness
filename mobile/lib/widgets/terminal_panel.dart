@@ -108,17 +108,13 @@ class TerminalPanel extends StatefulWidget {
   /// jumping up would cover half of what they were reading.
   final VoidCallback? onInputTap;
 
-  /// A tap on a row of output, with that row's text — before [onInputTap] is considered. True
-  /// when the host took it: on the phone, an answer's own line while a question is open.
-  final bool Function(String line)? onLineTap;
-
   /// Runs of output rows drawn on a faint band, each one tap target — on the phone, an open
   /// question's answers. Asked again on every paint and every tap rather than held, so a band
   /// stays on its lines as the pane scrolls and repaints. Null draws none.
   final List<TerminalLineBand> Function(Terminal terminal)? lineBands;
 
-  /// A tap anywhere on a [lineBands] band, its description lines included. Taken before
-  /// [onLineTap], and whether or not [onInputTap] is set: a band is drawn to be pressed.
+  /// A tap anywhere on a [lineBands] band, its description lines included, whether or not
+  /// [onInputTap] is set: a band is drawn to be pressed.
   final void Function(TerminalLineBand band)? onBandTap;
 
   /// Pastes the phone's clipboard into the session — every paste the pane itself is asked for: the
@@ -149,7 +145,6 @@ class TerminalPanel extends StatefulWidget {
     this.scrollback,
     this.jumpToEndRequest = 0,
     this.onInputTap,
-    this.onLineTap,
     this.lineBands,
     this.onBandTap,
     this.onPaste,
@@ -1715,11 +1710,6 @@ class _TerminalPanelState extends State<TerminalPanel>
       return;
     }
     final buffer = _viewTerminal.buffer;
-    if (cell.y >= 0 &&
-        cell.y < buffer.lines.length &&
-        (widget.onLineTap?.call(buffer.lines[cell.y].getText()) ?? false)) {
-      return;
-    }
     // A dialog whose answers are bands keeps the taps beside them for reading; any other dialog
     // takes a tap anywhere on it as asking for the keys it needs — see [isPromptTap].
     if (!isPromptTap(buffer, cell.y, wholeDialog: _bands().isEmpty)) return;

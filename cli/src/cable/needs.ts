@@ -145,6 +145,8 @@ export const QUESTION_ROW_ID = /^q[0-9a-f]{8}$/
 const requestHex = (requestId: string): string => createHash('sha256').update(requestId).digest('hex').slice(0, 8)
 /** That id, by the question's request alone: the account's other computers, told both, know its row by it (#5683). */
 export const questionRowId = (requestId: string): string => `q${requestHex(requestId)}`
+/** A dialog's, by its request alone too: its words, read later, keep that row (Needs.pane). */
+export const dialogRowId = (requestId: string): string => `d${requestHex(requestId)}`
 /** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
 export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
 /** An outside agent's wait's row (Needs.waits). */
@@ -275,7 +277,9 @@ export class Needs {
     const held = this.panes.get(agentId)
     if (held?.request === requestId) {
       // A cut question, told as a dialog, read whole now (#6154): its row says its words, under the same id, time and ring.
-      if (held.dialog && kind === 'question') { held.text = text; delete held.dialog }
+      // So does a form told over a draft, a dialog of its own kind once the box is empty (#6222).
+      if (held.dialog) held.text = text
+      if (kind === 'question') delete held.dialog
       return 'same'
     }
     if (follows && held) {
@@ -284,7 +288,7 @@ export class Needs {
       this.deps.times.moved(`q:${agentId}`, requestId)
       return 'kept'
     }
-    const id = kind === 'dialog' ? `d${requestHex(requestId)}` : questionRowId(requestId)
+    const id = kind === 'dialog' ? dialogRowId(requestId) : questionRowId(requestId)
     const now = this.deps.now()
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true

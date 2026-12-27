@@ -175,8 +175,8 @@ Machine:
   harness login                sign in (asks: Google or Apple in your browser, or scan a QR with your phone)
   harness login --google       sign in with Google in your browser, without asking
   harness login --apple        sign in with Apple in your browser, without asking
-  harness login --qr           sign in by scanning a QR with Harness on your phone, without asking
-  harness login --code         for a device with no screen: say a short code the person types into Harness
+  harness login --qr           sign in by scanning a QR with Tim on your phone, without asking
+  harness login --code         for a device with no screen: say a short code the person types into Tim
                                (phone: Settings ▸ Sign in a computer ▸ Type a code instead; desktop or web:
                                Machines ▸ Approve a device); with --json the code is an event
   harness login --force        stop the daemon and sign in with a different account
@@ -256,7 +256,7 @@ Machine:
                                ask another of your machines now which engines it has: installed, signed in, first prompt
   harness e2e plan             which coding tools have a new version out (the grid-switch e2e trigger)
   harness e2e grid-switch      move a fresh agent subscription -> grid -> back home with its tool + MCP; leaves a review bundle
-  harness remote               from a Harness terminal tile: open a terminal on another of your machines and move this tile to it
+  harness remote               from a Tim terminal tile: open a terminal on another of your machines and move this tile to it
   harness version              print the installed version (v${VERSION})
   harness update [--force]     update to the latest build now (it also self-updates in the background;
                                neither touches a local install-cli.sh build without --force)
@@ -757,7 +757,7 @@ async function qrSignInCommand(
         if (json) { emit({ type: 'code', code, expiresIn }); return }
         if (shown) return
         shown = true
-        console.log(`\n  On your phone, open Harness ▸ Settings ▸ Sign in a computer ▸ Type a code instead (or Machines ▸ Approve a device on a computer), and enter:\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n`)
+        console.log(`\n  On your phone, open Tim ▸ Settings ▸ Sign in a computer ▸ Type a code instead (or Machines ▸ Approve a device on a computer), and enter:\n\n    ${code.slice(0, 4)} ${code.slice(4)}\n`)
         console.log('  Waiting for your phone…')
       },
     } : {}),
@@ -765,7 +765,7 @@ async function qrSignInCommand(
       if (json) { emit({ type: 'qr', url: link, expiresIn }); return }
       if (shown) return
       shown = true
-      console.log('\n  On your phone, open Harness ▸ Settings ▸ Sign in a computer, and scan:\n')
+      console.log('\n  On your phone, open Tim ▸ Settings ▸ Sign in a computer, and scan:\n')
       console.log(terminalQr(link).split('\n').map((l) => `    ${l}`).join('\n'))
       console.log('\n  Waiting for your phone…')
     },

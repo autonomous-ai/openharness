@@ -8,8 +8,10 @@ import { withHermesHome, type registry as liveRegistry, type RegisteredSession, 
 import type { StoppedAgentStore } from './stoppedAgents.js'
 import type { AgentRestartCoordinator } from './restartAgent.js'
 import type { TerminalBackend } from './terminalBackend.js'
-import type { TerminalRuntimeRef } from './terminalTypes.js'
-import { terminalRouteKey } from './terminalRuntime.js'
+import { rowPaneServer } from './paneServers.js'
+import { PANE_OUT_OF_REACH, type TerminalRuntimeRef } from './terminalTypes.js'
+import { sameProcessIdentity, terminalRouteKey } from './terminalRuntime.js'
+import { sid } from './log.js'
 import { checkPidRuntime, terminateDeletedAgent } from './deleteAgentFallback.js'
 import { signalAgentProcess } from './processSignals.js'
 import { engineDescendants, treeSurvivors } from './processTree.js'
@@ -17,13 +19,15 @@ import { engineDescendants, treeSurvivors } from './processTree.js'
 export interface StopAgentServiceDeps {
   settlePane?: (agentId: string) => Promise<void>
   cancelExternal?: (entry: RegisteredSession, current: () => boolean) => Promise<boolean>
-  registry: Pick<typeof liveRegistry, 'resolve'>
+  registry: Pick<typeof liveRegistry, 'resolve' | 'list'>
   stoppedAgents: StoppedAgentStore
   restartJobs: AgentRestartCoordinator
   stopJobs: Map<string, Promise<void>>
   /** The backend that holds [runtime] (`terminals.backendFor`): each of the row's panes is closed by its own. A pane on
    *  a backend this daemon does not have is left alone, as a tmux pane was with no tmux. */
-  backendFor(runtime: TerminalRuntimeRef): Pick<TerminalBackend, 'kill'> | undefined
+  backendFor(runtime: TerminalRuntimeRef): Pick<TerminalBackend, 'kill' | 'paneState'> | undefined
+  /** The tmux server the agent's pane is on (`terminals.serverOf`): the pane is closed on that one only. */
+  serverOf(agentId: string, runtime: TerminalRuntimeRef): Promise<string | undefined>
   agentReconciler: {
     suppress(session: RegisteredSession): void
     holdRoute(route: string): void
@@ -52,6 +56,8 @@ const GUEST_EXIT_STEP_MS = 250
 export class AgentStopError extends Error {
   readonly code = 'STOP_UNCONFIRMED'
 }
+
+const unconfirmed = () => new AgentStopError('Could not confirm that the harness stopped. Its saved conversation is safe. Try stopping again.')
 
 export interface StopAgentOptions {
   /** Synchronous cancellation/identity fence at the actual signal boundary. */
@@ -82,7 +88,7 @@ const bindingIdentity = (entry: RegisteredSession) => JSON.stringify([
 ])
 
 export function createStopAgentService(deps: StopAgentServiceDeps) {
-  const { registry, stoppedAgents, restartJobs, stopJobs, backendFor, agentReconciler,
+  const { registry, stoppedAgents, restartJobs, stopJobs, backendFor, serverOf, agentReconciler,
     forgetSession, markDeleted, clearDeleted, stopNative } = deps
   const wait = deps.wait ?? (ms => new Promise<void>(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.() }))
   const processTree = deps.processTree ?? { descendants: engineDescendants, survivors: treeSurvivors }
@@ -104,6 +110,9 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
     restartJobs.cancel(sessionId)
     const job = Promise.resolve().then(async () => {
       await deps.settlePane?.(sessionId)
+      // Before the row is read: the pass a pane with no server on record needs may change it.
+      const servers = new Map<string, string | undefined>()
+      for (const runtime of registry.resolve(sessionId)?.runtimes ?? []) servers.set(terminalRouteKey(runtime), await serverOf(sessionId, runtime))
       const live = registry.resolve(sessionId)
       if (!live) return
       if (externalResumePending(live.externalResume)) {
@@ -161,6 +170,23 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
       stoppedAgents.save(s)
       await options.checkpoint?.(s, 'before')
       verifyTranscript()
+      // None of a row whose pane ended with its server, kept for the core's second look (#5708): that pane is closed
+      // already, and a new server numbers its panes from %0 again, so one of its id is someone else's.
+      const ended = agentReconciler.endedWithServer?.(s)
+      const panes = (ended ? [] : s.runtimes).flatMap(runtime => {
+        const terminal = backendFor(runtime)
+        return terminal ? [{ runtime, terminal, server: servers.get(terminalRouteKey(runtime)) ?? rowPaneServer(s, runtime) }] : []
+      })
+      // No process of it to end or to prove: closing its pane is what ends it.
+      const byPane = isTerminalEngine(s.engine) || guest || !s.processIdentity
+      // A tmux pane with no server on record may be anyone's: it is left open, and what may be ended without closing it is
+      // decided here, before any signal.
+      const left = new Set<TerminalRuntimeRef>()
+      for (const { runtime, terminal, server } of panes) {
+        if (runtime.backend !== 'tmux' || server || await terminal.paneState(runtime) === 'gone') continue
+        if (byPane) throw unconfirmed()
+        left.add(runtime)
+      }
       await options.beforeStop?.(s)
       verifyTranscript()
       if (!sameTarget() || options.current?.() === false) {
@@ -188,6 +214,8 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
             kill: (pid, signal) => {
               verifyTranscript()
               if (!sameTarget() || options.current?.() === false) throw new AgentStopError('The close request was cancelled or changed.')
+              // A process another agent names too is not ended here.
+              if (registry.list().some(row => row.agentId !== sessionId && sameProcessIdentity(row.processIdentity, s.processIdentity))) throw unconfirmed()
               signalAgentProcess(pid, signal)
             },
             sleep: ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.() }),
@@ -200,7 +228,7 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
         // so a queued Close retries instead of becoming a permanently failed plan.
         if (nativeIdentityError) throw nativeIdentityError
         if (termination === 'failed' || termination === 'not-ours') {
-          throw new AgentStopError('Could not confirm that the harness stopped. Its saved conversation is safe. Try stopping again.')
+          throw unconfirmed()
         }
         // Never close a replacement's pane, even when our old process exited.
         if (!sameTarget() || options.current?.() === false) {
@@ -214,25 +242,23 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
         }
         // Every pane on its own backend: tmux's as before, a pty host's through the host, whose kill ends the pane's
         // whole process group (a Job object on Windows), so nothing the stopped harness started keeps running there.
-        // None of a row whose pane ended with its server, kept for the core's second look (#5708): that pane is closed
-        // already, and a new server numbers its panes from %0 again, so one of its id is someone else's.
-        const ended = agentReconciler.endedWithServer?.(s)
-        const panes = await Promise.allSettled((ended ? [] : s.runtimes).flatMap(runtime => {
-          const terminal = backendFor(runtime)
-          return terminal ? [terminal.kill(runtime, () => {
+        if (left.size) console.log(`[stop] ${sid(sessionId)} · pane left open · no server on record`)
+        const closed = await Promise.allSettled(panes.filter(({ runtime }) => !left.has(runtime)).map(({ runtime, terminal, server }) =>
+          terminal.kill(runtime, () => {
             // tmux's notification gate can wait after the preceding check.
             // Carry the original Close permission to the actual kill command.
             verifyTranscript()
             return sameTarget() && options.current?.() !== false
-          })] : []
-        }))
+          }, server)))
         if (nativeIdentityError) throw nativeIdentityError
-        if (panes.some(result => result.status !== 'fulfilled' || result.value.state !== 'succeeded')
+        // Out of reach, the pane has nothing of the agent's left in it once its process has ended.
+        if (closed.some(result => result.status !== 'fulfilled' || (result.value.state !== 'succeeded'
+          && (byPane || result.value.reason !== PANE_OUT_OF_REACH)))
           || (!ended && (isTerminalEngine(s.engine) || guest) && !panes.length)) {
-          throw new AgentStopError('Could not confirm that the harness stopped. Its saved conversation is safe. Try stopping again.')
+          throw unconfirmed()
         }
         if (guest && !await guestLeft(sessionId, s)) {
-          throw new AgentStopError('Could not confirm that the harness stopped. Its saved conversation is safe. Try stopping again.')
+          throw unconfirmed()
         }
         verifyTranscript()
         if (!sameTarget() || options.current?.() === false) {

@@ -37,6 +37,7 @@ export interface LifecycleDeps {
   /** The backend that holds a pane (`terminals.backendFor`): stop closes, and resume asks about, each pane on its own. */
   backendFor: (runtime: Parameters<StopAgentServiceDeps['backendFor']>[0]) =>
     (ReturnType<StopAgentServiceDeps['backendFor']> & ReturnType<ResumeAgentServiceDeps['backendFor']>) | undefined
+  serverOf: StopAgentServiceDeps['serverOf']
   agentReconciler: StopAgentServiceDeps['agentReconciler']
   forgetSession: StopAgentServiceDeps['forgetSession']
   stopNative: StopAgentServiceDeps['stopNative']
@@ -89,7 +90,7 @@ export interface LifecycleDeps {
 export const TOLD_NOT_ERASED = 'Harness could not erase what this harness was told, so nothing was deleted.'
 
 export function createAgentLifecycle({
-  registry, stoppedAgents, restartJobs, createBackend, noBackendCode, backendFor, agentReconciler, forgetSession, markDeleted, clearDeleted, stopNative, settlePane, cancelExternal,
+  registry, stoppedAgents, restartJobs, createBackend, noBackendCode, backendFor, serverOf, agentReconciler, forgetSession, markDeleted, clearDeleted, stopNative, settlePane, cancelExternal,
   sessionCheckpoints, mirror, forgetTold, scrubCreated, workspaces, send, pinnedControls, retainExitedSession, announceSession,
   relaunchOverrides, prepareSessionResume, stopBackgroundJob, refreshGridWebSearch, attach, attachSession, relaunchMarks, stopped, purged, atFolderTrust, atEmptyComposer, moveHeld,
 }: LifecycleDeps) {
@@ -100,7 +101,7 @@ export function createAgentLifecycle({
    */
   const stopJobs = new Map<string, Promise<void>>()
   const stop = createStopAgentService({
-    registry, stoppedAgents, restartJobs, stopJobs, backendFor, agentReconciler,
+    registry, stoppedAgents, restartJobs, stopJobs, backendFor, serverOf, agentReconciler,
     forgetSession, markDeleted, clearDeleted, stopNative, settlePane, cancelExternal,
   })
   /**

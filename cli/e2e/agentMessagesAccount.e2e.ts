@@ -148,6 +148,41 @@ describe('Agent Messages across two computers and two tabs of one account, end t
     expect(listed.agents.map((agent) => agent.id)).toContain(builder.id)
   })
 
+  it.each([
+    ['on the sender\'s computer', () => ({ to: other, toName: otherName, receiver: onA })],
+    ['on the other computer', () => ({ to: builder, toName: builderName, receiver: onB })],
+  ])('harness send names a receiver %s whose last turn failed, and why, but not one whose last turn ended well or was stopped (#6228)', async (_where, ends) => {
+    const { to, toName, receiver } = ends()
+    /** What `harness send` adds of the receiver to what became of a message from the lead, once the message's turn is over. */
+    const saidOf = async (text: string) => {
+      const since = receiver.frames.length
+      const sent = await run(lead, 'send', toName, text)
+      expect(sent.code, sent.out + sent.err).toBe(0)
+      // On a busy machine it may still wait to be typed as `send` answers.
+      const [line, said] = sent.out.split('\n')[0].split(/(?= · its last turn)/)
+      expect(line).toMatch(new RegExp(`^\\S+ → ${toName}: (delivered|queued)`))
+      const started = await receiver.waitFor((frame) => isTurn('turn_started', to.id)(frame) && String(frame.payload?.userMessage ?? '').includes(text),
+        60_000, 'the message to start its turn', since)
+      await receiver.waitFor(isTurn('turn_ended', to.id), 60_000, 'the message\'s turn to end', receiver.frames.indexOf(started) + 1)
+      return said
+    }
+    expect((await receiver.turn(to.id, '!fail login')).payload?.error).toBe(true)
+    const listed = await run(lead, 'ps', '--machines')
+    expect(listed.out, listed.err).toMatch(new RegExp(`^${toName.slice(0, -5)} +Claude Code +failed `, 'm'))
+    expect(await saidOf('Is the login back?')).toBe(' · its last turn failed: signed out, run /login')
+    expect(await saidOf('And now?')).toBeUndefined()
+    // An overloaded API, whose row here has no code of Claude Code's: no reason is said.
+    await receiver.turn(to.id, '!fail')
+    expect(await saidOf('Try again.')).toBe(' · its last turn failed')
+    const held = receiver.next(isTurn('turn_started', to.id), 45_000, 'the held turn')
+    receiver.send('message', { agentId: to.id, content: '!hold' })
+    await held
+    // A stop sends no turn_ended (core/turns/cancel.ts): the row says it.
+    receiver.send('cancel', { agentId: to.id })
+    await until('the held turn to be stopped', async () => (await row(receiver, to.id))?.activity?.state !== 'working' || null, 15_000, 100)
+    expect(await saidOf('Go on with this.')).toBeUndefined()
+  })
+
   it('show by name reads the builder on the other computer', async () => {
     const shown = await run(lead, 'show', builderName)
     expect(shown.code, shown.out + shown.err).toBe(0)

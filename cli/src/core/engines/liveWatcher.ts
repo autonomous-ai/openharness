@@ -69,7 +69,7 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
       transcriptWaits.cancel(path)
     },
   })
-  const watcher: Pick<Watcher, 'on' | 'start' | 'stop' | 'addSession' | 'removeSession' | 'hold' | 'tails' | 'setTail' | 'pollSession' | 'pollAll'> = {
+  const watcher: Pick<Watcher, 'on' | 'start' | 'stop' | 'addSession' | 'removeSession' | 'hold' | 'tails' | 'setTail' | 'pollSession' | 'caughtUp' | 'pollAll'> = {
     on: local.on.bind(local),
     start() {
       local.start()
@@ -104,6 +104,13 @@ export function createLiveWatcher(local: Watcher, deps: Omit<LiveSessionDeps, 'w
     tails: (id, path) => live.tails(id, path) || local.tails(id, path),
     setTail(id, offset) { local.setTail(id, offset); live.setTail(id, offset) },
     async pollSession(id) { await Promise.all([local.pollSession(id), live.pollSession(id), others.drain(id)]) },
+    // Under a master that runs no engine worker the session's tail is this process's own.
+    async caughtUp(id) {
+      const session = deps.bySession(id)
+      if (!session || deps.handles(session.engine)) return live.pollSession(id)
+      // Its lines are dropped while either is held (transcripts/ingest.ts).
+      return await local.caughtUp(id) && !session.identityHold && !session.interpretationHold
+    },
     async pollAll() { await Promise.all([local.pollAll(), live.pollAll(), others.drainAll()]) },
   }
   return { live, watcher }

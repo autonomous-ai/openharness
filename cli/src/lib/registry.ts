@@ -162,7 +162,7 @@ export interface RegisteredSession {
   /** A restart or a retarget started its engine in its pane and has not seen it: the one that comes up there is this
    *  agent's (core/agents/restart.ts `namingNone`). Only with no process and nothing else said of its launch
    *  (`awaitsEngine`), so whatever records its process, or ends or replaces its launch, ends the wait. Its value is the
-   *  terminal server the pane is on (`TerminalAgentReconciler.serverOf`): on another, the pane of that id is not its. */
+   *  terminal server the pane is on (core/agents/swap.ts `server`): on another, the pane of that id is not its. */
   awaitsEngine?: string | true
   /** Fresh evidence is unavailable; retain the binding and expose its reason without persisting an authority verdict. */
   identityHold?: string

@@ -10,11 +10,12 @@ import type { AgentView } from '../core/api.js'
 import { errorKind } from '../lib/log.js'
 import { accountOf, homeOf } from './choices.js'
 import { switchable } from './codexHistory.js'
+import { tailOf } from './files.js'
 import { blocked, fromReading, nextAccount, untilOf, type Candidate } from './rules.js'
 import { isName } from './shared.js'
 import { stopIn } from './stops.js'
 import type { AccountStore, DefaultsDeps } from './store.js'
-import { tailOf, type createSwitcher } from './switcher.js'
+import type { createSwitcher } from './switcher.js'
 import type { Account, AccountEngine, Cooldown, Identity, UsageWindow } from './types.js'
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']

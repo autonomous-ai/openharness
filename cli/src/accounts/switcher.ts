@@ -22,7 +22,7 @@ import { keptApart } from './claudeHistory.js'
 import { switchable } from './codexHistory.js'
 import { copySession, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
-import { linesFrom } from './files.js'
+import { tailOf } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, untilOf, type Candidate } from './rules.js'
 import { rowsOn } from './folders.js'
 import { prepareSetup } from './setup.js'
@@ -31,7 +31,6 @@ import { defaultFolders, TRIED_MAX, type AccountStore } from './store.js'
 import type {
   Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWaits, SwitchWhy, UsageWindow,
 } from './types.js'
-import { TAIL_BYTES } from './watch.js'
 
 export interface SwitchDeps {
   store: AccountStore
@@ -238,14 +237,6 @@ export async function inTime<T>(ms: number, ask: (signal: AbortSignal) => Promis
     gone?.removeEventListener('abort', stop)
     stop()
   }
-}
-
-/** The last lines of the conversation at [path]: what its last turn came to is in them. */
-export async function tailOf(path: string): Promise<string[]> {
-  const place = await leadsTo(path), { size } = await answered(place, () => stat(place))
-  const lines: string[] = []
-  for await (const line of linesFrom(place, Math.max(0, size - TAIL_BYTES))) if (line !== null) lines.push(line)
-  return lines
 }
 
 /** What Codex calls the error that its last turn ended in. */

@@ -351,7 +351,7 @@ class ModelSearchCatalog extends ChangeNotifier {
       for (final window
           in _accounts.usageOf(account)?.current(now) ??
               const <AccountWindow>[])
-        windowUsedLine(window, now, at: window.at),
+        windowUsedLine(window, now),
     ];
   }
 

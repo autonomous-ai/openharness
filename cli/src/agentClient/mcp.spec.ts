@@ -88,7 +88,7 @@ describe('harness mcp', () => {
     expect(await answer(call('harness_tell', { name: 'x', text: 'y' }), deps())).toMatchObject({ error: { code: -32602 } })
     const tell = (await names(true)).find((t) => t.name === 'harness_tell') as unknown as { description: string }
     expect(tell.description).toMatch(/^Give more work to a harness you started, on any machine, in the conversation it already has/)
-    expect(tell.description).toContain('only while the person allows it (Harness Settings, agents-tell-agents)')
+    expect(tell.description).toContain('only while the person allows it (agents-tell-agents, a setting of their account)')
     // It reaches the account's harnesses in its tabs and the agent's tabmates while Agent Messages are on (Settings ▸
     // Experimental, owner 2026-10-12; the account's rule, #5104), and nothing else: not a harness the agent started
     // (owner, 2026-10-11: Agent Messages off means off).
@@ -317,6 +317,7 @@ describe('harness mcp', () => {
       + 'pick an account with room from harness_accounts, never a paused one, which is refused. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. '
       + 'With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.')
     expect(of('harness_list').description).toContain('its account')
+    expect(of('harness_list').description).toContain('failed when its last turn did')
     expect(of('harness_wait').description).toContain('A harness that stopped at a usage limit ends the wait, unless it is being switched.')
   })
 

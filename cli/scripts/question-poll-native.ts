@@ -76,13 +76,14 @@ while True:
     sessions.set(`s${i}`, { agentId: `s${i}`, sessionId: `s${i}`, engine: 'claude', active: true,
       tmuxPane: pane, runtimes: [{ backend: 'tmux', paneId: pane }] } as RegisteredSession)
   }
+  const server = (await tmux('display-message', '-p', '#{pid}:#{start_time}')).trim()
   await eventually(async () => {
-    const captures = await Promise.all(panes.map(pane => batcher.capture(pane, 60)))
+    const captures = await Promise.all(panes.map(pane => batcher.capture(pane, server, 60)))
     return captures.every((text, i) => text?.includes(`Which drink for pane ${i}?`))
   }, 'all fixture panes are painted')
   const capture = (target: string, lines?: number) => {
     const pane = sessions.get(target)?.tmuxPane
-    return pane ? batcher.capture(pane, lines) : Promise.resolve(null)
+    return pane ? batcher.capture(pane, server, lines) : Promise.resolve(null)
   }
   const sendKey = async (target: string, key: string) => {
     const pane = sessions.get(target)?.tmuxPane
@@ -127,7 +128,7 @@ while True:
   await tmux('kill-pane', '-t', panes[16])
   await wait(3_100)
   assert.equal(open.size, beforeMissing, 'failed reads are not a confirmed question close')
-  const missingBatch = await Promise.all([panes[0], panes[16], panes[31]].map(pane => batcher.capture(pane, 60)))
+  const missingBatch = await Promise.all([panes[0], panes[16], panes[31]].map(pane => batcher.capture(pane, server, 60)))
   assert.match(missingBatch[0]!, /Which drink for pane 0/)
   assert.equal(missingBatch[1], null)
   assert.match(missingBatch[2]!, /Which drink for pane 31/)
@@ -150,14 +151,14 @@ while True:
     const selected = targets.slice(0, count)
     for (let warm = 0; warm < 5; warm++) {
       await Promise.all(selected.map(pane => directCapture(pane)))
-      await Promise.all(selected.map(pane => batcher.capture(pane, 60)))
+      await Promise.all(selected.map(pane => batcher.capture(pane, server, 60)))
     }
     for (let iteration = 0; iteration < 30; iteration++) {
       for (const mode of iteration % 2 ? ['batched', 'direct'] : ['direct', 'batched']) {
         captureProcesses = 0
         const cpu = process.cpuUsage()
         const start = performance.now()
-        const screens = await Promise.all(selected.map(pane => mode === 'direct' ? directCapture(pane) : batcher.capture(pane, 60)))
+        const screens = await Promise.all(selected.map(pane => mode === 'direct' ? directCapture(pane) : batcher.capture(pane, server, 60)))
         const elapsedMs = performance.now() - start
         const used = process.cpuUsage(cpu)
         assert.deepEqual(screens, reference.slice(0, count), 'capture bytes and target order stay identical')

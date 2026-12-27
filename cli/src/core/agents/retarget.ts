@@ -31,6 +31,7 @@ import type { MoveConversation } from '../../engines/facets/providerMove.js'
 import { engineBin } from '../../lib/engineBin.js'
 import { sessionCodexHome } from '../../lib/engineHomes.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
+import { paneServers } from '../../lib/paneServers.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
@@ -52,7 +53,7 @@ export interface RetargetDeps {
   /** Whether a purge holds this agent (PurgeAgentService.busy). */
   purgeBusy: (agentId: string) => boolean | undefined
   /** The backends, and each runtime's own: a row is retargeted in the pane it is in (`restartTargetOf`). */
-  terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'instances'>
+  terminals: Pick<TerminalBackendCoordinator, 'backendFor' | 'instances' | 'serverOf'>
   registry: typeof registry
   runtimeProfiles: Pick<RuntimeProfileManager, 'selectedModel'>
   launchOverridesDeps: LaunchOverridesDeps
@@ -293,7 +294,7 @@ export function createAgentRetargeter({
       // A backend with no `clearEnv()` (the pty host keeps the pane's create env as tmux keeps its session's) clears
       // the same names in the respawn itself: `clearPaneEnv` below.
       if (!grid && backend.clearEnv) {
-        const cleared = await backend.clearEnv(pane, gridEnvVarNames(session.engine), dispatchCurrent)
+        const cleared = await backend.clearEnv(pane, gridEnvVarNames(session.engine), dispatchCurrent, await terminals.serverOf(session.agentId, pane))
         if (!dispatchCurrent()) return preparationChanged()
         if (cleared.state !== 'succeeded') {
           return failed('GRID_CLEAR_FAILED', 'reason' in cleared ? cleared.reason : 'tmux would not clear the pane environment')
@@ -334,7 +335,7 @@ export function createAgentRetargeter({
         return outcome.error === 'AGENT_CHANGED' ? changed() : failed('RESPAWN_FAILED', outcome.detail)
       }
       const changedReason = 'the retargeted process changed before publication'
-      const publication = await publishEngine(outcome.processIdentity, () => resolvePaneEngineProcess(backend, pane, session.engine),
+      const publication = await publishEngine(outcome.processIdentity, () => resolvePaneEngineProcess(backend, pane, session.engine, paneServers.of(session.agentId, pane)),
         { gone: changedReason, changed: changedReason }, (identity, refresh, expires) => {
           if (identity !== outcome.processIdentity) console.log(`[retarget] publication · engine renamed · ${sid(session.agentId)}`)
           return registry.confirmLaunch(session.agentId, { processIdentity: identity,
@@ -348,7 +349,7 @@ export function createAgentRetargeter({
         && terminals.backendFor(pane) === backend
         && matchesLaunchReceipt(registry.byAgent(session.agentId), refreshed)
       if (!committed()) return changed()
-      await backend.releaseHold(pane, committed)
+      await backend.releaseHold(pane, committed, paneServers.of(session.agentId, pane))
       if (!committed()) return changed()
       // The app decides whether to still offer a move from what it is told here, so a silent success
       // would leave the banner up over an agent that had already been moved.

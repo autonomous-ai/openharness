@@ -110,6 +110,12 @@ void main() {
       'usage-limit-menu-2.1.346-60x20',
       'usage-limit-menu-2.1.351-60x20',
       'usage-limit-menu-funds-2.1.357-60x20',
+      'low-question-2.1.358-42x16',
+      // The question on resuming a long idle conversation (#6257): what goes on is the description in a column beside its
+      // second answer, which the screen's row holds too.
+      'idle-resume-2.1.358-80x24',
+      'idle-resume-2.1.358-40x13',
+      'idle-resume-2.1.358-24x40',
     });
   });
 
