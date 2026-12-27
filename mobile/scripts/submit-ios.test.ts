@@ -1761,6 +1761,23 @@ test('a redirect is not followed: what a write carries, the notes here, goes to 
   assert.deepEqual(res.reqs.filter((q) => !q.host.startsWith('127.0.0.1:')).map((q) => `${q.method} ${q.host}`), []);
 });
 
+test("a redirect from the file server is not followed: a picture's bytes and the headers the store asked for go to its address only", async (t) => {
+  const cases: [string, number, RegExp][] = [
+    ['GET', 302, /stopped at 4 save: fetching APP_IPHONE_67\/01-old-67-a\.png: status 302/],
+    ['PUT', 307, /stopped at 9 pictures: uploading APP_IPHONE_61\/01-home\.png: status 307/],
+  ];
+  for (const [method, status, why] of cases) {
+    const r = await rig(t);
+    const elsewhere = r.srv.url.replace('127.0.0.1', 'localhost');
+    r.srv.failOn = (e) => (!e.api && e.method === method && e.host.startsWith('127.0.0.1:') ? { status, location: `${elsewhere}${e.path}` } : null);
+    const res = await go(r, args(r));
+    assert.equal(res.code, 1, `${method}:\n${res.out}`);
+    assert.match(res.out, why);
+    assert.deepEqual(res.reqs.filter((q) => !q.host.startsWith('127.0.0.1:')).map((q) => `${q.method} ${q.host}`), []);
+    assert.equal(count(res, 'DELETE', /./), 0);
+  }
+});
+
 test('a read that fails once, with no answer, 429 or a server error, is tried again, inside a wait too', async (t) => {
   const busy = (status: number): Reply => ({ status, body: apiError(String(status), 'BUSY', 'Try again later.') });
   const inWait = (e: Entry) => e.method === 'GET' && /^\/v1\/appScreenshots\/[^/]+$/.test(e.path);
