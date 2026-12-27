@@ -326,7 +326,9 @@ final _errorType = RegExp(
   r'DioException \[(?:(?:connection|send|receive|transform) timeout|bad certificate|bad response|'
   r'request cancelled|connection error|unknown)\]|TimeoutException after(?= \d)|'
   r'PlatformException\((?:-?\d{1,9}|[A-Z]{1,30}_[A-Z_]{1,60}|[a-z]{1,30}[_-][a-z_-]{1,60})(?=,)|'
-  '(?:$_type|Bad state)(?=\$|:| ?\\()',
+  // Dart prints these of its own errors with words for a type.
+  '(?:$_type|Bad state|Unsupported operation|Invalid argument(?:\\(s\\))?|Assertion failed|Stack Overflow|'
+  'Out of Memory)(?=\$|:| ?\\()',
 );
 final _facts = RegExp(
   [
@@ -338,6 +340,8 @@ final _facts = RegExp(
     r'\bWS request (?:timed out|already waiting|could not be sent): [a-z][a-z0-9_]{0,63}\b',
     r"'package:(?:flutter|harness_mobile)/[\w/.]{1,200}\.dart': Failed assertion: line \d{1,6} pos \d{1,6}",
     "type '$_dartType' is not a subtype of type '$_dartType'",
+    r'\b(?:Not in inclusive range \d{1,9}\.\.\d{1,9}|(?:Only valid value is|index should be less than) \d{1,9}|'
+        r'Valid value range is empty|index must not be negative|no indices are valid): -?\d{1,9}\b',
     r'\b(?:Socket|WebSocket|Handshake|Tls|Http|Timeout|Format)Exception\b|\bOS Error\b',
     r'\bThe request (?:connection )?took longer than\b|\bto (?:send|receive|transform) data\b',
     r'\bThe (?:connection errored|certificate of the response is not approved|request was manually cancelled)\b',
@@ -352,4 +356,4 @@ final _facts = RegExp(
   ].join('|'),
 );
 const _dartType =
-    '(?:Null|String|int|double|bool|num|List<dynamic>|Map<String, dynamic>)';
+    r'(?:Null|String|int|double|bool|num|List<(?:dynamic|Object\?)>|_?Map<String, (?:dynamic|Object\?)>)\??';
