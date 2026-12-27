@@ -1,4 +1,5 @@
 // The zip `Export logs` shares (#6301): which days are in it, what its README says, and that nothing of it stays behind.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -294,6 +295,29 @@ void main() {
       ).clear(pluginCopy: true);
     },
   );
+
+  test('an export waits for the start\'s clear', () async {
+    day('20261227', line('mine'));
+    final found = Completer<Directory>();
+    final start = PhoneLogExport(temporary: () => found.future).clear();
+    var begun = false;
+    final writing = PhoneLogExport(
+      logs: logs,
+      temporary: () async {
+        begun = true;
+        return temporary;
+      },
+      clock: () => now,
+    ).write();
+    await pumpEventQueue();
+    // Begun now, its zip would go with the leftover.
+    expect(begun, isFalse);
+
+    found.complete(temporary);
+    await start;
+
+    expect((await writing)!.existsSync(), isTrue);
+  });
 
   test('clear follows no link', () async {
     final outside = Directory('${dir.path}/outside')..createSync();
