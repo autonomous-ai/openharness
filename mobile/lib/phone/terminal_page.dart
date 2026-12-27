@@ -1763,22 +1763,15 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt, or left there
-  /// ([_typedTaskLeft]). Not over a question, which the clearing keys would reach.
+  /// ([TerminalSession.typedTaskLeft]). Not over a question, which the clearing keys would reach.
   bool _replacesFirstTask(TerminalSession session) =>
-      (_firstTaskSession(session) || _typedTaskLeft(session)) &&
+      (_firstTaskSession(session) || session.typedTaskLeft) &&
       !_questionOnScreen(session);
 
   /// Whether to clear [session]'s prompt first for what comes from the chat ([_replacesFirstTask]). The first picture or
   /// file did, and from then on it stands there itself, for the words to join.
   bool _clearsFirstTask(TerminalSession session) =>
       _replacesFirstTask(session) && _attachments.inPrompt.isEmpty;
-
-  /// Whether the task [_raiseForFirstSession] typed still stands in [session]'s prompt, unsent and as it was typed.
-  /// Leaving the page spends the line, not the task: words sent after that would join it.
-  static bool _typedTaskLeft(TerminalSession session) =>
-      session.typedTask != null &&
-      session.typedTask ==
-          typedPromptText(session.terminal.buffer, session.engineId);
 
   /// Sends what was said to [session]'s prompt, in place of the first session's task where that stands ready: never
   /// joined to it. Its clearing keys take the terminal for that send alone ([_withTerminal]).
@@ -2275,7 +2268,14 @@ class _TerminalPageState extends State<TerminalPage>
     _atMic = null;
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
-    if (!mounted) return _deliverWithoutPage(text, engine);
+    if (!mounted) {
+      return widget.notifier.sendOffScreen(
+        widget.machineId,
+        widget.agentId,
+        text,
+        engine: engine,
+      );
+    }
     // In a chat that only watches its terminal, what needs keys takes the terminal for itself alone and lets go: a
     // spoken answer ([_answerByComputer]) and the first session's task ([_sendSaid]). Elsewhere this is the take.
     final session = await _sessionForInput(keys: false);
@@ -2290,28 +2290,6 @@ class _TerminalPageState extends State<TerminalPage>
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
     return _followSent(sent, acts);
-  }
-
-  /// This page's words, arriving after the page is gone: the pager keeps only the pages beside the
-  /// one on screen, so a swipe or two away is enough. They go to its agent only as the page would
-  /// send them: through its terminal's session here, while the agent is open and that terminal
-  /// takes input from this phone. Held by another client (the Desktop), or with no terminal open
-  /// here to say who holds it, they are held, as a failed send's words are: "not sent", and the
-  /// next tap of the mic.
-  Future<bool> _deliverWithoutPage(String text, String engine) async {
-    final notifier = widget.notifier;
-    final machineId = widget.machineId;
-    final agentId = widget.agentId;
-    final open =
-        notifier
-            .stateOf(machineId)
-            ?.agents
-            .any((agent) => agent.id == agentId) ??
-        false;
-    if (!open) return false;
-    final session = notifier.paneOfAgent(machineId, agentId)?.session;
-    if (session == null || !session.acceptsMessages) return false;
-    return _sendSaid(session, text, engine);
   }
 
   /// The mic's tap on what came back to this agent: sent again as a take is, into a terminal that takes input now. A send
@@ -3598,9 +3576,13 @@ class _TerminalPageState extends State<TerminalPage>
         widget.isActive &&
         !_chatMicInSight &&
         !(_keyboardDismissing && _messageBoxLetGo)) {
-      // Find's or a dialog's keyboard stops nothing said to the agent: Find is the way to another one meanwhile.
+      // Find's, a dialog's or another page's keyboard stops nothing said to the agent: Find is the way to another one
+      // meanwhile.
       if (widget.voice.forAgent &&
-          (_find != null || _heldForSearch || _heldForCover)) {
+          (_find != null ||
+              _heldForSearch ||
+              _heldForCover ||
+              !(ModalRoute.of(context)?.isCurrent ?? true))) {
         widget.voice.dropRecording();
       } else {
         widget.voice.setAside();

@@ -982,6 +982,7 @@ void main() {
     testWidgets('its page gone before the words are heard out, they still '
         'replace the task left there', (tester) async {
       listIt();
+      app.stateOf('m')!.messageOutcomeAvailable = true;
       drawPrompt();
       await open(
         tester,
@@ -1005,6 +1006,7 @@ void main() {
       }
       expect(messages(), ['add a login page']);
       expect(keysBeforeMessage(), contains('\x15'));
+      app.sentMessages.clear();
     });
 
     for (final left in [ideas.first, 'in the web folder,']) {

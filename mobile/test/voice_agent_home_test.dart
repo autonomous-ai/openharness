@@ -442,7 +442,7 @@ void main() {
     await onA.startListening();
     recorderOf(onA).speak(800);
     batch.pending = Completer<String>();
-    unawaited(onA.submit((_) async => true));
+    unawaited(onA.submit((_) async => true, forAgent: false));
     await settle(tester);
     expect(onA.status, VoiceInputStatus.transcribing);
     await open(tester, 'b');
@@ -537,7 +537,7 @@ void main() {
         name: 'one.png',
         paste: () async => UploadEnd.pasted,
       );
-    await settle(tester);
+    await tester.pump();
     expect(box.inPrompt, hasLength(1));
     await tester.pump(allTries);
     await settle(tester);

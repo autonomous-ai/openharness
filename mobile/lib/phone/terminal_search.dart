@@ -636,12 +636,12 @@ class _TerminalSearchOverlayState extends State<TerminalSearchOverlay>
   /// The field's mic: talk, and what was said becomes the query.
   void _talk(VoiceInputController voice) {
     if (voice.status == VoiceInputStatus.listening) {
-      unawaited(voice.submit(_searchFor));
+      unawaited(voice.submit(_searchFor, forAgent: false));
       return;
     }
     // A take said here and kept: the tap sends it into the search. A new take would drop it.
     if (voice.kept != null) {
-      unawaited(voice.retryKept(_searchFor));
+      unawaited(voice.retryKept(_searchFor, forAgent: false));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {

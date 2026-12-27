@@ -850,6 +850,9 @@ class AppNotifier extends ChangeNotifier {
     _forgetSharesChangeMinutes();
     // And every window carrying one: its connection is this account's.
     unawaited(_sharedAgents.closeAll());
+    // What was said goes with the session that ends, or with the one a sign-in replaces.
+    agentVoices.clear();
+    VoiceInputController.forgetKeptTakes();
     return ++_authRevision;
   }
 
@@ -11158,10 +11161,10 @@ class AppNotifier extends ChangeNotifier {
   /// Voice input for each agent, kept past its page while something said there is in hand.
   final agentVoices = AgentVoices();
 
-  /// Sends [text], said on [agentId]'s page before that page went. By the computer, which types a message itself and
-  /// never into a question, a dialog or somebody's draft: it says what became of it ([SentMessages.outcome]). No terminal
-  /// is opened or taken for it. False where the page would not send it, where another device is known to hold the
-  /// terminal, or where the computer could not say that it was refused.
+  /// Sends [text], said on [agentId]'s page before that page went, as Chat does: its computer types the message, and says
+  /// what became of it ([SentMessages.outcome]). It holds one for a question or a dialog, but types it after a draft left
+  /// in the prompt. No terminal is opened or taken. False, with the words left to the sender, where the agent asks
+  /// something or has ended by now, or where the computer could not say that it was refused.
   Future<bool> sendOffScreen(
     String machineId,
     String agentId,
@@ -11175,32 +11178,29 @@ class AppNotifier extends ChangeNotifier {
     if (machine == null ||
         agent == null ||
         !agent.terminalAvailable ||
+        // Its pane is a terminal once it ended, or another agent's.
+        engine.isNotEmpty && agent.engine != engine ||
         isSharedMachine(machineId) ||
         !machine.messageOutcomeAvailable ||
         machine.waitsForPerson(agent)) {
       return false;
     }
     final session = paneOfAgent(machineId, agentId)?.session;
-    if (session != null) {
-      if (session.acceptsMessages) {
-        return session.sendComposerText(text, engine: engine);
-      }
-      if (session.status == TerminalSessionStatus.takenOver) return false;
+    // The first session's task still in its prompt is replaced, as on the page, or nothing goes.
+    if (session != null &&
+        (session.acceptsMessages || session.typedTask != null)) {
+      return session.typedTaskLeft
+          ? session.sendFirstTask(text)
+          : session.sendComposerText(text, engine: engine);
     }
-    final messageId = sentMessages.begin(machineId, agentId, text);
-    var left = false;
-    try {
-      left = await _sendTerminalFrame(machineId, 'message', {
-        'content': text,
-        'agentId': agentId,
-        if (engine.isNotEmpty) 'engine': engine,
-        'mode': 'auto',
-        'messageId': messageId,
-      });
-    } finally {
-      if (!left) sentMessages.notSent(messageId);
-    }
-    return left;
+    return sendMessage(
+      (type, payload) => _sendTerminalFrame(machineId, type, payload),
+      sentMessages,
+      machineId,
+      agentId,
+      text,
+      engine: engine,
+    );
   }
 
   /// Take [agentId]'s terminal for this phone as a person arriving on its page does, and move

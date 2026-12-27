@@ -96,12 +96,13 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   void forget() {
     _abandonTake();
     _heard = '';
-    if (_status != VoiceInputStatus.idle &&
-        _status != VoiceInputStatus.unavailable) {
-      _setStatus(VoiceInputStatus.idle);
-    }
-    _dropKept();
-    _notify();
+    _kept = null;
+    _setStatus(
+      _status == VoiceInputStatus.unavailable
+          ? VoiceInputStatus.unavailable
+          : VoiceInputStatus.idle,
+      notice: _status == VoiceInputStatus.unavailable ? _notice : null,
+    );
   }
 
   /// The loudest sample of a dead mic: digital silence, give or take a bit. A take with no sample
@@ -224,7 +225,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// are still for that one.
   ({String machineId, String agentId, QuestionPaneView? asked})? saidTo;
 
-  /// The words in hand were begun at an agent's mic, not in a search or a form ([beginWords]).
+  /// The words in hand are for an agent, not for a search or a form: as they were begun ([beginWords]), then as they
+  /// were last sent.
   bool forAgent = false;
 
   /// How words reach the agent once its page went ([leavePage]); null for a send tapped since.
@@ -239,15 +241,18 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The agent's page went. A take still recorded ends with it, as does one for a search or a form over that page;
   /// what else is in hand stays, and its words go by [send].
+  /// Nobody is told: the page is being torn down.
   void leavePage(Future<bool> Function(String text) send) {
     _away = send;
     if (_recording || _status == VoiceInputStatus.transcribing && !forAgent) {
-      _dropTake();
+      _abandonTake();
+      _status = VoiceInputStatus.idle;
+      _notice = null;
     }
   }
 
-  /// The kept take went for want of room (`AgentVoices.most`).
-  void sayLost() => _setStatus(_status, notice: VoiceNotice.lost);
+  /// What became of an earlier take while its agent's page was away.
+  void say(String line) => _setStatus(_status, notice: line);
 
   /// The take is with the backend's second transcriber, or waits or goes up again after an upload
   /// that failed — the one wait a swipe down on the mic can call off, as it can a take being
@@ -325,7 +330,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Transcribes what the stream had not confirmed of the kept take, through the batch path — and
   /// sends its words, as a finished take is sent. A failure keeps it, for another try; no words
   /// keep nothing.
-  Future<void> retryKept(Future<bool> Function(String text) deliver) async {
+  Future<void> retryKept(
+    Future<bool> Function(String text) deliver, {
+    bool forAgent = true,
+  }) async {
     final kept = _kept;
     if (kept == null || _isSending || _disposed) return;
     if (_status != VoiceInputStatus.idle &&
@@ -334,6 +342,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     }
     final take = ++_take;
     _away = null;
+    this.forAgent = forAgent;
     _kept = null;
     _setStatus(VoiceInputStatus.transcribing);
     final cancel = _upload = CancelToken();
@@ -601,9 +610,13 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// on it has to send the words kept from the send that did not land, and it
   /// used to be dropped with the tap, leaving no way to send them but saying
   /// something new.
-  Future<void> submit(Future<bool> Function(String text) deliver) async {
+  Future<void> submit(
+    Future<bool> Function(String text) deliver, {
+    bool forAgent = true,
+  }) async {
     if (_isSending || _status == VoiceInputStatus.transcribing) return;
     _away = null;
+    this.forAgent = forAgent;
     if (_status == VoiceInputStatus.listening &&
         await _transcribeTake() == _Take.failed) {
       return;

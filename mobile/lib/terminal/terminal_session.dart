@@ -176,6 +176,44 @@ class _ActiveUpload {
 const _uploadAlreadyInProgress =
     'an upload is already in progress on this pane';
 
+/// The one way a message goes to an agent: its computer types it, with what its prompt has already. Whether it left; the
+/// box and [sent] are as before where it didn't.
+Future<bool> sendMessage(
+  Future<bool> Function(String type, Map<String, dynamic> payload) send,
+  SentMessages? sent,
+  String machineId,
+  String agentId,
+  String content, {
+  String? engine,
+  Attached? attached,
+}) async {
+  final box = sent?.attachments(machineId, agentId);
+  final shown = box?.inPrompt;
+  final messageId = sent?.begin(
+    machineId,
+    agentId,
+    content,
+    attached: attached,
+  );
+  var left = false;
+  try {
+    left = await send('message', {
+      'content': content,
+      'agentId': agentId,
+      if (engine != null && engine.isNotEmpty) 'engine': engine,
+      'mode': 'auto',
+      if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+    });
+  } finally {
+    if (left) {
+      if (shown != null) box!.leave(shown);
+    } else if (messageId != null) {
+      sent?.notSent(messageId);
+    }
+  }
+  return left;
+}
+
 /// One controller stream for one remote Harness agent.
 ///
 /// Sequence corruption is recovered with bounded resync retries and one clean
@@ -1858,6 +1896,12 @@ class TerminalSession extends ChangeNotifier {
   /// the page that typed it (`phone/terminal_page.dart`).
   String? typedTask;
 
+  /// Whether [typedTask] still stands in the prompt, unsent and as it was typed. Leaving the page spends the line, not
+  /// the task: words sent after that would join it.
+  bool get typedTaskLeft =>
+      typedTask != null &&
+      typedTask == typedPromptText(terminal.buffer, engineId);
+
   /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session; null for
   /// a harness somebody shared, whose agent isn't this app's.
   SentMessages? sent;
@@ -1875,31 +1919,23 @@ class TerminalSession extends ChangeNotifier {
     // Taken now: what lands while this is on its way out goes with the next one.
     final attached = _attached;
     _attached = null;
-    final box = sent?.attachments(machineId, agentId);
-    final shown = box?.inPrompt;
-    final messageId = sent?.begin(
-      machineId,
-      agentId,
-      content,
-      attached: attached,
-    );
     var left = false;
     try {
-      left = await send('message', {
-        'content': content,
-        'agentId': agentId,
-        if (named != null && named.isNotEmpty) 'engine': named,
-        'mode': 'auto',
-        if (sent?.answers(machineId) ?? false) 'messageId': messageId,
-      });
+      left = await sendMessage(
+        send,
+        sent,
+        machineId,
+        agentId,
+        content,
+        engine: named,
+        attached: attached,
+      );
     } finally {
       if (left) {
         typedTask = null;
-        if (shown != null) box!.leave(shown);
         onLineSent?.call();
       } else {
         _attached ??= attached;
-        if (messageId != null) sent?.notSent(messageId);
       }
     }
     return left;
