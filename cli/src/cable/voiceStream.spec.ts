@@ -631,7 +631,7 @@ describe('VoiceStream: when the stream fails', () => {
     const calls: Buffer[] = []
     const lines: string[] = []
     const stream = new VoiceStream({
-      rate: 16_000, lang: 'en', timer: realTimer, transcribe: async (pcm) => { calls.push(pcm); return { transcript: 'words', fallback: false } },
+      rate: 16_000, lang: 'en', timer: realTimer, againByMs: 55_000, transcribe: async (pcm) => { calls.push(pcm); return { transcript: 'words', fallback: false } },
       dial: { url: backend.url, token: async () => 'not a token\n' }, log: (line) => lines.push(line),
     })
     onTestFinished(() => stream.abort())
