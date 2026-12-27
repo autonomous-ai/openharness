@@ -74,7 +74,8 @@ def suite_file(path):
 
 
 def events_of(path):
-    for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+    # Not splitlines(): a name may hold U+2028, U+2029 or U+0085, which JSON leaves as they are.
+    for line in Path(path).read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
             event = json.loads(line)
         except ValueError:
@@ -186,13 +187,13 @@ def show(results, file, out=print):
     return 0
 
 
-# What `run` shows of the failing tests: a line of text, the lines of one test, the lines of all, check's own lines.
-TEXT_WIDTH, TEXT_LINES, ALL_LINES, CHECK_LINES = 300, 40, 1500, 200
+# What `run` shows: a line of a test's text, the lines of one test, the lines of all; a line of `check`, its lines.
+TEXT_WIDTH, TEXT_LINES, ALL_LINES, CHECK_WIDTH, CHECK_LINES = 300, 40, 1500, 1000, 200
 
 
-def plain(text):
+def plain(text, width=TEXT_WIDTH):
     """Outside text as the job's log can show it: a runner takes `##[` anywhere in a line as a command."""
-    return re.sub(r"[\x00-\x1f\x7f]", " ", text).replace("##[", "# #[")[:TEXT_WIDTH]
+    return re.sub(r"[\x00-\x1f\x7f]", " ", text).replace("##[", "# #[")[:width]
 
 
 class Progress:
@@ -280,7 +281,11 @@ def run(command, results, output, baseline_file, out=print, every=60):
                 code = suite.wait(timeout=every)
                 break
             except subprocess.TimeoutExpired:
-                out(f"{int((time.monotonic() - began) / 60)} min: {progress.files_done()} files done")
+                try:
+                    done = progress.files_done()
+                except (OSError, RecursionError):
+                    continue  # Only the progress is lost, never the run.
+                out(f"{int((time.monotonic() - began) / 60)} min: {done} files done")
     if not Path(results).exists():
         out(f"::error::the suite ended with {code} and left no results")
         return code or 1
@@ -288,7 +293,7 @@ def run(command, results, output, baseline_file, out=print, every=60):
     checked = []
     red = check([results], baseline_file, out=checked.append)
     for line in checked[:CHECK_LINES]:
-        out(line)
+        out(plain(line, CHECK_WIDTH))
     if len(checked) > CHECK_LINES:
         out(f"... and {len(checked) - CHECK_LINES} more lines")
     found, _ = outcomes([results])
