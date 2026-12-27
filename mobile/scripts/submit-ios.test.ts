@@ -242,6 +242,8 @@ type StandIn = {
   dropAnswer: ((e: Entry) => boolean) | null;
   // dropAnswer drops one answer, or every one it picks when this is set.
   keepDropping: boolean;
+  // The request is served and the first answer this picks goes in place of its own.
+  replaceAnswer: ((e: Entry) => Reply | null) | null;
   failOn: ((e: Entry) => Reply | null) | null;
   // Another address for the same server, put in place of its own in every next link.
   nextBase: string | null;
@@ -257,7 +259,7 @@ type StandIn = {
 async function standIn(t: TestContext, store: Store, publicKey: KeyObject, clock: { t: number }): Promise<StandIn> {
   const srv: StandIn = {
     url: '', store, requests: [], violations: [], unknown: [], tokens: new Set(), lagLooks: 0, lagLeft: 0, before: store,
-    dropAnswer: null, keepDropping: false, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, alterText: null, beforeWrite: null, afterRequest: null,
+    dropAnswer: null, keepDropping: false, replaceAnswer: null, failOn: null, nextBase: null, failFiles: new Set(), misreportSize: false, alterText: null, beforeWrite: null, afterRequest: null,
     hadFinished: new Set(),
   };
   const server = http.createServer((req, res) => {
@@ -308,6 +310,11 @@ async function serve(srv: StandIn, publicKey: KeyObject, clock: { t: number }, r
       srv.lagLeft = srv.lagLooks;
       reply = route(srv, srv.store, method, url, entry.body);
     }
+  }
+  const replaced = srv.replaceAnswer?.(entry) ?? null;
+  if (replaced) {
+    srv.replaceAnswer = null;
+    reply = replaced;
   }
   if (srv.dropAnswer?.(entry)) {
     // The request is served and its answer never sent, as when a connection drops mid-answer.
@@ -1362,6 +1369,18 @@ test('a run that stops after the submission was sent says it may have been submi
   assert.equal(record(r.store)?.state, 'WAITING_FOR_REVIEW');
 });
 
+test('a submission answered with what cannot be read, which the store then never shows, may have been submitted', async (t) => {
+  for (const [how, reply] of UNREADABLE) {
+    const r = await rig(t);
+    // The store never applies it: only the look after it can say whether it went.
+    r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/') ? reply : null);
+    const res = await go(r, args(r, '--submit'));
+    assert.equal(res.code, 1, `${how}:\n${res.out}`);
+    assert.match(res.out, /stopped at 11 submission: waited .*; it may have been submitted: look at the version on the website before running again/);
+    assert.equal(count(res, 'PATCH', /^\/v1\/reviewSubmissions\//), 1);
+  }
+});
+
 test('a submission Apple refuses leaves the record in its draft; the next run submits that draft and makes nothing again', async (t) => {
   const r = await rig(t);
   r.srv.failOn = (e) => (e.method === 'PATCH' && e.path.startsWith('/v1/reviewSubmissions/')
@@ -1896,7 +1915,14 @@ test('a dry run over a record that needs every kind of write, a rename first, wr
   assert.equal(r.store.versions.find((v) => v.id === 'ver-1016')?.versionString, '1.0.17');
 });
 
-test('a lost answer to any write is looked for, and nothing is sent twice', async (t) => {
+// An answer to a write that came and cannot be read: the store may have applied the write, as when
+// its answer is lost.
+const UNREADABLE: [string, Reply][] = [
+  ['not JSON', { status: 200, body: Buffer.from('<html>busy</html>'), type: 'text/html' }],
+  ['over its bound', { status: 200, body: Buffer.alloc(8 * 2 ** 20 + 1) }],
+];
+
+test('a lost answer to any write, or one that cannot be read, is looked for, and nothing is sent twice', async (t) => {
   type Drop = [string, RegExp, ((e: Entry) => boolean)?];
   const worlds: { edit: (s: Store) => unknown; extra: string[]; state: string; drops: Drop[] }[] = [
     {
@@ -1923,24 +1949,33 @@ test('a lost answer to any write is looked for, and nothing is sent twice', asyn
     assert.equal(want.code, 0, want.out);
     assertFilled(clean.store, w.state);
     for (const [method, where, also] of w.drops) {
-      const r = await rig(t, w.edit);
-      r.srv.dropAnswer = (e) => e.method === method && where.test(e.path) && (!also || also(e));
-      const res = await go(r, args(r, ...w.extra));
-      assert.equal(res.code, 0, `${method} ${where}:\n${res.out}`);
-      assert.match(res.out, /no answer to/);
-      assert.deepEqual(writesOf(res), writesOf(want), `${method} ${where}`);
-      assertFilled(r.store, w.state);
+      for (const [how, reply] of [['lost', null], ...UNREADABLE] as const) {
+        const r = await rig(t, w.edit);
+        const picked = (e: Entry) => e.method === method && where.test(e.path) && (!also || also(e));
+        if (reply) r.srv.replaceAnswer = (e) => (picked(e) ? reply : null);
+        else r.srv.dropAnswer = picked;
+        const res = await go(r, args(r, ...w.extra));
+        assert.equal(res.code, 0, `${method} ${where}, ${how}:\n${res.out}`);
+        assert.match(res.out, /no answer to/);
+        assert.deepEqual(writesOf(res), writesOf(want), `${method} ${where}, ${how}`);
+        assertFilled(r.store, w.state);
+      }
     }
   }
 });
 
-test('a lost answer while a picture is reserved or uploaded stops the run; the next run removes the half-made one and finishes', async (t) => {
-  for (const [method, where, why] of [
-    ['POST', /^\/v1\/appScreenshots$/, /stopped at 9 pictures: no answer while reserving APP_IPHONE_61\/01-home\.png/],
-    ['PUT', /^\/upload\//, /stopped at 9 pictures: no answer uploading APP_IPHONE_61\/01-home\.png/],
-  ] as const) {
+test('a lost answer while a picture is reserved or uploaded, or a reservation answered empty or unreadably, stops the run; the next run removes the half-made one and finishes', async (t) => {
+  const reserving = /stopped at 9 pictures: no answer while reserving APP_IPHONE_61\/01-home\.png/;
+  const cases: [string, RegExp, RegExp, Reply | null][] = [
+    ['POST', /^\/v1\/appScreenshots$/, reserving, null],
+    ['PUT', /^\/upload\//, /stopped at 9 pictures: no answer uploading APP_IPHONE_61\/01-home\.png/, null],
+    ...[{ status: 201 }, ...UNREADABLE.map(([, reply]) => reply)].map((reply): [string, RegExp, RegExp, Reply] => ['POST', /^\/v1\/appScreenshots$/, reserving, reply]),
+  ];
+  for (const [method, where, why, reply] of cases) {
     const r = await rig(t);
-    r.srv.dropAnswer = (e) => e.method === method && where.test(e.path);
+    const picked = (e: Entry) => e.method === method && where.test(e.path);
+    if (reply) r.srv.replaceAnswer = (e) => (picked(e) ? reply : null);
+    else r.srv.dropAnswer = picked;
     const first = await go(r, args(r));
     assert.equal(first.code, 1, first.out);
     assert.match(first.out, why);
