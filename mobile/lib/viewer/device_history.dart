@@ -96,102 +96,35 @@ class DeviceLogDeparted {
     );
   }
 
+  /// The History's row of it, when the log that could be read has none.
+  DevLogHistoryRow row({required bool pending}) => DevLogHistoryRow(
+    seq: 0,
+    op: selfRemoved ? 'signedOut' : 'removed',
+    pub: pub,
+    kind: kind,
+    machineId: machineId,
+    label: label,
+    fingerprint: fingerprint,
+    by: selfRemoved || removedBy.isEmpty
+        ? null
+        : DevLogHistoryBy(
+            pub: removedBy,
+            label: removedByLabel,
+            fingerprint: _fp(removedBy),
+          ),
+    at: removedAt,
+    thisDevice: false,
+    afterJoin: true,
+    pending: pending,
+    active: false,
+    whileFrozen: false,
+  );
+
   /// A `departed` list as the daemon (or a stored file) has it: what cannot be read is left out.
   static List<DeviceLogDeparted> listFromJson(Object? raw) => [
     if (raw is List)
       for (final d in raw) ?DeviceLogDeparted.fromJson(d),
   ];
-}
-
-/// A device taken out of the account after this app joined it — the same JSON as the daemon's
-/// `device_key_removed` frame (cli deviceLogSyncer.ts `DeviceRemovalNotice`).
-class DeviceRemovalNotice {
-  const DeviceRemovalNotice({
-    required this.pub,
-    required this.label,
-    required this.kind,
-    required this.fingerprint,
-    required this.signer,
-    required this.signerLabel,
-    required this.signerFingerprint,
-    required this.signerPending,
-    required this.selfRemoved,
-    required this.at,
-  });
-
-  final String pub;
-  final String label;
-  final String kind;
-  final String fingerprint;
-  final String signer;
-  final String signerLabel;
-  final String signerFingerprint;
-
-  /// The signer is itself a new device nobody has looked at.
-  final bool signerPending;
-
-  /// The device removed itself (signed out).
-  final bool selfRemoved;
-  final int at;
-
-  /// This removal, its signer new here or not by now ([signerPending]).
-  DeviceRemovalNotice withSignerPending(bool pending) => DeviceRemovalNotice(
-    pub: pub,
-    label: label,
-    kind: kind,
-    fingerprint: fingerprint,
-    signer: signer,
-    signerLabel: signerLabel,
-    signerFingerprint: signerFingerprint,
-    signerPending: pending,
-    selfRemoved: selfRemoved,
-    at: at,
-  );
-
-  Map<String, Object?> toJson() => {
-    'pub': pub,
-    'label': label,
-    'kind': kind,
-    'fingerprint': fingerprint,
-    'signer': signer,
-    'signerLabel': signerLabel,
-    'signerFingerprint': signerFingerprint,
-    'signerPending': signerPending,
-    'selfRemoved': selfRemoved,
-    'at': at,
-  };
-
-  static DeviceRemovalNotice? fromJson(Object? raw) {
-    if (raw is! Map) return null;
-    final pub = raw['pub'],
-        label = raw['label'],
-        kind = raw['kind'],
-        fp = raw['fingerprint'];
-    final signer = raw['signer'],
-        signerLabel = raw['signerLabel'],
-        signerFp = raw['signerFingerprint'];
-    if (pub is! String ||
-        label is! String ||
-        kind is! String ||
-        fp is! String) {
-      return null;
-    }
-    if (signer is! String || signerLabel is! String || signerFp is! String) {
-      return null;
-    }
-    return DeviceRemovalNotice(
-      pub: pub,
-      label: label,
-      kind: kind,
-      fingerprint: fp,
-      signer: signer,
-      signerLabel: signerLabel,
-      signerFingerprint: signerFp,
-      signerPending: raw['signerPending'] == true,
-      selfRemoved: raw['selfRemoved'] == true,
-      at: raw['at'] is int ? raw['at'] as int : 0,
-    );
-  }
 }
 
 class DevLogHistoryBy {
@@ -297,9 +230,52 @@ class DevLogHistoryRow {
 }
 
 class DeviceLogHistory {
-  const DeviceLogHistory({required this.rows, required this.complete});
+  const DeviceLogHistory({
+    required this.rows,
+    required this.complete,
+    this.red = const {},
+  });
+
+  /// [rows] with the removals held here: [byNew], which are [red], and the devices that [left] before
+  /// anyone looked. One that [rows] do not say (offline, or held back) is a row of its own, on top.
+  factory DeviceLogHistory.flagged(
+    List<DevLogHistoryRow> rows, {
+    required bool complete,
+    required List<DeviceLogDeparted> byNew,
+    List<DeviceLogDeparted> left = const [],
+  }) {
+    final red = <DevLogHistoryRow>{};
+    final unsaid = <DevLogHistoryRow>[];
+    for (final d in byNew) {
+      var row = rows
+          .where(
+            (r) =>
+                r.op == 'removed' && r.pub == d.pub && r.by?.pub == d.removedBy,
+          )
+          .firstOrNull;
+      if (row == null) {
+        row = d.row(pending: left.any((l) => l.pub == d.pub));
+        unsaid.add(row);
+      }
+      red.add(row);
+    }
+    for (final d in left) {
+      final said = [...unsaid, ...rows].any(
+        (r) => r.pub == d.pub && (r.op == 'removed' || r.op == 'signedOut'),
+      );
+      if (!said) unsaid.add(d.row(pending: true));
+    }
+    return DeviceLogHistory(
+      rows: [...unsaid, ...rows],
+      complete: complete,
+      red: red,
+    );
+  }
 
   final List<DevLogHistoryRow> rows;
+
+  /// Those of [rows] that say a new device nobody had looked at took another one out, until "Got it".
+  final Set<DevLogHistoryRow> red;
 
   /// false when only part of the log could be read (offline).
   final bool complete;
@@ -406,51 +382,6 @@ List<DevLogHistoryRow> devLogHistory(
 }
 
 String _name(String label) => label.trim().isEmpty ? 'A device' : label.trim();
-
-/// How the apps word a [DeviceRemovalNotice], so the band and the notification say the same thing.
-extension DeviceRemovalCopy on DeviceRemovalNotice {
-  /// Removed by a new device nobody has looked at (a signed-out device is never red: it is its own act).
-  bool get red => signerPending && !selfRemoved;
-
-  String get title => selfRemoved
-      ? 'Device signed out'
-      : red
-      ? 'Removed by a new device'
-      : 'Device removed';
-
-  String get sentence {
-    final name = _name(label);
-    if (selfRemoved) return '$name signed out of your account.';
-    final signerName = signerLabel.trim().isEmpty
-        ? 'another device'
-        : signerLabel.trim();
-    if (!red) return '$name was removed from your account by $signerName.';
-    final groups = signerFingerprint
-        .split('·')
-        .take(2)
-        .where((g) => g.isNotEmpty)
-        .join('·');
-    final short = groups.isEmpty ? '' : ' · $groups…';
-    return '$name was removed from your account by a new device you haven’t looked at ($signerName$short).';
-  }
-}
-
-/// How the apps word a [DeviceLogDeparted]: "`label` joined your account and left before you looked."
-/// and, unless it signed itself out or nothing took it out (a review of the list), who took it out: " Removed by `signer`." With [red] — the signer is
-/// itself a device nobody has looked at — the sentence says so too, not the colour alone.
-extension DeviceDepartedCopy on DeviceLogDeparted {
-  String sentence({required bool red}) {
-    final head =
-        '${_name(label)} joined your account and left before you looked.';
-    if (selfRemoved || removedBy.isEmpty || removedBy == pub) return head;
-    final signer = removedByLabel.trim().isEmpty
-        ? 'another device'
-        : removedByLabel.trim();
-    return red
-        ? '$head Removed by $signer, a new device you haven’t looked at.'
-        : '$head Removed by $signer.';
-  }
-}
 
 /// What the row says happened, in words: `iPad added`, `Old Mac renamed to Mac`, `iPad removed by Mac`.
 /// A signer with no known name is "another device".

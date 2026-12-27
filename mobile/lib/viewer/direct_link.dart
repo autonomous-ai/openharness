@@ -176,6 +176,7 @@ class DirectLink implements PeerLinkClient {
       socket: socket,
       devlog: await log?.gossip(),
       suspended: log?.suspendedPubs,
+      removed: log?.removedPubs,
       onDevlog: log?.heard,
     );
   }

@@ -372,6 +372,9 @@ Real Codex on a stand-in model, 2026-12-25, in Plan mode: `low-three-*` a questi
 long ones (Codex adds `None of the above` to each), `low-command-*` a command's approval, asked at 80x24, the pane then resized.
 `-last-`: the cursor on the last row. Its footer's `option 1/5` is the total, drawn with nothing hidden too. An approval says
 nothing: at 42x12 its No is gone.
+`low-four-page-*` and `low-long-page-*`: a question the pane draws in pages (`alt+pgdn`), its first and second page, and
+the second with the list scrolled to the third answer and to the last. 2026-12-26.
+
 `low-again-long-*`, `low-command-row-*` and `low-command-rows-*`: commands of made-up words, some numbered, their
 approval's `don't ask again` row as long as the command; `down` once or twice in the last two kinds. A lone `↑` or `↓` stands where
 rows are hidden, if there is room for it; `-touch*`: nor is there for the blank row over the answers.

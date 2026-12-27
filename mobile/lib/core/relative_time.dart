@@ -1,6 +1,14 @@
 /// A device seen this recently reads as "active now" rather than "5 minutes ago".
 const activeNowWithin = Duration(minutes: 5);
 
+/// The time [ms] of an entry of the device log, or of a session. Whoever signs an entry gives it any time:
+/// one past what a [DateTime] holds is the last it does.
+DateTime signedTime(int ms) {
+  // A day short of the end, for the time zone.
+  const most = 8640000000000000 - 86400000;
+  return DateTime.fromMillisecondsSinceEpoch(ms.clamp(-most, most));
+}
+
 const _months = [
   'Jan',
   'Feb',

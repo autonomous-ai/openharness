@@ -1,0 +1,33 @@
+[38;5;75m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m/tmp/garden
+
+[0m  [1m[38;5;211mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+[2m• [0mModel changed to stub-model medium for Plan mode.
+
+
+[1;2m[38;5;255m[48;5;237m› [0m[38;5;255m[48;5;237mDO:request_user_input {"questions":
+[39m[49m                                                                             
+[48;5;236m                                                                                
+  [2mQuestion 1/1 (1 unanswered) · page 1/2 (alt+pgup/alt+pgdn)[0m[48;5;236m                    
+  [38;5;75mThe garden club meets on Saturday and wants one answer about the tomatoes   [39m  
+  [38;5;75mbefore then. Last spring they stood behind the apple trees, where the deer  [39m  
+  [38;5;75mate most of them, and the summer before they stood on the porch, where the  [39m  
+  [38;5;75mpots dried out by noon. This year there are twenty young plants, two long   [39m  
+  [38;5;75mhoses, one ladder and three people who can come by in the evening. The      [39m  
+  [38;5;75msouth wall is to be painted in the first week of June, the greenhouse has a [39m  
+  [38;5;75mbroken window on its north side, and the open field has no water of its own.[39m  
+                                                                                
+  [1m[38;5;232m[48;5;75m› 1. Along the south wall, next to the old shed      [0m[38;5;232m[48;5;75mMost sun of all the[1m    [0m[48;5;236m  
+  [1m[38;5;232m[48;5;75m     (Recommended)                                   [0m[38;5;232m[48;5;75mbeds, and close to the[1m [0m[48;5;236m  
+  [1m[38;5;232m[48;5;75m                                                     [0m[38;5;232m[48;5;75mwater, but the wall is[1m [0m[48;5;236m  
+  [1m[38;5;232m[48;5;75m                                                     [0m[38;5;232m[48;5;75mto be painted in the[1m   [0m[48;5;236m  
+  [1m[38;5;232m[48;5;75m                                                     [0m[38;5;232m[48;5;75mfirst week of June.[1m    [0m[48;5;236m  
+    2. In the greenhouse, on the long shelf by the     [2mWarm and dry, and safe[0m[48;5;236m   
+       door                                            [2mfrom the birds, but[0m[48;5;236m      
+                                                       [2msomebody has to open[0m[48;5;236m     
+                                                       [2mthe windows each[0m[48;5;236m         
+                                                       [2mmorning.[0m[48;5;236m                 
+                                                                                
+  [2moption 1/5 | [0;1m[38;5;255m[48;5;236mtab[0m[38;5;247m[48;5;236m to add notes[2m[39m | [0;1m[38;5;255m[48;5;236menter[0m[38;5;247m[48;5;236m to submit answer[2m[39m | [0;1m[38;5;255m[48;5;236mesc[0m[38;5;247m[48;5;236m to interrupt[39m

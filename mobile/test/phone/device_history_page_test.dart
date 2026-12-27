@@ -81,11 +81,9 @@ void main() {
     expect(find.text('My iPhone added (this device)'), findsOneWidget);
     expect(find.text('New'), findsOneWidget);
     expect(find.byKey(const Key('device-history-incomplete')), findsNothing);
-    final top = tester.getTopLeft(
-      find.byKey(const ValueKey('device-history-5')),
-    );
+    final top = tester.getTopLeft(find.text('iPad added'));
     final bottom = tester.getTopLeft(
-      find.byKey(const ValueKey('device-history-1')),
+      find.text('My iPhone added (this device)'),
     );
     expect(top.dy, lessThan(bottom.dy));
   });
@@ -155,7 +153,7 @@ void main() {
     await tester.pumpAndSettle();
     final page = tester.widget<DeviceDetailPage>(find.byType(DeviceDetailPage));
     expect(page.row.member.pub, ipadPub);
-    expect(page.isNew, isTrue);
+    expect(page.row.pending, isTrue);
   });
 
   testWidgets('offline and empty: only "Older history needs a connection", '

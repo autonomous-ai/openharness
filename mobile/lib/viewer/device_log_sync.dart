@@ -9,13 +9,7 @@ import 'device_log.dart';
 import 'group_sync.dart';
 import 'viewer_key_store.dart';
 
-export 'device_history.dart'
-    show
-        DeviceDepartedCopy,
-        DeviceLogDeparted,
-        DeviceRemovalCopy,
-        DeviceRemovalNotice,
-        historySentence;
+export 'device_history.dart' show DeviceLogDeparted, historySentence;
 
 /// The account's device key log, on a device with no harness CLI — the viewer's half of
 /// cli/src/lib/e2ee/deviceLogSyncer.ts.
@@ -115,8 +109,7 @@ class _File {
     this.owner,
     this.joining = false,
     this.departed = const [],
-    this.removed = const [],
-    this.removedOver = 0,
+    this.removedByNew = const [],
     this.confirmed = const {},
   });
 
@@ -162,10 +155,9 @@ class _File {
   /// New keys removed before anyone looked (oldest first, at most [_departedKept]).
   List<DeviceLogDeparted> departed;
 
-  /// Removals told here that nobody has seen yet, oldest first, at most [_departedKept]. [removedOver]:
-  /// how many more were pushed out unseen.
-  List<DeviceRemovalNotice> removed;
-  int removedOver;
+  /// Keys taken out by one that was itself new here, until someone saw it (oldest first, at most
+  /// [_departedKept]).
+  List<DeviceLogDeparted> removedByNew;
 
   /// New keys another trusted device confirmed, by pub: "Confirmed on <label>". Only ever the reason a
   /// key left [pending]; it trusts nothing.
@@ -202,12 +194,8 @@ class _File {
         for (final d in departed.skip(max(0, departed.length - _departedKept)))
           d.toJson(),
       ],
-    if (removed.isNotEmpty)
-      'removed': [
-        for (final r in removed.skip(max(0, removed.length - _departedKept)))
-          r.toJson(),
-      ],
-    if (removedOver > 0) 'removedOver': removedOver,
+    if (removedByNew.isNotEmpty)
+      'removedByNew': [for (final d in removedByNew) d.toJson()],
     if (confirmed.isNotEmpty)
       'confirmed': {for (final e in confirmed.entries) e.key: e.value.toJson()},
   };
@@ -218,6 +206,35 @@ class _File {
         if (e.key is String)
           e.key as String: ?DeviceLogConfirmed.fromJson(e.value),
   };
+
+  /// As builds before this one kept them, with every other removal.
+  static List<DeviceLogDeparted> _removedBefore(Object? raw) => [
+    if (raw is List)
+      for (final r in raw)
+        if (r case {
+          'pub': final String pub,
+          'label': final String label,
+          'kind': final String kind,
+          'fingerprint': final String fingerprint,
+          'signer': final String signer,
+          'signerLabel': final String signerLabel,
+          'signerPending': true,
+          'selfRemoved': false,
+          'at': final int at,
+        })
+          DeviceLogDeparted(
+            pub: pub,
+            label: label,
+            kind: kind,
+            machineId: '',
+            fingerprint: fingerprint,
+            addedAt: 0,
+            removedAt: at,
+            removedBy: signer,
+            removedByLabel: signerLabel,
+            selfRemoved: false,
+          ),
+  ];
 
   static List<String> _strings(Object? raw) => raw is List
       ? [
@@ -258,15 +275,10 @@ class _File {
           : null,
       joining: raw['joining'] == true,
       departed: DeviceLogDeparted.listFromJson(raw['departed']),
-      removed: raw['removed'] is List
-          ? (raw['removed'] as List)
-                .map(DeviceRemovalNotice.fromJson)
-                .whereType<DeviceRemovalNotice>()
-                .toList()
-          : [],
-      removedOver: raw['removedOver'] is int && (raw['removedOver'] as int) > 0
-          ? raw['removedOver'] as int
-          : 0,
+      removedByNew: [
+        ..._removedBefore(raw['removed']),
+        ...DeviceLogDeparted.listFromJson(raw['removedByNew']),
+      ],
       confirmed: _confirmed(raw['confirmed']),
     );
   }
@@ -274,7 +286,7 @@ class _File {
 
 const _recentKept = 64;
 
-/// How many departed keys, and how many unseen removals, are kept ([_File.departed], [_File.removed]);
+/// How many are kept of [_File.departed] and of [_File.removedByNew];
 /// the oldest goes first.
 const _departedKept = 32;
 
@@ -331,8 +343,6 @@ class DeviceLogListing {
     this.baseline = const [],
     this.baselineSeen = true,
     this.departed = const [],
-    this.removed = const [],
-    this.removedOver = 0,
     this.registerError,
   });
 
@@ -366,11 +376,6 @@ class DeviceLogListing {
   /// New keys removed before anyone marked them as seen (oldest first): flagged until [ViewerDeviceLog.dismiss]
   /// names them (`pub`, or `pubs`) or clears every one.
   final List<DeviceLogDeparted> departed;
-
-  /// Removals told here that nobody has seen yet (oldest first), each red while its signer is new,
-  /// until [ViewerDeviceLog.seeRemoval] names it. [removedOver]: how many more were pushed out unseen.
-  final List<DeviceRemovalNotice> removed;
-  final int removedOver;
 
   /// Why the backend last refused to put this app's key into the log (`TOO_MANY`, …), until a
   /// register lands; null when it never did (a lost race or no answer is not a refusal).
@@ -418,7 +423,6 @@ int? devLogDivergence(DevLogState state, Object? theirs) {
 /// listener may well read the log again (and signing out waits on the app).
 class _Effects {
   final announce = <DevLogMember>[];
-  final removed = <DeviceRemovalNotice>[];
   bool signOut = false;
   bool changed = false;
 }
@@ -467,7 +471,6 @@ class ViewerDeviceLog {
     this.fetchAcks,
     this.postAck,
     this.onAnnounce,
-    this.onRemoved,
     this.onSignedOut,
     this.onChanged,
     int Function()? now,
@@ -490,9 +493,6 @@ class ViewerDeviceLog {
 
   /// A key joined the account after this app did: "New device: X".
   final void Function(DevLogMember member)? onAnnounce;
-
-  /// A device was taken out of the account after this app joined it (not by this app).
-  final void Function(DeviceRemovalNotice notice)? onRemoved;
 
   /// This app's own key was removed from the account: it is signed out.
   final Future<void> Function()? onSignedOut;
@@ -746,9 +746,6 @@ class ViewerDeviceLog {
     for (final m in e.announce) {
       onAnnounce?.call(m);
     }
-    for (final n in e.removed) {
-      onRemoved?.call(n);
-    }
     if (e.signOut) await _signOut();
     if (e.changed) onChanged?.call();
   }
@@ -921,7 +918,7 @@ class ViewerDeviceLog {
     if (changed) await keys.writeDeviceLogArchive(all);
   }
 
-  /// [gone], just taken out by [e], kept flagged: it was new here and nobody had looked at it yet.
+  /// [gone], just taken out by [e], kept flagged: one of the two was new here and nobody had looked at it.
   DeviceLogDeparted _departedOf(
     DevLogMember gone,
     DevLogEntry e,
@@ -939,69 +936,30 @@ class ViewerDeviceLog {
     selfRemoved: e.signer == gone.pub,
   );
 
-  /// [prev] plus [more] (a key once, at its newest), the oldest dropped past [_departedKept]. A key that
-  /// signed one of [removals] goes last: its mark is what keeps that removal red.
+  /// Whether [e] took out a key that was new here ([pending]).
+  static bool _leftUnseen(
+    DevLogEntry e,
+    Iterable<String> pending,
+    String selfPub,
+  ) => pending.contains(e.pub) && e.pub != selfPub;
+
+  /// Whether a key new here ([pending]) took another one out with [e]. Who is new when it is read
+  /// decides, never the time or the place an entry gives itself.
+  static bool _byNew(DevLogEntry e, Iterable<String> pending) =>
+      e.signer != e.pub && pending.contains(e.signer);
+
+  /// [prev] plus [more] (a key once, at its newest), the oldest dropped past [_departedKept].
   List<DeviceLogDeparted> _withDeparted(
     List<DeviceLogDeparted> prev,
     List<DeviceLogDeparted> more,
-    Iterable<DeviceRemovalNotice> removals,
   ) {
-    if (more.isEmpty) return prev;
     final pubs = {for (final d in more) d.pub};
     final all = [
       for (final d in prev)
         if (!pubs.contains(d.pub)) d,
       ...more,
     ];
-    final over = all.length - _departedKept;
-    if (over <= 0) return all;
-    final signers = {
-      for (final r in removals)
-        if (!r.selfRemoved) r.signer,
-    };
-    final out = [
-      ...all.where((d) => !signers.contains(d.pub)),
-      ...all.where((d) => signers.contains(d.pub)),
-    ].take(over).toSet();
-    return [
-      for (final d in all)
-        if (!out.contains(d)) d,
-    ];
-  }
-
-  /// [file]'s unseen removals plus [more] (a key once, at its newest). Past [_departedKept] the first
-  /// out is one its departed band tells (it signed itself out), then a neutral one, a red one last,
-  /// each the oldest of its kind. Only those no other band tells are counted in [_File.removedOver].
-  void _keepRemoved(_File file, List<DeviceRemovalNotice> more) {
-    if (more.isEmpty) return;
-    final pubs = {for (final n in more) n.pub};
-    final all = [
-      for (final r in file.removed)
-        if (!pubs.contains(r.pub)) r,
-      ...more,
-    ];
-    final over = all.length - _departedKept;
-    if (over <= 0) {
-      file.removed = all;
-      return;
-    }
-    final departed = {for (final d in file.departed) d.pub};
-    final pending = {...file.pending, ...departed};
-    bool ghost(DeviceRemovalNotice r) =>
-        r.selfRemoved && departed.contains(r.pub);
-    bool red(DeviceRemovalNotice r) =>
-        !r.selfRemoved && pending.contains(r.signer);
-    final out = [
-      ...all.where(ghost),
-      ...all.where((r) => !ghost(r) && !red(r)),
-      ...all.where((r) => !ghost(r) && red(r)),
-    ].take(over).toSet();
-    file
-      ..removed = [
-        for (final r in all)
-          if (!out.contains(r)) r,
-      ]
-      ..removedOver = file.removedOver + out.where((r) => !ghost(r)).length;
+    return all.sublist(max(0, all.length - _departedKept));
   }
 
   /// The kept log of [acct], left in the archive; null when there is none.
@@ -1012,23 +970,40 @@ class ViewerDeviceLog {
 
   /// What a review ([rebaseline]) takes out that was new here and never looked at: a key pending in
   /// [base] that the reviewed list does not keep — and a key the list added and removed again at
-  /// entries this app never verified (while it was frozen) — stays flagged as departed.
-  List<DeviceLogDeparted> _reviewDeparted(
+  /// entries this app never verified (while it was frozen) — stays flagged as departed. And what a key
+  /// that is new here took out at such an entry.
+  ({List<DeviceLogDeparted> left, List<DeviceLogDeparted> byNew})
+  _reviewDeparted(
     _File base,
     DevLogState next,
     List<DevLogEntry> parsed,
     List<DevLogMember> removed,
+    List<DevLogMember> news,
     String selfPub,
     Set<String> pre,
   ) {
     final verified = base.state;
-    if (verified == null) return [];
+    if (verified == null) return (left: [], byNew: []);
+    bool unread(DevLogEntry e) =>
+        e.seq > verified.hashes.length ||
+        verified.hashes[e.seq - 1] != devLogHash(e);
+    final newHere = {...base.pending, for (final m in news) m.pub};
+    final readLoose = {for (final e in base.looseRemoved) e.sig};
+    final byNew = <DeviceLogDeparted>[];
     final known = <String, ({String label, String kind})>{};
     final adds = <String, DevLogEntry>{};
     final out = <String, DeviceLogDeparted>{};
     for (final e in [...parsed]..sort((a, b) => a.seq.compareTo(b.seq))) {
       if (e.op == 'add') {
-        if (!known.containsKey(e.pub)) adds[e.pub] = e; // added (not renamed)
+        if (!known.containsKey(e.pub)) {
+          adds[e.pub] = e; // added (not renamed)
+          // One active here is new only while it is pending, wherever the list has it now.
+          if (unread(e) &&
+              verified.active[e.pub] == null &&
+              e.pub != selfPub &&
+              !pre.contains(e.pub))
+            newHere.add(e.pub);
+        }
         known[e.pub] = (label: e.label, kind: e.kind);
         continue;
       }
@@ -1036,27 +1011,21 @@ class ViewerDeviceLog {
       final add = adds[e.pub];
       final label = known[e.pub]?.label;
       known.remove(e.pub);
-      if (e.pub == selfPub || next.active[e.pub] != null) continue;
-      // Added at an entry this app never verified, and gone again before it could see it.
-      final unseen =
-          was == null &&
-          add != null &&
-          (add.seq > verified.hashes.length ||
-              verified.hashes[add.seq - 1] != devLogHash(add)) &&
-          !pre.contains(e.pub);
-      if ((was != null && base.pending.contains(e.pub)) || unseen) {
-        final member =
-            was ??
-            DevLogMember(
-              pub: e.pub,
-              kind: add!.kind,
-              machineId: add.machineId,
-              label: label ?? add.label,
-              addedAt: add.at,
-              seq: add.seq,
-            );
-        out[e.pub] = _departedOf(member, e, known[e.signer]?.label ?? '');
-      }
+      final member =
+          was ??
+          DevLogMember(
+            pub: e.pub,
+            kind: add!.kind,
+            machineId: add.machineId,
+            label: label ?? add.label,
+            addedAt: add.at,
+            seq: add.seq,
+          );
+      final went = _departedOf(member, e, known[e.signer]?.label ?? '');
+      if (unread(e) && !readLoose.contains(e.sig) && _byNew(e, newHere))
+        byNew.add(went);
+      if (next.active[e.pub] == null && _leftUnseen(e, newHere, selfPub))
+        out[e.pub] = went;
     }
     // Pending here, and not on the reviewed list at all (a branch the backend no longer serves).
     for (final m in removed) {
@@ -1077,7 +1046,7 @@ class ViewerDeviceLog {
         selfRemoved: false,
       );
     }
-    return [...out.values];
+    return (left: [...out.values], byNew: byNew);
   }
 
   /// Every key a fork suspended in another account's kept log: no other account's log brings it back.
@@ -1345,37 +1314,6 @@ class ViewerDeviceLog {
     for (final m in state.active.values) m.pub: (label: m.label, kind: m.kind),
   };
 
-  /// The notice for a `remove`, or null when there is nothing to say: this app's own removal, its own
-  /// key, or a removal from before it joined. [known] says what each key was called, and what kind it
-  /// was, BEFORE this removal — the remove entry's own label and kind are the signer's to pick, so they
-  /// are never what the person is told.
-  DeviceRemovalNotice? _removalNotice(
-    DevLogEntry e,
-    int joinedSeq,
-    String selfPub,
-    List<String> pending,
-    Map<String, ({String label, String kind})> known,
-  ) {
-    if (e.op != 'remove' ||
-        e.seq <= joinedSeq ||
-        e.pub == selfPub ||
-        e.signer == selfPub)
-      return null;
-    final was = known[e.pub];
-    return DeviceRemovalNotice(
-      pub: e.pub,
-      label: was?.label ?? e.label,
-      kind: was?.kind ?? e.kind,
-      fingerprint: fingerprint(b64d(e.pub)),
-      signer: e.signer,
-      signerLabel: known[e.signer]?.label ?? '',
-      signerFingerprint: fingerprint(b64d(e.signer)),
-      signerPending: pending.contains(e.signer),
-      selfRemoved: e.signer == e.pub,
-      at: _now(),
-    );
-  }
-
   /// The entries a peer handed over that this app lacks, applied under the lock — judged against the
   /// head the file has by then, which a refresh may have moved since the peer was heard.
   Future<bool> _acceptFromPeer(List<Object?> entries) async {
@@ -1437,19 +1375,18 @@ class ViewerDeviceLog {
     final pendingNow = [...file.pending, for (final m in news) m.pub];
     // Walk the entries in order: a removal is described by what the key was called when it was removed.
     final known = _knownOf(file.state!);
-    final notices = <DeviceRemovalNotice>[];
     final gone = {for (final m in applied.removed) m.pub: m};
-    final departed = <DeviceLogDeparted>[];
+    final departed = <DeviceLogDeparted>[], byNew = <DeviceLogDeparted>[];
     for (final e in [...parsed]..sort((a, b) => a.seq.compareTo(b.seq))) {
       if (e.op == 'add') {
         known[e.pub] = (label: e.label, kind: e.kind);
       } else {
-        final n = _removalNotice(e, joinedSeq, selfPub, pendingNow, known);
-        if (n != null) notices.add(n);
-        // A new key nobody looked at, gone again (even within this page): it stays flagged.
         final member = gone[e.pub];
-        if (member != null && pendingNow.contains(e.pub) && e.pub != selfPub) {
-          departed.add(_departedOf(member, e, known[e.signer]?.label ?? ''));
+        if (member != null) {
+          final went = _departedOf(member, e, known[e.signer]?.label ?? '');
+          // A new key nobody looked at, gone again (even within this page): it stays flagged.
+          if (_leftUnseen(e, pendingNow, selfPub)) departed.add(went);
+          if (_byNew(e, pendingNow)) byNew.add(went);
         }
         known.remove(e.pub);
       }
@@ -1473,11 +1410,8 @@ class ViewerDeviceLog {
         for (final m in toAnnounce) m.pub,
       ], applied.state)
       ..suspended = _prune(file.suspended, applied.state)
-      ..departed = _withDeparted(file.departed, departed, [
-        ...file.removed,
-        ...notices,
-      ]);
-    _keepRemoved(file, notices);
+      ..departed = _withDeparted(file.departed, departed)
+      ..removedByNew = _withDeparted(file.removedByNew, byNew);
     file.confirmed = _keptConfirmed(file.confirmed, applied.state);
     await _carrySuspensionsIn(file);
     await _write(file);
@@ -1490,7 +1424,6 @@ class ViewerDeviceLog {
       await _drop(m);
     }
     effects.announce.addAll(toAnnounce);
-    effects.removed.addAll(notices);
     if (applied.state.removed.contains(selfPub) && !_signingInAgain)
       effects.signOut = true;
     effects.changed = true;
@@ -1508,7 +1441,7 @@ class ViewerDeviceLog {
   }
 
   /// Pin every machine the log adds, and put it in the trust group this app swaps with machines, so
-  /// a machine that predates the log hears of it too. A removal the group made first stands.
+  /// a machine that predates the log hears of it too. A removal made here first stands.
   Future<void> _trust(List<DevLogMember> members) async {
     final selfPub = await _selfPub();
     final stored = GroupRoster.parse(await keys.groupRoster());
@@ -1550,7 +1483,7 @@ class ViewerDeviceLog {
       if (current != null && b64e(current.pub) == m.pub) continue;
       await keys.pin(m.machineId, b64d(m.pub), label: m.label);
     }
-    // A removal the group made before the log existed must not be undone by the log. Not awaited:
+    // A removal the log has not taken yet (made here offline, say) is asked again. Not awaited:
     // this runs inside a read of the log, and a removal reads the log again when it lands — waiting
     // for it here would wait for this very read to finish.
     final state = (await _read()).state;
@@ -1578,6 +1511,32 @@ class ViewerDeviceLog {
     }
   }
 
+  /// Forgets that [pubs] were taken out, or [_trust] would sign their removal as this app's own.
+  Future<void> _bringBack(Set<String> pubs) async {
+    if (pubs.isEmpty) return;
+    final stored = GroupRoster.parse(await keys.groupRoster());
+    await keys.writeGroupRoster(
+      GroupRoster(stored.members, [
+        for (final t in stored.removed)
+          if (!pubs.contains(t.pub)) t,
+      ]).toJson(),
+    );
+  }
+
+  /// The entries at the start of [entries] that go on from [state]'s head, each from the one before it.
+  /// From a machine only these count: any other was not made for this log as it stands.
+  List<Object?> _continuing(DevLogState state, List<Object?> entries) {
+    final run = <Object?>[];
+    var head = state.head;
+    for (final raw in entries) {
+      final e = DevLogEntry.parse(raw);
+      if (e == null || e.seq != head.seq + 1 || e.prev != head.hash) break;
+      run.add(raw);
+      head = DevLogHead(e.seq, devLogHash(e));
+    }
+    return run;
+  }
+
   /// While frozen, a removal still counts — if a key this app trusts signed it. A key a fork suspended
   /// is not trusted here, so what it signs does not count either.
   /// Under the lock.
@@ -1589,16 +1548,15 @@ class ViewerDeviceLog {
     final state = file.state;
     if (state == null) return;
     final selfPub = await _selfPub();
-    final joinedSeq = file.joinedSeq ?? 0;
     final suspended = file.suspended.toSet();
     final known = _knownOf(state);
     final loose = <DevLogEntry>[];
-    final notices = <DeviceRemovalNotice>[];
-    final departed = <DeviceLogDeparted>[];
+    final departed = <DeviceLogDeparted>[], byNew = <DeviceLogDeparted>[];
     for (final raw in entries) {
       final e = DevLogEntry.parse(raw);
       if (e == null ||
           e.op != 'remove' ||
+          e.acct != state.acct ||
           state.active[e.signer] == null ||
           suspended.contains(e.signer))
         continue;
@@ -1606,28 +1564,23 @@ class ViewerDeviceLog {
       if (target == null) continue;
       if (!await verifySignature(b64d(e.signer), devLogMessage(e), b64d(e.sig)))
         continue;
-      final notice = _removalNotice(e, joinedSeq, selfPub, file.pending, known);
-      if (file.pending.contains(e.pub) && e.pub != selfPub)
-        departed.add(_departedOf(target, e, known[e.signer]?.label ?? ''));
+      final went = _departedOf(target, e, known[e.signer]?.label ?? '');
+      if (_leftUnseen(e, file.pending, selfPub)) departed.add(went);
+      if (_byNew(e, file.pending)) byNew.add(went);
       state.active.remove(e.pub);
       state.removed.add(e.pub);
       await _drop(target);
       loose.add(e);
-      if (notice != null) notices.add(notice);
     }
     if (loose.isEmpty) return;
     file
       ..looseRemoved = [...file.looseRemoved, ...loose]
+      ..removedByNew = _withDeparted(file.removedByNew, byNew)
       ..pending = _prune(file.pending, state)
       ..announced = _prune(file.announced, state)
       ..suspended = _prune(file.suspended, state)
-      ..departed = _withDeparted(file.departed, departed, [
-        ...file.removed,
-        ...notices,
-      ]);
-    _keepRemoved(file, notices);
+      ..departed = _withDeparted(file.departed, departed);
     await _write(file);
-    effects.removed.addAll(notices);
     effects.changed = true;
   }
 
@@ -1781,6 +1734,12 @@ class ViewerDeviceLog {
           if (next.active[m.pub] == null) m,
       ];
       if (confirm) {
+        // Taken out by the list before, and in this one: back by the review. A Remove pressed here that
+        // has not landed is in no list, and goes on.
+        final back = {
+          for (final pub in base.state?.removed ?? const <String>[])
+            if (next.active.containsKey(pub)) pub,
+        };
         final selfPub = await _selfPub();
         final pre = base.preLog.toSet();
         // Every key the review let in is new here — however the preview and this read differ — unless
@@ -1802,6 +1761,7 @@ class ViewerDeviceLog {
           next,
           parsed,
           removed,
+          news,
           selfPub,
           pre,
         );
@@ -1834,7 +1794,8 @@ class ViewerDeviceLog {
           ..looseRemoved = []
           ..joining = false
           ..reviewedSeq = next.head.seq
-          ..departed = _withDeparted(base.departed, departed, base.removed)
+          ..departed = _withDeparted(base.departed, departed.left)
+          ..removedByNew = _withDeparted(base.removedByNew, departed.byNew)
           ..owner = await _localOwner() ?? base.owner;
         await _carrySuspensionsIn(base);
         // Live first, then out of the archive: a crash in between leaves it in both, never in neither.
@@ -1845,6 +1806,7 @@ class ViewerDeviceLog {
           if (all.remove(next.acct) != null)
             await keys.writeDeviceLogArchive(all);
         }
+        await _bringBack(back);
         await _trust(next.active.values.toList());
         for (final m in removed) {
           await _drop(m);
@@ -1898,6 +1860,7 @@ class ViewerDeviceLog {
       return _suspendAfterFork(raw);
     }
     if (relation == 'behind') {
+      final effects = _Effects();
       final tail = raw['tail'];
       final missing = tail is List
           ? [
@@ -1910,6 +1873,16 @@ class ViewerDeviceLog {
       if (file.frozen != null ||
           (missing.isNotEmpty && !await _acceptFromPeer(missing))) {
         await _suspendAfterFork(raw);
+        await _locked(() async {
+          final file = await _marksIn();
+          if (file.frozen != null)
+            await _looseRemovalsIn(
+              file,
+              _continuing(file.state!, missing),
+              effects,
+            );
+        });
+        await _fire(effects);
       }
       unawaited(refresh());
     }
@@ -1959,6 +1932,10 @@ class ViewerDeviceLog {
     ...await _archivedSuspended(),
   };
 
+  /// Every key this account's log has taken out.
+  Future<Set<String>> removedPubs() async =>
+      (await _read()).state?.removed.toSet() ?? const {};
+
   /// Mark new devices as seen: the ones in [pubs] (what a window displayed), one ([pub]), or every one
   /// (neither). The "already on your account" list is [seeBaseline]. Persisted, so it holds across
   /// restarts. A key a fork suspended stays flagged when it is only part of a list that was looked at;
@@ -1993,7 +1970,8 @@ class ViewerDeviceLog {
       ];
       file.departed = [
         for (final d in file.departed)
-          if (named && !gone.contains(d.pub)) d,
+          // One that left while its page was open: "It's mine" there is not its "Got it".
+          if (confirm || (named && !gone.contains(d.pub))) d,
       ];
       final lifting = pub != null && file.suspended.contains(pub) ? pub : null;
       if (lifting != null) {
@@ -2049,16 +2027,21 @@ class ViewerDeviceLog {
     }
   }
 
-  /// The removal of [pub] was seen (its band closed): it is not told again, here or after a restart.
-  Future<void> seeRemoval(String pub) => _change((file) {
-    file.removed = [
-      for (final r in file.removed)
-        if (r.pub != pub) r,
-    ];
-  });
+  /// [pub] left, and that was seen. Never takes "new" off a key that is still on the account.
+  Future<void> seeLeft(String pub) => _change(
+    (file) => file.departed = [
+      for (final d in file.departed)
+        if (d.pub != pub) d,
+    ],
+  );
 
-  /// The count of removals pushed out unseen was seen (its band closed).
-  Future<void> seeRemovedOver() => _change((file) => file.removedOver = 0);
+  /// "Got it" on a removal by a new key ([DeviceLogHistory.red]): seen, also after a restart.
+  Future<void> seeRemoval(String pub) => _change(
+    (file) => file.removedByNew = [
+      for (final d in file.removedByNew)
+        if (d.pub != pub) d,
+    ],
+  );
 
   /// The "Already on your account" list was acknowledged: the first read is over, whatever comes after
   /// is news — or a backend that stalls that read could add a key to a list nobody looks at again.
@@ -2160,17 +2143,24 @@ class ViewerDeviceLog {
             for (final e in file.recent)
               if (e.seq > from) e,
           ];
-    return DeviceLogHistory(
-      rows: devLogHistory(
-        entries,
-        selfPub: await _selfPub(),
-        joinedSeq: file.joinedSeq,
-        // A key that joined and left before anyone looked is still new, in its rows too.
-        pending: [...file.pending, for (final d in file.departed) d.pub],
-        active: state.active,
-        loose: file.looseRemoved,
-      ),
+    final left = [
+      for (final d in file.departed)
+        if (state.active[d.pub] == null) d,
+    ];
+    final rows = devLogHistory(
+      entries,
+      selfPub: await _selfPub(),
+      joinedSeq: file.joinedSeq,
+      // A key that joined and left before anyone looked is still new, in its rows too.
+      pending: [...file.pending, for (final d in left) d.pub],
+      active: state.active,
+      loose: file.looseRemoved,
+    );
+    return DeviceLogHistory.flagged(
+      rows,
       complete: complete,
+      byNew: file.removedByNew,
+      left: left,
     );
   }
 
@@ -2210,14 +2200,6 @@ class ViewerDeviceLog {
       ],
       baselineSeen: file.baselineSeen,
       departed: file.departed,
-      removed: [
-        for (final r in file.removed)
-          r.withSignerPending(
-            file.pending.contains(r.signer) ||
-                file.departed.any((d) => d.pub == r.signer),
-          ),
-      ],
-      removedOver: file.removedOver,
       registerError: _registerError,
     );
   }

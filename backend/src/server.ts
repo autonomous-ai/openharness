@@ -25,7 +25,7 @@ import { startLastHour } from './lib/lastHour.js'
 import { WORKER_INDEX } from './lib/instance.js'
 import { startTurnCredentialRefresh } from './lib/turnCredentials.js'
 import { closeBus, pub, redisCount, redisSsoProfileStore } from './lib/bus.js'
-import { prisma, prismaSecondary } from './lib/prisma.js'
+import { pingDatabase, prisma, prismaPing, prismaSecondary } from './lib/prisma.js'
 import { backendReadinessChecks, createReadiness, drainBeforeClosing, processDrain } from './lib/readiness.js'
 import { startMemoryStats } from './lib/memoryStats.js'
 import { useSharedSsoProfileStore } from './lib/ssoAuth.js'
@@ -214,7 +214,7 @@ async function start(): Promise<void> {
 
   // Mongo always; Redis where one is configured. Each answers within 1 s or counts as down (lib/readiness.ts).
   const readiness = createReadiness(backendReadinessChecks(process.env, {
-    mongo: () => prisma.$runCommandRaw({ ping: 1 }),
+    mongo: pingDatabase,
     redis: () => pub.ping(),
   }))
   await registerControlRoutes(app, { daemons: DAEMONS, count: redisCount, readiness })
@@ -266,7 +266,7 @@ async function start(): Promise<void> {
       stopRelayStats()
       stopPodRoutes()
       // The database stays connected through the drain, for the requests still being served (lib/prisma.ts).
-      await Promise.allSettled([prisma.$disconnect(), ...prismaSecondary === prisma ? [] : [prismaSecondary.$disconnect()], closeBus()])
+      await Promise.allSettled([prisma.$disconnect(), prismaPing.$disconnect(), ...prismaSecondary === prisma ? [] : [prismaSecondary.$disconnect()], closeBus()])
       process.exit(exitCode)
     } catch (err) {
       logger.error('Error during shutdown', err)

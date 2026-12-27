@@ -9,18 +9,16 @@ DeviceLogRow? selfRow(List<DeviceLogRow> rows) {
   return null;
 }
 
-/// The rows under the "This device" card: the new devices (those in [newPubs]) first, newest first,
+/// The rows under the "This device" card: the new devices first, newest first,
 /// then the rest by last activity ([seen], `{pub: ms}`), falling back to when they were added. Ties
 /// keep log order — `List.sort` is not stable, so the index breaks them.
 List<DeviceLogRow> orderDeviceRows(
   List<DeviceLogRow> rows,
   Map<String, int> seen,
-  Set<String> newPubs,
 ) {
   final listed = [
     for (var i = 0; i < rows.length; i++)
-      if (!rows[i].self)
-        (index: i, row: rows[i], isNew: newPubs.contains(rows[i].member.pub)),
+      if (!rows[i].self) (index: i, row: rows[i], isNew: rows[i].pending),
   ];
   int when(({int index, DeviceLogRow row, bool isNew}) r) => r.isNew
       ? r.row.member.addedAt
@@ -56,10 +54,8 @@ String deviceDetailLine(
 }) {
   final what = row.member.kind == 'machine' ? 'Computer' : 'App';
   final when = activityPhrase(
-    lastSeen: seenMs == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(seenMs),
-    addedAt: DateTime.fromMillisecondsSinceEpoch(row.member.addedAt),
+    lastSeen: seenMs == null ? null : signedTime(seenMs),
+    addedAt: signedTime(row.member.addedAt),
     now: now,
   );
   final tail = sameName && row.fingerprint.isNotEmpty

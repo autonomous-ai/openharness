@@ -2376,8 +2376,6 @@ class AppNotifier extends ChangeNotifier {
     _bootStatusMessage = null;
     status = AppStatus.authenticated;
     notifyListeners();
-    // What the device log announced while the app was still starting up (see [_whenSignedIn]).
-    _flushDeviceNotices(revision);
     // The device log is joined NOW, not after the machine list or the profile: a read of it that
     // landed first (a push, a reconnect) would judge a just-signed-in phone by the old sign-in's
     // file, and the log has to know the sign-in is fresh before anything waits.
@@ -2906,18 +2904,11 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Forget every device notice of the account that just left (banner, removals), and make a read of
+  /// Forget the new devices of the account that just left, and make a read of
   /// its `pending` that is still in flight drop its result: the next sign-in may be another account's.
   void _clearDeviceNotices() {
     _pendingSyncGen++;
-    _startupDeviceNotices.clear();
     newDevices.clear();
-    departedDevices.clear();
-    deviceRemovals.clear();
-    deviceRemovalsOver = 0;
-    _failedDismissals.clear();
-    _failedRemovalCloses.clear();
-    _failedOverClose = false;
     _deviceListFrozen = false;
     _deviceListTooMany = false;
   }
@@ -4217,97 +4208,39 @@ class AppNotifier extends ChangeNotifier {
   int? _deviceLogRegistered;
   int? _deviceLogBegun;
 
-  /// What the device log announced (a new device, a removal) while the app was still starting up:
-  /// the band waits for [_flushDeviceNotices], so a read that lands before the
-  /// app is `authenticated` is not lost. Each carries the sign-in it belongs to; only a signed-out
-  /// app drops them.
-  final List<({int revision, void Function() run})> _startupDeviceNotices = [];
-
-  /// Run [notice] now when the app is signed in; park it while it is still starting up; drop it
-  /// when signed out (an in-flight read of the account that just left must not raise anything).
-  void _whenSignedIn(void Function() notice) {
-    if (_disposed || status == AppStatus.unauthenticated) return;
-    if (status == AppStatus.bootstrapping) {
-      _startupDeviceNotices.add((revision: _authRevision, run: notice));
-      return;
-    }
-    notice();
-  }
-
-  void _flushDeviceNotices(int revision) {
-    final parked = [..._startupDeviceNotices];
-    _startupDeviceNotices.clear();
-    for (final p in parked) {
-      // Another sign-in began meanwhile: these are the previous account's.
-      if (p.revision != revision || !_authWorkCurrent(revision)) continue;
-      p.run();
-    }
-    // The replay put keys on the banner as they were when they were read; the log may have moved
-    // on since (dismissed, removed): the banner is what the log holds now.
-    if (parked.isNotEmpty) unawaited(_syncPendingDevices());
-  }
-
-  /// Devices that joined the account and this phone had never trusted, not yet dismissed. Rebuilt
+  /// Devices that joined the account and this phone had never trusted, until It's mine. Read
   /// from the log's persisted `pending` ([_syncPendingDevices]), so a restart does not lose them.
   final List<DevLogMember> newDevices = [];
 
   /// Computers this phone was waiting for when they joined the account — the onboarding's "On your
-  /// computer, go to" — and so already named on its screen ("MacBook Pro is ready."). The device
-  /// log's "New device" for one of them is what the person just did: confirmed as theirs, with no
-  /// banner and no notice ([welcomeMachine]). Cleared with the session.
+  /// computer, go to" — and so already named on its screen ("MacBook Pro is ready."). One of them being
+  /// new is what the person just did: confirmed as theirs ([welcomeMachine]). Cleared with the session.
   final Set<String> welcomedMachines = {};
 
-  /// [machineId] joined while this phone waited for it: see [welcomedMachines]. A "New device" for
-  /// it the log already announced goes too.
+  /// [machineId] joined while this phone waited for it: see [welcomedMachines]. One the log already
+  /// announced is confirmed too, which its own list says.
   void welcomeMachine(String machineId) {
-    if (!welcomedMachines.add(machineId)) return;
-    for (final device in [...newDevices]) {
-      if (device.kind == 'machine' && device.machineId == machineId) {
-        dismissNewDevice(device.pub);
+    if (welcomedMachines.add(machineId)) unawaited(_confirmWelcomed(machineId));
+  }
+
+  Future<void> _confirmWelcomed(String machineId) async {
+    for (final r in (await deviceListing()).members) {
+      if (r.pending &&
+          r.member.kind == 'machine' &&
+          r.member.machineId == machineId &&
+          welcomedMachines.contains(machineId)) {
+        dismissNewDevice(r.member.pub);
       }
     }
   }
 
-  /// Which of [newDevices] a fork suspended (not trusted here until the list is reviewed), as of the
-  /// last read of the log. "Mine" on the banner cannot lift that, so for these it opens the device's
-  /// page, which says why.
-  final Set<String> _suspendedNew = {};
-
-  bool newDeviceSuspended(String pub) => _suspendedNew.contains(pub);
-
-  /// Devices taken out of the account by another device, until their band is closed: the log's
-  /// persisted unseen removals ([DeviceLogListing.removed]), so a restart does not lose them.
-  final List<DeviceRemovalNotice> deviceRemovals = [];
-
-  /// How many more removals than [deviceRemovals] holds were never seen: the band counts them too.
-  int deviceRemovalsOver = 0;
-
-  /// Devices that joined and left the account before anyone here looked, until "Got it" (read from
-  /// the log's persisted `departed`, so a restart does not lose them), oldest first.
-  final List<DeviceLogDeparted> departedDevices = [];
-
-  /// The key that removed [d] is itself a device nobody looked at (still new, or itself gone before
-  /// anyone looked) — the alarming case. A device that signed itself out is never red.
-  bool departedRed(DeviceLogDeparted d) =>
-      !d.selfRemoved &&
-      d.removedBy.isNotEmpty &&
-      (newDevices.any((n) => n.pub == d.removedBy) ||
-          departedDevices.any((o) => o.pub == d.removedBy));
-
-  /// "Got it" on a device that left before it was looked at: saved, so the banner does not come back.
-  void dismissDeparted(String pub) {
-    _pendingSyncGen++;
-    departedDevices.removeWhere((d) => d.pub == pub);
-    // A "signed out" notice for the same key is the same ghost: the banner leaves it out while the
-    // departed mark is up, so this "Got it" is its dismissal too (it must not surface afterwards, nor
-    // after a restart).
-    if (deviceRemovals.any((r) => r.pub == pub && r.selfRemoved)) {
-      unawaited(_seeRemovalInLog(pub));
+  /// "Got it" on a device that left before it was looked at. Saved.
+  Future<void> dismissDeparted(String pub) async {
+    try {
+      await _deviceLog?.seeLeft(pub);
+    } catch (error) {
+      debugPrint('devices: could not save the dismissal: $error');
     }
-    deviceRemovals.removeWhere((r) => r.pub == pub && r.selfRemoved);
-    unawaited(_dismissInLog(pubs: [pub]));
-    devicesRevision++;
-    notifyListeners();
   }
 
   /// Bumped whenever the account's devices may have changed; the Devices page re-reads on it.
@@ -4337,10 +4270,6 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Devices this phone dismissed whose write to the log failed: the banner must not bring them back
-  /// on the next read of `pending`. Gone with the sign-in, or when the key is announced afresh.
-  final Set<String> _failedDismissals = {};
-
   /// [confirm]: "It's mine" for the one device named — the account's other devices are told too, and
   /// stop showing it as new.
   Future<void> _dismissInLog({
@@ -4354,7 +4283,6 @@ class AppNotifier extends ChangeNotifier {
       await log.dismiss(pub: pub, pubs: pubs, confirm: confirm);
     } catch (error) {
       debugPrint('devices: could not save the dismissal: $error');
-      _failedDismissals.addAll([...?pubs, ?pub]);
     }
   }
 
@@ -4374,23 +4302,12 @@ class AppNotifier extends ChangeNotifier {
       fetchAcks: (since) => api.deviceAcks(since),
       postAck: (ack) => api.postDeviceAck(ack),
       label: () => phoneClientDescriptor().name,
-      // The log saves "announced" before it calls back, so a call that found the app still starting
-      // up and was dropped would never be made again: [_whenSignedIn] parks it instead. Only a
-      // signed-out app (an in-flight read of the account that just left) drops one.
-      onAnnounce: (m) => _whenSignedIn(() {
-        _failedDismissals.remove(m.pub);
-        if (newDevices.any((d) => d.pub == m.pub)) return;
-        // The computer the onboarding was waiting for: the person is looking at its name already.
+      // The computer the onboarding was waiting for: the person is looking at its name already.
+      onAnnounce: (m) {
         if (m.kind == 'machine' && welcomedMachines.contains(m.machineId)) {
-          _pendingSyncGen++;
-          unawaited(_dismissInLog(pubs: [m.pub], confirm: true));
-          return;
+          dismissNewDevice(m.pub);
         }
-        newDevices.add(m);
-        devicesRevision++;
-        if (!_disposed) notifyListeners();
-      }),
-      onRemoved: (n) => _whenSignedIn(() => announceDeviceRemoval(n)),
+      },
       onSignedOut: () async {
         // Sign out first: it takes this phone's key out of the log, which needs the key it is about.
         // After a Sign out by hand this is that sign-out reading its own removal back — nothing to
@@ -4469,7 +4386,7 @@ class AppNotifier extends ChangeNotifier {
       // Whether the sign-in is fresh was told the log already ([_beginDeviceLogSignIn]).
       await log
           .register()
-          // Then what is still pending from before (a restart) comes back as the banner.
+          // Then what is still new from before (a restart).
           .whenComplete(_syncPendingDevices)
           .timeout(_deviceTrustSettleCap);
     } catch (_) {
@@ -4532,65 +4449,19 @@ class AppNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A device was taken out of the account (not by this phone): say so, once. A removal by a new
-  /// device nobody looked at is the alarming one; its band opens that signer, the rest open the list.
-  void announceDeviceRemoval(DeviceRemovalNotice n) {
-    if (deviceRemovals.any((r) => r.pub == n.pub)) return;
-    // A read of the log under way may predate it: the next one has it.
-    _pendingSyncGen++;
-    _failedRemovalCloses.remove(n.pub);
-    deviceRemovals.add(n);
-    devicesRevision++;
-    if (!_disposed) notifyListeners();
-  }
-
-  /// Its band closed: seen, and saved so, so the band does not come back after a restart. Only the
-  /// removal. The same event may also be kept by the log as "left before you looked" (the departed
-  /// band, which has its own "Got it"): a removal closed here never clears it.
-  void dismissDeviceRemoval(String pub) {
-    _pendingSyncGen++;
-    deviceRemovals.removeWhere((r) => r.pub == pub);
-    unawaited(_seeRemovalInLog(pub));
-    notifyListeners();
-  }
-
-  /// The band of the removals pushed out unseen closed ([deviceRemovalsOver]): saved, as a removal's.
-  void dismissDeviceRemovalsOver() {
-    _pendingSyncGen++;
-    deviceRemovalsOver = 0;
-    unawaited(() async {
-      try {
-        await _deviceLog?.seeRemovedOver();
-      } catch (error) {
-        debugPrint('devices: could not save the closed count: $error');
-        _failedOverClose = true;
-      }
-    }());
-    notifyListeners();
-  }
-
-  /// Removals closed here whose save failed: the next read of the log must not bring their band back.
-  /// A set of their own, so another band of the same key is left as the file has it.
-  final Set<String> _failedRemovalCloses = {};
-  bool _failedOverClose = false;
-
-  Future<void> _seeRemovalInLog(String pub) async {
-    final log = _deviceLog;
-    if (log == null) return;
+  /// "Got it" on a removal by a new device ([DeviceLogHistory.red]). Saved.
+  Future<void> dismissDeviceRemoval(String pub) async {
     try {
-      await log.seeRemoval(pub);
+      await _deviceLog?.seeRemoval(pub);
     } catch (error) {
       debugPrint('devices: could not save the closed removal: $error');
-      _failedRemovalCloses.add(pub);
     }
   }
 
-  /// Bumped by every read of `pending` and every local dismissal: a read that started before either
-  /// is stale and must not put dismissed devices back on the banner.
+  /// Bumped by every read of `pending`: only the latest one started may write.
   int _pendingSyncGen = 0;
 
-  /// Rebuild [newDevices] from the log's persisted `pending`, oldest first: what survived a restart,
-  /// and what another path (a `group_sync`, a dismiss) changed.
+  /// Read [newDevices] from the log's persisted `pending`, oldest first.
   Future<void> _syncPendingDevices() async {
     final log = _deviceLog;
     if (log == null) return;
@@ -4613,53 +4484,18 @@ class AppNotifier extends ChangeNotifier {
     _deviceListFrozen = frozen;
     _deviceListTooMany = tooMany;
     final pending = listing.pending.toSet();
-    _suspendedNew
-      ..clear()
-      ..addAll([
-        for (final r in listing.members)
-          if (r.suspended) r.member.pub,
-      ]);
     final next = [
       for (final r in listing.members)
-        if (pending.contains(r.member.pub) &&
-            !r.self &&
-            !_failedDismissals.contains(r.member.pub))
-          r.member,
+        if (pending.contains(r.member.pub) && !r.self) r.member,
     ]..sort((a, b) => a.seq.compareTo(b.seq));
-    final nextDeparted = [
-      for (final d in listing.departed)
-        if (!_failedDismissals.contains(d.pub)) d,
-    ];
     final same = listEquals(
       [for (final m in next) m.pub],
       [for (final m in newDevices) m.pub],
     );
-    final sameDeparted = listEquals(
-      [for (final d in nextDeparted) d.pub],
-      [for (final d in departedDevices) d.pub],
-    );
-    final nextRemoved = [
-      for (final r in listing.removed)
-        if (!_failedRemovalCloses.contains(r.pub)) r,
-    ];
-    final nextOver = _failedOverClose ? 0 : listing.removedOver;
-    final sameRemoved =
-        listEquals(
-          [for (final r in nextRemoved) (r.pub, r.red)],
-          [for (final r in deviceRemovals) (r.pub, r.red)],
-        ) &&
-        nextOver == deviceRemovalsOver;
-    if (same && sameDeparted && sameRemoved && !frozenChanged) return;
+    if (same && !frozenChanged) return;
     newDevices
       ..clear()
       ..addAll(next);
-    departedDevices
-      ..clear()
-      ..addAll(nextDeparted);
-    deviceRemovals
-      ..clear()
-      ..addAll(nextRemoved);
-    deviceRemovalsOver = nextOver;
     notifyListeners();
   }
 
@@ -4708,59 +4544,13 @@ class AppNotifier extends ChangeNotifier {
     unawaited(log.ensureRegistered());
   }
 
-  /// The devices list was opened: every device announced so far has been seen — the banner's, and
-  /// [pending], what the list itself read from the log (after a restart, before the banner is rebuilt
-  /// from it). Persisted, so the banner does not come back.
-  ///
-  /// [shown] is the banner's set as it was when the list was read: pass it when the page awaited
-  /// anything in between, or a device announced meanwhile — never shown — would be dismissed unseen.
-  /// Without it, the banner as it is now.
-  void seenNewDevices({
-    Iterable<String> pending = const [],
-    Iterable<String>? shown,
-  }) {
-    final bannerPubs = (shown ?? newDevices.map((d) => d.pub)).toList();
-    if (bannerPubs.isEmpty && pending.isEmpty) return;
-    // Exactly what was shown, never "all": a device added since (and not yet shown) stays pending.
-    // And a device that left before anyone looked is cleared by its own "Got it" only: opening the
-    // list is not that.
-    final departed = {for (final d in departedDevices) d.pub};
-    final marked = {
-      ...pending,
-      ...bannerPubs,
-    }.where((p) => !departed.contains(p)).toList();
-    // Nothing marked: a read of `pending` under way (the one a startup replay starts, which takes a
-    // departed key's stale "New device" down) is not stale — let it land.
-    if (marked.isEmpty) return;
-    // A read of `pending` already under way predates this: it must not put them back.
-    _pendingSyncGen++;
-    unawaited(_dismissInLog(pubs: marked));
-    final before = newDevices.length;
-    newDevices.removeWhere((d) => marked.contains(d.pub));
-    if (newDevices.length != before) notifyListeners();
-  }
-
-  /// "It's mine" on [pub]. Only the device's own page, which shows why a key is Suspended, passes
-  /// [liftSuspension]: that is the person vouching for it. Anywhere else the key stays suspended —
-  /// the banner never said so. Either way the account's other devices are told, and stop showing it as
-  /// new (opening the list, [seenNewDevices], tells nobody).
-  void dismissNewDevice(String pub, {bool liftSuspension = false}) {
-    newDevices.removeWhere((d) => d.pub == pub);
-    // A key that joined and left before anyone looked: a "New device" for it is a stale replay, and its
-    // flag is cleared by its own "Got it" only ([dismissDeparted]) — "It's mine" here takes the banner
-    // down and marks nothing.
-    if (departedDevices.any((d) => d.pub == pub)) {
-      notifyListeners();
-      return;
-    }
-    _pendingSyncGen++;
-    unawaited(
-      liftSuspension
-          ? _dismissInLog(pub: pub, confirm: true)
-          : _dismissInLog(pubs: [pub], confirm: true),
-    );
-    notifyListeners();
-  }
+  /// "It's mine" on [pub]: saved, and the account's other devices are told. Only the device's own page,
+  /// which shows why a key is Suspended, passes [liftSuspension]: that is the person vouching for it.
+  void dismissNewDevice(String pub, {bool liftSuspension = false}) => unawaited(
+    liftSuspension
+        ? _dismissInLog(pub: pub, confirm: true)
+        : _dismissInLog(pubs: [pub], confirm: true),
+  );
 
   /// "Got it" on the Devices page's "Already on your account" list: persisted, shown once.
   Future<void> seeDeviceBaseline() async {
@@ -4781,7 +4571,8 @@ class AppNotifier extends ChangeNotifier {
   Future<String?> removeDevice(String pub) async {
     final log = _deviceLog;
     final error = log == null ? 'UNAVAILABLE' : await log.remove(pub);
-    if (error == null) newDevices.removeWhere((d) => d.pub == pub);
+    // One that was new did not leave before anyone looked: the person took it out.
+    if (error == null) await dismissDeparted(pub);
     devicesRevision++;
     notifyListeners();
     return error;
@@ -4973,7 +4764,7 @@ class AppNotifier extends ChangeNotifier {
     try {
       final label = phoneClientDescriptor().name;
       final outcome = await sync(machineId, label: label);
-      await _afterGroupSync(outcome);
+      await _afterGroupSync();
       if (!spread && outcome.pinned.isEmpty) return;
       for (final other in [...machineStates.keys]) {
         if (other == machineId || machineStates[other]?.nodeOnline == false) {
@@ -4981,29 +4772,18 @@ class AppNotifier extends ChangeNotifier {
         }
         if (await viewer.keys.peer(other) == null) continue;
         _groupSyncedAt[other] = DateTime.now();
-        await _afterGroupSync(await sync(other, label: label));
+        await sync(other, label: label);
+        await _afterGroupSync();
       }
     } catch (_) {
       _groupSyncedAt.remove(machineId);
     }
   }
 
-  /// What a roster swap changed, applied to the machines on screen: a machine the group removed wants
-  /// its password again; a machine waiting for one that the group has now vouched for is dialed.
-  Future<void> _afterGroupSync(GroupSyncOutcome outcome) async {
+  /// After a roster swap: a machine waiting for its password that the group has now vouched for is
+  /// dialed.
+  Future<void> _afterGroupSync() async {
     var changed = false;
-    for (final id in outcome.unpinned) {
-      final machine = machineStates[id];
-      if (machine == null || machine.needsLink) continue;
-      machine.needsLink = true;
-      machine.agentLoadStatus = AgentLoadStatus.needsLink;
-      await _pool?.closeMachine(id);
-      _markSessionsUnreachable(
-        machine,
-        'This machine left your group. Enter its password to reconnect.',
-      );
-      changed = true;
-    }
     for (final machine in [...machineStates.values]) {
       if (!machine.needsLink) continue;
       final id = machine.machine.machineId;
