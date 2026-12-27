@@ -192,6 +192,13 @@ class RunTest(unittest.TestCase):
         self.assertIn("new failure: test/a_test.dart::works", text)
         self.assertLess(text.index("Actual: 2"), text.index("no sh here"))
 
+    def test_a_failure_without_a_text_says_that_its_process_ended(self):
+        # The suite writes no error for a test whose process went away, and its own output shows it as passed.
+        code, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "error")], texts={0: "no sh here"})
+        self.assertEqual(code, 1)
+        self.assertEqual("\n".join(said).count(baseline.NO_TEXT), 1)
+        self.assertIn(baseline.NO_TEXT, said[said.index("NEW FAILURE: test/a_test.dart::works") + 1])
+
     def test_a_long_failure_is_cut_and_never_a_command_to_the_runner(self):
         failure = "\n".join(["::set-output name=a::b", "##[error]x", "y" * 5000] + ["more"] * 5000)
         code, said = self.suite([("test/a_test.dart", "works", "error")], texts={0: failure})

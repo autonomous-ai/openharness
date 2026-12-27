@@ -197,6 +197,8 @@ def show(results, file, out=print):
 
 # What `run` shows: a line of a test's text, the lines of one test, the lines of all; a line of `check`, its lines.
 TEXT_WIDTH, TEXT_LINES, ALL_LINES, CHECK_WIDTH, CHECK_LINES = 300, 40, 1500, 1000, 200
+# A test whose process went away: the suite writes no error for it, and its own output shows it as passed.
+NO_TEXT = "no error was written: the test's process ended first"
 
 
 def plain(text, width=TEXT_WIDTH):
@@ -256,7 +258,7 @@ def failure_texts(results):
             test = tests[event["testID"]]
             name = "(loading)" if test.get("name", "").startswith("loading ") else test.get("name", "")
             failing.append((f"{suites.get(test.get('suiteID'), '?')}::{name}", event["testID"]))
-    return [(key, [line for line in said.get(test, []) if line.strip()]) for key, test in failing]
+    return [(key, [line for line in said.get(test, []) if line.strip()] or [NO_TEXT]) for key, test in failing]
 
 
 def show_failures(results, recorded, out):
