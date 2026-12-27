@@ -320,33 +320,41 @@ Future<GroupSyncOutcome> syncTrustGroup({
     final theirs = GroupMember.tryParse(reply['self']);
     final gone = await removed?.call() ?? const <String>{};
     final known = await keys.machineKeys();
-    final phones = {
-      for (final m in local.members)
-        if (!m.isMachine) m.pub,
-    };
+    // As the roster is now: the log just heard can have taken a key out of it.
+    final suspendedNow = await suspended?.call() ?? const <String>{};
+    final now = await _seeded(
+      keys,
+      selfPub,
+      suspendedNow,
+      gone,
+      await named?.call() ?? const {},
+    );
+    final here = {for (final m in now.members) m.pub: m};
+    final held = theirs == null ? null : here[theirs.pub];
     // The machine may describe only itself, as the key this phone dialed and verified.
     final members = [
       for (final m in incoming.members)
         if (!gone.contains(m.pub) &&
             _known(m, known) &&
-            !(m.isMachine && phones.contains(m.pub)))
+            _sameAs(here[m.pub], m, known))
           m,
       if (theirs != null &&
           !gone.contains(theirs.pub) &&
           theirs.machineId == machineId &&
           theirs.pub == b64e(pin.pub))
-        theirs,
+        // Its own word on which computer it is comes after what the roster has.
+        held == null || held.machineId == machineId
+            ? theirs
+            : GroupMember(
+                pub: theirs.pub,
+                kind: theirs.kind,
+                label: theirs.label,
+                at: max(theirs.at, held.at + 1),
+                machineId: machineId,
+              ),
     ];
-    // As the roster is now: the log just heard can have taken a key out of it.
-    final suspendedNow = await suspended?.call() ?? const <String>{};
     final merged = mergeGroupRoster(
-      await _seeded(
-        keys,
-        selfPub,
-        suspendedNow,
-        gone,
-        await named?.call() ?? const {},
-      ),
+      now,
       GroupRoster(members, const []),
       selfPub,
     );
@@ -364,6 +372,12 @@ bool _known(GroupMember m, MachineKeys known) => switch (m.machineId) {
   null => !known.isComputers(m.pub),
   final id => known.takes(id, m.pub),
 };
+
+/// Whether [m] calls its key what it is here: as the roster has it ([held]), else as the keys do.
+bool _sameAs(GroupMember? held, GroupMember m, MachineKeys known) =>
+    held != null
+    ? held.machineId == m.machineId
+    : m.machineId == null || !known.isOthers(m.pub, m.machineId!);
 
 /// This phone's roster, with every machine it has pinned folded in — how a machine this phone linked
 /// by password reaches the rest of the group, and how links made before the group existed join it.

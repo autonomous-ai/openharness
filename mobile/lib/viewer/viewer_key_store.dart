@@ -69,8 +69,8 @@ class MachineKeys {
   bool isComputers(String pub) =>
       pinned.containsValue(pub) || former.values.any((was) => was.pub == pub);
 
-  /// The most keys kept of computers that are gone. Those not let go are all kept: past this many, a
-  /// computer new here is only the person's to link.
+  /// The most keys kept of computers that are gone. Those not let go are all kept: from this many on, a
+  /// computer new here is only the person's to link, or the log's to name while one let go is among them.
   static const formerKept = 256;
 
   /// Whether [pub] may be [machineId]'s key with no link by the person: the computer is new here, it
@@ -80,13 +80,21 @@ class MachineKeys {
     return switch (former[machineId]) {
       null =>
         (fromLog || pinned.containsValue(pub) || !isComputers(pub)) &&
-            former.entries
-                    .where((e) => !e.value.letGo && !pinned.containsKey(e.key))
-                    .length <
-                formerKept,
+            !_formerFull(fromLog),
       final was => was.letGo ? fromLog : was.pub == pub,
     };
   }
+
+  /// Whether a computer not among [former] may be one that was forgotten: with [formerKept] there, those
+  /// linked again too. The log may name one while any of them is let go.
+  bool _formerFull(bool fromLog) =>
+      former.values.where((was) => !fromLog || !was.letGo).length >= formerKept;
+
+  /// Whether [pub] is, or was, another computer's key here and not [machineId]'s.
+  bool isOthers(String pub, String machineId) =>
+      isComputers(pub) &&
+      pinned[machineId] != pub &&
+      former[machineId]?.pub != pub;
 }
 
 /// This device's E2EE identity and the machines it has linked — what the harness CLI keeps under

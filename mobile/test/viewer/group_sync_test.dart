@@ -379,16 +379,13 @@ void main() {
             for (final m in GroupRoster.parse(await keys.groupRoster()).members)
               m.pub: m.machineId,
           };
-          // It can be there under another id; the link it has stays.
-          expect(after[linked], another ? '0' * 32 : 'a' * 32);
+          // Only a computer itself says that it has another id, as on the computer (groupSyncer.ts `known`).
+          expect(after[linked], 'a' * 32);
           expect(b64e((await keys.peer('a' * 32))!.pub), linked);
           expect(after, isNot(contains(unlinked)));
           expect((after.containsKey(phone), after[phone]), (true, null));
           expect(after[fresh], another ? '3' * 32 : null);
-          expect(
-            outcome.pinned.toSet(),
-            another ? {'0' * 32, '3' * 32} : isEmpty,
-          );
+          expect(outcome.pinned.toSet(), another ? {'3' * 32} : isEmpty);
         },
       );
     }

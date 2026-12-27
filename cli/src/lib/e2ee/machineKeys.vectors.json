@@ -1,0 +1,24 @@
+{
+  "cases": [
+    {"name": "a new computer", "pinned": {}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": true},
+    {"name": "a linked computer under its own id", "pinned": {"a": "k1"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": "a"}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": true},
+    {"name": "a linked computer under another key", "pinned": {"a": "k1"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": "a"}, "says": {"key": "k2", "id": "a"}, "from": "another", "taken": false},
+    {"name": "a linked computer under another id", "pinned": {"a": "k1"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": "a"}, "says": {"key": "k1", "id": "b"}, "from": "another", "taken": false},
+    {"name": "a linked computer not on the list, under another id", "pinned": {"a": "k1"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {}, "says": {"key": "k1", "id": "b"}, "from": "another", "taken": false},
+    {"name": "one linked before, under another id", "pinned": {}, "former": {"a": {"key": "k1", "letGo": false}}, "gone": {"held": 0, "letGo": 0}, "roster": {}, "says": {"key": "k1", "id": "b"}, "from": "another", "taken": false},
+    {"name": "one let go, under another id", "pinned": {}, "former": {"a": {"key": "k1", "letGo": true}}, "gone": {"held": 0, "letGo": 0}, "roster": {}, "says": {"key": "k1", "id": "b"}, "from": "another", "taken": false},
+    {"name": "one on the list and not linked, under another id", "pinned": {}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": "a"}, "says": {"key": "k1", "id": "b"}, "from": "another", "taken": false},
+    {"name": "a phone as a computer", "pinned": {}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": null}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": false},
+    {"name": "a linked computer as a phone", "pinned": {"a": "k1"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": "a"}, "says": {"key": "k1", "id": null}, "from": "another", "taken": false},
+    {"name": "a computer under the id it has now", "pinned": {"a": "k0"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k0": "a"}, "says": {"key": "k0", "id": "b"}, "from": "itself", "taken": true},
+    {"name": "one under two ids, by the one before", "pinned": {"a": "k1", "b": "k1"}, "former": {}, "gone": {"held": 0, "letGo": 0}, "roster": {"k1": "b"}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": false},
+    {"name": "a new computer, 255 let go", "pinned": {}, "former": {}, "gone": {"held": 0, "letGo": 255}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": true},
+    {"name": "a new computer, 256 let go", "pinned": {}, "former": {}, "gone": {"held": 0, "letGo": 256}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": false},
+    {"name": "a new computer the log names, 256 let go", "pinned": {}, "former": {}, "gone": {"held": 0, "letGo": 256}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "log", "taken": true},
+    {"name": "a new computer, 255 kept and one let go", "pinned": {}, "former": {}, "gone": {"held": 255, "letGo": 1}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": false},
+    {"name": "a new computer the log names, 255 kept and one let go", "pinned": {}, "former": {}, "gone": {"held": 255, "letGo": 1}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "log", "taken": true},
+    {"name": "a new computer the log names, 256 kept", "pinned": {}, "former": {}, "gone": {"held": 256, "letGo": 0}, "roster": {}, "says": {"key": "k1", "id": "a"}, "from": "log", "taken": false},
+    {"name": "a new computer, 255 let go and one linked again", "pinned": {"b": "k2"}, "former": {"b": {"key": "k2", "letGo": false}}, "gone": {"held": 0, "letGo": 255}, "roster": {"k2": "b"}, "says": {"key": "k1", "id": "a"}, "from": "another", "taken": false},
+    {"name": "a new computer the log names, 255 kept and one linked again", "pinned": {"b": "k2"}, "former": {"b": {"key": "k2", "letGo": false}}, "gone": {"held": 255, "letGo": 0}, "roster": {"k2": "b"}, "says": {"key": "k1", "id": "a"}, "from": "log", "taken": false}
+  ]
+}

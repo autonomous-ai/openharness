@@ -262,13 +262,11 @@ void main() {
       expect(await store.adopt('b', List.filled(32, 4)), isTrue);
       await store.pin('c', two);
       expect((await store.peer('c'))!.pub, two);
-      // One linked again is no longer among those gone.
-      for (var i = 0; i < 45; i++) {
+      // One linked again still counts, as on the computer.
+      for (var i = 0; i < 46; i++) {
         await store.pin('x$i', one);
       }
       expect(await store.adopt('d', List.filled(32, 3)), isFalse);
-      await store.pin('x45', one);
-      expect(await store.adopt('d', List.filled(32, 3)), isTrue);
     });
 
     test(

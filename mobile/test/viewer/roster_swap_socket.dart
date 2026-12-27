@@ -13,6 +13,7 @@ FakeRelaySocket rosterSwapSocket(
   E2eeIdentity machine,
   Map<String, Object?> Function(Map<String, dynamic> request) reply, {
   void Function(Map<String, dynamic> request)? onRequest,
+  String machineId = ms.machineId,
 }) {
   late FakeRelaySocket socket;
   ms.MachineSession? session;
@@ -20,9 +21,13 @@ FakeRelaySocket rosterSwapSocket(
     onFrame: (frame) async {
       switch (frame['type']) {
         case 'machine_select':
-          socket.emit('connected', {'machineId': ms.machineId});
+          socket.emit('connected', {'machineId': machineId});
         case 'e2e_hello':
-          session = await ms.MachineSession.answer(frame, identity: machine);
+          session = await ms.MachineSession.answer(
+            frame,
+            identity: machine,
+            id: machineId,
+          );
           socket.emit('e2e_welcome', await session!.welcome());
         case 'group_sync':
           final request = session!.openDown(frame)!;

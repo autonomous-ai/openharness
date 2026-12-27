@@ -2,7 +2,9 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { fileURLToPath } from 'url'
 import { MachineKeys, type FormerKey } from './machineKeys.js'
+import vectors from './machineKeys.vectors.json' with { type: 'json' }
 
 // ADAPTER_DATA_DIR must be set before config/env.js loads (see manager.test.ts). Every store here is
 // in memory anyway — several "machines" share this one process.
@@ -1740,5 +1742,41 @@ describe('which device a removal came from', () => {
     b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
     expect(b.syncer.teller(c.pub)).toBeUndefined()
     done()
+  })
+})
+
+// The phone's machine_keys_test.dart is held to the same file.
+describe('shared vectors: the devices on the list', () => {
+  it('the phone’s copy is byte-identical to this one', () => {
+    // Named in full: CI's planner reads this path to run this spec when the copy changes (scripts/ci-plan.py PR_READS).
+    const here = readFileSync(fileURLToPath(new URL('./machineKeys.vectors.json', import.meta.url)))
+    const copy = readFileSync(fileURLToPath(new URL('../../../../mobile/test/viewer/machineKeys.vectors.json', import.meta.url)))
+    expect(copy.equals(here), 'copy cli/src/lib/e2ee/machineKeys.vectors.json there').toBe(true)
+  })
+
+  it.each(vectors.cases)('$name', (c) => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    const f = fleet()
+    const [a, b] = [f.add('e'), f.add('f')]
+    f.link(b, a)
+    const pub = (key: string): string => key === 'k0' ? b.pub : Buffer.alloc(32, Number(key.slice(1))).toString('base64')
+    const id = (short: string): string => short.repeat(32)
+    const entry = (key: string, short: string | null, at: number) =>
+      ({ pub: pub(key), kind: short ? 'machine' : 'viewer', label: 'x', at, ...(short ? { machineId: id(short) } : {}) })
+    for (const [short, key] of Object.entries(c.pinned)) a.peers.pin(id(short), pub(key), 'x')
+    for (const [short, was] of Object.entries(c.former)) a.peers.former.set(id(short), { pub: pub(was.key), letGo: was.letGo })
+    for (let i = 0; i < c.gone.held + c.gone.letGo; i++) a.peers.former.set(`gone${i}`, { pub: `gone${i}`, letGo: i >= c.gone.held })
+    const { key, id: said } = c.says
+    if (c.from === 'log') {
+      expect(a.peers.keys().takes(id(said!), pub(key), true)).toBe(c.taken)
+    } else {
+      const store = (a.syncer as unknown as { deps: { store: InstanceType<typeof G.TrustGroupStore> } }).deps.store
+      store.write({ members: Object.entries(c.roster).map(([k, short]) => entry(k, short, 1_000)) as import('./trustGroup.js').GroupMember[], removed: [] })
+      a.syncer.handle(b.pub, c.from === 'itself' ? { self: entry(key, said, 1) } : { members: [entry(key, said, 2_000)], removed: [] })
+      const now = a.syncer.roster().members.find((m) => m.pub === pub(key))
+      expect(!!now && (now.machineId ?? null) === (said && id(said))).toBe(c.taken)
+      if (said && c.taken) expect(a.peers.get(id(said))?.pub).toBe(pub(key))
+    }
+    for (const n of f.nodes) n.syncer.stop()
   })
 })
