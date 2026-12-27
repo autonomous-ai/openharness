@@ -1,6 +1,6 @@
 # harness.autonomous.ai
 
-The Harness web app is the Flutter app in [`../desktop`](../desktop), built for the browser. This
+A shared link opens in the Flutter app in [`../desktop`](../desktop), built for the browser. This
 package is the Next.js host that serves it, the public harness community, and the routes the rest of Harness links to.
 
 It replaced the React website that lived in `autonomous-ai/autonomous-code` (`apps/web`). That app is
@@ -10,8 +10,9 @@ retired; only the host routes below were kept.
 
 | Route | What |
 |---|---|
-| `/` | Redirects (307) to `/device`, keeping the query: the Harness Device guide is the home page (owner, 2026-11-20). An `hn view` link (`/?viewer=1&machine=…&agent=…`) stays on the Flutter app's viewer |
-| `/s/:id`, `/auth/callback`, `/callback`, `/?viewer=1&…` | The Flutter app (`public/harness-web/index.html`, via `rewrites()` in `next.config.js`) |
+| `/` | Redirects (307) to autonomous.ai's Meet Harness page, keeping the query. An `hn view` link (`/?viewer=1&machine=…&agent=…`) gets a plain page that says it has moved, `public/moved/index.html` |
+| `/s/:id`, `/auth/callback`, `/callback` | The Flutter app (`public/harness-web/index.html`, via `rewrites()` in `next.config.js`): a shared link, and the sign-in it may need |
+| `/harness-web`, `/harness-web/index.html`, `/harness-web/releases/…/index.html` | Redirect (307) to `/`. The app's other files stay under `/harness-web/`, where a shared link loads them |
 | `/web` | Redirects (307) to `/` (and so to the guide), keeping the query: the workspace's address from 2026-10-13 to 2026-10-26, when the Hub was the front door |
 | `/download` (and `/install` → it) | Install page: CLI command and desktop downloads |
 | `/app` | The phone app's download code: an iPhone or iPad is redirected to the App Store and an Android device to Google Play, by user agent (`src/lib/phoneApp.ts`); anything else gets both stores |

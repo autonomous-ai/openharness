@@ -28,8 +28,24 @@ for (const [route, destination] of [
 const deviceDownload = await fetch(new URL('/device/download-macos', base), { redirect: 'manual' });
 assert.notEqual(deviceDownload.status, 307, '/device/download-macos must not follow the guide page');
 assert.ok(!(deviceDownload.headers.get('location') ?? '').includes('meet-harness'), '/device/download-macos must not go to Meet Harness');
-// `hn view` links (/?viewer=1, tui/src/viewer.rs) and the web app's other entry points serve the web app.
-for (const route of ['/?viewer=1&machine=fixture-machine&agent=fixture-agent', '/s/11111111-1111-4111-8111-111111111111', '/auth/callback?code=fixture-code&state=fixture-state', '/callback', '/harness-web']) {
+// `hn view` links (/?viewer=1, tui/src/viewer.rs) get a page of their own, and stay on this site.
+const viewerLink = '/?viewer=1&machine=fixture-machine&agent=fixture-agent';
+const moved = await fetch(new URL(viewerLink, base), { redirect: 'manual' });
+assert.equal(moved.status, 200, viewerLink);
+assert.match(moved.headers.get('content-type'), /text\/html/);
+assert.match(moved.headers.get('cache-control'), /no-store/);
+assert.equal(moved.headers.get('referrer-policy'), 'no-referrer');
+assert.equal(await moved.text(), await readFile(new URL('../public/moved/index.html', import.meta.url), 'utf8'));
+// The web app's own page, and each release's copy of it, opens nothing. Next matches in any case.
+for (const route of ['/harness-web', '/harness-web/', '/Harness-Web', '/harness-web/index.html', `${assetBase}index.html`, `${assetBase.toUpperCase().replace('/HARNESS-WEB/RELEASES/', '/harness-web/Releases/')}index.html`]) {
+  let url = new URL(route, base), response = await fetch(url, { redirect: 'manual' });
+  // A trailing slash goes first, permanently.
+  if (response.status === 308) response = await fetch(url = new URL(response.headers.get('location'), url), { redirect: 'manual' });
+  assert.equal(response.status, 307, route);
+  assert.equal(new URL(response.headers.get('location'), base).href, new URL('/', base).href, route);
+}
+// Shared links and the sign-in they need serve the web app.
+for (const route of ['/s/11111111-1111-4111-8111-111111111111', '/auth/callback?code=fixture-code&state=fixture-state', '/callback']) {
   const response = await fetch(new URL(route, base));
   assert.equal(response.status, 200, route);
   assert.match(response.headers.get('content-type'), /text\/html/);
@@ -119,4 +135,4 @@ for (const [route, destination] of [
   assert.equal(response.status, 308);
   assert.equal(response.headers.get('location'), destination);
 }
-console.log(`Harness Web ${release.version}: entry, shared-agent links, callback, assets, download and phone setup pages, the home page and /device redirects to Meet Harness, the /desktop redirect and installer redirects passed.`);
+console.log(`Harness Web ${release.version}: viewer-link page, shared-agent links, callback, assets, download and phone setup pages, the home page and /device redirects to Meet Harness, the /desktop redirect and installer redirects passed.`);
