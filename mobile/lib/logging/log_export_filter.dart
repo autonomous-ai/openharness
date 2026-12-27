@@ -149,6 +149,19 @@ final List<_Rule> _rules = [
   _rule('swarm', 'leftovers not all removed: ', _only(_types)),
   _rule('ws', r'replacing connection [\w-]{1,64} \(was ', _blank),
   _rule('ws', r'machine_select refused for [\w-]{1,64}: ', _code),
+  // The relay or the computer says a frame's type.
+  _rule(
+    'ws',
+    r'large frame · \d{1,9}KB ',
+    _only(RegExp('^$_frameType\$')),
+    after: r' · decoded off-thread in \d{1,9}ms, handled in \d{1,9}ms · [\w-]{1,8}$',
+  ),
+  _rule(
+    'p2p',
+    'late relay frame · stream=.{0,8}? (?=")',
+    _only(RegExp('^"$_frameType"\$')),
+    after: r' n=(?:\d{1,15}|null)(?: < \d{1,15})? · kept on p2p · machine=\w{1,8}$',
+  ),
   _rule('desk', r'(?:first )?read failed: ', errorForExport),
   _rule(
     'desk',
@@ -235,10 +248,8 @@ final _requestLine = RegExp(
 final _route = RegExp(r'^[a-z][a-z0-9-]{0,30}$');
 
 const _arrows = {'→', '←', '↓'};
-final _frameLine = RegExp(
-  r'^. ([a-z][a-z0-9_]{0,63})(?:$| (?=(.*)$))',
-  dotAll: true,
-);
+const _frameType = '[a-z][a-z0-9_]{0,63}';
+final _frameLine = RegExp('^. ($_frameType)(?:\$| (?=(.*)\$))', dotAll: true);
 final _field = RegExp(
   r'(?:\{|, )(id|agentId|requestId|machineId|status|state|engine|error|code|reason|launch|terminal): ([^,{}]{0,80})',
 );
