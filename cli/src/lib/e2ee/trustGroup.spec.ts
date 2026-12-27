@@ -256,3 +256,35 @@ describe('group_sync on the wire', () => {
     expect(F.encryptRpcResult('group_sync_result')).toBe(true)
   })
 })
+
+describe('which device told a removal, kept beside it', () => {
+  const file = (): string => join(process.env.ADAPTER_DATA_DIR as string, 'e2e', 'group.json')
+
+  it('holds over a restart, and is in nothing a peer is sent', () => {
+    const [self, gone, teller] = [pub(), pub(), pub()]
+    new G.TrustGroupStore().merge({ members: [], removed: [{ pub: gone, at: 5 }] }, self, teller)
+    const read = new G.TrustGroupStore().read()
+    expect(read.removed).toEqual([{ pub: gone, at: 5, teller }])
+    expect(G.wireRoster(read)).toEqual({ members: [], removed: [{ pub: gone, at: 5 }] })
+    expect(G.rosterDigest(read)).toBe(G.rosterDigest(G.wireRoster(read)))
+  })
+
+  it('is absent from a file written before it was kept, or one where it is not a key; the removal stands', () => {
+    const gone = pub()
+    mkdirSync(join(process.env.ADAPTER_DATA_DIR as string, 'e2e'), { recursive: true })
+    for (const removed of [{ pub: gone, at: 5 }, { pub: gone, at: 5, teller: 'x' }, { pub: gone, at: 5, teller: 7 }]) {
+      writeFileSync(file(), JSON.stringify({ members: [], removed: [removed] }))
+      expect(new G.TrustGroupStore().read().removed).toEqual([{ pub: gone, at: 5 }])
+    }
+  })
+
+  it('is kept in the one spelling of its key', () => {
+    const [self, gone, teller] = [pub(), pub(), pub()]
+    new G.TrustGroupStore().merge({ members: [], removed: [{ pub: gone, at: 5 }] }, self, `${teller}${'='.repeat(40)}`)
+    expect(new G.TrustGroupStore().read().removed).toEqual([{ pub: gone, at: 5, teller }])
+  })
+
+  it('is never read from a peer', () => {
+    expect(G.parseRoster({ removed: [{ pub: pub(), at: 5, teller: pub() }] }).removed[0]).not.toHaveProperty('teller')
+  })
+})

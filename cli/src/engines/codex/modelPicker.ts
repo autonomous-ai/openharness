@@ -13,6 +13,8 @@
  *     places. The controller keyed rows by their first slug-like token, so on 0.160 every lookup missed,
  *     and a name with a space did not parse at all. A row is now matched by its whole name, against the
  *     slug and the display name that Codex's own `models_cache.json` gives the target.
+ *   - 0.180 draws a space where the catalog's name has a hyphen (`GPT-6.2 Sol` for `GPT-6.2-Sol`), so the
+ *     two are held together by [sameCodexName].
  *   - Two models can share a display name (0.160's own test `model_picker_refresh_preserves_highlight`
  *     gives two the same one), and an auto preset can carry an ordinary model's name (its
  *     `model_picker_refreshes_auto_models`). A name that more than one model of the list could carry
@@ -257,8 +259,13 @@ export type CodexRowChoice =
   | { row: CodexPickerRow; opens: 'unknown' }
   | { error: 'MODEL_UNAVAILABLE' | 'EFFORT_UNSUPPORTED' }
 
-function names(row: CodexPickerRow, model: { slug: string; displayName: string | null }): boolean {
-  return row.name === model.displayName || row.name === model.slug
+/** Whether two spellings are one model's name: a hyphen and a space are the same, one for one; nothing else is. */
+export function sameCodexName(a: string, b: string): boolean {
+  return a.replaceAll('-', ' ') === b.replaceAll('-', ' ')
+}
+
+function names(row: CodexPickerRow, model: { slug: string; displayName: string }): boolean {
+  return sameCodexName(row.name, model.displayName) || sameCodexName(row.name, model.slug)
 }
 
 /**
@@ -281,9 +288,10 @@ function appliedAtOnce(entry: CodexCatalogModel, quick: boolean): string | null 
  * The row of a model list that a target model and effort is reached through, or why there is none.
  *
  * Fails closed: a row is chosen only when exactly one row names the target, by its slug or by its
- * catalog display name, and no other model the list could hold carries that name. Anything less
- * answers MODEL_UNAVAILABLE and nothing is pressed, because a digit applies the row it lands on and
- * saves it as the person's default model.
+ * catalog display name, and no other model the list could hold carries that name ([sameCodexName], so two
+ * that a hyphen alone tells apart are refused, the exact one too). A target the catalog does not describe
+ * is only the row that is its slug to the letter. Anything less answers MODEL_UNAVAILABLE and nothing is
+ * pressed, because a digit applies the row it lands on and saves it as the person's default model.
  */
 export function chooseCodexRow(
   picker: CodexPicker,
@@ -307,7 +315,7 @@ export function chooseCodexRow(
     const all = picker.rows.filter((row) => row.name === 'All models')
     return all.length === 1 && codexDigitPressable(all[0].number) ? { row: all[0], opens: 'list' } : { error: 'MODEL_UNAVAILABLE' }
   }
-  const wanted = { slug: target.model, displayName: entry?.displayName ?? null }
+  const wanted = entry ?? { slug: target.model, displayName: target.model }
   const hits = picker.rows.filter((row) => row.name !== 'All models' && names(row, wanted))
   if (hits.length !== 1 || !codexDigitPressable(hits[0].number)) return { error: 'MODEL_UNAVAILABLE' }
   const [row] = hits
@@ -315,7 +323,7 @@ export function chooseCodexRow(
   // ordinary models in the full one.
   const rivals = catalog.filter((model) => model.slug !== target.model && model.listed && isCodexAutoModel(model.slug) === quick)
   if (rivals.some((model) => names(row, model))) return { error: 'MODEL_UNAVAILABLE' }
-  if (!entry) return { row, opens: 'unknown' }
+  if (!entry) return row.name === target.model ? { row, opens: 'unknown' } : { error: 'MODEL_UNAVAILABLE' }
   const effort = appliedAtOnce(entry, quick)
   if (effort === null) return { row, opens: 'efforts' }
   // Applied at once with its one effort: any other effort would be the wrong one, saved as the default.

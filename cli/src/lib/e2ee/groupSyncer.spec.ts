@@ -787,3 +787,112 @@ describe('relayRequester', () => {
     for (const n of f.nodes) n.syncer.stop()
   })
 })
+
+describe('which device a removal came from', () => {
+  /** a, b and c in one group; what b's `onDropped` was handed. */
+  const three = async () => {
+    vi.useFakeTimers()
+    const f = fleet()
+    const [a, b, c] = [f.add('a'), f.add('b'), f.add('c')]
+    f.link(a, b)
+    f.link(a, c)
+    await a.syncer.syncAll()
+    const dropped: Array<[string, string | undefined]> = []
+    b.syncer.onDropped = (pub, teller) => dropped.push([pub, teller])
+    return { f, a, b, c, dropped, done: () => { for (const n of f.nodes) n.syncer.stop() } }
+  }
+
+  it('is the device whose session told it, whether that one dialed or was dialed, and the key is dropped in the same call', async () => {
+    for (const dialer of ['a', 'b'] as const) {
+      const { a, b, c, dropped, done } = await three()
+      a.syncer.remove(c.pub)
+      expect(b.trusted.has(c.pub)).toBe(true)
+      if (dialer === 'a') await a.syncer.syncWith(b.machineId!)
+      else await b.syncer.syncWith(a.machineId!)
+      expect(dropped).toEqual([[c.pub, a.pub]])
+      expect(b.syncer.teller(c.pub)).toBe(a.pub)
+      expect(b.trusted.has(c.pub)).toBe(false)
+      expect(b.peers.get(c.machineId!)).toBeNull()
+      done()
+    }
+  })
+
+  it('is no other device for a removal made here', async () => {
+    const { b, c, dropped, done } = await three()
+    b.syncer.remove(c.pub)
+    expect(dropped).toEqual([[c.pub, undefined]])
+    expect(b.syncer.teller(c.pub)).toBeUndefined()
+    done()
+  })
+
+  it('is never a name in the message: not sent, and not taken when a peer sends one', async () => {
+    const { a, b, c, dropped, done } = await three()
+    a.syncer.remove(c.pub)
+    await a.syncer.syncWith(b.machineId!)
+    const answer = b.syncer.handle(a.pub, { members: [], removed: [] })
+    expect(answer.removed).toEqual([{ pub: c.pub, at: expect.any(Number) }])
+    const handle = vi.spyOn(a.syncer, 'handle')
+    await b.syncer.syncWith(a.machineId!)
+    expect(handle.mock.calls[0][1].removed).toEqual([{ pub: c.pub, at: expect.any(Number) }])
+    // A peer that names another device as the one that asked.
+    const [d] = [C.b64e(C.newIdentity().pub)]
+    b.syncer.handle(a.pub, { members: [{ pub: d, kind: 'viewer', label: 'd', at: 5 }], removed: [] })
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: d, at: 6, teller: c.pub }] })
+    expect(dropped.at(-1)).toEqual([d, a.pub])
+    done()
+  })
+
+  it('stays the first one once the key is out: the log dropping it here, or another device telling it again', async () => {
+    const { a, b, c, done } = await three()
+    a.syncer.remove(c.pub)
+    await a.syncer.syncWith(b.machineId!)
+    b.syncer.remove(c.pub)
+    expect(b.syncer.teller(c.pub)).toBe(a.pub)
+    const other = C.b64e(C.newIdentity().pub)
+    b.syncer.handle(other, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
+    expect(b.syncer.teller(c.pub)).toBe(a.pub)
+    done()
+  })
+
+  it('goes when the key is linked again and then removed here', async () => {
+    const { f, a, b, c, dropped, done } = await three()
+    a.syncer.remove(c.pub)
+    await a.syncer.syncWith(b.machineId!)
+    f.link(c, b)
+    b.syncer.remove(c.pub)
+    expect(dropped.at(-1)).toEqual([c.pub, undefined])
+    expect(b.syncer.teller(c.pub)).toBeUndefined()
+    done()
+  })
+
+  it('is handed on however many other removals come with it', async () => {
+    const { a, b, c, dropped, done } = await three()
+    const others = Array.from({ length: 256 }, () => ({ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 }))
+    b.syncer.handle(a.pub, { members: [], removed: others })
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
+    expect(dropped).toEqual([[c.pub, a.pub]])
+    done()
+  })
+
+  it('is kept when the key is dropped again on the way to the log, its removal pushed out of the list meanwhile', async () => {
+    const { a, b, c, done } = await three()
+    const others = Array.from({ length: 256 }, () => ({ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 }))
+    b.syncer.handle(a.pub, { members: [], removed: others })
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
+    expect(b.syncer.tombstoned(c.pub)).toBe(false)
+    // The log's own drop: the clock is past the others by then.
+    vi.spyOn(b.syncer as unknown as { now: () => number }, 'now').mockReturnValue(7_200_000)
+    b.syncer.remove(c.pub, a.pub)
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    expect(b.syncer.teller(c.pub)).toBe(a.pub)
+    done()
+  })
+
+  it('is no other device when it was made here first and a peer tells it after', async () => {
+    const { a, b, c, done } = await three()
+    b.syncer.remove(c.pub)
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
+    expect(b.syncer.teller(c.pub)).toBeUndefined()
+    done()
+  })
+})

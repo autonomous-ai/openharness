@@ -2121,11 +2121,16 @@ export class QuestionWatcher {
    * its look. The normal screen breaks its rows anew itself, but with no frame nothing says its engine drew them anew (Codex
    * takes up to 186 ms, engines/codex/launch.ts): that waits for the look too (#6255).
    * One drawn anew before the first read after the change has no row more to show: it is known by its look, where the pane
-   * stands still since that read and no pane cut it, a row's end or its top (`uncut`): a wider drawing's rows are cut, and a frame drawn for a
-   * narrower pane is narrower than this one. The answer's reads are held to the same.
+   * stands still since that read and no pane cut it, a row's end or its top (`uncut`, `tall`): a wider drawing's rows are cut, and a frame drawn for a
+   * narrower pane is narrower than this one. A frame over more rows than its pane has is an earlier dialog's, whatever
+   * its size was before. The answer's reads are held to the same.
+   * The normal screen's rows over the pane are there too, and a pane made lower leaves some of the drawing before: Claude Code
+   * draws a row fewer than the pane has and says how many stand over them, so with another number there, or a frame of
+   * another width, its rows are not all its own (`inPane`). Taller than its pane right after a change of size, it may say so in a moment: it waits for the look.
    */
   isDrawn(sessionId: string, { text, pane, at }: PaneRead, view: PaneView, drawn = this.watching.get(sessionId)?.drawn): boolean {
     const watch = this.watching.get(sessionId), size = pane && `${pane.cols}x${pane.rows}`, first = watch && size && !watch.size
+    const topOff = !!pane && view?.kind === 'question' && (view.tall ?? 0) > pane.rows
     const told = this.lastWords.get(sessionId)?.told, before = watch?.size ?? told?.size
     const moved = !!size && !!before && (size !== before || (!!told?.undrawn && !watch?.size && !watch?.changed))
     if (watch && size) {
@@ -2135,7 +2140,7 @@ export class QuestionWatcher {
       }
       else if (watch.changed && at >= watch.changed.at + REDRAW_LOOK_MS) {
         const rows = stripAnsi(text).split('\n').map((row) => row.trimEnd()), { look } = watch.changed
-        const still = watch.changed.text === text, whole = view?.kind === 'question' && view.uncut !== undefined && view.uncut <= pane.rows && pane.edge
+        const still = watch.changed.text === text, whole = view?.kind === 'question' && view.uncut && !topOff && pane.edge
         watch.changed.text = text
         if (still && whole) watch.changed = undefined
         // Just drawn, it has one look more to stand still.
@@ -2149,12 +2154,12 @@ export class QuestionWatcher {
     const changed = moved || (!!watch?.changed && !(watch.changed.taller && watch.changed.look && view?.kind === 'question'
       && this.sameOverHeight(sessionId, view, drawn)))
     const approval = view?.kind === 'question' && (view.permission || !(view.typeRow || view.enterSubmits)) && approves(view)
-    if ((view ? approval && !view.frame : this.lastId.has(sessionId)) && watch?.changed && at < watch.changed.at + REDRAW_LOOK_MS) return false
-    if (pane?.alternate === false) return true
+    if ((view ? approval && (!view.frame || topOff) : this.lastId.has(sessionId)) && watch?.changed && at < watch.changed.at + REDRAW_LOOK_MS) return false
+    if (pane?.alternate === false) return !approval || view.inPane === undefined || (view.inPane === pane.rows - 1 && view.frame === pane.cols)
     if (!view) return !changed || !this.lastId.has(sessionId)
     if (!approval) return true
-    const clean = !changed && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)
-    if ((clean && !first) || this.isCard(sessionId, view, drawn)) return true
+    const clean = !changed && !topOff && !view.undrawn && (!pane || !view.frame || view.frame === pane.cols)
+    if ((clean && !first) || (!topOff && this.isCard(sessionId, view, drawn))) return true
     if (first && clean) watch.first = { told: { view }, asking: this.cutAsking(sessionId, view).asking }
     return false
   }

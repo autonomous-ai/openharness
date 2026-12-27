@@ -334,7 +334,7 @@ void main() {
         for (final file in Directory(folder).listSync().whereType<File>())
           if (file.uri.pathSegments.last.startsWith('low-')) file,
     ];
-    expect(captures, hasLength(67));
+    expect(captures, hasLength(71));
     for (final file in captures) {
       final name = file.uri.pathSegments.last.replaceAll('.txt', '');
       // Its rows are all drawn too, but not whole at any size: it names a command it would let run again.

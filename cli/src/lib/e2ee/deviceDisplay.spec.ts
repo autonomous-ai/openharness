@@ -296,4 +296,18 @@ describe('pending, taken and history display', () => {
     expect(nameless).toContain('by another device (E2FB·0DF5…)')
     expect(formatDeviceHistory({ rows: [], complete: true })).toContain('  No history yet.')
   })
+  it('names the device a removal came from after the one that signed it, in the history and the list', () => {
+    const base = { seq: 3, op: 'removed' as const, pub: 'p', kind: 'viewer' as const, machineId: '', label: 'box', fingerprint: FP_OLD, by: { pub: 'q', label: 'mac', fingerprint: FP_SELF },
+      at: 0, thisDevice: false, afterJoin: true, pending: false, active: false, whileFrozen: false }
+    const gone = { label: 'Chrome', fingerprint: FP_NEW, removedBy: 'q', removedByLabel: 'mac', selfRemoved: false }
+    for (const [toldBy, words] of [
+      [{ pub: 't', label: 'phone', fingerprint: FP_NEW, flagged: false }, 'by mac, told by phone'],
+      [{ pub: 't', label: 'phone', fingerprint: FP_NEW, flagged: true }, 'by mac, told by a new device: phone'],
+      [{ pub: 't', label: '', fingerprint: FP_SELF, flagged: true }, 'by mac, told by an unknown device (E2FB·0DF5…)'],
+      [{ pub: '', label: '', fingerprint: '', flagged: true }, 'by mac, told by an unknown device'],
+    ] as const) {
+      expect(formatDeviceHistory({ rows: [{ ...base, toldBy }], complete: true }).find((l) => l.includes('removed'))).toMatch(new RegExp(`  ${words.replace(/[().]/g, '\\$&')}$`))
+      expect(formatDeviceList({ ...listing(), departed: [{ ...gone, toldBy }] }, NOW)).toContain(`  ⚠ Chrome joined and left before you looked (removed ${words}) — mark it seen: harness devices dismiss ${FP_NEW}`)
+    }
+  })
 })

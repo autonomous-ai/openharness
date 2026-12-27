@@ -195,7 +195,7 @@ describe('an answer to a list told before', () => {
 
 it('reads every low capture here', () => {
   const low = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter((name) => name.startsWith('low-'))
-  expect(low).toHaveLength(31)
+  expect(low).toHaveLength(35)
   for (const name of low) {
     expect(read(own(name.replace('.txt', '')))).not.toBeNull()
     // The core takes no reading its protocol refuses.

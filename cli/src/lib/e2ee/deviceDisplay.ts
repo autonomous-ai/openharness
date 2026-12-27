@@ -5,7 +5,7 @@
  */
 import type { DevLogConflict, DevLogDeparted, DevLogFile } from './deviceLogStore.js'
 import type { DeviceLogListing } from './deviceLogSyncer.js'
-import type { DevLogHistoryRow } from './deviceHistory.js'
+import type { DevLogHistoryRow, DevLogToldBy } from './deviceHistory.js'
 import { knownCode } from '../knownLine.js'
 import { DEVLOG_REFUSALS } from './deviceLog.js'
 
@@ -151,7 +151,7 @@ export function formatDeviceList(
   listing: {
     members: DeviceRow[]; lastSeen?: Record<string, number>; pending?: string[]; suspended?: string[]
     conflict?: Pick<DevLogConflict, 'label' | 'fingerprint' | 'addedAt' | 'afterJoin'> | null
-    departed?: Array<Pick<DevLogDeparted, 'label' | 'fingerprint' | 'removedBy' | 'removedByLabel' | 'selfRemoved'>>
+    departed?: Array<Pick<DevLogDeparted, 'label' | 'fingerprint' | 'removedBy' | 'removedByLabel' | 'selfRemoved' | 'toldBy'>>
     registerError?: string
   },
   now: number,
@@ -189,7 +189,7 @@ export function formatDeviceList(
   // Removed by a key that is itself new here (unlooked at): said so.
   const unlooked = new Set([...(listing.pending ?? []), ...listing.members.filter((m) => m.pending).map((m) => m.pub)])
   for (const d of listing.departed ?? []) {
-    const by = d.selfRemoved || !d.removedBy ? '' : ` (removed by ${unlooked.has(d.removedBy) ? 'a new device you have not looked at: ' : ''}${d.removedByLabel || 'another device'})`
+    const by = d.selfRemoved || !d.removedBy ? '' : ` (removed by ${unlooked.has(d.removedBy) ? 'a new device you have not looked at: ' : ''}${d.removedByLabel || 'another device'}${toldBy(d.toldBy)})`
     lines.push(`  ⚠ ${nameOf(d)} joined and left before you looked${by} — mark it seen: harness devices dismiss ${d.fingerprint}`)
   }
   if (listing.departed?.length) lines.push('')
@@ -207,6 +207,13 @@ export function formatDeviceList(
   return lines
 }
 
+/** `, told by …`, after the device that signed a removal; '' when nobody asked it to. */
+function toldBy(t: DevLogToldBy | undefined): string {
+  if (!t) return ''
+  if (t.label) return `, told by ${t.flagged ? 'a new device: ' : ''}${t.label}`
+  return `, told by an unknown device${t.fingerprint && ` (${shortFingerprint(t.fingerprint, 2)})`}`
+}
+
 const OP_WORDS: Record<DevLogHistoryRow['op'], string> = { added: 'added', renamed: 'renamed', removed: 'removed', signedOut: 'signed out' }
 
 /** The lines of `harness devices history`: newest first, with what to say when the log could not be
@@ -215,7 +222,7 @@ export function formatDeviceHistory(h: { rows: DevLogHistoryRow[]; complete: boo
   const lines = ['', '  Device history, newest first (as this machine verified it):', '']
   for (const r of h.rows) {
     const name = r.op === 'renamed' && r.previousLabel !== undefined ? `${r.previousLabel || '(no name)'} → ${nameOf(r)}` : nameOf(r)
-    const by = r.by ? `  by ${r.by.label || `another device (${shortFingerprint(r.by.fingerprint, 2)})`}` : ''
+    const by = r.by ? `  by ${r.by.label || `another device (${shortFingerprint(r.by.fingerprint, 2)})`}${toldBy(r.toldBy)}` : ''
     lines.push(`  ${r.seq}  ${fullDateTime(r.at)}  ${OP_WORDS[r.op]}  ${name}  ${kindOf(r)}  ${r.fingerprint}${by}`
       + `${r.pending ? (r.active ? '  new' : '  left before you looked') : ''}${r.thisDevice ? '  (this machine)' : ''}${r.whileFrozen ? '  (applied while the list was frozen)' : ''}`)
   }
