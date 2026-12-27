@@ -1108,6 +1108,13 @@ no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are 
 where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
 for a switch refused so, with `Not now` alone.
 
+**Phone's Export logs** (`mobile/lib/phone/settings_page.dart`, #6301): a plain
+row in Settings ▸ About under Build, with the chevron `SettingsRow` gives every
+row that opens something, and no value. It opens the phone's share sheet with
+one zip, on an iPad from the row. `No logs yet` and `Couldn't export logs` are
+snack bars; a sheet put away says nothing. A second tap while it works does
+nothing. Once the person has left Settings, no sheet and no snack bar comes.
+
 **Phone lists' marks** (`mobile/lib/phone/find_row.dart`,
 `mobile/lib/phone/phone_search_row.dart`, #6164): each agent's row in Find and
 on the Harnesses page starts with its engine's mark (`EngineMark`), 18 points,
