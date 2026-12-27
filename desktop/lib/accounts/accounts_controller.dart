@@ -1104,7 +1104,10 @@ class AccountsController extends ChangeNotifier {
     if (removed) {
       connect?.last = null;
     } else if (machine?.readAt != null) {
-      connect?.last = machine;
+      // Its Harness had no accounts: there is nothing to show, and once back, as it may run another, it is read anew.
+      connect?.last = machine!.status == AccountsStatus.unsupported
+          ? null
+          : machine;
     }
     _letSignInsGo(machineId);
     if (machine != null || removed) _changed();
