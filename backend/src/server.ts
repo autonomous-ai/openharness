@@ -44,7 +44,7 @@ import { startEngineCpu } from './lib/engineCpu.js'
 import { startRelayStats } from './lib/relayStats.js'
 import { startPodRoutes } from './lib/hub.js'
 import { registerRouteLatency, startRouteLatency } from './lib/routeLatency.js'
-import { drainAllSockets, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
+import { drainServer, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
 import { endpointOf, refusedUpgrade, startWsCounterLog, watchUpgrade } from './lib/wsAttribution.js'
 
 // Node ≥ 15 turns an unhandled rejection into a process exit. On a cluster worker that holds thousands of
@@ -251,7 +251,7 @@ async function start(): Promise<void> {
       // disconnect, and the drain below would never run.
       const fastifyClosed = app.close().catch((err) => logger.error('fastify close error', err))
       // Now end the WebSockets (invisible to http.Server#close), which is what lets fastifyClosed settle.
-      await drainAllSockets()
+      await drainServer(app.server)
       // Sockets terminated at the end of the drain fire their 'close' handler on the next tick, and those
       // handlers clear presence/owner keys as fire-and-forget Redis writes. Let them land before closeBus
       // quits the connection, else a half-open socket's key survives on TTL alone.

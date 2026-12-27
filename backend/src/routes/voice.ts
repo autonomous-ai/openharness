@@ -85,9 +85,8 @@ const FALLBACK_COPIES = 3
  *  then 20 s here plus the fallback's 29 s. Deepgram's medians were 2.0, 3.0 and 3.1 s for 15, 60 and 300 s clips on
  *  12-24, and the slowest of the 15 calls 12.6 s. */
 const DEEPGRAM_FIRST_MS = 20_000
-/** Deepgram and then the fallback, from the start of the STT step (#6077): the phone waits 120 s,
- *  and this leaves 20 s to upload. A 5-minute take then has 80 s at the fallback, where
- *  real ones took 6.1 and 7.6 s on 12-24. */
+/** Deepgram and then the fallback, from the start of the STT step (#6077): the phone waits 120 s, and this leaves 20 s
+ *  to upload. A 5-minute take then has 80 s at the fallback, where real ones took 6.1 and 7.6 s on 12-24. */
 const DEEPGRAM_FIRST_BUDGET_MS = 100_000
 
 /** Whether the fallback would take this clip: both the answer's `fallback` and a `fallback=1` upload ask this, so the
