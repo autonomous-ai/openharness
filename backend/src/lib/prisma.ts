@@ -1,6 +1,6 @@
 import { PrismaClient, type Prisma } from '@prisma/client'
 import { env } from '../config/env.js'
-import { POOL_DEFAULTS, secondaryReadsUrl, withPoolDefaults } from './databaseUrl.js'
+import { PING_POOL, POOL_DEFAULTS, secondaryReadsUrl, withPoolDefaults } from './databaseUrl.js'
 import { withQueryStats } from './queryStats.js'
 import { activeEngineCpu } from './engineCpu.js'
 import { metrics } from './metrics.js'
@@ -26,6 +26,11 @@ export function readReplica(primary: PrismaClient, url: string, reads: 'on' | 'o
 /** Older history pages, costs, search, leaderboard names and usage totals (task #2970). It connects on its first query. On a
  *  failover `secondaryPreferred` reads the primary by itself. */
 export const prismaSecondary = readReplica(prisma, env.DATABASE_URL, env.DATABASE_SECONDARY_READS)
+
+/** Whether the database answers, for readiness (lib/readiness.ts), asked on connections of its own: a pod whose requests
+ *  use their whole pool is busy, not unready. */
+export const prismaPing = new PrismaClient({ datasources: { db: { url: withPoolDefaults(env.DATABASE_URL, PING_POOL) } } })
+export const pingDatabase = (): Promise<unknown> => prismaPing.$runCommandRaw({ ping: 1 })
 
 /** "Not soft-deleted" filter for Machine findMany where-clauses. Mongo-Prisma gotcha: legacy
  *  rows have NO `deletedAt` field and `{deletedAt: null}` matches only an explicit null, so the
