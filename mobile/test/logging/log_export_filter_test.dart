@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -905,6 +906,35 @@ void main() {
     );
     expect(lines.single, contains('code: <redacted>'));
     expect(_filtered(lines), lines);
+  });
+
+  test('a long line of secret names ends', () async {
+    const size = 100 * 1024;
+    for (final text in [
+      '?key' * (size ~/ 4),
+      '?${'key' * (size ~/ 3)}',
+      'token' * (size ~/ 5),
+    ]) {
+      final lines = [
+        '$_at INFO  ws      woken $text',
+        '$_at ERROR flutter uncaught  err=$text',
+        '$_at INFO  zorblat $text',
+        '$_at INFO  attach  $text did not reach $_id',
+      ];
+      // In an isolate, where one that hangs meets the test's own timeout.
+      expect(
+        await Isolate.run(() {
+          final filter = LogExportFilter();
+          return [for (final line in lines) filter.line(line)];
+        }),
+        [
+          '$_at INFO  ws      <…>',
+          '$_at ERROR flutter uncaught  err=<…>',
+          null,
+          '$_at INFO  attach  <…> did not reach $_id',
+        ],
+      );
+    }
   });
 
   test('a long hostile line does not hang the filter', () {
