@@ -140,5 +140,105 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual(lines, ["skipped test/w_test.dart::on Windows a", "success test/w_test.dart::b"])
 
 
+# A stand-in for `flutter test`: writes the log it is given, prints a lot, ends with a code.
+SUITE = """
+import shutil, sys, time
+log, results, lines, code, wait = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), float(sys.argv[5])
+for line in range(lines): print("ok", line)
+if log != "-": shutil.copyfile(log, results)
+sys.stdout.flush(); time.sleep(wait); print("the suite's last line", file=sys.stderr)
+sys.exit(code)
+"""
+
+
+class RunTest(unittest.TestCase):
+    """`run`: the suite's own output goes to a file, never to the job's log (#6304)."""
+
+    setUp = BaselineTest.setUp
+
+    def suite(self, tests, code=1, lines=0, wait=0, done=True, every=60, output=None, texts=None):
+        source = Path(self.dir.name) / "source"
+        source.mkdir(exist_ok=True)
+        log = run_log(source, tests, done) if tests is not None else "-"
+        for index, text in (texts or {}).items():
+            with open(log, "a", encoding="utf-8") as file:
+                file.write(json.dumps({"type": "error", "testID": index, "error": text, "stackTrace": "at a.dart:1"}) + "\n")
+        self.output = Path(output or Path(self.dir.name) / "suite.txt")
+        results = str(Path(self.dir.name) / "results.json")
+        said = []
+        command = [sys.executable, "-c", SUITE, log, results, str(lines), str(code), str(wait)]
+        ended = baseline.run(command, results, str(self.output), str(self.baseline), out=said.append, every=every)
+        return ended, said
+
+    KNOWN = ("test/posix_test.dart", "uses /bin/sh", "failure")
+
+    def test_the_output_goes_to_the_file_whole_and_not_to_the_log(self):
+        code, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "success")], lines=15000)
+        self.assertEqual(code, 0)
+        self.assertLess(len(said), 20)
+        written = self.output.read_text(encoding="utf-8")
+        self.assertEqual(written.count("ok "), 15000)
+        self.assertIn("the suite's last line", written)
+
+    def test_the_counts_come_at_the_end(self):
+        _, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "success"), ("test/a_test.dart", "later", "skipped")])
+        self.assertIn("2 files: 1 passed, 1 failed, 1 skipped", "\n".join(said))
+
+    def test_a_new_failure_is_red_and_its_text_is_shown_before_a_known_one(self):
+        code, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "error")], texts={0: "no sh here", 1: "Expected: 1\nActual: 2"})
+        text = "\n".join(said)
+        self.assertEqual(code, 1)
+        self.assertIn("new failure: test/a_test.dart::works", text)
+        self.assertLess(text.index("Actual: 2"), text.index("no sh here"))
+
+    def test_a_long_failure_is_cut_and_never_a_command_to_the_runner(self):
+        failure = "\n".join(["::set-output name=a::b", "##[error]x", "y" * 5000] + ["more"] * 5000)
+        code, said = self.suite([("test/a_test.dart", "works", "error")], texts={0: failure})
+        shown = "\n".join(said).splitlines()
+        self.assertEqual(code, 1)
+        self.assertLess(len(shown), 100)
+        self.assertLess(max(map(len, shown)), 400)
+        self.assertFalse([line for line in shown if line.lstrip().startswith("::set-output") or "##[" in line])
+
+    def test_many_failures_are_bounded_together(self):
+        many = [("test/a_test.dart", f"t{index}", "error") for index in range(3000)]
+        _, said = self.suite(many, texts={index: "x\n" * 30 for index in range(3000)})
+        self.assertLess(len("\n".join(said).splitlines()), 2000)
+
+    def test_a_suite_that_ends_badly_with_no_failing_test_is_red(self):
+        code, said = self.suite([("test/a_test.dart", "works", "success")], code=79)
+        self.assertEqual(code, 79)
+        self.assertIn("ended with 79", "\n".join(said))
+
+    def test_a_suite_that_writes_no_results_is_red(self):
+        for ended in (0, 1):
+            with self.subTest(ended=ended):
+                self.assertNotEqual(self.suite(None, code=ended)[0], 0)
+
+    def test_a_suite_cut_short_is_red(self):
+        code, said = self.suite([("test/a_test.dart", "works", "success")], code=0, done=False)
+        self.assertEqual(code, 1)
+        self.assertIn("did not finish", "\n".join(said))
+
+    def test_an_output_file_that_cannot_be_written_is_red_before_the_suite_starts(self):
+        with self.assertRaises(OSError):
+            self.suite([self.KNOWN], output=Path(self.dir.name) / "none" / "suite.txt")
+        self.assertFalse((Path(self.dir.name) / "results.json").exists())
+
+    def test_a_line_now_and_then_while_it_runs(self):
+        _, said = self.suite([self.KNOWN, ("test/a_test.dart", "works", "success")], wait=1, every=0.2)
+        lines = [line for line in said if line.endswith("files done")]
+        self.assertGreater(len(lines), 1)
+        self.assertRegex(lines[-1], r"^\d+ min: 2 files done$")
+
+    def test_the_command_line_hands_over_the_code(self):
+        results, output = str(Path(self.dir.name) / "r.json"), str(Path(self.dir.name) / "o.txt")
+        log = run_log(self.dir.name, [("test/a_test.dart", "works", "error")])
+        with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")):
+            code = baseline.main(["run", "--results", results, "--output", output, "--baseline", str(self.baseline),
+                                  "--", sys.executable, "-c", SUITE, log, results, "3", "1", "0"])
+        self.assertEqual(code, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
