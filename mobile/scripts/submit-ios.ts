@@ -346,7 +346,9 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
         });
         text = (await readBounded(res, MAX_ANSWER_BYTES, name)).toString('utf8');
       } catch (e) {
-        if (e instanceof Stop) throw e;
+        // A write the store took and answered past the bound may have been applied: like no answer,
+        // the look decides.
+        if (e instanceof Stop && (method === 'GET' || !res?.ok)) throw e;
         if (method !== 'GET') throw new Lost(name);
         res = undefined;
         continue;
@@ -362,6 +364,8 @@ function client(baseUrl: string, creds: Creds, now: () => number, dry: boolean, 
     try {
       return JSON.parse(text);
     } catch {
+      // A write it answers so may have been applied: like no answer, the look decides.
+      if (method !== 'GET') throw new Lost(name);
       // A parse error quotes what it read, so it is not passed on.
       return stop(`${name}: the answer is not JSON`);
     }
@@ -1036,7 +1040,7 @@ async function fileServer(what: string, url: string, init: RequestInit = {}): Pr
 
 async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Promise<string> {
   const name = `${type}/${file.name}`;
-  let made: Resource;
+  let made: Resource | undefined;
   try {
     made = (await ctx.api.write('POST', route`/v1/appScreenshots`, {
       data: {
@@ -1045,11 +1049,11 @@ async function upload(ctx: Ctx, setId: string, type: string, file: Picture): Pro
       },
     }))?.data;
   } catch (e) {
-    // Where to upload comes only in the lost answer. A picture reserved and never finished is not
-    // COMPLETE, so the next run takes it for an old one and removes it.
-    if (e instanceof Lost) stop(`no answer while reserving ${name}; run again`);
-    throw e;
+    if (!(e instanceof Lost)) throw e;
   }
+  // Where to upload comes only in the answer, lost, unreadable or empty here. A picture reserved and
+  // never finished is not COMPLETE, so the next run takes it for an old one and removes it.
+  if (!made) stop(`no answer while reserving ${name}; run again`);
   // Stopping here leaves the picture reserved and unfinished, which the next run removes.
   const ops = made.attributes.uploadOperations ?? [];
   if (ops.length > MAX_UPLOAD_PARTS) stop(`the store asked for ${Number(ops.length)} upload parts for ${name}; it takes at most ${MAX_UPLOAD_PARTS}`);
