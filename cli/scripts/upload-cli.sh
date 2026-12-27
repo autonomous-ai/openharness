@@ -115,7 +115,8 @@ echo ">> releasing adapter version: $VER"
 # --- Step 2: bundle (version baked into the artifact) ---
 if [ "$DO_BUILD" -eq 1 ]; then
   echo ">> bundling…"
-  ( cd "$ADAPTER_DIR" && ADAPTER_VERSION="$VER" npm run bundle )
+  # Required on any computer: a Mac's bundle with no artifact named makes its own native helpers, a release never does.
+  ( cd "$ADAPTER_DIR" && HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VER" npm run bundle )
 fi
 [ -f "$CLI" ] && [ -f "$NOTIFY" ] && [ -f "$INBOX" ] || { echo "error: dist/cli.js, dist/notify.mjs or dist/inbox.mjs missing — bundle first (drop --no-build)" >&2; exit 1; }
 head -1 "$CLI" | grep -q '^#!' || { echo "error: dist/cli.js lost its shebang on line 1 (esbuild change?)" >&2; exit 1; }

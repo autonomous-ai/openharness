@@ -1,10 +1,8 @@
-import { execFileSync } from 'child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { fileURLToPath } from 'url'
+import { buildProcessImages } from '../../scripts/lib/processImageBundle.mjs'
 
-const BUILDER = fileURLToPath(new URL('../../scripts/build-process-images.py', import.meta.url))
 let built: string | undefined
 
 /** The private Darwin process-image helper a native macOS test stubs in as `__DARWIN_PROCESS_IMAGES__`: the verified
@@ -18,12 +16,7 @@ export function darwinProcessImages(): string {
   const dir = mkdtempSync(join(tmpdir(), 'harness-process-images-'))
   try {
     const output = join(dir, 'process-images.json')
-    try {
-      execFileSync('python3', [BUILDER, '--output', output], { stdio: 'pipe', timeout: 120_000 })
-    } catch (error) {
-      const detail = (error as { stderr?: Buffer }).stderr?.toString().trim() || String(error)
-      throw new Error(`Building the Darwin process-image helper for native tests needs Xcode's command line tools: ${detail}`)
-    }
+    buildProcessImages(output)
     return built = readFileSync(output, 'utf8')
   } finally {
     rmSync(dir, { recursive: true, force: true })
