@@ -785,6 +785,8 @@ void main() {
         ('ERROR flutter uncaught  err=', ' '),
         ('WARN  chat    an answer is shown plain: ', 'A'),
         ('INFO  p2p     gave up · reason=', 'a'),
+        // A line passed whole, which `redactSecretsInText` goes back over.
+        ('INFO  ws      large frame · 70KB ', '?key'),
       ])
         '$_at $start${unit * (size ~/ unit.length)}',
       '    #0      ${'<anonymous closure>' * (size ~/ 19)}',
@@ -794,7 +796,7 @@ void main() {
     for (final line in hostile) {
       filter.line(line);
     }
-    // Seconds at most for these sixteen; one that goes back over itself takes hours.
+    // Seconds at most for all of them; one that goes back over itself takes hours.
     expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
   });
 }
