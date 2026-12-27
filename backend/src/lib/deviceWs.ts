@@ -33,6 +33,7 @@ import { transcribe, MAX_PCM, normalizeLang } from './stt.js'
 import { clampSampleRate } from './deepgramListen.js'
 import { reserveVoice, releaseVoice } from './voiceBudget.js'
 import { prisma } from './prisma.js'
+import { inStampLane } from './stampLane.js'
 import { computerDeviceId, deviceService } from '../services/index.js'
 import { presenceWriteDue, touchDeviceOnlineDay, type PresenceWriteState } from './dailyTracking.js'
 import { countryCodeFromHeaders } from './clientGeo.js'
@@ -990,7 +991,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
         // 'unknown' (Redis unreachable) still writes these two: we watched this socket until now, so
         // the timestamp is honest, and a goodbye lost to an outage cannot be recovered later.
         touchDevicePresence(id, 'close', seenAt)
-        void prisma.deviceBinding.update({ where: { deviceId: id }, data: { lastSeenAt: seenAt } })
+        void inStampLane(() => prisma.deviceBinding.update({ where: { deviceId: id }, data: { lastSeenAt: seenAt } }))
           .catch(() => { /* best effort */ })
         // The offline PUSH is different: it is only justified by a clear we actually observed. On
         // 'unknown' the device may well be online, and watchDevices re-reads liveness on its own.

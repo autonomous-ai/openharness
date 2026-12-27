@@ -8,6 +8,7 @@ import { utcDayKey } from '../types/analytics.js'
 import { releaseBucket } from '../types/productHealthContract.js'
 import { markActivity, recordRelayUsage, type RelayUsageMetric } from './productUsage.js'
 import { prisma } from './prisma.js'
+import { inStampLane } from './stampLane.js'
 import { logger } from '../utils/logger.js'
 
 export interface PresenceTouchOpts { isNewConnection: boolean; countryCode?: string }
@@ -38,12 +39,6 @@ export function machineConnectChanges(row: MachineConnectRow, next: MachineConne
   return changes
 }
 
-/** A row's `lastSeenAt` as a socket's write state: a new socket floors its stamps on the row's last stamp, so a
- *  reconnect a minute after the last one does not stamp again. A row never stamped is due at once. */
-export function presenceStateFromRow(lastSeenAt: Date | null | undefined): PresenceWriteState {
-  return lastSeenAt ? { dayKey: utcDayKey(lastSeenAt), wroteAt: lastSeenAt.getTime() } : { dayKey: null, wroteAt: 0 }
-}
-
 export interface MachineTouchOpts extends PresenceTouchOpts {
   /** Connection facts that changed, written in the same update as the stamp. */
   changes?: MachineConnectChanges
@@ -57,7 +52,7 @@ export interface MachineTouchOpts extends PresenceTouchOpts {
 export async function touchMachineOnlineDay(userId: string, machineId: string, now: Date, opts: MachineTouchOpts): Promise<void> {
   const data = { ...opts.changes, ...(opts.stamp === false ? {} : { lastSeenAt: now }) }
   await Promise.all([
-    Object.keys(data).length ? prisma.machine.update({ where: { machineId }, data }) : undefined,
+    Object.keys(data).length ? inStampLane(() => prisma.machine.update({ where: { machineId }, data })) : undefined,
     opts.isNewConnection ? recordRelayUsage(userId, now, 'relay_machine_connections') : undefined,
   ])
 }

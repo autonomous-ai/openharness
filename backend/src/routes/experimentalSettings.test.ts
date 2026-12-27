@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { Prisma } from '@prisma/client'
 const mocks = vi.hoisted(() => ({
-  prisma: { experimentalSettings: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() }, zoo: { findUnique: vi.fn() } },
+  prisma: { experimentalSettings: { findUnique: vi.fn(), upsert: vi.fn(), update: vi.fn() }, zoo: { findUnique: vi.fn() }, $transaction: vi.fn() },
   auth: vi.fn(), deskChanged: vi.fn(), zooChanged: vi.fn(),
 }))
 vi.mock('../lib/prisma.js', () => ({ prisma: mocks.prisma }))
@@ -47,6 +47,7 @@ describe('account experiments and retained collections', () => {
       rows.set(where.id, create); return create
     })
     mocks.prisma.zoo.findUnique.mockResolvedValue(null)
+    mocks.prisma.$transaction.mockImplementation(async (save) => save(mocks.prisma))
     app = await makeApp()
   })
   afterEach(async () => app.close())
