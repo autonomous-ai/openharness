@@ -89,14 +89,19 @@ class DailyLogFile {
   /// the directory on demand and prunes stale days on the first write after
   /// midnight; any failure is swallowed. With [batch] set the line waits for
   /// the next [flush].
-  void append(String block) {
+  ///
+  /// [oneLine]: with ` ⏎ ` for each line break, so a text in a record cannot
+  /// pass for the next record or for the stack below it. Marked after the mask,
+  /// which ends a value at its line's end.
+  void append(String block, {bool oneLine = false}) {
     // Every line the app log keeps comes through here, so here is where a
     // sign-in's code is masked (#5910): before it waits in a batch, whichever
     // caller formatted it. A line the mask fails on is dropped, never written
     // as it came, and its failure stays out of the caller's flow.
     final String masked;
     try {
-      masked = maskLogText(block);
+      final text = maskLogText(block);
+      masked = oneLine ? text.replaceAll(_lineBreak, ' ⏎ ') : text;
     } catch (e) {
       _debugLog('DailyLogFile.append could not mask a line: ${e.runtimeType}');
       return;
@@ -116,6 +121,8 @@ class DailyLogFile {
       ..write('\n');
     _batchTimer ??= Timer(wait, flush);
   }
+
+  static final _lineBreak = RegExp('\r\n|[\n\r\v\f\x85\u2028\u2029]');
 
   /// Writes every line [batch] is holding, now, in one write — and to disk
   /// before returning when [durable]. Nothing to do without [batch].
