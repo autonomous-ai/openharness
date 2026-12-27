@@ -1131,6 +1131,10 @@ async function submitStep(ctx: Ctx, appId: string, versionId: string | undefined
       },
     }), holds);
   }
+  // Step 3 read the draft minutes ago, before the uploads: whatever is in it now goes with the submit.
+  if ((await itemsOf(ctx, submissionId)).some((i) => i.relationships?.appStoreVersion?.data?.id !== versionId)) {
+    stop(`the review submission now holds something besides ${version}; nothing was submitted`);
+  }
   // Once the store took it, or its answer was lost, the version may be with Apple whatever ends this
   // run: a stop says so; a refusal of it does not. Any state past the draft (WAITING_FOR_REVIEW, or
   // already IN_REVIEW, WAITING_FOR_EXPORT_COMPLIANCE...) is submitted.
