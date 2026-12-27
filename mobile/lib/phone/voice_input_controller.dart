@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:io' show IOException;
 
 import 'package:dio/dio.dart' show CancelToken, DioException, DioExceptionType;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
     show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 
-import 'package:harness_mobile/api/api_client.dart' show VoiceLimitException;
+import 'package:harness_mobile/api/api_client.dart'
+    show ApiException, VoiceLimitException, VoiceUploadSlowException;
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/terminal/question_pane.dart'
     show QuestionPaneView;
+import 'package:harness_mobile/viewer/direct_auth_api.dart'
+    show DirectAuthException;
 
 import 'voice_language_store.dart';
 import 'voice_mic_mode.dart';
@@ -45,20 +49,21 @@ enum VoiceInputStatus {
   unavailable,
 }
 
-/// Voice input for one pager of terminal pages: what is being recorded, and what
-/// has been heard and not yet sent.
+/// Voice input for one agent: what is being recorded, and what has been heard
+/// and not yet sent.
 ///
 /// A take streams to the backend's `/api/voice-stream-ws` while it is spoken, so
 /// its final text is one round trip after the stop (#5723). Nothing of it shows
 /// while it is spoken (#5803): the mic's face, and a line only when something
 /// went wrong. When the stream cannot give it, the take falls back in
 /// the order of design §3: the confirmed words stay, the audio after them goes to
-/// `/api/voice/stt`, and an empty answer goes once to the second transcriber.
+/// `/api/voice/stt`, and an empty answer goes once to the second transcriber. An upload that fails
+/// in a way that passes is sent again by itself ([tryAgainAfter]).
 /// Each take's words join the transcript when it ends, and are sent once.
 ///
-/// Owned by `AgentSwipeHost`, not by a page, for the reason the keyboard is one
-/// screen-wide fact in `terminal_page.dart`: swiping to the next agent must not
-/// drop what was said. What is SENT goes to whichever page's mic is pressed.
+/// Held by `AgentVoices`, not by a page: opening another agent must not drop
+/// what was said to this one. What is SENT goes to whichever page's mic is
+/// pressed, and to its agent once that page is gone ([leavePage]).
 class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   VoiceInputController({
     required this.transcriber,
@@ -78,7 +83,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Signing out: every kept take goes, as the account's other data does (design §1).
   static void forgetKeptTakes() {
     for (final voice in _alive) {
-      voice._forgetKept();
+      voice.forget();
     }
   }
 
@@ -88,15 +93,16 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// ⚠️ **The take is bumped whatever it is doing, idle included**: a take ended from outside a
   /// moment ago may still be leaving the mic ([_keepFromMic]), and must keep nothing of the old
   /// session when it lands. Words held from a send that failed go too.
-  void _forgetKept() {
+  void forget() {
     _abandonTake();
     _heard = '';
-    if (_status != VoiceInputStatus.idle &&
-        _status != VoiceInputStatus.unavailable) {
-      _setStatus(VoiceInputStatus.idle);
-    }
-    _dropKept();
-    _notify();
+    _kept = null;
+    _setStatus(
+      _status == VoiceInputStatus.unavailable
+          ? VoiceInputStatus.unavailable
+          : VoiceInputStatus.idle,
+      notice: _status == VoiceInputStatus.unavailable ? _notice : null,
+    );
   }
 
   /// The loudest sample of a dead mic: digital silence, give or take a bit. A take with no sample
@@ -148,6 +154,16 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// row is back to itself before the next take is spoken.
   static const noticeLinger = Duration(seconds: 5);
 
+  /// How long an upload that failed in a way that passes waits before each further try.
+  static const tryAgainAfter = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 10),
+  ];
+
+  /// Why [setAside] cancels an upload, told apart from a take called off.
+  static const _setAside = 'set aside';
+
   final VoiceTranscriber transcriber;
   final VoiceRecorder _recorder;
 
@@ -196,7 +212,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   String? get notice => _notice;
 
   /// The last take whose words were lost on the way or that was cut off, with its audio, in memory
-  /// only (design §1): a tap on the mic transcribes it again without speaking again
+  /// only (design §1): a tap on the mic sends what is left of it again without speaking again
   /// ([retryKept]). Gone once sent, on a swipe down ([deleteKept]), when a new take starts, at
   /// sign-out, or with the app.
   VoiceKept? get kept => _kept;
@@ -209,9 +225,38 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// are still for that one.
   ({String machineId, String agentId, QuestionPaneView? asked})? saidTo;
 
-  /// An empty take is with the backend's second transcriber — the one wait a swipe down on the
-  /// mic can call off, as it can a take being recorded: it runs as long as the backend's 110 s
-  /// budget, inside the call's 3-minute receive timeout.
+  /// The words in hand are for an agent, not for a search or a form: as they were begun ([beginWords]), then as they
+  /// were last sent.
+  bool forAgent = false;
+
+  /// How words reach the agent once its page went ([leavePage]); null for a send tapped since.
+  Future<bool> Function(String text)? _away;
+
+  /// Something said to an agent is in hand: no other field may take it.
+  bool get holdsAgentWords => forAgent && (!isIdle || _kept != null);
+
+  /// Its audio is in memory: a take kept, or with the backend.
+  bool get holdsAudio =>
+      _kept != null || _status == VoiceInputStatus.transcribing;
+
+  /// The agent's page went. A take still recorded ends with it, as does one for a search or a form over that page;
+  /// what else is in hand stays, and its words go by [send].
+  /// Nobody is told: the page is being torn down.
+  void leavePage(Future<bool> Function(String text) send) {
+    _away = send;
+    if (_recording || _status == VoiceInputStatus.transcribing && !forAgent) {
+      _abandonTake();
+      _status = VoiceInputStatus.idle;
+      _notice = null;
+    }
+  }
+
+  /// What became of an earlier take while its agent's page was away.
+  void say(String line) => _setStatus(_status, notice: line);
+
+  /// The take is with the backend's second transcriber, or waits or goes up again after an upload
+  /// that failed — the one wait a swipe down on the mic can call off, as it can a take being
+  /// recorded: it can run for minutes.
   bool get tryingAgain =>
       _status == VoiceInputStatus.transcribing &&
       _notice == VoiceNotice.tryingAgain;
@@ -254,9 +299,41 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     _dropKept();
   }
 
-  /// Transcribes the kept take again, whole, through the batch path — and sends its words, as a
-  /// finished take is sent. A failure keeps it, for another try; no words keep nothing.
-  Future<void> retryKept(Future<bool> Function(String text) deliver) async {
+  /// The keyboard comes up: one input at a time. A take with the backend stops there and is kept, for a tap on the mic,
+  /// and one still recorded is dropped. A kept take and words held stay.
+  void setAside() {
+    if (_status == VoiceInputStatus.transcribing) _upload?.cancel(_setAside);
+    dropRecording();
+  }
+
+  /// Ends a take still recorded, and nothing else.
+  void dropRecording() {
+    if (_recording) _dropTake();
+  }
+
+  /// The microphone is open for a take, or opening.
+  bool get _recording =>
+      _status == VoiceInputStatus.starting ||
+      _status == VoiceInputStatus.listening;
+
+  /// The take in progress goes; words held from an earlier one stay.
+  void _dropTake() {
+    _abandonTake();
+    _setStatus(VoiceInputStatus.idle);
+  }
+
+  static bool _calledOff(Object error) =>
+      error is DioException &&
+      CancelToken.isCancel(error) &&
+      error.error != _setAside;
+
+  /// Transcribes what the stream had not confirmed of the kept take, through the batch path — and
+  /// sends its words, as a finished take is sent. A failure keeps it, for another try; no words
+  /// keep nothing.
+  Future<void> retryKept(
+    Future<bool> Function(String text) deliver, {
+    bool forAgent = true,
+  }) async {
     final kept = _kept;
     if (kept == null || _isSending || _disposed) return;
     if (_status != VoiceInputStatus.idle &&
@@ -264,12 +341,19 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       return;
     }
     final take = ++_take;
+    _away = null;
+    this.forAgent = forAgent;
     _kept = null;
     _setStatus(VoiceInputStatus.transcribing);
     final cancel = _upload = CancelToken();
     try {
-      final language = _language.value;
-      final words = await _batch(kept._recording.wav, language, cancel, take);
+      final words = await _words(
+        kept._recording,
+        kept._stream,
+        kept._language,
+        cancel,
+        take,
+      );
       if (take != _take) return;
       if (words.isEmpty) {
         _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.nothingHeard);
@@ -277,9 +361,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       }
       _heard = _joinWords(_heard, words);
       _setStatus(VoiceInputStatus.idle);
-      await submit(deliver);
+      await _sendHeard(deliver);
     } catch (error) {
-      if (error is DioException && CancelToken.isCancel(error)) return;
+      if (_calledOff(error)) return;
       appLog.warn('voice', 'retry failed', error: error);
       if (take != _take) return;
       // A limit is a final answer, at a retry as at a stop: said, and nothing kept.
@@ -290,16 +374,18 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         );
         return;
       }
-      _keep(
-        kept._recording,
-        _offline(error) ? VoiceKeptWhy.offline : VoiceKeptWhy.failed,
-      );
+      _keep(kept._recording, kept._stream, kept._language, _whyKept(error));
     }
   }
 
   /// Keeps [recording] as the one kept take, with the line that says why.
-  void _keep(VoiceTake recording, VoiceKeptWhy why) {
-    _kept = VoiceKept._(recording, why: why);
+  void _keep(
+    VoiceTake recording,
+    VoiceStream? stream,
+    String language,
+    VoiceKeptWhy why,
+  ) {
+    _kept = VoiceKept._(recording, stream, language, why: why);
     _setStatus(
       _status == VoiceInputStatus.unavailable
           ? VoiceInputStatus.unavailable
@@ -310,14 +396,15 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The take still on the microphone, stopped and kept, when it carried a voice. Its audio arrives
   /// a moment later: a take started meanwhile owns the mic, and this keeps nothing then.
-  void _keepFromMic(VoiceKeptWhy why) {
+  void _keepFromMic(VoiceStream? stream, VoiceKeptWhy why) {
     final take = _take;
+    final language = _language.value;
     unawaited(
       _recorder.stop().then(
         (recording) {
           if (take != _take || _disposed) return;
           if (recording == null || recording.peak < silencePeak) return;
-          _keep(recording, why);
+          _keep(recording, stream, language, why);
         },
         onError: (Object error) {
           appLog.warn('voice', 'kept take lost', error: error);
@@ -345,12 +432,13 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// taken away. What was heard and the audio stay as the kept take; nothing is sent by itself.
   void _endFromOutside() {
     if (_status != VoiceInputStatus.listening) return;
-    _report(_stream, 'interrupted', _takeClock?.elapsed);
+    final stream = _stream;
+    _report(stream, 'interrupted', _takeClock?.elapsed);
     _abandonTake(stopMic: false);
     _heard = '';
     // Its line comes with the kept take: a take that carried no voice keeps nothing to send.
     _setStatus(VoiceInputStatus.idle);
-    _keepFromMic(VoiceKeptWhy.interrupted);
+    _keepFromMic(stream, VoiceKeptWhy.interrupted);
   }
 
   @override
@@ -522,19 +610,29 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// on it has to send the words kept from the send that did not land, and it
   /// used to be dropped with the tap, leaving no way to send them but saying
   /// something new.
-  Future<void> submit(Future<bool> Function(String text) deliver) async {
+  Future<void> submit(
+    Future<bool> Function(String text) deliver, {
+    bool forAgent = true,
+  }) async {
     if (_isSending || _status == VoiceInputStatus.transcribing) return;
+    _away = null;
+    this.forAgent = forAgent;
     if (_status == VoiceInputStatus.listening &&
         await _transcribeTake() == _Take.failed) {
       return;
     }
+    await _sendHeard(deliver);
+  }
+
+  /// By [_away] where the page went meanwhile.
+  Future<void> _sendHeard(Future<bool> Function(String text) deliver) async {
     final text = transcript.trim();
     if (text.isEmpty || _isSending) return;
     _isSending = true;
     _setStatus(VoiceInputStatus.idle);
     var sent = false;
     try {
-      sent = await deliver(text);
+      sent = await (_away ?? deliver)(text);
     } catch (error) {
       // Reported below exactly like a refusal: the words stay, Send stays live.
       // ⚠️ Every throwable, not only [Exception]: anything that escaped here
@@ -546,7 +644,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     if (sent) _heard = '';
     _setStatus(
       VoiceInputStatus.idle,
-      notice: sent ? null : VoiceNotice.notSent,
+      // Signed out meanwhile, no words are left to send.
+      notice: _heard.isEmpty ? null : VoiceNotice.notSent,
     );
   }
 
@@ -555,13 +654,30 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   ///
   /// Nothing while a send is on its way: those words are already the message,
   /// and handing them to the keyboard too would put them in the prompt twice.
-  Future<String> takeTranscript() async {
+  ///
+  /// The keyboard does not wait out the tries of an upload that failed, and a take with the backend
+  /// or kept stays kept. Words that cannot be typed now, as [canType] says once they are here, stay
+  /// held for the mic.
+  Future<String> takeTranscript({bool Function()? canType}) async {
     if (_isSending) return '';
-    if (_status == VoiceInputStatus.listening) await _transcribeTake();
+    if (_status == VoiceInputStatus.listening) {
+      _keyboardWaits = true;
+      try {
+        await _transcribeTake();
+      } finally {
+        _keyboardWaits = false;
+      }
+    }
+    if (_status == VoiceInputStatus.transcribing) setAside();
     final text = transcript;
-    clear();
+    if (text.isNotEmpty && canType?.call() == false) return '';
+    _heard = '';
+    if (_kept == null && _status != VoiceInputStatus.transcribing) clear();
     return text;
   }
+
+  /// [takeTranscript] is waiting for the take's words.
+  bool _keyboardWaits = false;
 
   @override
   void dispose() {
@@ -578,8 +694,11 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Ends the take, and adds what it heard to the transcript.
   Future<_Take> _transcribeTake() async {
     final take = _take;
+    final language = _language.value;
     _takeLimit?.cancel();
     _takeClock?.stop();
+    // Before anything is waited for: the keyboard, or a take called off, stops it wherever it is.
+    final cancel = _upload = CancelToken();
     _setStatus(VoiceInputStatus.transcribing);
     final stream = _stream;
     _stall?.cancel();
@@ -621,8 +740,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         );
         return _Take.failed;
       }
-      final language = _language.value;
-      final cancel = _upload = CancelToken();
+      if (cancel.cancelError case final error?) throw error;
       final heard = await _hear(recording, stream, language, cancel, take);
       _report(stream, heard.end, recording.length);
       if (identical(_stream, stream)) _stream = null;
@@ -644,16 +762,18 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       return _Take.heard;
     } catch (error) {
       // A take called off stopped its own upload: no failure, and no notice below.
-      if (error is DioException && CancelToken.isCancel(error)) {
-        return _Take.failed;
-      }
-      final offline = _offline(error);
-      _report(stream, offline ? 'offline' : 'error', _takeClock?.elapsed);
+      if (_calledOff(error)) return _Take.failed;
+      final why = _whyKept(error);
+      _report(
+        stream,
+        why == VoiceKeptWhy.offline ? 'offline' : 'error',
+        _takeClock?.elapsed,
+      );
       if (identical(_stream, stream)) _closeStream();
       // ⚠️ Every throwable, not only [Exception]: a reply of an unexpected shape
       // fails as a TypeError, and one that escaped would leave the status on
       // `transcribing` — the mic busy, for good, until the pager is closed.
-      appLog.warn('voice', 'stt[${_language.value}] failed', error: error);
+      appLog.warn('voice', 'stt[$language] failed', error: error);
       // Below the check: a take started since owns what is in hand now.
       if (take != _take) return _Take.failed;
       if (error is VoiceLimitException) {
@@ -666,7 +786,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         // The mic's stop failed: there is no audio to keep, nor to transcribe again.
         _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.lost);
       } else {
-        _keep(recording, offline ? VoiceKeptWhy.offline : VoiceKeptWhy.failed);
+        _keep(recording, stream, language, why);
       }
       return _Take.failed;
     }
@@ -676,11 +796,34 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   static String _limitLine(bool daily, DateTime? resetAt) =>
       daily ? VoiceNotice.limitReached(resetAt) : VoiceNotice.tooManyTakes;
 
-  /// Nothing reached the backend: no connection, or none in time.
-  static bool _offline(Object error) =>
-      error is DioException &&
-      (error.type == DioExceptionType.connectionError ||
-          error.type == DioExceptionType.connectionTimeout);
+  static VoiceKeptWhy _whyKept(Object error) => switch (error) {
+    VoiceUploadSlowException() => VoiceKeptWhy.slow,
+    // Nothing reached the backend: no connection, or none in time, the sign-in's included.
+    DioException(
+      type: DioExceptionType.connectionError ||
+          DioExceptionType.connectionTimeout,
+    ) ||
+    DioException(
+      error: DirectAuthException(unreachable: true),
+    ) => VoiceKeptWhy.offline,
+    _ => VoiceKeptWhy.failed,
+  };
+
+  /// Whether an upload that failed with [error] may go through a moment later.
+  static bool _passes(Object error) => switch (error) {
+    ApiException(status: 408 || 500 || 502 || 503 || 504) => true,
+    DioException(
+      type: DioExceptionType.connectionError ||
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.sendTimeout ||
+          DioExceptionType.receiveTimeout,
+    ) ||
+    // A connection dropped on the way, or a sign-in that reached nothing.
+    DioException(
+      error: IOException() || DirectAuthException(unreachable: true),
+    ) => true,
+    _ => false,
+  };
 
   /// The take's words, in the fallback order of design §3, and how they came (`end`, for its
   /// measures line). [refusal] is a final answer's notice: nothing goes to the batch path then,
@@ -693,10 +836,13 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     int take,
   ) async {
     if (stream == null) {
-      final words = await _batch(recording.wav, language, cancel, take);
+      final words = await _words(recording, null, language, cancel, take);
       return (words: words, end: 'batch', refusal: null);
     }
-    final end = await stream.finish();
+    final end = await Future.any([
+      stream.finish(),
+      cancel.whenCancel.then<VoiceStreamEnd>((error) => throw error),
+    ]);
     // Called off while the stream finished: nothing more goes up for it.
     if (take != _take) return (words: '', end: 'cancel', refusal: null);
     switch (end) {
@@ -711,7 +857,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
             notice: VoiceNotice.tryingAgain,
           );
         }
-        final answer = await transcriber(
+        final answer = await _send(
           recording.wav,
           language,
           fallback: true,
@@ -720,16 +866,63 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         return (words: answer.transcript, end: 'again', refusal: null);
       case VoiceStreamRefused(:final daily, :final resetAt):
         return (words: '', end: 'error', refusal: _limitLine(daily, resetAt));
-      case VoiceStreamFailed(:final confirmed, :final confirmedMs):
-        final rest = _audioAfter(recording.wav, confirmedMs);
-        final words = rest == null
-            ? ''
-            : await _batch(rest, language, cancel, take);
-        return (
-          words: stream.join(confirmed, words),
-          end: 'batch',
-          refusal: null,
+      case VoiceStreamFailed():
+        final words = await _words(recording, stream, language, cancel, take);
+        return (words: words, end: 'batch', refusal: null);
+    }
+  }
+
+  /// The words of a take whose [stream] gave no whole answer: what it confirmed, then the audio
+  /// after that through the batch path.
+  Future<String> _words(
+    VoiceTake recording,
+    VoiceStream? stream,
+    String language,
+    CancelToken cancel,
+    int take,
+  ) async {
+    if (stream == null) return _batch(recording.wav, language, cancel, take);
+    final VoiceStreamFailed(:confirmed, :confirmedMs) = stream.heard;
+    final rest = _audioAfter(recording.wav, confirmedMs);
+    final words = rest == null
+        ? ''
+        : await _batch(rest, language, cancel, take);
+    return stream.join(confirmed, words);
+  }
+
+  /// One upload, and by itself up to three more after an error that passes ([tryAgainAfter]).
+  Future<({String transcript, bool fallback})> _send(
+    Uint8List wav,
+    String language, {
+    required bool fallback,
+    required CancelToken cancel,
+  }) async {
+    for (var tries = 0; ; tries++) {
+      try {
+        return await transcriber(
+          wav,
+          language,
+          fallback: fallback,
+          cancel: cancel,
         );
+      } catch (error) {
+        if (cancel.isCancelled ||
+            _keyboardWaits ||
+            tries == tryAgainAfter.length ||
+            !_passes(error)) {
+          rethrow;
+        }
+        appLog.warn('voice', 'stt[$language] tried again', error: error);
+      }
+      _setStatus(
+        VoiceInputStatus.transcribing,
+        notice: VoiceNotice.tryingAgain,
+      );
+      final waited = Completer<void>();
+      final wait = Timer(tryAgainAfter[tries], waited.complete);
+      await Future.any([waited.future, cancel.whenCancel]);
+      wait.cancel();
+      if (cancel.cancelError case final error?) throw error;
     }
   }
 
@@ -741,19 +934,14 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     CancelToken cancel,
     int take,
   ) async {
-    var answer = await transcriber(
-      wav,
-      language,
-      fallback: false,
-      cancel: cancel,
-    );
+    var answer = await _send(wav, language, fallback: false, cancel: cancel);
     if (answer.transcript.isEmpty && answer.fallback && take == _take) {
       appLog.info('voice', 'stt[$language]: empty, asking the fallback');
       _setStatus(
         VoiceInputStatus.transcribing,
         notice: VoiceNotice.tryingAgain,
       );
-      answer = await transcriber(wav, language, fallback: true, cancel: cancel);
+      answer = await _send(wav, language, fallback: true, cancel: cancel);
     }
     return answer.transcript;
   }
@@ -810,8 +998,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// Everything else is transient and goes.
   ///
   /// ⚠️ **So does [VoiceNotice.tryingAgain] stay, while the take is transcribing.** It says why
-  /// the mic is still busy, for as long as the second transcriber takes — the backend's 110 s
-  /// budget, inside the call's 3-minute receive timeout.
+  /// the mic is still busy, for as long as the second transcriber or the further tries take.
   void _restartNoticeTimer() {
     _noticeLimit?.cancel();
     _noticeLimit = null;
@@ -845,6 +1032,9 @@ enum VoiceKeptWhy {
   /// Its words could not be had.
   failed(VoiceNotice.notTranscribed),
 
+  /// Its upload moved, and ran out of time.
+  slow(VoiceNotice.slow),
+
   /// Nothing reached the backend.
   offline(VoiceNotice.offline),
 
@@ -856,11 +1046,19 @@ enum VoiceKeptWhy {
 }
 
 /// The one take kept on this phone: why, and, private to the controller, its audio — a few
-/// megabytes at most, never written anywhere.
+/// megabytes at most, never written anywhere — its language, and its closed stream, which holds
+/// the words it confirmed.
 class VoiceKept {
-  VoiceKept._(this._recording, {required this.why});
+  VoiceKept._(
+    this._recording,
+    this._stream,
+    this._language, {
+    required this.why,
+  });
 
   final VoiceTake _recording;
+  final VoiceStream? _stream;
+  final String _language;
   final VoiceKeptWhy why;
 }
 

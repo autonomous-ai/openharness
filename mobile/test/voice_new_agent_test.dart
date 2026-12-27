@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -149,7 +150,7 @@ void main() {
     await tester.tap(fieldMic);
     await settle(tester);
 
-    final line = find.text("couldn't transcribe · tap the mic");
+    final line = find.text('audio is kept · tap the mic to send');
     expect(line, findsOneWidget);
     expect(
       tester.getRect(line).bottom,
@@ -180,7 +181,7 @@ void main() {
     await tester.runAsync(keepOne);
     await open(tester);
     final before = task(tester);
-    expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+    expect(find.text('audio is kept · tap the mic to send'), findsOneWidget);
 
     batch.replies.add('chạy lại các test');
     await tester.tap(fieldMic);
@@ -190,7 +191,7 @@ void main() {
     expect(recorder.starts, 1, reason: 'no new take was started');
     expect(batch.calls.where((call) => !call.fallback), hasLength(2));
     expect(voice.kept, isNull);
-    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
+    expect(find.text('audio is kept · tap the mic to send'), findsNothing);
     await tester.pump(const Duration(seconds: 2));
   });
 
@@ -215,6 +216,36 @@ void main() {
     expect(task(tester), [before, 'Thêm chế độ tối'].join(' ').trim());
     expect(recorder.starts, 1);
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a take tried again by itself: a tap on the field mic starts '
+      'nothing, and its words come once', (tester) async {
+    await open(tester);
+    final before = task(tester);
+    await tester.tap(fieldMic);
+    await tester.pump();
+    recorder.speak(600);
+    backend.socket.drop();
+    batch.error = DioException(
+      requestOptions: RequestOptions(path: '/api/voice/stt'),
+      type: DioExceptionType.connectionError,
+    );
+    await tester.tap(fieldMic);
+    await settle(tester);
+    expect(find.text('trying again · audio is kept'), findsOneWidget);
+
+    batch
+      ..error = null
+      ..replies.add('Thêm chế độ tối');
+    await tester.tap(fieldMic);
+    await tester.pump();
+    expect(recorder.starts, 1);
+    expect(voice.tryingAgain, isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    await settle(tester);
+    expect(task(tester), [before, 'Thêm chế độ tối'].join(' ').trim());
+    expect(batch.calls, hasLength(2));
+    await tester.pump(allTries);
   });
 
   testWidgets('a take kept on this page, sent from a terminal page: for what '
@@ -268,7 +299,7 @@ void main() {
     await tester.drag(fieldMic, const Offset(0, 60));
     await tester.pump();
     expect(voice.kept, isNull);
-    expect(find.text("couldn't transcribe · tap the mic"), findsNothing);
+    expect(find.text('audio is kept · tap the mic to send'), findsNothing);
     expect(task(tester), before);
     expect(batch.calls, hasLength(1), reason: 'nothing was heard again');
   });

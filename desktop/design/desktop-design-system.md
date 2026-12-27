@@ -713,14 +713,19 @@ show while a take is spoken; the mic's face says what it is doing (green with
 its halo while it records, busy while it is heard or heard again). A line in
 the meta size shows only when something went wrong: above the mic on the
 terminal page, above the field on the new-agent page and over Chat's composer.
-`trying again · audio is kept` during the second try. A kept take, its mic on
-the retry face, reads `couldn't transcribe · tap the mic` in red, or
-`offline · tap the mic to send` or `take interrupted · tap the mic to send` in
-yellow; a tap sends it, a swipe down deletes it (VoiceOver: Delete). Chat's
-mic and the new-agent field's mic do the same; the field's mic draws the retry
-arrow then. `no words heard`, `no sound from the mic · check its input`,
-`take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
-while it records drops the take with no line.
+`trying again · audio is kept` during the second try, and while an upload that
+failed is sent again by itself. A kept take, its mic on the retry face, reads
+`audio is kept · tap the mic to send` in red, or `offline · tap the mic to
+send`, `slow connection · tap the mic to send` or `take interrupted · tap the
+mic to send` in yellow; a tap sends it, a swipe down deletes it (VoiceOver:
+Delete). Chat's mic and the new-agent field's mic do the same, as does Find's
+with a take said into it, without the swipe; a field's mic draws the retry
+arrow then. While something said to an agent is in hand, Find has no mic, and
+its keyboard leaves that take alone. `no words heard`, `no sound from the mic ·
+check its input`, `take lost · nothing was sent` and the limits' lines keep
+nothing. A swipe down while it records drops the take with no line. Opening
+another agent keeps a take with the backend, a kept one and words not sent for
+the agent they were said to; its mic shows them when it is opened again.
 
 **Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
 meta size, red for one that didn't go and faint for one that waits, never cut.

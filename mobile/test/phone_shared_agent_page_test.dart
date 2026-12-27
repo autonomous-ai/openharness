@@ -897,7 +897,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();
     }
-    final line = find.text("couldn't transcribe · tap the mic");
+    final line = find.text('audio is kept · tap the mic to send');
     expect(line, findsOneWidget);
     expect(
       tester.getRect(line).bottom,
