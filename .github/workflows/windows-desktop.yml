@@ -36,6 +36,9 @@ permissions:
 env:
   # release-desktop.yml's FLUTTER_VERSION, the one toolchain pin for desktop artifacts. Bump both together.
   FLUTTER_VERSION: '3.47.2'
+  # A git fetch that stands still for a minute fails, so checkout tries again instead of holding the job.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 
 jobs:
   mode:
@@ -257,9 +260,8 @@ jobs:
           $env:HARNESS_DESKTOP_PIPE_IO_DLL = (Resolve-Path -LiteralPath "build\windows\${{ matrix.arch }}\runner\Release\harness_pipe_io.dll" -ErrorAction Stop).Path
           $results = Join-Path $env:RUNNER_TEMP 'flutter-test.json'
           $output = Join-Path $env:RUNNER_TEMP 'flutter-test.txt'
-          # The suite's own output goes to a file, uploaded below; the log gets a line a minute, the failing tests and
-          # the counts. Written straight to the log, x64 lost its runner in the suite in five runs of six (#6304); why
-          # is not known. A runner that is lost leaves neither the log nor the files.
+          # The suite's own output, some 15,000 lines, goes to a file, uploaded below; the log gets a line a minute, the
+          # failing tests and the counts. A runner that is lost leaves neither the log nor the files (#6304).
           python tool/windows_test_baseline.py run --results $results --output $output --baseline test/windows_known_failures.txt -- flutter test --no-pub --file-reporter "json:$results"
       - uses: actions/upload-artifact@v4
         if: always()

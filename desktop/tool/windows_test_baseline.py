@@ -8,8 +8,8 @@ test/windows_known_failures.txt as `<file>::<test name>`. `check` fails on any o
 any failure in MUST_PASS (the files that test the Windows branches), and on a run that did not
 finish. A recorded test that passes now is named, so the list only shrinks.
 
-`run` runs the suite and then checks it. The suite's own output, some 15,000 lines, goes to a file: written
-straight to the job's log, the x64 runner was lost in the middle of the suite, time after time (#6304).
+`run` runs the suite and then checks it. The suite's own output, some 15,000 lines, goes to a file; the job's log
+gets a line a minute, the failing tests and the counts, so that a red run can be read (#6304).
 
   python tool/windows_test_baseline.py run --results run.json --output run.txt -- flutter test --file-reporter json:run.json
   python tool/windows_test_baseline.py check --results run.json --baseline test/windows_known_failures.txt
