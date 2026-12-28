@@ -55,7 +55,7 @@ describe('terminal WebRTC data channel', () => {
       // The answering side says where its time went: the phone times only its own steps.
       const said = log.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('[terminal-p2p] conn=source-1'))
       expect(said).toEqual([
-        expect.stringMatching(/^\[terminal-p2p\] conn=source-1 answered \+\d+ms after the offer \(stun \d+ms, peer library \d+ms, gather and answer \d+ms\)$/),
+        expect.stringMatching(/^\[terminal-p2p\] conn=source-1 answered \+\d+ms after the offer \(stun \d+ms, peer library \d+ms, TURN name \d+ms, gather and answer \d+ms: local \d+ms, STUN (\d+ms|none)\)$/),
         expect.stringMatching(/^\[terminal-p2p\] conn=source-1 channel open \+\d+ms after the offer, over host→host \(direct\)$/),
       ])
 
