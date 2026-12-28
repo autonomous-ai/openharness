@@ -824,13 +824,6 @@ class _MachineLinkAttempt {
   String stage = 'connecting';
 }
 
-class _RemotePasswordChange {
-  _RemotePasswordChange(this.authRevision, {required this.clearing});
-  final int authRevision;
-  final bool clearing;
-  final result = Completer<RemotePasswordStatus>();
-}
-
 class _MachineEdit {
   _MachineEdit(this.machine, this.authRevision, this.name);
   final MachineState machine;
@@ -966,8 +959,7 @@ class AppNotifier extends ChangeNotifier {
   CliLink get cliLink => _cliLink ??= CliLink();
 
   /// Links to other machines by remote password: [cliLink] in a desktop build, the app itself in a
-  /// viewer. THIS machine's own remote password stays on [cliLink] — a viewer is not a machine, and
-  /// has no password for anyone to link to.
+  /// viewer.
   late final PeerLinkClient peerLinks;
   final _machineLinks = <String, _MachineLinkAttempt>{};
   final _machineEdits = <String, _MachineEdit>{};
@@ -11970,126 +11962,6 @@ class AppNotifier extends ChangeNotifier {
   String? linkedMachinesError;
   Future<void>? _linkedMachinesRequest;
   final _unlinkRequests = <String, Future<String?>>{};
-  _RemotePasswordChange? _remotePasswordChange;
-  int _remotePasswordRevision = 0;
-
-  /// A password change survives closing its prompt. Reopening observes the
-  /// same operation without retaining another copy of the password.
-  Future<RemotePasswordStatus>? get pendingRemotePasswordChange {
-    final change = _remotePasswordChange;
-    return change != null && _authWorkCurrent(change.authRevision)
-        ? change.result.future
-        : null;
-  }
-
-  bool get clearingRemotePassword =>
-      pendingRemotePasswordChange != null && _remotePasswordChange!.clearing;
-
-  /// Sets (or replaces) THIS machine's persistent remote password (`harness remote-password
-  /// set --stdin --json`) — another machine later connects with `connectWithPassword` using the
-  /// same password, no token copy/paste involved.
-  Future<RemotePasswordSetResult> setRemotePassword(String password) async {
-    final status = await _changeRemotePassword(password);
-    return RemotePasswordSetResult(
-      error: status.error,
-      fingerprint: status.fingerprint,
-    );
-  }
-
-  /// Queries THIS machine's remote-password state (`harness remote-password status --json`).
-  Future<RemotePasswordStatus> remotePasswordStatus() async {
-    if (pendingRemotePasswordChange case final pending?) return pending;
-    final authRevision = _authRevision;
-    final passwordRevision = _remotePasswordRevision;
-    if (!_authWorkCurrent(authRevision)) {
-      return const RemotePasswordStatus(
-        error: 'This request is no longer active.',
-      );
-    }
-    RemotePasswordStatus result;
-    try {
-      result = await cliLink.remotePasswordStatus();
-    } catch (_) {
-      result = const RemotePasswordStatus(
-        error: 'Could not read this computer’s password status. Try again.',
-      );
-    }
-    if (!_authWorkCurrent(authRevision)) {
-      return const RemotePasswordStatus(
-        error: 'This request is no longer active.',
-      );
-    }
-    // A slow read must not replace a password changed while it was running.
-    if (passwordRevision != _remotePasswordRevision) {
-      return remotePasswordStatus();
-    }
-    return result;
-  }
-
-  /// Clears THIS machine's remote password (`harness remote-password clear --json`). Returns null
-  /// on success.
-  Future<String?> clearRemotePassword() async =>
-      (await _changeRemotePassword(null)).error;
-
-  Future<RemotePasswordStatus> _changeRemotePassword(String? password) {
-    if (_disposed) {
-      return Future.value(
-        const RemotePasswordStatus(error: 'This request is no longer active.'),
-      );
-    }
-    if (pendingRemotePasswordChange != null) {
-      return Future.value(
-        const RemotePasswordStatus(
-          error: 'A password change is already in progress.',
-        ),
-      );
-    }
-    final change = _RemotePasswordChange(
-      _authRevision,
-      clearing: password == null,
-    );
-    _remotePasswordChange = change;
-    _remotePasswordRevision++;
-    notifyListeners();
-    unawaited(_runRemotePasswordChange(change, password));
-    return change.result.future;
-  }
-
-  Future<void> _runRemotePasswordChange(
-    _RemotePasswordChange change,
-    String? password,
-  ) async {
-    RemotePasswordStatus result;
-    try {
-      if (password == null) {
-        result = RemotePasswordStatus(
-          error: await cliLink.clearRemotePassword(),
-        );
-      } else {
-        final set = await cliLink.setRemotePassword(password);
-        result = RemotePasswordStatus(
-          error: set.error,
-          hasPassword: set.error == null,
-          fingerprint: set.fingerprint,
-          setAt: set.error == null ? DateTime.now() : null,
-        );
-      }
-    } catch (_) {
-      result = RemotePasswordStatus(
-        error: change.clearing
-            ? 'Could not clear the password. Try again.'
-            : 'Could not set the password. Try again.',
-      );
-    }
-    if (!_authWorkCurrent(change.authRevision)) {
-      result = const RemotePasswordStatus(
-        error: 'This request is no longer active.',
-      );
-    }
-    if (identical(_remotePasswordChange, change)) _remotePasswordChange = null;
-    change.result.complete(result);
-    if (_authWorkCurrent(change.authRevision)) notifyListeners();
-  }
 
   /// Refreshes the "machines this one trusts" list (`harness link list`).
   Future<void> refreshLinkedMachines() {

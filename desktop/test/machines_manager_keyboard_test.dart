@@ -296,7 +296,7 @@ void main() {
       app.add('shared', 'Shared builder', shared: true);
       await _mount(tester, app);
       await _typeOpen(tester, 'work');
-      expect(find.text('This computer’s password'), findsOneWidget);
+      expect(find.text('Rename'), findsOneWidget);
       expect(find.text('Delete machine…'), findsNothing);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -307,6 +307,24 @@ void main() {
       expect(app.edits.renames, isEmpty);
     },
   );
+
+  testWidgets('this computer\'s actions offer no password', (tester) async {
+    app.add('work', 'Workstation', local: true);
+    await _mount(tester, app);
+    await _typeOpen(tester, 'work');
+    expect(find.text('Rename'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('password', caseSensitive: false)),
+      findsNothing,
+    );
+    tester.testTextInput.enterText('password');
+    await tester.pumpAndSettle();
+    expect(find.text('Rename'), findsNothing);
+    expect(
+      find.textContaining(RegExp('computer’s password', caseSensitive: false)),
+      findsNothing,
+    );
+  });
 
   testWidgets('link entry returns to the same action query and machine', (
     tester,

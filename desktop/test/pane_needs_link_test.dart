@@ -40,17 +40,6 @@ class _Link implements CliLink {
   }
 
   @override
-  Future<RemotePasswordSetResult> setRemotePassword(String password) async =>
-      const RemotePasswordSetResult();
-
-  @override
-  Future<RemotePasswordStatus> remotePasswordStatus() async =>
-      const RemotePasswordStatus(hasPassword: false);
-
-  @override
-  Future<String?> clearRemotePassword() async => null;
-
-  @override
   Future<CliLinkListResult> list() async => const CliLinkListResult();
 
   @override

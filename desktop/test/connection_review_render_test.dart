@@ -167,42 +167,8 @@ void main() {
         unawaited(showLinkMachineDialog(opener, app));
         await tester.pumpAndSettle();
         expect(find.text('Close').hitTestable(), findsOneWidget);
-        await capture('set-password');
-        await tester.enterText(
-          find.byKey(const Key('remote-password-field')),
-          'fixture',
-        );
-        await tester.enterText(
-          find.byKey(const Key('remote-password-confirm-field')),
-          'different',
-        );
-        await tester.ensureVisible(
-          find.byKey(const Key('remote-password-set-button')),
-        );
-        await tester.tap(find.byKey(const Key('remote-password-set-button')));
-        await tester.pumpAndSettle();
-        expect(cli.passwords, isEmpty);
-        expect(
-          find.text('Passwords do not match').hitTestable(),
-          findsOneWidget,
-        );
-        await capture('set-password-error');
-        if (size.width == 480) {
-          cli.setResult = RemotePasswordSetResult(error: multilineError);
-          await tester.enterText(
-            find.byKey(const Key('remote-password-confirm-field')),
-            'fixture',
-          );
-          await tester.tap(find.byKey(const Key('remote-password-set-button')));
-          await tester.pumpAndSettle();
-          expect(find.text('Close').hitTestable(), findsOneWidget);
-          expect(
-            find.byKey(const Key('remote-password-set-button')).hitTestable(),
-            findsOneWidget,
-          );
-          expect(find.text(multilineError), findsOneWidget);
-          await capture('set-password-long-error');
-        }
+        expect(find.text('Links from this computer'), findsOneWidget);
+        await capture('links');
 
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();

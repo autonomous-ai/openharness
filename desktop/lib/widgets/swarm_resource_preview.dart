@@ -1167,7 +1167,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             command: 'picker.resource_view',
           ),
         ...secondary.where((a) => a.command == 'picker.resource_connect'),
-        ...secondary.where((a) => a.command == 'picker.resource_settings'),
         ...secondary.where(
           (a) =>
               a.command == 'picker.resource_intern' ||
@@ -1311,12 +1310,6 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             'Connect',
             busy ? null : () => _editMachine(MachinePickerFormKind.connect),
             command: 'picker.resource_connect',
-          ),
-        if (machine.isLocalMachine && !machine.machine.isShared)
-          _ResourceAction(
-            'Password',
-            () => _editMachine(MachinePickerFormKind.password),
-            command: 'picker.resource_settings',
           ),
         // An Intern 3 of this account: managed while it is online, unlocked over its hotspot while
         // it waits at its disk's password after a restart.

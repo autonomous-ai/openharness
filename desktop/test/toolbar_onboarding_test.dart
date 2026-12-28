@@ -4,7 +4,6 @@ import 'support/resource_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
@@ -27,21 +26,11 @@ class _App extends ModelManagerTestApp {
     machines = [stateOf('m')!.machine];
     stateOf('m')!.nodeOnline = true;
   }
-  String? password;
   int refreshes = 0;
   final connections = <String>[];
   @override
   Future<void> retryMachines() async {
     refreshes++;
-  }
-
-  @override
-  Future<RemotePasswordStatus> remotePasswordStatus() async =>
-      RemotePasswordStatus(hasPassword: password != null);
-  @override
-  Future<RemotePasswordSetResult> setRemotePassword(String value) async {
-    password = value;
-    return const RemotePasswordSetResult();
   }
 
   @override
@@ -371,45 +360,6 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-
-  for (final hasPassword in [false, true]) {
-    testWidgets(
-      'Machines guides access to existing work (password=$hasPassword)',
-      (tester) async {
-        localHarness();
-        if (hasPassword) app.password = '123456';
-        await mount(tester);
-        expect(journey.next, OnboardingStep.machines);
-        await openWorkspaceTool(tester, 'machines');
-        await selectResource(tester, 'machine:m');
-        await tap(
-          tester,
-          find.byKey(
-            const ValueKey('resource-action:picker.resource_settings'),
-          ),
-        );
-        expect(resourceScope('@'), findsOneWidget);
-        if (!hasPassword) {
-          final field = find.byKey(const Key('remote-password-field'));
-          expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-          await tester.enterText(field, '123456');
-          await tester.enterText(
-            find.byKey(const Key('remote-password-confirm-field')),
-            '123456',
-          );
-          await tap(tester, find.byKey(const ValueKey('machine-form:Save')));
-        }
-        expect(app.password, '123456');
-        expect(find.text('Set password'), findsNothing);
-        expect(
-          find.byKey(const ValueKey('make-available-password')),
-          findsNothing,
-        );
-        expect(journey.completed(OnboardingStep.machines), isFalse);
-        await tester.pumpWidget(const SizedBox());
-      },
-    );
-  }
 
   testWidgets(
     'second computer connects inline, then its work opens from search',

@@ -970,49 +970,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Connection settings…'));
       await tester.pumpAndSettle();
-      await shot('49-own-password-prompt');
-      passwordCli.setReply = Completer<RemotePasswordSetResult>();
-      await tester.enterText(
-        find.byKey(const Key('remote-password-field')),
-        'fixture password',
-      );
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.enterText(
-        find.byKey(const Key('remote-password-confirm-field')),
-        'fixture password',
-      );
-      await key(tester, LogicalKeyboardKey.enter);
-      await shot('50-own-password-pending');
-      passwordCli.setReply!.complete(
-        const RemotePasswordSetResult(
-          error: 'Could not reach the local service. Try again.',
-        ),
-      );
-      await tester.pumpAndSettle();
-      await shot('51-own-password-error');
-      passwordCli.setReply = null;
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      await shot('52-own-password-set');
-      await tester.tap(find.byKey(const Key('remote-password-clear-button')));
-      await tester.pumpAndSettle();
-      await shot('53-own-password-clear');
-      await key(tester, LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('remote-password-links-button')));
-      await tester.pumpAndSettle();
       await shot('54-outgoing-links');
       await tester.tap(find.byKey(const Key('unlink-studio')));
       await tester.pumpAndSettle();
       await shot('55-unlink-machine');
-      await key(tester, LogicalKeyboardKey.escape);
-      await key(tester, LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('remote-password-change-button')));
-      await tester.pumpAndSettle();
-      tester.view.physicalSize = const Size(480, 360);
-      tester.platformDispatcher.textScaleFactorTestValue = 1.7;
-      await shot('56-own-password-small-large-text');
       await tester.pumpWidget(const SizedBox());
       linkApp.dispose();
 

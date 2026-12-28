@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../auth/cli_link.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
@@ -26,7 +25,7 @@ import 'device_list_review.dart'
     show DeviceListReviewLine, showDeviceListReview;
 import 'terminal_text_action.dart';
 
-enum MachinePickerFormKind { connect, rename, password, delete, app, cli }
+enum MachinePickerFormKind { connect, rename, delete, app, cli }
 
 /// What a password link in progress is doing, for anything that shows it — this
 /// form, and whatever lists the machine beside it.
@@ -71,20 +70,15 @@ class MachinePickerForm extends StatefulWidget {
 class MachinePickerFormState extends State<MachinePickerForm> {
   final _scope = FocusNode(debugLabel: 'Machine editor');
   final _input = FocusNode(debugLabel: 'Machine value');
-  final _confirmation = FocusNode(debugLabel: 'Confirm password');
   final _buttons = <String, FocusNode>{};
   final _value = TextEditingController();
-  final _confirm = TextEditingController();
-  RemotePasswordStatus? _passwordStatus;
-  bool _busy = false, _loading = false, _editingPassword = false;
-  bool _clearConfirmation = false, _showPassword = false;
+  bool _busy = false, _showPassword = false;
   String? _message;
   bool _error = false;
   int _clipboardRevision = 0;
 
   AppNotifier get app => widget.app;
   MachineState? get machine => app.stateOf(widget.machineId ?? '');
-  bool get _password => widget.kind == MachinePickerFormKind.password;
   bool get _setup =>
       widget.kind == MachinePickerFormKind.app ||
       widget.kind == MachinePickerFormKind.cli;
@@ -94,13 +88,9 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       machine?.noRoom == true;
   bool get _hasInput =>
       widget.kind == MachinePickerFormKind.rename ||
-      (widget.kind == MachinePickerFormKind.connect && !_noRoom) ||
-      (_password && _editingPassword && !_clearConfirmation && !_loading);
-  bool get _composing => [_value, _confirm].any(
-    (controller) =>
-        controller.value.composing.isValid &&
-        !controller.value.composing.isCollapsed,
-  );
+      (widget.kind == MachinePickerFormKind.connect && !_noRoom);
+  bool get _composing =>
+      _value.value.composing.isValid && !_value.value.composing.isCollapsed;
 
   LinkAsk? _ask;
 
@@ -152,14 +142,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     if (pending != null) {
       _busy = true;
       unawaited(_finish(pending));
-    } else if (_password) {
-      if (app.pendingRemotePasswordChange case final pending?) {
-        _busy = true;
-        _clearConfirmation = app.clearingRemotePassword;
-        unawaited(_finish(pending.then((status) => status.error)));
-      } else {
-        unawaited(_loadPassword());
-      }
     }
     focus();
   }
@@ -169,12 +151,10 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     app.removeListener(_askChanged);
     _scope.dispose();
     _input.dispose();
-    _confirmation.dispose();
     for (final node in _buttons.values) {
       node.dispose();
     }
     _value.dispose();
-    _confirm.dispose();
     super.dispose();
   }
 
@@ -197,7 +177,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
 
   List<FocusNode> get _nodes => [
     if (_hasInput) _input,
-    if (_hasInput && _password) _confirmation,
     for (final action in _actions)
       if (action.run != null && _buttons[_buttonId(action.label)] != null)
         _buttons[_buttonId(action.label)]!,
@@ -270,29 +249,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     if (action != null) {
       action.run?.call();
     } else if (_hasInput && !_busy) {
-      if (_password && _input.hasFocus && _value.text.isNotEmpty) {
-        _confirmation.requestFocus();
-      } else {
-        _submit();
-      }
+      _submit();
     }
-  }
-
-  Future<void> _loadPassword() async {
-    setState(() {
-      _loading = true;
-      _message = null;
-    });
-    final status = await app.remotePasswordStatus();
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _passwordStatus = status.error == null ? status : null;
-      _editingPassword = status.error == null && !status.hasPassword;
-      _message = status.error;
-      _error = status.error != null;
-    });
-    focus();
   }
 
   void _say(String message, {bool error = true}) {
@@ -303,7 +261,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   }
 
   void _submit() {
-    if (_busy || _loading || _composing || _setup) return;
+    if (_busy || _composing || _setup) return;
     if (machine == null || machine!.machine.isShared) {
       _say('This machine is no longer available to manage.');
       return;
@@ -337,11 +295,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         _input.requestFocus();
         return;
       }
-      if (_password && _value.text != _confirm.text) {
-        _say('Passwords do not match.');
-        _confirmation.requestFocus();
-        return;
-      }
     }
     final request = switch (widget.kind) {
       MachinePickerFormKind.connect => app.connectWithPassword(
@@ -354,10 +307,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       ),
       MachinePickerFormKind.delete =>
         widget.remove?.call() ?? app.deleteMachine(widget.machineId!),
-      MachinePickerFormKind.password when machine!.isLocalMachine =>
-        _clearConfirmation
-            ? app.clearRemotePassword()
-            : app.setRemotePassword(_value.text).then((result) => result.error),
       _ => null,
     };
     if (request == null) return;
@@ -379,12 +328,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     if (!mounted) return;
     if (error == null) {
       _value.clear();
-      _confirm.clear();
-      widget.onClose(
-        _password
-            ? (_clearConfirmation ? 'Password cleared.' : 'Password saved.')
-            : null,
-      );
+      widget.onClose(null);
       return;
     }
     setState(() {
@@ -392,11 +336,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       _message = _noRoom ? null : error;
       _error = true;
     });
-    if (_password && _passwordStatus == null) {
-      // A reopened request has no password buffer or trusted status yet.
-      await _loadPassword();
-      if (mounted) _say(error);
-    }
     focus();
   }
 
@@ -450,43 +389,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         (label: 'Back', run: close),
       ];
     }
-    if (_password &&
-        !_busy &&
-        !_loading &&
-        !_editingPassword &&
-        !_clearConfirmation) {
-      if (_passwordStatus == null) {
-        return [
-          (label: 'Retry', run: () => unawaited(_loadPassword())),
-          (label: 'Cancel', run: close),
-        ];
-      }
-      return [
-        (
-          label: 'Change',
-          run: () {
-            setState(() {
-              _editingPassword = true;
-              _message = null;
-            });
-            focus();
-          },
-        ),
-        (
-          label: 'Clear',
-          run: () {
-            setState(() {
-              _clearConfirmation = true;
-              _message = null;
-            });
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _buttons['Cancel']?.requestFocus();
-            });
-          },
-        ),
-        (label: 'Cancel', run: close),
-      ];
-    }
     if (_noRoom) {
       return [
         (
@@ -505,9 +407,9 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         label: switch (widget.kind) {
           MachinePickerFormKind.connect => 'Connect',
           MachinePickerFormKind.delete => widget.signsOut ? 'Remove' : 'Delete',
-          _ => _clearConfirmation ? 'Clear' : 'Save',
+          _ => 'Save',
         },
-        run: _busy || _loading ? null : _submit,
+        run: _busy ? null : _submit,
       ),
       if (_hasInput && widget.kind != MachinePickerFormKind.rename)
         (
@@ -601,7 +503,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     if (desktop) {
       final fieldLabel = switch (label) {
         'name' => 'Name',
-        'confirm' => 'Confirm password',
         _ => 'Password',
       };
       return Column(
@@ -800,24 +701,13 @@ class MachinePickerFormState extends State<MachinePickerForm> {
           ] else if (widget.kind == MachinePickerFormKind.delete) ...[
             line('Delete this machine from your account?'),
             line('Its panes in this window will close.'),
-          ] else if (_clearConfirmation) ...[
-            line('Clear this computer’s remote password?'),
-            line('New connections will need a password set again.'),
-          ] else if (_loading)
-            line('Checking password…')
-          else if (_password && !_editingPassword) ...[
-            if (_passwordStatus != null) line('Password is set.'),
           ] else if (_noRoom) ...[
             Semantics(liveRegion: true, child: line(machine!.linkAskLine!)),
           ] else if (_hasInput) ...[
             if (widget.kind == MachinePickerFormKind.rename)
               line('Rename machine')
             else
-              line(
-                _password
-                    ? 'Set a password for other computers to connect here.'
-                    : 'Enter the password set on $name.',
-              ),
+              line('Enter the password set on $name.'),
             gap,
             _field(
               widget.kind == MachinePickerFormKind.rename ? 'name' : 'password',
@@ -825,22 +715,11 @@ class MachinePickerFormState extends State<MachinePickerForm> {
               _input,
               widget.kind == MachinePickerFormKind.rename
                   ? 'machine-rename-input'
-                  : _password
-                  ? 'remote-password-field'
                   : 'remote-password-connect-field',
             ),
-            if (_password) ...[
-              gap,
-              _field(
-                'confirm',
-                _confirm,
-                _confirmation,
-                'remote-password-confirm-field',
-              ),
-            ],
             // Asked for a password because this app's device list is frozen, or the account had no room
             // for it: the devices list is the other way in, here as under every other password prompt.
-            if (widget.kind != MachinePickerFormKind.rename && !_password) ...[
+            if (widget.kind != MachinePickerFormKind.rename) ...[
               gap,
               DeviceListReviewLine(notifier: app, machine: machine),
             ],
@@ -885,9 +764,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
                         () => FocusNode(debugLabel: action.label),
                       ),
                       foregroundColor:
-                          action.label == 'Delete' ||
-                              action.label == 'Remove' ||
-                              action.label == 'Clear'
+                          action.label == 'Delete' || action.label == 'Remove'
                           ? Theme.of(context).colorScheme.error
                           : null,
                       onPressed: action.run,
@@ -922,7 +799,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         onKeyEvent: (_, event) {
           // Do not let the editor's native Enter bypass a deliberate unbinding.
           if (KeymapTheme.of(context) != null &&
-              (_input.hasFocus || _confirmation.hasFocus) &&
+              _input.hasFocus &&
               (event.logicalKey == LogicalKeyboardKey.enter ||
                   event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
             return _composing

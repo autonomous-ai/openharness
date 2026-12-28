@@ -8,6 +8,8 @@ import 'package:harness/state/app_state.dart';
 
 import 'support/password_cli.dart';
 
+/// The links this computer made, behind "Links from this computer": they stay
+/// when this computer's own remote password left Tim (#6349).
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late PasswordCli cli;
@@ -22,78 +24,6 @@ void main() {
     );
   });
   tearDown(() => app.dispose());
-
-  test(
-    'a pending change rejects competing mutations while status joins it',
-    () async {
-      cli.setReply = Completer<RemotePasswordSetResult>();
-      final first = app.setRemotePassword('fixture password');
-      final pending = app.pendingRemotePasswordChange!;
-      final status = app.remotePasswordStatus();
-      expect(await app.clearRemotePassword(), contains('already in progress'));
-      expect(
-        (await app.setRemotePassword('another fixture')).error,
-        contains('already in progress'),
-      );
-      expect(cli.passwords, ['fixture password']);
-      expect(cli.clears, 0);
-      expect(cli.reads, 0);
-      cli.setReply!.complete(cli.setResult);
-      expect((await first).error, isNull);
-      expect((await pending).hasPassword, isTrue);
-      expect((await status).fingerprint, '1535·C035·9474·FE9D');
-      expect(app.pendingRemotePasswordChange, isNull);
-    },
-  );
-
-  test(
-    'a stale status read cannot overwrite a completed password change',
-    () async {
-      final slow = Completer<RemotePasswordStatus>();
-      cli.statusReply = slow;
-      final reading = app.remotePasswordStatus();
-      cli.statusReply = null;
-      await app.setRemotePassword('fixture password');
-      slow.complete(const RemotePasswordStatus());
-      final result = await reading;
-      expect(result.hasPassword, isTrue);
-      expect(result.fingerprint, '1535·C035·9474·FE9D');
-      expect(cli.reads, 2);
-    },
-  );
-
-  test(
-    'unexpected change failure releases the operation and can be retried',
-    () async {
-      cli.clearFailure = StateError('fixture secret');
-      expect(
-        await app.clearRemotePassword(),
-        'Could not clear the password. Try again.',
-      );
-      expect(app.pendingRemotePasswordChange, isNull);
-      cli.clearFailure = null;
-      expect(await app.clearRemotePassword(), isNull);
-      expect(cli.clears, 2);
-    },
-  );
-
-  test(
-    'pending changes complete safely after their notifier is disposed',
-    () async {
-      final disposed = AppNotifier(
-        config: AppConfig.dev,
-        authSession: AuthSession(),
-        configStore: null,
-        cliLink: cli,
-      );
-      cli.setReply = Completer<RemotePasswordSetResult>();
-      final request = disposed.setRemotePassword('fixture password');
-      disposed.dispose();
-      cli.setReply!.complete(cli.setResult);
-      expect((await request).error, contains('no longer active'));
-      expect(disposed.pendingRemotePasswordChange, isNull);
-    },
-  );
 
   test(
     'linked machine refresh joins its request and keeps known rows on failure',
