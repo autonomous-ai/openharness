@@ -490,6 +490,33 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 # A signing job that handed on nothing is a missing sum, never the unsigned files'.
                 self.assertEqual(self.recorded(name, text, **{**built, "sign-windows.outputs.signed": ""}), first)
 
+    # promote writes a file's address from its destination; the uploads and publish take it from the same two outputs.
+    def test_publish_takes_the_address_promote_and_the_uploads_write(self):
+        publish = self.job("publish")
+        step = steps(publish)[self.step(publish, "--parts parts")]
+        base, prefix = (f"${{{{ needs.version.outputs.{name} }}}}" for name in ("artifact_base_url", "artifact_prefix"))
+        self.assertIn(f"          ADDRESS: {base}/{prefix}\n", step)
+        self.assertRegex(step, r'publish-desktop-manifest\.py "\$VERSION" \\\n +"[^"\n]+" --parts parts --address "\$ADDRESS" "\$\{args\[@\]\}"\n')
+        self.assertIn(f"          DESTINATION: {prefix}\n", self.job("preflight"))
+        for name in ("build-macos", "upload-linux", "upload-windows"):
+            for line in (f"CDN_ASSET_BASE_URL: {base}\n", f"ARTIFACT_PREFIX: {prefix}\n"):
+                self.assertIn(line, header(self.job(name)), name)
+        version = self.job("version")
+        resolve = steps(version)[self.step(version, "id: resolve")]
+        run = dict(REF_NAME="v1.2.3_desktop", INPUT_VERSION="", GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1", GCS_BUCKET="bucket")
+        for case, inputs, expected in (
+                ("a release", {}, "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("another manifest", dict(INPUT_METADATA_PATH="harness/desktop/.ci/metadata.json"), "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("the promotion check", dict(TEST_REUSE="true"),
+                 "https://storage.googleapis.com/bucket/harness/desktop/.candidate-check/7-1/artifacts")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                done, output = run_step(resolve, folder, **{**run, "INPUT_METADATA_PATH": "", "PREPARE_ONLY": "false",
+                                                            "TEST_REUSE": "false",
+                                                            "GITHUB_STEP_SUMMARY": os.devnull, **inputs})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                said = dict(line.partition("=")[::2] for line in output.splitlines())
+                self.assertEqual(f"{said['artifact_base_url']}/{said['artifact_prefix']}", expected)
+
     def test_a_reused_candidates_sums_come_from_its_receipt(self):
         preflight = self.job("preflight")
         self.assertIn("      recorded: ${{ steps.candidate.outputs.recorded }}", header(preflight))

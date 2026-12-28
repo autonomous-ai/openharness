@@ -36,6 +36,22 @@ LINUX = ('tim-linux-x64', 'tim-linux-arm64')
 INSTALLER = 'tim-windows-installer'
 
 
+def payload(key, built=VERSION):
+    """The file of key, as the receipt's sums and signatures name it."""
+    return fixture.program(built) if key == INSTALLER else key.encode()
+
+
+def downloads(seen, files):
+    """A stand-in for the network alone: the bytes files gives for each entry."""
+    def download(entry, timeout, kept=None):
+        seen.append(entry['url'])
+        data = files(entry)
+        if kept is not None:
+            kept.extend(data)
+        return len(data), hashlib.sha256(data), hashlib.blake2b(data)
+    return download
+
+
 def setUpModule():
     # One throwaway key for the module: make_receipt runs in most tests, and signing is two OpenSSL calls.
     global SIGNER, SIGNATURES
@@ -68,16 +84,16 @@ TREES = {
 INPUTS = candidate.build_inputs(TREE, lambda sha: TREES[sha])
 
 
-def make_receipt():
+def make_receipt(built=VERSION):
     entries = {}
     for index, (key, filename) in enumerate(candidate.FILES.items(), 1):
-        payload = key.encode()
-        entries[key] = dict(version=VERSION, size=len(payload), sha256=hashlib.sha256(payload).hexdigest(),
+        data = payload(key, built)
+        entries[key] = dict(version=VERSION, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
                             generation=str(index), url=f'https://storage.googleapis.com/{BUCKET}/{PREFIX}/{filename}?generation={index}')
         if key in SIGNATURES:
             entries[key]['signature'] = SIGNATURES[key]
         if key == INSTALLER:
-            entries[key]['built'] = VERSION
+            entries[key]['built'] = built
     return dict(schema=2, status='passed', version=VERSION, bucket=BUCKET, prefix=PREFIX, repository=REPOSITORY,
                 run_id=123, run_attempt=1, source_sha=SHA, source_tree=TREE, build_inputs=copy.deepcopy(INPUTS),
                 created_at=(NOW - timedelta(seconds=10)).isoformat(), artifacts=entries)
@@ -483,8 +499,7 @@ class CandidateIdentityTests(unittest.TestCase):
     def test_a_candidate_whose_files_are_not_its_receipts_is_built_again(self):
         receipt = make_receipt()
         identity = {key: receipt[key] for key in ['repository', 'run_id', 'run_attempt', 'source_sha', 'source_tree', 'build_inputs']}
-        def download(entry, timeout):
-            return entry['size'], hashlib.sha256(b'another file'), hashlib.blake2b(b'another file')
+        download = downloads([], lambda entry: b'another file')
         with patch.object(candidate, 'context', return_value=identity), \
                 patch.object(candidate, 'find_candidate', return_value=receipt), \
                 patch.object(candidate.verification, 'download', side_effect=download), \
@@ -638,7 +653,7 @@ class CandidatePromotionTests(unittest.TestCase):
     def test_copies_pinned_bytes_and_preserves_canonical_manifest_contract(self):
         receipt = make_receipt()
         receipt['artifacts'][INSTALLER]['built'] = '1.2.50'
-        objects = {candidate.source_uri(receipt, key): key.encode() for key in receipt['artifacts']}
+        objects = {candidate.source_uri(receipt, key): payload(key) for key in receipt['artifacts']}
         # A different current object cannot change which generation is copied.
         objects.update({uri.split('#')[0]: b'changed after verification' for uri in list(objects)})
         calls = []
@@ -675,12 +690,13 @@ class CandidatePromotionTests(unittest.TestCase):
         released = {name for name in objects if name.startswith(f'gs://{BUCKET}/harness/desktop/{VERSION}/')}
         self.assertEqual(released, {f'gs://{BUCKET}/harness/desktop/{VERSION}/{filename}' for filename in candidate.FILES.values()})
         for key, filename in candidate.FILES.items():
-            self.assertEqual(objects[f'gs://{BUCKET}/harness/desktop/{VERSION}/{filename}'], key.encode())
+            self.assertEqual(objects[f'gs://{BUCKET}/harness/desktop/{VERSION}/{filename}'], payload(key))
         with tempfile.TemporaryDirectory() as folder:
             for name in candidate.publisher.PARTS:
                 (Path(folder) / name).write_bytes(objects[f'gs://{BUCKET}/harness/desktop/.ci/456-1/{name}'])
-            entries = candidate.publisher.read_parts(Path(folder), VERSION, recorded(receipt['artifacts']))
-        self.assertTrue(all(entry['url'].startswith(f'https://cdn.autonomous.ai/harness/desktop/{VERSION}/') for entry in entries.values()))
+            # publish takes the exact addresses promote wrote.
+            entries = candidate.publisher.read_parts(Path(folder), VERSION, recorded(receipt['artifacts']),
+                                                     f'https://cdn.autonomous.ai/harness/desktop/{VERSION}')
         self.assertEqual({key: entries[key].get('signature') for key in LINUX}, SIGNATURES)
         # Who built the installer goes with it, and is no other entry's.
         self.assertEqual({key: entry['built'] for key, entry in entries.items() if 'built' in entry}, {INSTALLER: '1.2.50'})
@@ -721,13 +737,10 @@ class CandidatePromotionTests(unittest.TestCase):
     def test_a_reused_candidates_files_are_compared_with_its_receipt(self):
         receipt = make_receipt()
         seen = []
-        def check(receipt):
-            def download(entry, timeout):
-                # Only the network is replaced: these are the bytes the receipt's sums and signatures were made over.
-                seen.append(entry['url'])
-                data = next(key for key, right in make_receipt()['artifacts'].items() if right['url'] == entry['url']).encode()
-                return len(data), hashlib.sha256(data), hashlib.blake2b(data)
-            with patch.object(candidate.verification, 'download', side_effect=download), \
+        def check(receipt, built=VERSION):
+            def files(entry):
+                return payload(next(key for key, right in make_receipt()['artifacts'].items() if right['url'] == entry['url']), built)
+            with patch.object(candidate.verification, 'download', side_effect=downloads(seen, files)), \
                     patch.object(candidate.verification, 'pinned_public_key', return_value=SIGNER.public_key), \
                     contextlib.redirect_stdout(io.StringIO()):
                 candidate.check_sources(receipt)
@@ -738,12 +751,20 @@ class CandidatePromotionTests(unittest.TestCase):
         x64, arm64 = LINUX
         changes = [(key, dict(sha256='0' * 64)) for key in candidate.FILES] + [(key, dict(size=99)) for key in candidate.FILES]
         changes += [(x64, dict(signature=SIGNATURES[arm64])), (arm64, dict(signature=SIGNATURES[x64]))]
+        # The installer's version is read from the installer: the receipt cannot say another release built it.
+        changes += [(INSTALLER, dict(built='1.2.54'))]
         for key, change in changes:
             with self.subTest(key=key, change=list(change)):
                 changed = make_receipt()
                 changed['artifacts'][key].update(change)
                 with self.assertRaisesRegex(ValueError, "^the candidate's files could not be matched with its receipt, see each file above$"):
                     check(changed)
+        # The last release's installer, kept, says its own version in this later release.
+        check(make_receipt(built='1.2.50'), built='1.2.50')
+        older = make_receipt(built='1.2.50')
+        older['artifacts'][INSTALLER]['built'] = VERSION
+        with self.assertRaisesRegex(ValueError, 'could not be matched with its receipt'):
+            check(older, built='1.2.50')
 
     def test_sealing_rejects_missing_platform_or_wrong_source_url(self):
         receipt = make_receipt()
@@ -755,7 +776,7 @@ class CandidatePromotionTests(unittest.TestCase):
                 (path / name).write_text(json.dumps(part))
             with patch.object(candidate, 'gcloud') as gcloud:
                 sums = recorded(receipt['artifacts'])
-                with self.assertRaisesRegex(ValueError, 'owned object'):
+                with self.assertRaisesRegex(ValueError, 'is not at the address of this release'):
                     candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity)
                 # A file its job did not record is not sealed (#6365).
                 for line in [sums.replace('Tim-macos.zip=', 'Tim-macos.zip=0.'), sums.split(' ', 1)[1], '']:
@@ -782,10 +803,7 @@ class CandidatePromotionTests(unittest.TestCase):
             return next(key for key, filename in candidate.FILES.items() if uri.split('?')[0].endswith('/' + filename))
         def describe(uri):
             return dict(generation='7', size=receipt['artifacts'][key_of(uri)]['size'])
-        def download(entry, timeout):
-            # Only the network is replaced: these are the bytes the receipt's sums and signatures were made over.
-            data = key_of(entry['url']).encode()
-            return len(data), hashlib.sha256(data), hashlib.blake2b(data)
+        download = downloads([], lambda entry: payload(key_of(entry['url'])))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)
             for name, keys in candidate.publisher.PARTS.items():
