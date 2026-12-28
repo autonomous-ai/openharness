@@ -38,6 +38,9 @@ class BoxAttachment {
   /// Until its turn comes, and no longer: it has hold of a page, and so of that page's terminal.
   Future<UploadEnd> Function()? _paste;
   AttachedState _state = AttachedState.onItsWay;
+
+  /// When its computer last said it pasted it.
+  DateTime? _pastedAt;
   AttachedState get state => _state;
 
   bool get _inPrompt =>
@@ -49,9 +52,11 @@ class BoxAttachment {
 ///
 /// Each goes into the agent's prompt at once, one upload at a time.
 class BoxAttachments {
-  BoxAttachments(this._changed);
+  BoxAttachments(this._changed, {DateTime Function()? now})
+    : _now = now ?? DateTime.now;
 
   final VoidCallback _changed;
+  final DateTime Function() _now;
 
   static const max = 10;
 
@@ -128,10 +133,13 @@ class BoxAttachments {
     _changed();
   }
 
-  /// Takes one that failed off the box, which is all it does: one nobody can say of may be in the agent's prompt still, and
-  /// a Send that waits goes on, as it waits for another.
+  /// Takes one that failed, or one [kept], off the box, which is all it does: one nobody can say of may be in the agent's
+  /// prompt still, and a Send that waits goes on, as it waits for another.
   void remove(BoxAttachment item) {
-    if (!item._state.failed || !_items.remove(item)) return;
+    if (!item._state.failed && item._state != AttachedState.kept ||
+        !_items.remove(item)) {
+      return;
+    }
     if (item._state == AttachedState.unknown) _takenOff = item;
     _changed();
   }
@@ -160,6 +168,7 @@ class BoxAttachments {
     }
     if (_closed) return;
     _going = null;
+    if (end == UploadEnd.pasted) item._pastedAt = _now();
     item._state = switch (end) {
       UploadEnd.pasted => AttachedState.there,
       UploadEnd.notSent => AttachedState.notSent,
@@ -216,7 +225,7 @@ class BoxAttachments {
     if (pictureMark.hasMatch(line) || had.any((item) => _names(line, item))) {
       leave(had);
     }
-    // One kept may have gone with the old prompt as it went: never twice, so only the person can send it again.
+    // One kept may have gone with the old prompt as it went: never twice, so the person decides, as of any nobody can say of.
     final kept = this.kept;
     if (pictureMark.hasMatch(line) || kept.any((item) => _names(line, item))) {
       for (final item in kept) {
@@ -245,14 +254,19 @@ class BoxAttachments {
 
   /// The agent's prompt is gone: a new engine, or another conversation. What it had stays here, kept to go in again at
   /// Send (#6162); one nobody can say of may have gone with it, and stays for the person to decide; one the person took
-  /// off is gone.
-  void promptGone() {
+  /// off is gone. [asked]: when the person asked for the new engine. One pasted since may be in the new one's prompt, as
+  /// a restart is told twice (its row that says starting, then its answer): never twice, so the person decides.
+  /// A Send that waits is taken back: its words were to go with what is now kept.
+  void promptGone({DateTime? asked}) {
     _takenOff = null;
     final there = pasted;
     for (final item in there) {
-      item._state = AttachedState.kept;
+      final since = asked != null && item._pastedAt!.isAfter(asked);
+      item._state = since ? AttachedState.unknown : AttachedState.kept;
     }
-    if (there.isNotEmpty) _changed();
+    if (there.isEmpty) return;
+    _endPress(false);
+    _changed();
   }
 
   /// Their agent is gone: what ends from here on is nobody's.

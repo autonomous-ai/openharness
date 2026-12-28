@@ -300,7 +300,8 @@ class _ChatAttachedState extends State<ChatAttached> {
                   ? _picture(context, item, state)
                   : _file(item, state),
             ),
-            if (state.failed) Positioned(top: 0, right: 0, child: _cross(item)),
+            if (state.failed || state == AttachedState.kept)
+              Positioned(top: 0, right: 0, child: _cross(item)),
           ],
         ),
         // Said by what it stands under too, so it is read aloud there alone.
