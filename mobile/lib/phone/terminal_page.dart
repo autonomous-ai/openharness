@@ -2464,11 +2464,20 @@ class _TerminalPageState extends State<TerminalPage>
   /// are a draft.
   void _takeSendBack() => _attachments.takeBack(this);
 
+  static const _answerFirst =
+      'The agent is asking you something. Answer it first.';
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
-    // What the agent's last prompt had and its new one lacks goes in again first (#6162).
+    // What the agent's last prompt had and its new one lacks goes in again first (#6162), never into a question: its
+    // paste key would land in the dialog, so all of it stays in the box until the question is answered.
+    if (_attachments.kept.isNotEmpty &&
+        widget.notifier.questionFor(widget.machineId, widget.agentId) != null) {
+      _reports()(_answerFirst);
+      return false;
+    }
     for (final item in _attachments.kept) {
       _attachments.again(
         item,

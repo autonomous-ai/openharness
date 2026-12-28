@@ -1313,7 +1313,10 @@ void main() {
         expect(find.text(_answerFirst), findsOneWidget);
 
         blocked.remove('a');
-        await tester.pump(const Duration(seconds: 3));
+        // The person swipes the words away from over the Send.
+        ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
+            .hideCurrentSnackBar();
+        await frames(tester);
         await phone.tapSend();
         await phone.begins(2);
         await phone.accepts();
