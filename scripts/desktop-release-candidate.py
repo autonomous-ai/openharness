@@ -180,16 +180,20 @@ def describe(uri):
     return json.loads(gcloud('storage', 'objects', 'describe', uri, '--format=json'))
 
 
+def verified(artifacts, public_key):
+    """Whether each file, at the generation its URL pins, has the size, sha256 and Linux signature its entry names, and the
+    installer says the release its entry says built it."""
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda item: verification.verify_artifact(item, 90, public_key), artifacts.items()))
+    return all(item['status'] == 'passed' for item in results)
+
+
 def seal(version, bucket, prefix, parts, recorded, identity, public_key=None):
     """Verify immutable source generations and retain their hashes in GitHub."""
     check_bucket(bucket)
     check_prefix(prefix, identity['run_id'], identity['run_attempt'])
-    entries = publisher.read_parts(parts, version, recorded)
-    sources = {}
-    for key, entry in entries.items():
-        name = f'{prefix}/{FILES[key]}'
-        require(entry['url'] == f'https://storage.googleapis.com/{bucket}/{name}', 'candidate URL differs from its owned object')
-        sources[key] = f'gs://{bucket}/{name}'
+    entries = publisher.read_parts(parts, version, recorded, f'https://storage.googleapis.com/{bucket}/{prefix}')
+    sources = {key: f'gs://{bucket}/{prefix}/{FILES[key]}' for key in entries}
     # Candidate downloads must remain removable; promotion restores immutable
     # release headers on the destination objects only.
     gcloud('storage', 'objects', 'update', *sources.values(), '--cache-control=private, max-age=0, no-store')
@@ -202,9 +206,7 @@ def seal(version, bucket, prefix, parts, recorded, identity, public_key=None):
         require(re.fullmatch(r'[1-9][0-9]*', generation), 'missing source generation')
         require(int(metadata.get('size', -1)) == entry['size'], 'source size differs from the build manifest')
         pinned[key] = dict(entry, generation=generation, url=entry['url'] + '?generation=' + generation)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda item: verification.verify_artifact(item, 90, public_key), pinned.items()))
-    require(all(item['status'] == 'passed' for item in results), 'candidate downloads failed verification')
+    require(verified(pinned, public_key), 'candidate downloads failed verification')
     return dict(schema=2, status='passed', version=version, bucket=bucket, prefix=prefix,
                 created_at=verification.utc_now(), **identity, artifacts=pinned)
 
@@ -306,7 +308,7 @@ def find_candidate(client, version, inputs, bucket, current_run, wait_seconds=MA
                 run = client.api(f'actions/runs/{listed["id"]}')
                 check_run(run, client.repository, version)
                 require(run['head_sha'] == original_source and run['id'] == listed['id'], 'candidate source changed while waiting')
-            except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            except Exception as error:
                 raise CandidatePendingError(
                     f'Cannot confirm the matching candidate has finished: https://github.com/{client.repository}/actions/runs/{listed["id"]}. '
                     'Follow that same run; no duplicate build was started.') from error
@@ -337,13 +339,10 @@ def source_uri(receipt, key):
     return f'gs://{receipt["bucket"]}/{receipt["prefix"]}/{FILES[key]}#{receipt["artifacts"][key]["generation"]}'
 
 
-def check_sources(receipt):
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        descriptions = dict(zip(FILES, pool.map(lambda key: describe(source_uri(receipt, key)), FILES)))
-    for key, metadata in descriptions.items():
-        entry = receipt['artifacts'][key]
-        require(str(metadata.get('generation')) == entry['generation'] and int(metadata.get('size', -1)) == entry['size'],
-                'candidate source disappeared or changed')
+def check_sources(receipt, public_key=None):
+    """Before the first copy: the release's manifest takes its sums and signatures from the receipt."""
+    require(verified(receipt['artifacts'], public_key),
+            "the candidate's files could not be matched with its receipt, see each file above")
 
 
 def check_installer(receipt):
@@ -461,8 +460,8 @@ def main(argv=None):
             check_installer(receipt)
     except CandidatePendingError:
         raise
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
-        print(f'Candidate unavailable; use a fresh build: {error}', flush=True)
+    except Exception as error:  # Whatever is wrong with it: nothing is written yet, and a fresh build needs none of it.
+        print(f"::warning::Candidate unavailable; use a fresh build: {' '.join(str(error).split())}", flush=True)
         receipt = None
     if receipt is None:
         output('reused', 'false')

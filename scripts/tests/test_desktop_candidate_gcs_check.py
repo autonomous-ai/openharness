@@ -90,8 +90,10 @@ class Bucket:
     def served(self, url):
         return self.read(url.replace('https://storage.googleapis.com/', 'gs://').replace('?generation=', '#'))
 
-    def download(self, entry, timeout):
+    def download(self, entry, timeout, kept=None):
         data = self.served(entry['url'])
+        if kept is not None:
+            kept.extend(data)
         return len(data), hashlib.sha256(data), hashlib.blake2b(data)
 
     def manifest(self, url, timeout):
@@ -121,6 +123,9 @@ class CandidateGcsCheckTests(unittest.TestCase):
 
     def test_it_passes_on_what_promotions_do(self):
         said = self.main()
+        self.assertIn('PASS: a receipt that names another file is refused', said)
+        self.assertIn('PASS: a receipt that says another built its installer is refused', said)
+        self.assertIn('PASS: publish refuses another address than promote wrote', said)
         self.assertIn('PASS: the same promotion again changes nothing', said)
         self.assertIn('PASS: a promotion with other bytes is refused and changes nothing', said)
         self.assertIn('PASS: recent objects retained', said)
@@ -129,6 +134,18 @@ class CandidateGcsCheckTests(unittest.TestCase):
         def put_always(source, destination, **_):
             self.bucket.gcloud('storage', 'cp', source, destination)
         with patch.object(candidate.put, 'put_once', put_always), self.assertRaisesRegex(AssertionError, 'same promotion'):
+            self.main()
+
+    def test_it_fails_when_a_receipt_may_name_another_file(self):
+        with patch.object(candidate, 'check_sources'), self.assertRaisesRegex(AssertionError, 'another file'):
+            self.main()
+
+    def test_it_fails_when_a_receipt_may_say_another_built_its_installer(self):
+        with patch.object(candidate.verification, 'check_installer_version'), self.assertRaisesRegex(AssertionError, 'another built'):
+            self.main()
+
+    def test_it_fails_when_publish_takes_another_address(self):
+        with patch.object(candidate.publisher, 'require_address'), self.assertRaisesRegex(AssertionError, 'another address'):
             self.main()
 
     def test_it_fails_when_a_promotion_takes_other_bytes(self):

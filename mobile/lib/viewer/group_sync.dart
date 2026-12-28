@@ -276,7 +276,9 @@ Future<GroupSyncOutcome> syncTrustGroup({
   WebSocketChannel? channel;
   try {
     final pin = await keys.peer(machineId);
-    if (pin == null) return GroupSyncOutcome.none;
+    // While a record of keys cannot be read, whose key is whose is not known: nothing to tell or take.
+    if (pin == null || (await keys.machineKeys()).unread)
+      return GroupSyncOutcome.none;
     final identity = await keys.identity();
     final selfPub = b64e(identity.pub);
     final local = await _seeded(
