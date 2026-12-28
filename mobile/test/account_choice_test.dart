@@ -900,44 +900,124 @@ void main() {
 
     setUp(() => chatViewStore.setShowsChat('m', 'b', false));
 
-    testWidgets('not known yet: it opens without, stays so, and has it next', (
-      tester,
-    ) async {
-      final page = _Page(tester)
-        ..accounts = two
-        ..on = 'id-to';
-      final gate = page.conn.gates['accounts_list'] = Completer();
-      await page.open(null);
-      await page.menu();
-      final before = rowsOf(tester);
-      expect(before.keys.first, 'Show chat');
-      expect(before, isNot(contains('Account')));
-      final place = tester.getCenter(find.text('Show chat'));
+    // A fresh start: the menu opened before its computer has said anything of its accounts (#6347).
+    // One account alone is in the default folder: System default.
+    for (final (name, accounts, value) in [
+      ('two accounts', two, 'Work · 37% used'),
+      (
+        'one account',
+        claudeAccounts([('id-to', 'Work', 37)]),
+        'System default · 37% used',
+      ),
+    ]) {
+      testWidgets(
+        'not read yet, $name: there from the start, its value filled in, no row moved',
+        (tester) async {
+          final page = _Page(tester)
+            ..accounts = accounts
+            ..on = 'id-to';
+          final gate = page.conn.gates['accounts_list'] = Completer();
+          await loadPictureFonts(tester);
+          await page.open(null, look: themeLight);
+          await page.menu();
+          final before = rowsOf(tester);
+          expect(before.keys.take(2), ['Show chat', 'Account']);
+          expect(find.textContaining('% used'), findsNothing);
+          if (name == 'one account') {
+            await takePicture(tester, 'menu-account-not-read-yet');
+          }
 
-      page.conn.gates.remove('accounts_list');
-      gate.complete();
-      await frames(tester);
-      await frames(tester);
-      expect(rowsOf(tester), before);
-      await tester.tapAt(place);
-      await frames(tester);
-      await frames(tester);
-      await page.menu();
-      expect(rowsOf(tester).keys.take(2), ['Show terminal', 'Account']);
-      expect(find.text('Work · 37% used'), findsOneWidget);
-      await page.close();
-    });
+          page.conn.gates.remove('accounts_list');
+          gate.complete();
+          await frames(tester);
+          await frames(tester);
+          expect(find.text(value), findsOneWidget);
+          expect(rowsOf(tester), before);
+          await page.close();
+        },
+      );
+    }
 
-    testWidgets('one account: no row, known before or not', (tester) async {
-      final page = _Page(tester)
-        ..accounts = claudeAccounts([('id-to', 'Work', 37)])
-        ..on = 'id-to';
-      await page.open(null);
-      await page.menu();
-      await frames(tester);
-      expect(find.text('Show chat'), findsOneWidget);
+    testWidgets(
+      'one account: its name and what is used, and a tap opens the accounts',
+      (tester) async {
+        final page = _Page(tester)
+          ..accounts = claudeAccounts([('id-to', 'Work', 37)])
+          ..on = 'id-to';
+        await loadPictureFonts(tester);
+        await page.open(null, look: themeLight);
+        await page.menu();
+        await frames(tester);
+        expect(rowsOf(tester).keys.take(2), ['Show chat', 'Account']);
+        expect(find.text('System default · 37% used'), findsOneWidget);
+        await takePicture(tester, 'menu-account-one');
+        await tester.tap(find.text('Account'));
+        await frames(tester);
+        await frames(tester);
+        expect(find.byType(AccountsPage), findsOneWidget);
+        expect(page.conn.switches, isEmpty);
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'a Harness without accounts: no row; found while the menu is open, it stays until the next',
+      (tester) async {
+        final page = _Page(tester)..accounts = const {'error': 'UNSUPPORTED'};
+        await page.open(null);
+        await page.menu();
+        expect(find.text('Show chat'), findsOneWidget);
+        expect(find.text('Account'), findsNothing);
+        await page.close();
+
+        final fresh = _Page(tester)..accounts = const {'error': 'UNSUPPORTED'};
+        final gate = fresh.conn.gates['accounts_list'] = Completer();
+        await fresh.open(null);
+        await fresh.menu();
+        final before = rowsOf(tester);
+        expect(before, contains('Account'));
+        final place = tester.getCenter(find.text('Show chat'));
+        fresh.conn.gates.remove('accounts_list');
+        gate.complete();
+        await frames(tester);
+        await frames(tester);
+        expect(rowsOf(tester), before);
+        await tester.tapAt(place);
+        await frames(tester);
+        await frames(tester);
+        await fresh.menu();
+        expect(find.text('Account'), findsNothing);
+        await fresh.close();
+      },
+    );
+
+    testWidgets('another engine, or a local model: no row', (tester) async {
+      final other = _Page(tester, engine: 'opencode')..accounts = two;
+      await other.open(null);
+      await other.menu();
+      expect(find.text('Rename'), findsOneWidget);
       expect(find.text('Account'), findsNothing);
-      await page.close();
+      await other.close();
+
+      final local = _Page(tester)..accounts = two;
+      await local.open(null);
+      // As its computer lists it once it runs on a local model.
+      final machine = local.app.stateOf('m')!;
+      machine.agents = [
+        for (final agent in machine.agents)
+          Agent(
+            id: agent.id,
+            name: agent.name,
+            engine: 'claude',
+            gridModel: 'qwen3-coder',
+            sessionId: agent.sessionId,
+            terminalAvailable: true,
+          ),
+      ];
+      await local.menu();
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Account'), findsNothing);
+      await local.close();
     });
 
     testWidgets('a tap before its value is there opens the accounts', (
@@ -958,7 +1038,7 @@ void main() {
     });
 
     testWidgets(
-      'one account left by now: the row stays, opens the accounts, and is gone next',
+      'one account left by now: the row stays, opens the accounts, and is there next',
       (tester) async {
         final page = _Page(tester)
           ..accounts = two
@@ -977,7 +1057,7 @@ void main() {
         await frames(tester);
         await frames(tester);
         await page.menu();
-        expect(find.text('Account'), findsNothing);
+        expect(find.text('Account'), findsOneWidget);
         await page.close();
       },
     );
@@ -1129,7 +1209,8 @@ void main() {
       page.app.accounts.reset();
       final gate = page.conn.gates['accounts_list'] = Completer();
       await page.menu();
-      expect(find.text('Account'), findsNothing);
+      expect(find.text('Account'), findsOneWidget);
+      expect(find.textContaining('% used'), findsNothing);
       gate.complete();
       await page.close();
     });
@@ -1158,6 +1239,31 @@ void main() {
       await frames(tester);
       await frames(tester);
       expect(find.text('$name · 37% used'), findsOneWidget);
+      expect(rowsOf(tester), before);
+      expect(tester.takeException(), isNull);
+      await page.close();
+    });
+
+    testWidgets('nor at the largest text, not read yet, with one account', (
+      tester,
+    ) async {
+      final page = _Page(tester)
+        ..accounts = claudeAccounts([('id-to', 'Work', 37)])
+        ..on = 'id-to';
+      final gate = page.conn.gates['accounts_list'] = Completer();
+      await page.open(
+        null,
+        phone: (size: const Size(320, 568), top: 20, bottom: 0, keyboard: 253),
+        scale: 3.2,
+      );
+      await page.menu();
+      final before = rowsOf(tester);
+      expect(before, contains('Account'));
+      page.conn.gates.remove('accounts_list');
+      gate.complete();
+      await frames(tester);
+      await frames(tester);
+      expect(find.text('System default · 37% used'), findsOneWidget);
       expect(rowsOf(tester), before);
       expect(tester.takeException(), isNull);
       await page.close();
@@ -1602,33 +1708,31 @@ void main() {
   );
 
   testWidgets(
-    "the agent's menu says no account where its computer has one, nor of someone else's agent",
+    "the agent's menu says no account of someone else's agent, nor asks for it",
     (tester) async {
-      for (final machine in const [
-        null,
-        Machine(
-          machineId: 'm',
-          authMode: MachineAuthMode.remote,
-          name: 'studio',
-          shared: true,
-        ),
-      ]) {
-        final page = _Page(tester, machine: machine)
-          ..accounts = claudeAccounts(
-            machine == null
-                ? [('id-to', 'Work', 37)]
-                : [('id-from', 'Personal', 12), ('id-to', 'Work', 37)],
-          )
-          ..on = 'id-to';
-        await page.open(null);
-        await page.menu();
-        expect(find.textContaining('Work'), findsNothing);
-        expect([
-          for (final each in page.conn.payloads['accounts_list'] ?? const [])
-            each['agentId'],
-        ], isNot(contains('b')));
-        await page.close();
-      }
+      final page =
+          _Page(
+              tester,
+              machine: const Machine(
+                machineId: 'm',
+                authMode: MachineAuthMode.remote,
+                name: 'studio',
+                shared: true,
+              ),
+            )
+            ..accounts = claudeAccounts([
+              ('id-from', 'Personal', 12),
+              ('id-to', 'Work', 37),
+            ])
+            ..on = 'id-to';
+      await page.open(null);
+      await page.menu();
+      expect(find.textContaining('Work'), findsNothing);
+      expect([
+        for (final each in page.conn.payloads['accounts_list'] ?? const [])
+          each['agentId'],
+      ], isNot(contains('b')));
+      await page.close();
     },
   );
 

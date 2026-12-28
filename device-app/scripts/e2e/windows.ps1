@@ -13,8 +13,9 @@
 # OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a
 # harness-device.exe another program holds, and checks that the app removes a harness-device.exe.old as it starts.
 # -Screens saves what a person sees as PNGs in the folder, for a person to judge: the shortcuts, the tray icon on a dark
-# then a light taskbar, its menu, About, and Explorer showing the logs' zip. For the run it sets this account's taskbar
-# theme and shows the app's tray icon in the taskbar, which Clean-Up undoes.
+# then a light taskbar, its menu, About, and Explorer showing the logs' zip. It clicks Start at login off, on and off,
+# against the registry. For the run it sets this account's taskbar theme and shows the app's tray icon in the taskbar,
+# which Clean-Up undoes.
 #
 # Prints `ok: <check>` for each check, `note:` for what it saw but does not judge, and stops at the first
 # `FAILED: <check>`, exiting 1. It stops before it starts, exiting 2, when this account has a Harness Device, its data or
@@ -98,8 +99,10 @@ $PORT = 8765
 $START_WAIT = 150
 $RUN_VALUE = 'Harness Device'
 $ELLIPSIS = [string][char]0x2026
-$MENU_REMOVED = 'menu: Harness removed | Install | About | Quit'
-$MENU = "menu: Plug in your device | Sign in$ELLIPSIS | Export logs | About | Quit"
+$CHECK = [string][char]0x2713
+# Its login item is turned off in Startup Apps.
+$MENU_REMOVED = 'menu: Harness removed | Install | Start at login | About | Quit'
+$MENU = "menu: Plug in your device | Sign in$ELLIPSIS | Start at login $CHECK | Export logs | About | Quit"
 # install.rs WINDOWS and POWERSHELL_ARGS, byte for byte.
 $INSTALL_LINE = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); iex "& { $(irm ''https://cdn.autonomous.ai/harness/cli/install.ps1'' -ErrorAction Stop) } -Desktop"; exit $LASTEXITCODE'
 $INSTALL_ARGS = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $INSTALL_LINE)
@@ -806,6 +809,20 @@ function Run-Value {
   if ($item) { $item.$RUN_VALUE } else { $null }
 }
 
+# Startup Apps' switch for the app: its bytes, as text, or null.
+function Startup-Switch {
+  $item = Get-ItemProperty -LiteralPath $approvedKey -Name $RUN_VALUE -ErrorAction SilentlyContinue
+  if ($item) { $item.$RUN_VALUE -join ',' } else { $null }
+}
+
+# Turns the app off as Startup Apps does.
+function Turn-Off-Startup {
+  # Never New-Item -Force on a key that is there: it would empty it.
+  if (-not $hadApprovedKey -and -not (Test-Path -LiteralPath $approvedKey)) { New-Item -Path $approvedKey -Force | Out-Null }
+  New-ItemProperty -LiteralPath $approvedKey -Name $RUN_VALUE -PropertyType Binary -Force `
+    -Value ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) | Out-Null
+}
+
 function Url-Processes([string]$token) {
   @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($token) })
 }
@@ -1361,6 +1378,9 @@ function Update-Checks {
   if (-not (Wait-For { Logged 'login item: registered' })) { Fail 'the first run registers the login item' }
   $quoted = "`"$exe`""
   if ((Run-Value) -ine $quoted) { Fail "the Run value $RUN_VALUE is the quoted exe, not $(Run-Value)" }
+  # Off from here, as the menu's row and Startup Apps leave it: the update is seen to keep that too.
+  Turn-Off-Startup
+  $off = Startup-Switch
   if (-not (Wait-For { Logged 'update: found 0.0.2' } (& $left))) { Fail '0.0.1 logs update: found 0.0.2' }
   if (-not (Wait-For { Logged 'update: installing 0.0.2' } (& $left))) { Fail '0.0.1 logs update: installing 0.0.2' }
   Ok '0.0.1 logs update: found 0.0.2, then update: installing 0.0.2'
@@ -1462,7 +1482,8 @@ function Update-Checks {
   if (-not (Wait-For { Checked ($asked + 1) } (& $left))) { Fail 'the relaunched app checks the manifest' }
   Ok 'the app runs again, 0.0.2, and checks the manifest'
   if ((Run-Value) -ine $quoted) { Fail "the update keeps the Run value $RUN_VALUE, the quoted exe: it is $(Run-Value)" }
-  Ok "the update keeps the Run value $RUN_VALUE"
+  if ((Startup-Switch) -cne $off) { Fail "the update leaves a login item that is off as it was: $off, not $(Startup-Switch)" }
+  Ok "the update keeps the Run value $RUN_VALUE, and Startup Apps' switch off"
 
   # A check starts only once the one before it was answered, so the relaunched app's second request shows its first was
   # answered: any update it found is logged by then.
@@ -2344,6 +2365,44 @@ namespace E2E {
     if (Choose $menu 'Export logs') { Export-Shot } else { Miss 'Export logs: the menu item' }
   }
 
+  # What the last menu logged says of the login item.
+  function Row-Is([string]$to) {
+    $last = @(Run-Log | Where-Object { $_ -clike 'menu:*' })[-1]
+    $last -clike "* | Start at login$(if ($to -eq 'on') { " $CHECK" }) | *"
+  }
+
+  # The row, clicked: off, on again and off, each against the registry, and what the row shows when the menu opens next.
+  function Login-Clicks {
+    $value = Run-Value
+    $shot = 7
+    foreach ($to in @('off', 'on', 'off')) {
+      $menu = Open-Menu
+      if ($menu -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens for $to"; return }
+      $before = Times-Logged "login item: turned $to"
+      if (-not (Choose $menu 'Start at login')) { Miss 'Start at login: the menu item'; return }
+      if (-not (Wait-For { (Times-Logged "login item: turned $to") -eq $before + 1 })) { Fail "a click logs login item: turned $to" }
+      $first = if ($to -eq 'off') { '3,' } else { '2,' }
+      if (-not (Wait-For { Row-Is $to })) { Fail "turned $to, the menu's row says $to" }
+      if (-not "$(Startup-Switch)".StartsWith($first)) { Fail "turned $to, Startup Apps' switch starts $first not $(Startup-Switch)" }
+      if ((Run-Value) -cne $value) { Fail "turned $to, the Run value is as it was: $(Run-Value)" }
+      $menu = Open-Menu
+      if ($menu -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens, $to"; return }
+      Shot "$shot-login-$to" (Union ([E2E.Screens]::Bounds($menu)) (Ui-Box $script:icon)) 8
+      [E2E.Native]::Press(0x1B)
+      if (-not (Wait-For { [E2E.Screens]::Visible('#32768') -eq [IntPtr]::Zero } 10)) { Miss "Start at login: the menu closes, $to" }
+      $shot++
+    }
+    # Changed elsewhere, as Startup Apps does: the row that opens next says so.
+    Set-ItemProperty -LiteralPath $approvedKey -Name $RUN_VALUE -Value ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+    $menu = Open-Menu
+    if ($menu -eq [IntPtr]::Zero) { Miss 'Start at login: the menu opens after Startup Apps'; return }
+    if (-not (Wait-For { Row-Is 'on' })) { Fail 'the row follows Startup Apps when the menu opens' }
+    Shot "$shot-login-elsewhere" (Union ([E2E.Screens]::Bounds($menu)) (Ui-Box $script:icon)) 8
+    [E2E.Native]::Press(0x1B)
+    Turn-Off-Startup
+    Ok "Start at login, clicked: off, on and off in Startup Apps' switch, the Run value kept, and the row follows"
+  }
+
   function Screens-Checks {
     Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
     if (-not ('E2E.Screens' -as [type])) { Add-Type -TypeDefinition $screensSource }
@@ -2388,6 +2447,7 @@ namespace E2E {
       Set-Taskbar 1
       Tray-Shot '3-tray-light' $false
       Menu-Shots
+      Login-Clicks
     } else {
       Whole-Screen '2-tray-missing'
       Miss 'the tray icon, its menu, About and Export logs: the icon is in neither the taskbar nor the hidden icons'
@@ -2480,10 +2540,7 @@ try {
   # --- 2, and a login item turned off in Startup Apps: no CLI
 
   Save-State $true $true $false
-  # Never New-Item -Force on a key that is there: it would empty it.
-  if (-not $hadApprovedKey) { New-Item -Path $approvedKey -Force | Out-Null }
-  New-ItemProperty -LiteralPath $approvedKey -Name $RUN_VALUE -PropertyType Binary -Force `
-    -Value ([byte[]](3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)) | Out-Null
+  Turn-Off-Startup
   Use-Fake $false
   Launch 'no-cli'
   if (-not (Wait-For { Logged $MENU_REMOVED })) { Fail "with cliSeen and no CLI, the log has $MENU_REMOVED" }

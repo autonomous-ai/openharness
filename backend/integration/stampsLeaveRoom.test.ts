@@ -33,7 +33,7 @@ it('requests still read while the last-seen stamps and activity marks of many co
   let stamps: Promise<unknown>
   try {
     stamps = Promise.all(people.map((user, i) => Promise.all([
-      tracking.touchMachineOnlineDay(user.id, `machine-${i}`, now, { isNewConnection: false }),
+      tracking.touchMachineOnlineDay(user.id, `machine-${i}`, now, { isNewConnection: false, stampAfterMs: 0 }),
       tracking.touchUserOnlineDay(user.id, `machine-${i}`, now, { isNewConnection: false }),
     ])))
     await new Promise(resolve => setTimeout(resolve, 500))

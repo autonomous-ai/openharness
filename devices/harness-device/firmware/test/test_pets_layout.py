@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """The small pet never covers the grey line under the name (#5142 review): in the machine view a Focus face draws the
 app an agent runs in ("Cursor", ht_arc_inner_face) on the curve under its name, and the small pet over a recap, a
-question or "Try again" is centred below it. The Christmas twins are taller than today's pets (Claude's small frame
-163 rows against 99, Codex's 150 against 112), so centring them under the name alone put the hat on that line.
+question or "Try again" is centred below it, so centring a tall pet under the name alone puts its head on that line.
 
-Drives the real focus.c with every built-in pet, today's (Claude, Codex, Muse, Fo) and in season (dial_clock.c: the
-Christmas Claude and Codex), under a short and a long name, with the grey line and without, over every step of the
-pet's loops: the pet's run and the grey line's run are rasterized alone, and no pixel of the glass is ink in both. Nor
-does the pet make room by sinking: its ink ends above the recap's card (a recap, a question) and above the ink of
-"Try again", so a pet too tall for the room under the line has to be drawn smaller.
+Drives the real focus.c with every built-in pet (Claude, Codex, Muse, Fo), under a short and a long name, with the grey
+line and without, over every step of the pet's loops: the pet's run and the grey line's run are rasterized alone, and no
+pixel of the glass is ink in both. Nor does the pet make room by sinking: its ink ends above the recap's card (a recap,
+a question) and above the ink of "Try again". So a pet too tall for the room under the line is drawn smaller: no
+built-in pet is, and a pack a person sent (TALL) can be.
 
-And today's pets stay where they were (leader, #5142 decision b): centred under the name as before the Christmas set,
-moved down only where they touched the grey line. BASE pins each face's zoom and place, drawn by 14d53a2001's focus.c.
+And the pets stay where they were (leader, #5142 decision b): centred under the name, moved down only
+where they touched the grey line. BASE pins each face's zoom and place, drawn by 14d53a2001's focus.c.
 """
-import calendar
 import os
 import subprocess
 import sys
@@ -27,8 +25,6 @@ main = here / '../main'
 code = r'''
 #include "focus.h"
 #include "pets.h"
-#include "pets_xmas.h"
-#include "dial_clock.h"
 #include "pet_store.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +33,15 @@ code = r'''
 static int failed, faces;
 #define CHECK(c, ...) do { if (!(c)) { failed++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); puts(""); } } while (0)
 
-const ht_pet_t *pet_store_lookup(const char *engine) { (void)engine; return NULL; }
+// A pack the person sent, for the engine "tall": one still frame, a solid block as wide as Codex and TALL_ROWS high.
+enum { TALL_COLS = 44, TALL_ROWS = 84 };
+static uint8_t tall_cells[TALL_COLS * TALL_ROWS];
+static const uint16_t tall_palette[2] = {0, 0xffff};
+static const ht_cell_frame_t tall_frame = {TALL_COLS, TALL_ROWS, 2, tall_palette, tall_cells, NULL};
+static const ht_pet_step_t tall_loops[HT_PET_STATES][HT_PET_STEPS];
+static const uint16_t tall_ms[HT_PET_STATES] = {120, 120, 120, 120};
+static const ht_pet_t tall = {.engine = "tall", .loops = tall_loops, .step_ms = tall_ms, .cells = &tall_frame};
+const ht_pet_t *pet_store_lookup(const char *engine) { return engine && !strcmp(engine, "tall") ? &tall : NULL; }
 
 static const ht_pet_t *in(const ht_pet_t *set, unsigned n, const char *engine)
 {
@@ -82,7 +86,7 @@ static void ink_rows(const ht_run_t *r, int *y0, int *y1)
             }
 }
 
-// `place`: the face's key in the test's BASE table (today's pets), NULL for none. Prints "PLACE <key> <zoom> <x> <y at
+// `place`: the face's key in the test's BASE table. Prints "PLACE <key> <zoom> <x> <y at
 // the loop's first step> <lowest y> <highest y>" for it.
 static void face(const char *label, const char *place, const ht_pet_t *pet, ht_character_face_t f, const char *recap)
 {
@@ -157,7 +161,7 @@ static void face(const char *label, const char *place, const ht_pet_t *pet, ht_c
     }
     // One zoom and one column for every step: only the hop moves the pet.
     CHECK(steady, "%s: the pet changes zoom or column between steps", label);
-    if (place) printf("PLACE %s %d %d %d %d %d\n", place, zoom, x, y0, ylo, yhi);
+    printf("PLACE %s %d %d %d %d %d\n", place, zoom, x, y0, ylo, yhi);
 }
 
 static const char *const FOUR = "The migration ran on staging and every check passed; the payments service now reads "
@@ -171,42 +175,40 @@ static const char *const RECAPS[4] = {
 
 int main(void)
 {
-    enum { AT = 50000 };
-    dial_clock_test_now(AT);
     const char *names[2] = {"Deploy", "Payments refactor and the long migration"};
     const char *const ENGINES[4] = {"claude", "codex", "muse", "fo"};
-    for (int season = 0; season < 2; season++) {
-        dial_clock_set(season ? SEASON_EPOCH : BEFORE_EPOCH, 0, AT);
-        for (int e = 0; e < 4; e++) {
-            const char *en = ENGINES[e];
-            const ht_pet_t *pet = season ? in(ht_pets_xmas, ht_pets_xmas_count, en) : in(ht_pets, ht_pet_count, en);
-            if (season && !pet) continue;   // Muse and Fo have no Christmas twin
-            CHECK(pet && pet->cells, "%s has no %s pet", en, season ? "Christmas" : "today's");
-            if (!pet || !pet->cells) continue;
-            for (int c = 0; c < 2; c++)
-                for (int n = 0; n < 2; n++) {
-                    ht_character_face_t base = {.recipient = names[n], .engine = en, .status = "", .activity = "",
-                                                .chat = c ? "Cursor" : NULL, .mood = HT_CHARACTER_IDLE,
-                                                .foreground = 0xffff};
-                    char label[128], place[64];
-                    const char *what[6] = {"recap1", "recap2", "recap3", "recap4", "asking", "retry"};
-                    for (int k = 0; k < 6; k++) {
-                        ht_character_face_t f = base;
-                        const char *recap = k < 4 ? RECAPS[k] : k == 4 ? "Should I push the branch?" : NULL;
-                        if (k < 4) f.mood = HT_CHARACTER_DONE;
-                        else if (k == 4) f.asking = true;
-                        else f.status = "Try again";
-                        snprintf(label, sizeof label, "%s %s %s name%s, %s", season ? "Christmas" : "today's", en,
-                                 n ? "long" : "short", c ? " under \"Cursor\"" : "", what[k]);
-                        snprintf(place, sizeof place, "%s %s %s %s", en, n ? "long" : "short", what[k],
-                                 c ? "chat" : "-");
-                        face(label, season ? NULL : place, pet, f, recap);
-                    }
+    for (int e = 0; e < 4; e++) {
+        const char *en = ENGINES[e];
+        const ht_pet_t *pet = in(ht_pets, ht_pet_count, en);
+        CHECK(pet && pet->cells, "%s has no pet", en);
+        if (!pet || !pet->cells) continue;
+        for (int c = 0; c < 2; c++)
+            for (int n = 0; n < 2; n++) {
+                ht_character_face_t base = {.recipient = names[n], .engine = en, .status = "", .activity = "",
+                                            .chat = c ? "Cursor" : NULL, .mood = HT_CHARACTER_IDLE,
+                                            .foreground = 0xffff};
+                char label[128], place[64];
+                const char *what[6] = {"recap1", "recap2", "recap3", "recap4", "asking", "retry"};
+                for (int k = 0; k < 6; k++) {
+                    ht_character_face_t f = base;
+                    const char *recap = k < 4 ? RECAPS[k] : k == 4 ? "Should I push the branch?" : NULL;
+                    if (k < 4) f.mood = HT_CHARACTER_DONE;
+                    else if (k == 4) f.asking = true;
+                    else f.status = "Try again";
+                    snprintf(label, sizeof label, "%s %s name%s, %s", en, n ? "long" : "short",
+                             c ? " under \"Cursor\"" : "", what[k]);
+                    snprintf(place, sizeof place, "%s %s %s %s", en, n ? "long" : "short", what[k], c ? "chat" : "-");
+                    face(label, place, pet, f, recap);
                 }
-        }
+            }
     }
+    memset(tall_cells, 1, sizeof tall_cells);
+    for (int c = 0; c < 2; c++)
+        face(c ? "a tall pack under \"Cursor\"" : "a tall pack", c ? "tall short recap1 chat" : "tall short recap1 -", &tall,
+             (ht_character_face_t){.recipient = "Deploy", .engine = "tall", .status = "", .activity = "",
+                                   .chat = c ? "Cursor" : NULL, .mood = HT_CHARACTER_DONE, .foreground = 0xffff}, RECAPS[0]);
     if (failed) { printf("%d failed\n", failed); return 1; }
-    printf("small pets clear of the grey line and of the card or line under them: today's and Christmas, %d faces PASS\n", faces);
+    printf("small pets clear of the grey line and of the card or line under them: %d faces PASS\n", faces);
 }
 '''
 
@@ -244,20 +246,17 @@ TOUCHED = {
     'codex short recap3': 3, 'codex short recap4': 3, 'codex long recap3': 3, 'codex long recap4': 3,   # 9 px of antenna
     'muse short retry': 2,                                                                               # 2 px
 }
+# The tall pack over one line of recap: 2x under the name alone, a step smaller (1.75x) under the grey line.
+TALL = {'tall short recap1 -': (8, 189, 61, 61, 61), 'tall short recap1 chat': (7, 194, 76, 76, 76)}
 
-defines = {
-    'SEASON_EPOCH': calendar.timegm((2026, 12, 11, 12, 0, 0)),
-    'BEFORE_EPOCH': calendar.timegm((2026, 11, 30, 12, 0, 0)),
-}
 sources = [native / f for f in ('focus.c', 'focus_faces.c', 'focus_marks.c', 'lvgl_fonts.c', 'lvgl_icons.c', 'pets.c',
-                                'pets_xmas.c', 'character_motion.c', 'character_layout.c', 'terminal.c', 'fonts.c')]
-sources += [main / 'dial_clock.c', main / 'elapsed.c']
+                                'character_motion.c', 'character_layout.c', 'terminal.c', 'fonts.c')]
+sources += [main / 'elapsed.c']
 with tempfile.TemporaryDirectory(prefix='harness-pets-layout-') as directory:
     out = Path(directory)
     (out / 'test.c').write_text(code)
     subprocess.run(['cc', '-std=c11', '-D_POSIX_C_SOURCE=200809L', '-Wall', '-Wextra', '-Werror', '-O1', '-g',
         '-fsanitize=' + os.environ.get('SANITIZERS', 'undefined,bounds'),
-        *(f'-D{k}={v}' for k, v in defines.items()),
         '-I', str(native), '-I', str(main), str(out / 'test.c'), *map(str, sources), '-o', str(out / 'test'), '-lm'],
         check=True)
     run = subprocess.run([str(out / 'test')], capture_output=True, text=True)
@@ -265,12 +264,13 @@ with tempfile.TemporaryDirectory(prefix='harness-pets-layout-') as directory:
 
 failures = []
 places = {}
+tall = {}
 for line in run.stdout.splitlines():
     if not line.startswith('PLACE '):
         print(line)
         continue
     words = line.split()
-    places[' '.join(words[1:5])] = tuple(map(int, words[5:]))
+    (tall if words[1] == 'tall' else places)[' '.join(words[1:5])] = tuple(map(int, words[5:]))
 for key, got in sorted(places.items()):
     engine, name, case, chat = key.split()
     face = f'{engine} {name} {case}'
@@ -286,6 +286,8 @@ for key, got in sorted(places.items()):
                         f'[y {want[3]}..{want[4]}], now zoom {got[0]} at ({got[1]}, {got[2]}) [y {got[3]}..{got[4]}]')
 if len(places) != 2 * len(BASE):
     failures.append(f'{len(places)} of today\'s faces drawn, BASE pins {len(BASE)} twice (with and without the line)')
+if tall != TALL:
+    failures.append(f'the tall pack: {tall}, not {TALL}')
 for failure in failures:
     print('FAIL', failure)
 if run.returncode or failures:

@@ -77,6 +77,17 @@ class _FailsAfter extends _Memory {
   }
 }
 
+/// A store whose device log cannot be read once [broken] is set.
+class _NoLog extends _Memory {
+  bool broken = false;
+
+  @override
+  Future<String?> read(String key) async {
+    if (broken && key == 'viewer_e2ee_devlog') throw StateError('unreadable');
+    return super.read(key);
+  }
+}
+
 /// A store whose sign-in id cannot be read once [broken] is set.
 class _NoSignIn extends _Memory {
   bool broken = false;
@@ -240,8 +251,30 @@ class _Backend {
   /// Every append is refused with this code while set.
   String? refuse;
 
+  /// No append is answered while set: it is taken all the same, or [late] keeps it, to be taken by [land].
+  ({bool taken})? silent;
+  DevLogEntry? late;
+
+  Future<void> land() async {
+    final entry = late!;
+    late = null;
+    if (entry.prev == state.head.hash) await _push(entry);
+  }
+
+  /// What happens, once, while an append waits for its answer.
+  Future<void> Function()? meanwhile;
+
   Future<DeviceLogAppendAnswer?> append(DevLogEntry entry) async {
+    final silent = this.silent;
+    if (meanwhile case final happens?) {
+      meanwhile = null;
+      await happens();
+    }
     if (refuse case final code?) return (head: null, error: code);
+    if (silent case (:final taken)) {
+      taken ? await _push(entry) : late = entry;
+      return null;
+    }
     if (entry.seq != state.head.seq + 1 || entry.prev != state.head.hash) {
       return (head: state.head, error: 'STALE_HEAD');
     }
@@ -261,7 +294,12 @@ void main() {
   late int signedOut;
   late E2eeIdentity box2, box3;
 
-  ViewerDeviceLog makeLog() => ViewerDeviceLog(
+  ViewerDeviceLog makeLog({
+    Duration confirmWait = const Duration(seconds: 5),
+    void Function()? onChanged,
+  }) => ViewerDeviceLog(
+    onChanged: onChanged,
+    confirmWait: confirmWait,
     keys: keys,
     fetch: backend.fetch,
     append: backend.append,
@@ -286,6 +324,264 @@ void main() {
     signedOut = 0;
     box2 = await E2eeIdentity.fromSeed(List.filled(32, 2));
     box3 = await E2eeIdentity.fromSeed(List.filled(32, 3));
+  });
+
+  group('a removal nobody answered for:', () {
+    late ViewerDeviceLog log;
+    late String gone;
+
+    setUp(() async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      gone = b64e(box2.pub);
+      log = makeLog();
+      await log.register();
+    });
+
+    /// box2's row: null when it is off the list, else whether its removal waits to be confirmed.
+    Future<bool?> waits() async => (await log.list()).members
+        .where((r) => r.member.pub == gone)
+        .firstOrNull
+        ?.unconfirmed;
+
+    test('taken: done, and a second one finds it gone', () async {
+      backend.silent = (taken: true);
+      expect(await log.remove(gone), isNull);
+      expect(await waits(), isNull);
+      expect(await log.remove(gone), isNull);
+    });
+
+    test('late: not confirmed until the list says so', () async {
+      expect(await waits(), isFalse);
+      backend.silent = (taken: false);
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      expect(await waits(), isTrue);
+      await log.refresh();
+      expect(await waits(), isTrue, reason: 'the list is as it was');
+      await backend.land();
+      await log.refresh();
+      expect(await waits(), isNull);
+      expect(await log.remove(gone), isNull);
+    });
+
+    test('late, and landed before a second one: done', () async {
+      backend.silent = (taken: false);
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      await backend.land();
+      backend.silent = null;
+      expect(await log.remove(gone), isNull);
+      expect(await waits(), isNull);
+    });
+
+    test('never made: a second one is', () async {
+      backend.silent = (taken: false);
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      backend.silent = null;
+      expect(await log.remove(gone), isNull);
+      expect(backend.state.active, isNot(contains(gone)));
+    });
+
+    for (final refused in [false, true]) {
+      test(
+        'never made, and the list went on: asked again by itself, ${refused ? 'and refused, an ordinary row again' : 'and done'}',
+        () async {
+          var told = 0;
+          log = makeLog(onChanged: () => told++);
+          backend.silent = (taken: false);
+          expect(await log.remove(gone), 'UNCONFIRMED');
+          backend
+            ..silent = null
+            ..refuse = refused ? 'FORBIDDEN' : null;
+          await backend.removeBy(b64e(box3.pub), box3);
+          told = 0;
+          await log.refresh();
+          expect(told, 1);
+          expect(await waits(), isTrue, reason: 'it is being asked again');
+          await _settle(Completer<void>().future);
+          expect(await waits(), refused ? isFalse : isNull);
+          expect(told, 2);
+        },
+      );
+    }
+
+    test(
+      'a second one refused says why, and its row no longer waits',
+      () async {
+        backend.silent = (taken: false);
+        expect(await log.remove(gone), 'UNCONFIRMED');
+        backend
+          ..silent = null
+          ..refuse = 'FORBIDDEN';
+        expect(await log.remove(gone), 'FORBIDDEN');
+        expect(await waits(), isFalse);
+      },
+    );
+
+    test(
+      'the list cannot be read: not confirmed, though it was taken',
+      () async {
+        backend
+          ..silent = (taken: true)
+          ..offline = true;
+        expect(await log.remove(gone), 'UNCONFIRMED');
+        expect(await waits(), isTrue);
+        backend.offline = false;
+        await log.refresh();
+        expect(await waits(), isNull);
+      },
+    );
+
+    test(
+      'a read that never ends is waited for no longer than its time',
+      () async {
+        log = makeLog(confirmWait: const Duration(milliseconds: 50));
+        backend
+          ..silent = (taken: true)
+          ..holdFetch = Completer<void>();
+        expect(
+          await log.remove(gone).timeout(const Duration(seconds: 4)),
+          'UNCONFIRMED',
+        );
+      },
+    );
+
+    test('a read begun before the removal does not settle it: the list is read after', () async {
+      final hold = backend.holdFetch = Completer<void>();
+      final held = backend.fetchHeld = Completer<void>();
+      final before = log.refresh();
+      await held.future;
+      backend.silent = (taken: true);
+      final reads = backend.fetched.length;
+      final removing = log.remove(gone);
+      await _settle(Completer<void>().future, 50);
+      hold.complete();
+      await before;
+      expect(await removing, isNull);
+      expect(backend.fetched.length, greaterThan(reads));
+    });
+
+    test('a key the list never had is not one it removed', () async {
+      expect(await log.remove(b64e(List.filled(32, 60))), 'NOT_IN_LOG');
+    });
+
+    test('taken while the list was frozen: not confirmed, nor by a file no longer marked frozen', () async {
+      Future<Map<String, Object?>> file() async =>
+          Map<String, Object?>.from(await keys.deviceLog() as Map);
+      await keys.writeDeviceLog({
+        ...await file(),
+        'frozen': {
+          'reason': 'invalid',
+          'at': 1,
+          'lastGoodHead': backend.state.head.toJson(),
+        },
+      });
+      backend.silent = (taken: true);
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      expect((await log.list()).off, isNot(contains(gone)));
+      await keys.writeDeviceLog((await file())..remove('frozen'));
+      expect((await log.list()).frozen, isNull);
+      expect(await waits(), isNull);
+      expect((await log.list()).off, isNot(contains(gone)));
+      expect(await log.remove(gone), 'UNCONFIRMED');
+    });
+
+    test(
+      'the list of the sign-in before, not read again yet: not confirmed',
+      () async {
+        expect(await log.remove(gone), isNull);
+        expect((await log.list()).off, contains(gone));
+        log.beginSignIn(fresh: true);
+        expect(await log.remove(gone), 'UNCONFIRMED');
+        expect((await log.list()).off, isNot(contains(gone)));
+      },
+    );
+
+    test('a list waiting for its review never says done', () async {
+      backend.lie = [...backend.entries]..removeLast();
+      await log.refresh();
+      expect((await log.list()).frozen, isNotNull);
+      backend
+        ..lie = null
+        ..silent = (taken: true);
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      expect(await log.remove(gone), 'UNCONFIRMED');
+    });
+
+    test(
+      'signing out does not read the list again, and leaves no word of it',
+      () async {
+        backend.silent = (taken: false);
+        final reads = backend.fetched.length;
+        await log.leave();
+        expect(backend.fetched.length, reads);
+        expect((await log.list()).members.where((r) => r.unconfirmed), isEmpty);
+      },
+    );
+
+    test(
+      'never made, and the list went on while it waited: asked again by itself',
+      () async {
+        backend
+          ..silent = (taken: false)
+          ..meanwhile = () async {
+            await backend.removeBy(b64e(box3.pub), box3);
+            backend.silent = null;
+          };
+        expect(await log.remove(gone), 'UNCONFIRMED');
+        expect(await waits(), isTrue, reason: 'it is being asked again');
+        await _settle(Completer<void>().future);
+        expect(await waits(), isNull);
+        expect(backend.state.active, isNot(contains(gone)));
+      },
+    );
+
+    test('linked again while it waited: not asked again', () async {
+      backend
+        ..silent = (taken: false)
+        ..meanwhile = () async {
+          await keys.pin(_mid2, box2.pub);
+          await backend.removeBy(b64e(box3.pub), box3);
+          backend.silent = null;
+        };
+      expect(await log.remove(gone), 'UNCONFIRMED');
+      await _settle(Completer<void>().future);
+      expect(await waits(), isFalse);
+      expect(backend.state.active, contains(gone));
+      expect(b64e((await keys.peer(_mid2))!.pub), gone);
+    });
+
+    test(
+      'this app’s own file cannot be read meanwhile: not confirmed',
+      () async {
+        final disk = _NoLog();
+        keys = ViewerKeyStore(storage: disk);
+        log = makeLog();
+        await log.register();
+        backend
+          ..silent = (taken: false)
+          ..meanwhile = () async => disk.broken = true;
+        expect(await log.remove(gone), 'UNCONFIRMED');
+      },
+    );
+
+    test(
+      'another account signed in meanwhile: its list says nothing of this one',
+      () async {
+        final mine = keys;
+        keys = ViewerKeyStore(storage: _Memory());
+        final served = backend;
+        backend = _Backend('acct-2');
+        await makeLog().register();
+        final theirs = await keys.deviceLog();
+        (keys, backend) = (mine, served);
+        backend
+          ..offline = true
+          ..refuse = 'STALE_HEAD'
+          ..meanwhile = () =>
+              mine.writeDeviceLog(theirs! as Map<String, Object?>);
+        expect(await log.remove(gone), 'UNAVAILABLE');
+      },
+    );
   });
 
   test('a refusal to register is kept for the listing until a register lands; no answer is no refusal', () async {
@@ -2162,6 +2458,19 @@ void main() {
       await other.add(box3, 'machine', _mid3, 'box3');
       return (log, other);
     }
+
+    test(
+      'a suspended key is unpinned under every computer it is linked as',
+      () async {
+        final (log, other) = await forkedSetup();
+        await keys.pin('other-id', box3.pub);
+        await log.heard(b64e(box2.pub), gossipOf(other.state));
+        expect(await log.suspendedPubs(), {b64e(box3.pub)});
+        expect([for (final p in await keys.peers()) p.machineId], [_mid2]);
+        await log.rebaseline(confirm: true);
+        expect(await keys.peer(_mid3), isNotNull);
+      },
+    );
 
     test('a log already frozen on a fork still learns the split from a machine that is ahead', () async {
       final (log, other) = await forkedSetup();

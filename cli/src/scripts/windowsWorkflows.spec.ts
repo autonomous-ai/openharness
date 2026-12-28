@@ -242,7 +242,7 @@ describe('the Windows release workflows', () => {
     expect(build).toContain('flutter build windows --release --build-name $env:VERSION')
     expect(build).not.toContain('HARNESS_STAGING')
     expect(build).toContain('HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/\n')
-    expect(build).toContain("if: matrix.arch == 'x64'")
+    expect(build).toContain("if: matrix.arch == 'x64' && needs.windows-installer.outputs.keep != 'true'\n")
     expect(build).not.toContain('gcloud')
     expect(job('upload-windows')).toContain('bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release\n')
     expect(release).toMatch(/publish:\n\s+needs: \[version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows\]/)
@@ -258,13 +258,14 @@ describe('the Windows release workflows', () => {
     const job = (workflow: string, name: string) => workflow.match(new RegExp(`\n  ${name}:\n([\\s\\S]*?)(?=\n  [\\w-]+:\n|$)`))?.[1] ?? ''
     const gate = (signing: string) =>
       `(needs.${signing}.result == 'success' || (needs.${signing}.result == 'skipped' && vars.WINDOWS_SIGNING != 'required'))`
-    for (const [file, signing, build, next] of [
-      ['release-desktop.yml', 'sign-windows', 'build-windows', 'upload-windows'],
+    for (const [file, signing, needs, next] of [
+      // windows-installer says whether there is an installer to sign (#6348).
+      ['release-desktop.yml', 'sign-windows', 'build-windows, windows-installer', 'upload-windows'],
       ['release.yml', 'pty-sign', 'pty-build', 'windows-staging'],
     ]) {
       const workflow = read(file)
       const sign = job(workflow, signing)
-      expect(sign).toContain(`needs: [version, ${build}]`)
+      expect(sign).toContain(`needs: [version, ${needs}]`)
       expect(sign).toContain("if: vars.WINDOWS_SIGNING == 'required'")
       expect(sign).toContain('runs-on: windows-latest')
       expect(sign).toContain('environment: release')

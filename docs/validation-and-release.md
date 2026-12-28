@@ -61,8 +61,9 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   published tag.
 - For an authorized Desktop release, start `make release-desktop ARGS="--prepare"` from the final pushed branch beside
   validation and review; publish only after checks pass. Its `--wait` receipt is the artifact verification.
-- An authorized Harness Device release is `make release-device`; `ARGS="--prepare"` builds, signs and checks `main`'s
-  tip and publishes nothing ([device-app/RELEASE.md](../device-app/RELEASE.md)).
+- An authorized Harness Device release is `make release-device ARGS="--notes-file f.md"`, the notes written for people;
+  `ARGS="--prepare"` builds, signs and checks `main`'s tip and publishes nothing
+  ([device-app/RELEASE.md](../device-app/RELEASE.md)).
 
 ## Select the checks once
 
@@ -95,7 +96,7 @@ beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop 
 
 | Changed directory | PR check | Typical time |
 | --- | --- | --- |
-| `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, four shards) | 3–5 min |
+| `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, five shards) | about 8 min |
 | `desktop/` | `desktop-tests` (VM suite, six Linux shards; the first also runs `flutter analyze` and, after its tests, checks the changed Dart files are formatted by the pinned Flutter's `dart format`, every Dart file when the Flutter pin, a `pubspec.yaml` or an `analysis_options.yaml` changes (`scripts/check-dart-format.py`)); a change to a desktop file the phone's tests read (`PR_READS` in `scripts/ci-plan.py`) also runs `mobile-checks` | 5–7 min |
 | `tui/`, `term/` (the TUI builds on it) | `tui-test` (`cargo test`) | a few minutes |
 | `pty/`, `term/`, `tui/vendor/`, `cli/` (the ptyhost contract imports the CLI's code) | `pty-checks` (`cargo test` for `term` and `pty`, then the ptyhost terminal contract against the built host) | a few minutes |
@@ -322,6 +323,11 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `signed out, the person starts, waits for, reads and closes a harness from a terminal` (`cli/e2e/agentClient.e2e.ts:309`): `harness wait` ended by its time limit, `still working`, once in a whole run with four workers (#6273): the turn's Stop hook came 3 ms before the daemon attached the transcript, and no end was told; 3 of 3 alone; not mended yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6273 at `7ae1856d12` |
 | `claude: a switch that is cut short > the edge host killed > as it waits for the agent's turn to end: …` (`cli/e2e/accountSwitchEdges.e2e.ts:74`): the agent had gone on, but the words of the turn it was let finish were not in its conversation, twice in whole runs on a busy Mac (#6272, and batch L with four workers at a load of about 25); green alone, there and on `main`. The line reads the conversation once, right after the agent went on, without waiting for the words; why they come late is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6272 at `701be67af0`; batch L, 26 December |
 | `cursor: a transcript that was replaced, then is back, …: its turn closed by its Stop, then a Cancel: true` (`cli/e2e/transcriptOpen.e2e.ts:137`): the daemon answered the Stop hook 403 in place of 200, once in the same run (#6272); green alone, there and on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6272 at `701be67af0` |
+| Any one file of the Windows desktop suite: all its tests red at once, each `no error was written: the test's process ended first`, and nothing else new red (first `desktop/test/boot_flow_widget_test.dart`, 27 tests). The test's process crashes (exit `0x80000001`), 2 of 420 times with a second file beside it: Dart's profiler, which `flutter test` always turns on, reads a thread's stack as it grows (dart-lang/sdk#64640, open). Not in release builds, by Dart's design; the way round it for our runs is #6304 | `windows-desktop` (x64) | 2026-12-27 | [52120001717](https://github.com/autonomous-ai/openharness/actions/runs/52120001717), [52131335036](https://github.com/autonomous-ai/openharness/actions/runs/52131335036) |
+| `the master killed mid-update, as a power cut would: …` (`cli/e2e/updateHostile.e2e.ts:454`): timed out waiting 15 s, once in seven runs, in a whole end-to-end run for #6327, which changes no update code; 5 of 5 on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | #6327 |
+| `keeps a later Cursor turn open when Cancel superseded its linked Stop registration` (`cli/e2e/hookclient.e2e.ts:165`): timed out at 20 s once in five runs on `main`, with the Mac Studio's load near 34; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | seen on `main` while #6327 was tested |
+| `registers this computer once, uses PKCE and saves a renewable token` (`cli/src/lib/connectors/connectors.spec.ts:75`): two registrations for one (line 84), once in a whole `test:core` with four workers, for #6327, which changes no connector; 69 of 69 alone; its cause is not found yet | `cli-core`, run locally on a Mac | 2026-12-27 | #6327 |
+| `desktop/test/new_harness_guest_test.dart`: `Connection closed before test suite loaded`, once in a whole run with four workers on a busy Mac Studio (#6321); 7 of 7 alone; its cause is not found yet | whole Desktop suite, run locally on a Mac | 2026-12-28 | #6321 at `c99eb52df7` |
 
 ### Suite details
 
@@ -347,20 +353,21 @@ authoritative. Each shard uploads its per-file JSON results (`backend-integratio
 refreshing the hints. Reproduce one shard locally with `npx vitest run --config
 vitest.integration.ci.config.ts --shard=N/4` in `backend/`.
 
-CLI's default Vitest suite runs as four file shards on separate runners, retaining
+CLI's default Vitest suite runs as five file shards on separate runners, retaining
 its worker cap and isolation. Shard reports and inventories are retained as
 artifacts for seven days.
 
 CI's `vitest.ci.config.ts` uses the slow-file timing hints in `cli/ci-test-durations.json`
-to distribute estimated work across the same four runners. The complete discovered
+to distribute estimated work across the same five runners. The complete discovered
 file list remains authoritative: new files receive a default cost, and obsolete
 timing entries cannot select removed files. Hints are recorded from a passing CI
 run and can be refreshed from its per-file JSON durations if later runs become
 uneven; stale estimates affect scheduling, never coverage. Vitest keeps its normal
 ordering within each shard; the normal local configuration, including file
-shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/4` to reproduce
-the CI assignment locally. The aggregate still requires every discovered file
-exactly once, independent of these estimates.
+shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/5` to reproduce
+the CI assignment locally. The split gives every discovered file to exactly one shard
+(`cli/src/ciTestSequencer.spec.ts`). No CI job compares the shards' reports; each
+`cli-shard-N` artifact holds the complete file list beside what that shard ran.
 
 The CLI's end-to-end suite (`cli/e2e`) runs in its own workflow, **CLI end to end**
 (`.github/workflows/cli-e2e.yml`): nightly and on demand from a branch

@@ -1,8 +1,8 @@
 # Harness
 
-> Harness runs coding agents (Claude Code, Codex and others) in terminal sessions called harnesses, on the person's own computers, and shows every one in its desktop, web and phone apps. An agent can start harnesses from its shell, wait for them, read their answers and close them, while the person watches.
+> Harness runs coding agents (Claude Code, Codex and others) in terminal sessions called harnesses, on the person's own computers, and shows every one in Tim, its desktop and phone app. An agent can start harnesses from its shell, wait for them, read their answers and close them, while the person watches.
 
-When to use Harness rather than running `codex exec` or `claude -p` yourself: the person should see the work or may need to answer it (every harness is in their Harness app; a process you run yourself is invisible to them), several tasks run at once, the work outlasts your turn, it runs on another of the person's machines (`--machine`), or you want the limits and cleanup Harness gives. For a one-off answer nobody needs to watch, running the agent yourself is fine.
+When to use Harness rather than running `codex exec` or `claude -p` yourself: the person should see the work or may need to answer it (every harness is in Tim, their app; a process you run yourself is invisible to them), several tasks run at once, the work outlasts your turn, it runs on another of the person's machines (`--machine`), or you want the limits and cleanup Harness gives. For a one-off answer nobody needs to watch, running the agent yourself is fine.
 
 Install on macOS or Linux, then start it. No account is needed for the harnesses the person starts on this computer:
 
@@ -58,7 +58,7 @@ Every harness spends the person's tokens. Start one only for work that can run i
 
 - [README](https://github.com/autonomous-ai/openharness/blob/main/README.md): what Harness is and how to start
 - [The CLI](https://github.com/autonomous-ai/openharness/blob/main/cli/README.md): the harness command and the daemon behind it
-- [Download](https://harness.autonomous.ai/download): the desktop app and the CLI
+- [Download](https://harness.autonomous.ai/download): Tim, the desktop app, and the CLI
 
 ## Optional
 

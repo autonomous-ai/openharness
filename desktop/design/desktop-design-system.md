@@ -1036,12 +1036,14 @@ whose action is gone by then closes the sheet and says `Rename isn't available n
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of its week (`Work · 37% used`; a
-plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
-with two or more accounts of that engine. It stands right under `Show chat` / `Show terminal`, the first row, and is
-there from the start or not at all: its computer's list is read ahead as the agent's page opens and kept in memory
-(#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer, and is empty until it
-comes; with no answer, or one that names no account, it stays empty, with no spinner, and a tap opens Settings ▸
-Accounts. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
+plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, never a shared agent's, one on a local
+model or another engine's. It stands right under `Show chat` / `Show terminal`, the first row, from the first opening on
+(#6347): with one account, before its computer's list is read, or with the computer out of reach. Only a computer
+already known to run a Harness without accounts goes without it; one found so while the menu is open keeps the row
+until the next opening (#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer,
+and is empty until it comes, with one account too (`System default · 37% used`); with no answer, or one that names no
+account, it stays empty, with no spinner, and a tap opens Settings ▸ Accounts, which says what is so. With one account a
+tap opens Settings ▸ Accounts too, and a Codex agent's where its computer's list doesn't say its
 Codex agents switch (#5982). Else it opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
 #5897): a sheet titled `Account`, `Claude Code · Mac Studio` (or `Codex · Mac Studio`) under it, one row
 per account of the engine there with its usage line, the one it runs on saying
@@ -2253,6 +2255,10 @@ theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
   white mark on a near-black rounded tile.
 - An on/off setting in the menu is one native check item: one row, its state in
   the check, a label that never changes. Sound is the first.
+- **Start at login** is there in every state, last before the first separator.
+  Its check is what the system says: Login Items, Windows' Startup Apps or
+  Linux's autostart entry. Turned off in Login Items by the person, a click
+  opens that page, as only they can turn it on there.
 - A choice among named options in the menu is one native submenu of check items,
   the one in force checked. Notifications is the first.
 - A menu action that asks for more before it is done ends in `…`; one that acts at
@@ -2291,6 +2297,7 @@ The menu, top to bottom:
 ✓ Sound
   Notifications ▸
   Voice language ▸
+✓ Start at login
 ──────────
   Open Tim
   Export logs

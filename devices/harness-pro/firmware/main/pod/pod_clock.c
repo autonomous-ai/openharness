@@ -23,11 +23,6 @@ bool pod_clock_local(const pod_wall_t *w, uint32_t now_ms, pod_local_t *out) {
     return true;
 }
 
-bool pod_xmas_on(const pod_wall_t *w, uint32_t now_ms) {
-    pod_local_t l;
-    return pod_clock_local(w, now_ms, &l) && l.mon == 11 && l.mday <= 25;
-}
-
 void pod_clock_time_text(const pod_local_t *l, char out[6])
 {
     snprintf(out, 6, "%02u:%02u", l->hour % 24u, l->minute % 60u);

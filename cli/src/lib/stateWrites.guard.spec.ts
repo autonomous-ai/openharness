@@ -76,6 +76,7 @@ const STATE_MODULES: readonly string[] = [
   'cable/noticeFile.ts',
   'cable/needsFile.ts',
   'cable/dialRangFile.ts',
+  'cable/hosts/keptPlaces.ts',
   'cable/dialUsageFile.ts',
   'cable/notifyMode.ts',
   'cable/dialPortVerdicts.ts',
