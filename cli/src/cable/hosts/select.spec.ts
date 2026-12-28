@@ -114,6 +114,19 @@ describe('DialRing', () => {
       expect(ids(ring.select([...held, { ...rest(agent('c')), state: 'working' }]).rows)).toEqual(ids(held))
     })
 
+    it('at sixteen or fewer resting and running rows keep one order: none leaves, and one that sleeps or wakes stays put', () => {
+      const ring = new DialRing()
+      const list = row(14).map((a, i) => (i % 2 ? rest(a) : a))
+      const order = ids(list)
+      expect(ids(ring.select(list).rows)).toEqual(order)
+      // Each runs where it rested and rests where it ran, in another order of the sources.
+      const turned = list.map((a) => (a.resting ? working({ ...a, resting: undefined }) : rest(a)))
+      expect(ids(ring.select([...turned].reverse()).rows)).toEqual(order)
+      const full = [...turned, rest(agent('s')), agent('n')]
+      expect(ids(ring.select(full).rows)).toEqual([...order, 's', 'n'])
+      expect(ids(ring.select([...full].reverse()).rows)).toEqual([...order, 's', 'n'])
+    })
+
     it('the first ring takes the running agents before the resting ones', () => {
       const list = [...Array.from({ length: 10 }, (_, i) => rest(agent(`s${i}`, { lastActivityAt: 100 + i }))), ...row(10)]
       const held = ids(new DialRing().select(list).rows)
