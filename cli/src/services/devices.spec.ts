@@ -20129,6 +20129,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
   })
 
+  it('says in a file that a dial\'s voice message is open, for the updater, and clears it (#6367)', async () => {
+    const file = join(dataDir, 'voice-open.json')
+    writeFileSync(file, JSON.stringify({ pid: 1, until: Date.now() + 60_000 }))
+    const { port } = devices({ core: bound() })
+    await vi.waitFor(() => expect(existsSync(file), 'left by an earlier process').toBe(false))
+    const dial = {}
+    seen.host.voiceOpen!(dial, 60_000)
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ pid: process.pid }))
+    seen.host.voiceOpen!(dial, 0)
+    await vi.waitFor(() => expect(existsSync(file)).toBe(false))
+    await port.stop()
+  })
+
   // Which Harness pane request rang on which dial, in dial-rang.json beside dial-needs.json (cable/dialRangFile.ts), so a
   // dial told before a restart gets the card back with no ring.
   describe('which request rang on which dial outlives a restart of the devices (#6157)', () => {

@@ -10,6 +10,45 @@ function read(inbox: QuestionInbox, id = 'a') {
   if (!state.ok) throw new Error(state.error)
   return state
 }
+// #6367: an update waits for a spoken answer nobody has submitted yet.
+describe('the spoken answer that waits', () => {
+  const spoken = () => [{ ...question()[0], canText: true }]
+  function inboxWith() {
+    const changed = vi.fn(), inbox = new QuestionInbox(changed)
+    inbox.set('a', 'qa', spoken())
+    const { token } = read(inbox), draft = inbox.draft({ agentId: 'a', token, index: 0 }, 'Only the parser.')
+    if (!draft.ok) throw new Error(draft.error)
+    return { inbox, changed, token, draftId: draft.draftId }
+  }
+  it('counts from its recording, and goes with its question', () => {
+    const { inbox, changed } = inboxWith()
+    expect(inbox.waitingSince()).toBeGreaterThan(0)
+    changed.mockClear()
+    inbox.close('a', 'qa')
+    expect(changed).toHaveBeenCalled()
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('goes when another question takes its place', () => {
+    const { inbox } = inboxWith()
+    inbox.set('a', 'qb', spoken())
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('counts again when its send was refused before anything was handed on', async () => {
+    const { inbox, token, draftId } = inboxWith()
+    expect(await inbox.submit('a', token, [0], async () => ({ ok: false, error: 'Offline.', unsent: true }), [draftId])).toMatchObject({ ok: false })
+    expect(inbox.waitingSince()).toBeGreaterThan(0)
+    expect(await inbox.submit('a', token, [0], async () => ({ ok: true }), [draftId])).toEqual({ ok: true })
+    expect(inbox.waitingSince()).toBeUndefined()
+  })
+  it('an answer picked and not spoken never counts', async () => {
+    const inbox = new QuestionInbox()
+    inbox.set('a', 'qa', spoken())
+    expect(inbox.waitingSince()).toBeUndefined()
+    const sent = inbox.submit('a', read(inbox).token, [1], async () => ({ ok: true }))
+    expect(inbox.waitingSince()).toBeUndefined()
+    await sent
+  })
+})
 describe('QuestionInbox', () => {
   it('retains separate agents and immutable contents without resetting on reannounce', () => {
     const inbox = new QuestionInbox(), source = question()

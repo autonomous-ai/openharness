@@ -28,8 +28,10 @@ const WORDS = 'quokka marmalade zeppelin'
 const FRAME = Buffer.alloc(3_200, 7)
 /** Before the new release is offered. */
 const FIRST_FRAMES = 10
-/** The rest of the message, spoken after the new release is offered: several of the updater's checks, one a second. */
-const REST_FRAMES = 80
+/** Spoken on after the updater said that it waits: several of its checks, one a second. */
+const REST_FRAMES = 30
+/** As long as a message runs at most, here: the download and the build's check fit on a busy machine. */
+const FRAMES_MAX = 900
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 type Row = Record<string, any>
 
@@ -133,12 +135,15 @@ describe('an update found while a person speaks to a dial', () => {
 
     // The person starts to speak, and the release appears in the middle.
     dial.send({ t: 'voice.begin', agentId, uploadId: 'spoken', sr: 16_000, lang: 'en' })
-    for (let i = 0; i < FIRST_FRAMES; i++) { dial.audio(FRAME); await sleep(100) }
+    let frames = 0
+    const speak = async () => { dial.audio(FRAME); frames++; await sleep(100) }
+    while (frames < FIRST_FRAMES) await speak()
     offered = NEXT
-    await until('the updater to find the release', () => d.log().includes(`newer build available: ${FIRST} → ${NEXT}`) || null, 60_000, 50)
     const pid = (await status())?.pid
-    for (let i = 0; i < REST_FRAMES; i++) { dial.audio(FRAME); await sleep(100) }
-    expect(d.log(), 'the update went in while the person spoke').not.toContain(`staged ${NEXT}`)
+    const READY = `[update] ${NEXT} is ready — waiting for a voice message to end`, STAGED = `staged ${NEXT}`
+    while (frames < FRAMES_MAX && !d.log().includes(READY) && !d.log().includes(STAGED)) await speak()
+    for (const last = frames + REST_FRAMES; frames < last;) await speak()
+    expect(d.log(), 'the update went in while the person spoke').not.toContain(STAGED)
     expect(await status()).toMatchObject({ version: FIRST, pid })
 
     // They stop: every sample is transcribed, and the words reach the agent, once. Read from its own transcript: the
@@ -147,7 +152,7 @@ describe('an update found while a person speaks to a dial', () => {
     dial.send({ t: 'voice.end', uploadId: 'spoken' })
     expect(await dial.next((m) => String(m.t).startsWith('voice.') && m.uploadId === 'spoken', 60_000, 'the dial\'s answer'))
       .toMatchObject({ t: 'voice.transcript', text: WORDS, agentId })
-    const spoken = (FIRST_FRAMES + REST_FRAMES) * FRAME.length
+    const spoken = frames * FRAME.length
     expect(backend.spokenBytes).toHaveLength(1)
     // One upload of it all: the rest is the WAV header and the form around it, less than one frame.
     expect(backend.spokenBytes[0]).toBeGreaterThanOrEqual(spoken)
@@ -161,7 +166,7 @@ describe('an update found while a person speaks to a dial', () => {
     await until('the machine to run the new release', async () => (await status())?.version === NEXT || null, 120_000, 250)
     const log = d.log()
     const at = (line: string) => { expect(log).toContain(line); return log.indexOf(line) }
-    expect(at(`[update] ${NEXT} is ready — waiting for a voice message to end`)).toBeLessThan(at('cable: voice turn '))
+    expect(at(READY)).toBeLessThan(at('cable: voice turn '))
     expect(at('cable: voice turn ')).toBeLessThan(at('[update] the voice message ended — going on'))
     expect(at('[update] the voice message ended — going on')).toBeLessThan(at(`[update] staged ${NEXT}`))
     expect(log.split('waiting for a voice message to end')).toHaveLength(2)

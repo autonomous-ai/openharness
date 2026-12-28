@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { UPDATE_WAIT_MAX_MS, VOICE_MAX_MS, VOICE_OPEN_FILE, VoiceOpenFile, VoiceWait, voiceMessageOpen } from './voiceOpen.js'
+import { CLOCK_SLACK_MS, UPDATE_WAIT_MAX_MS, VOICE_MAX_MS, VOICE_OPEN_FILE, VoiceOpenFile, VoiceWait, voiceMessageOpen } from './voiceOpen.js'
 
 const T0 = 1_800_000_000_000
 let dir = '', file = '', now = T0, lines: string[] = []
@@ -62,6 +62,19 @@ describe('the file that says a voice message is open', () => {
     expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ until: T0 + 9_000 })
   })
 
+  it('a change told as the last write ends is written too', async () => {
+    const voices = writer()
+    await voices.written()
+    voices.set(dialA, 5_000)
+    // The moment written() resolves, and the turns just after it.
+    for (let i = 0; i < 5; i++) {
+      await voices.written()
+      voices.set(dialA, 6_000 + i)
+      await voices.written()
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ until: T0 + 6_000 + i })
+    }
+  })
+
   it('a write that fails is one log line with no path, and throws nothing', async () => {
     writeFileSync(join(dir, 'not-a-folder'), '')
     const voices = writer(join(dir, 'not-a-folder', VOICE_OPEN_FILE))
@@ -79,7 +92,7 @@ describe('whether a message is open, as the updater reads it', () => {
   const say = (value: unknown) => writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
   it.each<[string, unknown]>([
     ['its time is over', { pid: 4242, until: T0 }],
-    ['its time is further off than any message runs', { pid: 4242, until: T0 + VOICE_MAX_MS + 1 }],
+    ['its time is further off than any message runs', { pid: 4242, until: T0 + VOICE_MAX_MS + CLOCK_SLACK_MS + 1 }],
     ['it is not JSON', '{'], ['it is null', 'null'], ['it is a list', '[]'],
     ['it has no pid', { until: T0 + 5_000 }], ['its pid is no pid', { pid: -1, until: T0 + 5_000 }],
     ['its time is no number', { pid: 4242, until: 'soon' }],
@@ -101,11 +114,21 @@ describe('whether a message is open, as the updater reads it', () => {
   it('yes: up to the longest a message runs, with this process\'s own check of the pid', () => {
     say({ pid: process.pid, until: T0 + VOICE_MAX_MS })
     expect(voiceMessageOpen(file, { clock })).toBe(true)
+    // The clock was set back a little since.
+    now -= CLOCK_SLACK_MS
+    expect(voiceMessageOpen(file, { clock })).toBe(true)
   })
 })
 
 describe('the wait of an update for a voice message', () => {
-  const make = (isOpen: () => boolean) => new VoiceWait({ open: isOpen, clock, log })
+  const MINUTE = 60_000
+  const make = (isOpen: () => boolean, everyMs = MINUTE) => new VoiceWait({ open: isOpen, clock, log, everyMs })
+  /** Asks at every check for [ms], and answers the last. */
+  const asked = (wait: VoiceWait, what: string, ms: number) => {
+    let held = true
+    for (const end = now + ms; now < end;) { now = Math.min(end, now + MINUTE); held = wait.holds(what) }
+    return held
+  }
 
   it('says once that each build waits, and once that it goes on', () => {
     let speaking = true
@@ -127,8 +150,7 @@ describe('the wait of an update for a voice message', () => {
   it('goes on after 30 minutes of message after message, whichever build waits', () => {
     const wait = make(() => true)
     expect(wait.holds('0.8.4')).toBe(true)
-    now += UPDATE_WAIT_MAX_MS - 1
-    expect(wait.holds('0.8.5')).toBe(true)
+    expect(asked(wait, '0.8.5', UPDATE_WAIT_MAX_MS - 1)).toBe(true)
     now += 1
     expect(wait.holds('0.8.5')).toBe(false)
     expect(wait.holds('0.8.5')).toBe(false)
@@ -148,7 +170,24 @@ describe('the wait of an update for a voice message', () => {
     expect(wait.holds('0.8.5')).toBe(true)
     now -= 24 * 3_600_000
     expect(wait.holds('0.8.5')).toBe(true)
+    expect(asked(wait, '0.8.5', UPDATE_WAIT_MAX_MS)).toBe(false)
+  })
+
+  it('a wait nobody asked about for a while is over: a later message gets the whole time', () => {
+    const wait = make(() => true)
+    expect(wait.holds('0.8.4')).toBe(true)
+    // The network was gone meanwhile.
     now += UPDATE_WAIT_MAX_MS
-    expect(wait.holds('0.8.5')).toBe(false)
+    expect(wait.holds('0.8.4')).toBe(true)
+    expect(asked(wait, '0.8.4', UPDATE_WAIT_MAX_MS)).toBe(false)
+  })
+
+  it('checks set far apart are still one wait, and bounded', () => {
+    const wait = make(() => true, 10 * MINUTE)
+    expect(wait.holds('0.8.4')).toBe(true)
+    now += 20 * MINUTE
+    expect(wait.holds('0.8.4')).toBe(true)
+    now += 10 * MINUTE
+    expect(wait.holds('0.8.4')).toBe(false)
   })
 })

@@ -136,6 +136,23 @@ describe('the updater in its own process', () => {
     })
   })
 
+  it('a terminal host that asks first leaves one turn to the build that waited, which takes it along: one restart', async () => {
+    await judgingPty(() => {
+      payload.platformKey = () => 'win32-x64'
+      const m = make()
+      let speaking = true
+      runUpdaterService(undefined, { ...m.deps, ...m.windows, voiceOpen: () => speaking })
+      const host = () => m.pty()!.holdStage!('terminal host 0.11.0')
+      expect(m.cli().holdStage!('9.9.9')).toBe(true)
+      expect(host()).toBe(true)
+      speaking = false
+      expect(host()).toBe(true)
+      expect(m.cli().holdStage!('9.9.9')).toBe(false)
+      // One turn and no more: a build that is gone keeps no host out.
+      expect(host()).toBe(false)
+    })
+  })
+
   it('reads whether one is open from the devices\' file in this daemon\'s data folder', () => {
     const file = join(env.ADAPTER_DATA_DIR, VOICE_OPEN_FILE)
     mkdirSync(env.ADAPTER_DATA_DIR, { recursive: true })
