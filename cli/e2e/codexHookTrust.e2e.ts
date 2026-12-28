@@ -18,7 +18,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { basename, join } from 'node:path'
-import { describe, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { startStub, type CodexStub, type Step, type StubRequest } from '../evals/dial-skill/lib/codexStub.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { killServer } from '../src/testing/spawnedRuns.js'
@@ -54,6 +54,16 @@ function script(body: StubRequest): Step {
   if (since.some((item) => String(item.type).endsWith('_call_output'))) return { text: ANSWER }
   return { call: 'exec_command', args: { cmd: COMMAND, sandbox_permissions: 'require_escalated', justification: PROMPT, yield_time_ms: 10_000 } }
 }
+
+/** Every string in a request's input, at any depth, as the model reads it. */
+const textsIn = (value: unknown): string[] =>
+  typeof value === 'string' ? [value]
+    : Array.isArray(value) ? value.flatMap(textsIn)
+      : value !== null && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : []
+
+/** Whether the start hook's line reached the model in a request's input. Text against text: the input's JSON writes a
+ *  quotation mark or a line break escaped, where the hook's line has it plain (#6357). */
+export const startLineIn = (input: unknown, line: string): boolean => textsIn(input).some((text) => text.includes(line))
 
 const versionOf = (install: string): string => execFileSync(join(install, 'bin', 'codex'), ['--version'], { encoding: 'utf8' }).trim()
 const q = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
@@ -253,8 +263,7 @@ class Case {
     const at = await this.prompt()
 
     // start: the SessionStart hook's line reached the model.
-    const first = JSON.stringify(this.stub!.requests[at]!.input)
-    const started = expected !== null && first.includes(expected)
+    const started = expected !== null && startLineIn(this.stub!.requests[at]!.input, expected)
     this.evidence(`start line in the first request: ${started ? 'yes' : 'no'}`)
     if (!started) this.fail('no start line in the first request')
 
@@ -317,6 +326,24 @@ class Case {
 }
 
 const installs = BUNDLE && CODEX && OUT ? CODEX.split(':').filter(Boolean) : []
+
+// The check itself, with no Codex: the start line has quotation marks and line breaks, which JSON writes escaped (#6357).
+describe('the start line check', () => {
+  const line = 'Harness: ring the dial with harness device notify "[the ask]" --suggest "[your pick]".\nThen stop.'
+  const input = [
+    { type: 'message', role: 'developer', content: [{ type: 'input_text', text: `<hook_context>${line}</hook_context>` }] },
+    { type: 'message', role: 'user', content: [{ type: 'input_text', text: PROMPT }] },
+  ]
+
+  it('finds a line with quotation marks and line breaks where Codex puts it', () => {
+    expect(startLineIn(input, line)).toBe(true)
+  })
+
+  it('finds no line the input lacks', () => {
+    expect(startLineIn(input, 'Harness: another line')).toBe(false)
+    expect(startLineIn([], line)).toBe(false)
+  })
+})
 
 describe('Codex hook trust on a real Codex', () => {
   if (installs.length === 0) {
