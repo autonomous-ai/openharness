@@ -22637,6 +22637,21 @@ describe("CTerm's sleeping agents (#6331)", () => {
     expect(cards()).not.toEqual([])
   })
 
+  // macOS rebuilds the process's folder watches as an agent's transcript is let go, and CTerm's write just then is told
+  // to none of them (folderWatch.ts LIVE_MS).
+  it("an agent falls asleep in one row though the folder's watch never tells the file", async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(0)
+    writeFileSync(join(FOLDER, 'sleeping.json'), JSON.stringify({ alpha: SESSION }))
+    port.observed(hook('session-end'))
+    for (const ms of [0, 1_500, ENDED_MS, 60_000]) {
+      await wait(ms)
+      expect(await listed(), `${ms}`).toEqual([{ id: ID, name: 'Fix the build', caps: 'sf' }])
+    }
+  })
+
   it('a turn done and told once is not told again as its agent sleeps and wakes', async () => {
     const { port, live } = withCterm()
     await live()

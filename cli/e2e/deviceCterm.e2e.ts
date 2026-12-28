@@ -100,11 +100,16 @@ describe.skipIf(process.platform !== 'darwin')('an agent in CTerm on the dial', 
     outside.push(agent)
     expect(await listed(dial, agent)).toMatchObject({ host: 'cterm' })
     const file = join(d.env.HOME!, 'Library', 'Application Support', 'CTerm', 'sleeping.json')
+    const since = dial.messages.length
     writeFileSync(`${file}.tmp`, JSON.stringify({ web: agent.sessionId }))
     renameSync(`${file}.tmp`, file)
-    await agent.close()
-    outside.pop()
+    // Its SessionEnd hook runs, as when CTerm ends it.
+    agent.type('!exit')
     await dial.next((m) => m.t === 'agent' && m.id === agent.id && m.caps === 'sf', 45_000, 'its row asleep')
+    // It was never off the dial: each list since holds it, the ones after its ended copy went too.
+    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    const lists = dial.messages.slice(since).filter((m) => m.t === 'agents.end')
+    expect(lists.map((m) => m.total)).toEqual(lists.map(() => 1))
     const before = d.opens().length
     dial.send({ t: 'agent.open', agentId: agent.id })
     await until('the tap\'s open', () => d.opens().length > before, 30_000, 50)

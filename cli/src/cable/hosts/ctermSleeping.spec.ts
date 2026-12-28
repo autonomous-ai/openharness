@@ -46,7 +46,7 @@ describe("CTerm's sleeping agents (#6331)", () => {
         timers.add(timer)
         return () => timers.delete(timer)
       },
-      awake: (id) => awake.find((agent) => agent.id === id),
+      observed: () => awake,
       focus: async (session, agentId) => { links.push(['tap', session, agentId]); return true },
       canShow: () => true,
       show: async (session, agentId): Promise<PaneSwitch> => { links.push(['rest', session, agentId]); return 'ok' },
@@ -286,6 +286,42 @@ describe("CTerm's sleeping agents (#6331)", () => {
       t.told('sleeping.json')
       expect(t.source.list().map(({ name }) => name)).toEqual(Array.from({ length: SLEEPING_MAX }, (_, n) => `agent ${n + 2}`))
       expect(t.timers.size).toBe(0)
+    })
+
+    it('reads its file as a running agent ends or goes, told by its watch or not', () => {
+      const t = setUp({ awake: [running(A), running(B)] })
+      t.source.start()
+      t.source.look()
+      sleep({ alpha: A })
+      // Nothing of them changed: nothing is read.
+      t.source.look()
+      expect(t.source.list()).toEqual([])
+      t.awake[0] = { ...t.awake[0]!, ended: true }
+      t.source.look()
+      expect(t.source.list().map(({ id }) => id)).toEqual([idOf(A)])
+      sleep({ alpha: A, beta: B })
+      t.awake.pop()
+      t.source.look()
+      expect(t.source.list().map(({ id }) => id)).toEqual([idOf(A), idOf(B)])
+      t.source.stop()
+      t.awake.push(running(B))
+      t.source.look()
+      t.awake.pop()
+      t.source.look()
+      expect(t.source.list()).toEqual([])
+    })
+
+    it("watches CTerm's folder from its first sleeping agent on, made after the start", () => {
+      rmSync(folder, { recursive: true })
+      const t = setUp({ awake: [running(A)] })
+      t.source.start()
+      t.source.look()
+      mkdirSync(folder)
+      sleep({ alpha: A })
+      t.awake.pop()
+      t.source.look()
+      expect(t.watching()).toEqual([[folder]])
+      expect(t.source.list().map(({ id }) => id)).toEqual([idOf(A)])
     })
 
     it('a half written file and the whole one after it move nothing', () => {
