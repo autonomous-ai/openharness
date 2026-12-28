@@ -70,8 +70,10 @@ class FakeBackend {
   machines = ['A', 'B']
   /** The machines that are in as one computer sees it, where it isn't as the others do. */
   views: Record<string, string[]> = {}
+  /** The computers that have not read the account's device list yet. */
+  unread = new Set<string>()
   port(machine: string): VaultPort {
-    const machines = () => this.views[machine] ?? this.machines
+    const machines = () => this.unread.has(machine) ? [machine] : this.views[machine] ?? this.machines
     return {
       read: async () => ({ revision: this.revision, envelope: this.envelope }),
       write: async (base, envelope) => {
@@ -83,6 +85,7 @@ class FakeBackend {
       seal: async (plaintext) => ({ plaintext, for: [...machines()], sender: machine, keys: Object.fromEntries(machines().map(m => [m, 'k'])) }),
       open: async (envelope) => {
         const e = envelope as FakeBackend['envelope']
+        if (e && this.unread.has(machine) && e.sender !== machine) return null
         // Sealed for none of the account's machines: nobody will open it (the gateway says so, gateway/start.ts).
         if (e && !e.for.some(m => machines().includes(m))) return { stranded: true }
         return e && e.for.includes(machine) ? { plaintext: e.plaintext, complete: machines().every(m => e.for.includes(m)) } : null
@@ -205,6 +208,65 @@ describe('two computers and the backend', () => {
       for (let i = 0; i < 3; i++) { await a.sync.run(); await b.sync.run(); await c.sync.run() }
       expect(c.vault.token('linear')?.access_token).toBe(text)
     }
+  })
+
+  it('waits for the device list, then takes what the account keeps and adds its own', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend), b = computer('B', backend)
+    a.vault.save('linear', token('a1', 100))
+    await a.sync.run()
+    backend.unread.add('B')
+    b.vault.save('notion', token('n1', 100))
+    await b.sync.run()
+    expect(backend.writes).toBe(1)
+    expect(Object.keys(snapshotOf(b.vault).connections)).toEqual(['notion'])
+    backend.unread.clear()
+    b.sync.changed(null)
+    await b.sync.run()
+    await a.sync.run()
+    for (const side of [a, b]) expect(Object.keys(snapshotOf(side.vault).connections).sort()).toEqual(['linear', 'notion'])
+  })
+
+  it('an envelope none of the account opens any more is still replaced once the list is there', async () => {
+    const backend = new FakeBackend()
+    backend.envelope = { plaintext: '{}', for: ['X'], sender: 'X', keys: {} }
+    backend.revision = 3
+    const a = computer('A', backend)
+    backend.unread.add('A')
+    a.vault.save('linear', token('a1', 100))
+    await a.sync.run()
+    expect(backend.writes).toBe(0)
+    backend.unread.clear()
+    a.sync.changed(null)
+    await a.sync.run()
+    expect(backend.envelope!.for).toEqual(['A', 'B'])
+    expect(JSON.parse(backend.envelope!.plaintext).connections).toHaveProperty('linear')
+  })
+
+  it('an account’s first computer saves its own though the list never comes, each change too', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend)
+    backend.unread.add('A')
+    for (const [text, at] of [['a1', 100], ['a2', 200]] as const) {
+      a.vault.save('linear', token(text, at))
+      await a.sync.run()
+      expect(JSON.parse(backend.envelope!.plaintext).connections.linear.token.access_token).toBe(text)
+      expect(a.vault.token('linear')?.access_token).toBe(text)
+    }
+  })
+
+  it('one whose list never comes keeps its own beside what the account has, over runs and restarts', async () => {
+    const backend = new FakeBackend()
+    const b = computer('B', backend)
+    b.vault.save('linear', token('b1', 100))
+    await b.sync.run()
+    const kept = backend.envelope
+    backend.unread.add('A')
+    const a = computer('A', backend)
+    a.vault.save('notion', token('n1', 100))
+    for (const side of [a, a, computer('A', backend)]) await side.sync.run()
+    expect(backend.envelope).toBe(kept)
+    expect(a.vault.token('notion')?.access_token).toBe('n1')
   })
 
   it('replaces an envelope sealed only for computers the account no longer has, so the ones it has share again', async () => {

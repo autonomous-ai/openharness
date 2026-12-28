@@ -272,6 +272,10 @@ export class DeviceLogSyncer {
   private readonly now: () => number
   private readonly sleep: (ms: number) => Promise<void>
   private refreshing: Promise<void> | null = null
+  /** Whether the last read reached the end of the list, under which sign-in one last did, and whether one is awaited. */
+  private whole = false
+  private wholeUnder: string | null = null
+  private wholeAwaited = false
   private readonly frozenPeers = new Map<string, boolean>()
   private readonly removing = new Set<string>()
   private readonly inFlightRemovals = new Map<string, Promise<DeviceLogRemoveResult>>()
@@ -414,9 +418,28 @@ export class DeviceLogSyncer {
     return !!state && !this.suspendedKeys().includes(pub) && this.notTaken(state, this.deps.machineKeys()).includes(pub)
   }
 
+  /** Reads the list as it is from now on. False when that did not reach its end: `changed` tells once a read does. */
+  async readToHead(): Promise<boolean> {
+    await this.readAnew()
+    if (this.whole && this.hasList()) return true
+    this.wholeAwaited = true
+    return false
+  }
+
+  /** Whether this run read the account's list to its end under this sign-in. The file alone may be another account's,
+   *  the first pages of this one's, or older than who joined and who was removed while this computer was off. A frozen
+   *  one is gone by as it stood: it is read no further until the review, and nothing is sealed meanwhile. */
+  hasList(): boolean {
+    const file = this.deps.store.read()
+    return !!file.state && this.ownsFile(file) && (!!file.frozen || this.wholeUnder === this.signInEpoch())
+  }
+
+  private signInEpoch(): string { return this.deps.signIn()?.epoch ?? '' }
+
   /** The machines that what the account keeps for its own is sealed for, and opened from: on the verified list, this one
-   *  too, and none that is suspended, new, waits for its link, or was removed or unpaired here. */
+   *  too, and none that is suspended, new, waits for its link, or was removed or unpaired here. None until the list was read. */
   sealsFor(): string[] {
+    if (!this.hasList()) return []
     const { state, pending = [] } = this.marks()
     if (!state) return []
     const not = new Set([...pending, ...this.suspendedKeys(), ...this.notTaken(state, this.deps.machineKeys())])
@@ -610,6 +633,15 @@ export class DeviceLogSyncer {
     // every new key is — the one-time "New device: X" never waits on, or is skipped for, anyone's word —
     // and only then taken off the list.
     await this.applyAcks()
+    if (this.whole && this.wholeAwaited) {
+      this.wholeAwaited = false
+      this.deps.changed?.()
+    }
+  }
+
+  private atHead(): void {
+    this.whole = true
+    this.wholeUnder = this.signInEpoch()
   }
 
   /**
@@ -636,6 +668,7 @@ export class DeviceLogSyncer {
   }
 
   private async readPages(): Promise<void> {
+    this.whole = false
     this.marks()
     // The first read of a log (a new install, or an existing sign-in from before the log existed) only
     // learns what is there: every key it adopts, and none of it is news (it is before `joinedSeq`).
@@ -645,9 +678,12 @@ export class DeviceLogSyncer {
     for (let page = 0; page < (this.deps.store.read().joining ? JOIN_PAGES : PAGES); page++) {
       const file = this.deps.store.read()
       const since = file.state?.head.seq ?? 0
+      const under = this.signInEpoch()
       const got = await this.deps.fetch(since)
       this.answered = !!got
       if (!got) return
+      // The account signed in to when it was asked: not the answer for the one signed in to since.
+      if (under !== this.signInEpoch()) continue
       // A head that is not a position is the backend lying (or broken): nothing to verify it against.
       if (!Number.isSafeInteger(got.head.seq) || got.head.seq < 0) return
       const latest = this.deps.store.read()
@@ -702,7 +738,7 @@ export class DeviceLogSyncer {
         }
         this.deps.store.write(fresh)
         bootstrap = true
-        if (got.head.seq === 0) return
+        if (got.head.seq === 0) { this.atHead(); return }
         if (since !== 0) continue
       }
       const current = this.deps.store.read()
@@ -717,12 +753,13 @@ export class DeviceLogSyncer {
       if (got.head.seq < state.head.seq) { this.freeze('rollback'); return }
       if (got.head.seq === state.head.seq) {
         if (got.head.hash !== state.head.hash) this.freeze('fork')
+        else this.atHead()
         return
       }
       if (!got.entries.length) { this.freeze('invalid'); return }
       if (!this.accept(got.entries, bootstrap)) return
       if (heals) this.deps.log?.('[devlog] the device list checks out again: no longer frozen')
-      if (this.deps.store.read().state!.head.seq >= got.head.seq) return
+      if (this.deps.store.read().state!.head.seq >= got.head.seq) { this.atHead(); return }
     }
   }
 

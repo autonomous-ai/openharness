@@ -190,32 +190,60 @@ export function accountTrustSwitcher(
 /**
  * The account's connections, sealed for its machines and opened from them (lib/e2ee/connectorVault.ts): every one that is in
  * by the verified log, this one included (deviceLogSyncer `sealsFor`).
+ *
+ * An envelope is given up (`stranded`: the connectors service writes its own over it) only by a list read to its end after
+ * the envelope came. The caller does not wait for that read: it is answered null, and `tell` has it ask again.
  */
-export function accountVault(devlog: Pick<DeviceLogSyncer, 'list' | 'sealsFor'>, me: () => Identity): GatewayOps['connectorVault'] {
+export function accountVault(
+  devlog: Pick<DeviceLogSyncer, 'list' | 'hasList' | 'readToHead' | 'sealsFor'>, me: () => Identity, tell: () => void,
+  log: (line: string) => void = console.log,
+): GatewayOps['connectorVault'] {
+  let reading = false, waiting = false
+  /** The envelope the list was read for, by its hash. */
+  let readFor: string | null = null
+  const readList = (envelope: string | null): void => {
+    if (reading) return
+    reading = true
+    void devlog.readToHead().catch(() => false).then((whole) => {
+      reading = false
+      if (!whole) return
+      readFor = envelope
+      waiting = false
+      tell()
+    })
+  }
   return {
     seal: async (plaintext) => {
       if (devlog.list().frozen) throw new Error('the device key log is frozen: review your devices first')
+      if (!devlog.hasList()) readList(null)
       return { ...sealVault(plaintext, me(), devlog.sealsFor()) }
     },
     open: async (envelope) => {
       const identity = me()
       const machines = devlog.sealsFor()
+      const { sender, keys = {} } = (envelope ?? {}) as { sender?: unknown; keys?: Record<string, unknown> }
+      const sealedFor = new Set(Object.keys(keys))
       const plaintext = openVault(envelope, identity, new Set([...machines, b64e(identity.pub)]))
-      const sealedFor = new Set(Object.keys((envelope as { keys?: Record<string, unknown> } | null)?.keys ?? {}))
-      if (plaintext === null) {
-        // Signed by a key the log no longer holds, or sealed for none of the account's machines: no machine
-        // of the account will ever open it (one signed in again has a new key), so it is waited on by
-        // none. Said so, the connectors service writes its own connections over it. Not a way in for the
-        // backend: it could already drop the envelope, and what is written is sealed for the log's machines.
-        // A key still in the log, even one that is new or waits for its link, may come in and open it: waited on.
-        // So is one removed here that the log still has: it alone may hold what it kept there.
-        const inLog = new Set(devlog.list().members.filter((m) => m.kind === 'machine').map((m) => m.pub))
-        const sender = (envelope as { sender?: unknown } | null)?.sender
-        const senderInLog = typeof sender === 'string' && inLog.has(sender)
-        const openable = [...sealedFor].some((pub) => inLog.has(pub))
-        return senderInLog && openable ? null : { stranded: true as const }
+      const listed = devlog.hasList()
+      // This computer's own before it has the list: one sealed for others too would be written over for this one alone.
+      if (plaintext !== null && (listed || sealedFor.size === 1)) {
+        if (!listed) readList(null)
+        return { plaintext, complete: machines.every((pub) => sealedFor.has(pub)) }
       }
-      return { plaintext, complete: machines.every((pub) => sealedFor.has(pub)) }
+      // Signed by a key the log no longer holds, or sealed for none of the account's machines: no machine
+      // of the account will ever open it (one signed in again has a new key), so it is waited on by
+      // none. Said so, the connectors service writes its own connections over it. Not a way in for the
+      // backend: it could already drop the envelope, and what is written is sealed for the log's machines.
+      // A key still in the log, even one that is new or waits for its link, may come in and open it: waited on.
+      // So is one removed here that the log still has: it alone may hold what it kept there.
+      const inLog = new Set(devlog.list().members.filter((m) => m.kind === 'machine').map((m) => m.pub))
+      if (listed && typeof sender === 'string' && inLog.has(sender) && [...sealedFor].some((pub) => inLog.has(pub))) return null
+      const one = createHash('sha256').update(JSON.stringify(envelope)).digest('hex')
+      if (listed && readFor === one) return { stranded: true as const }
+      if (!waiting) log('[connectors] the account\'s saved connections wait until its device list was read')
+      waiting = true
+      readList(one)
+      return null
     },
   }
 }
@@ -490,7 +518,8 @@ export function startGateway(given: GatewayHost): StartedGateway {
       host.events.revoked()
     },
     seen: deviceKeysSeen,
-    changed: () => host.events.toWindows({ type: 'device_keys_changed', payload: {} }),
+    // The windows read their Devices list again, and the connectors service whom to seal for and whose envelope it opens.
+    changed: () => host.events.notice({ type: 'device_keys_changed' }),
     log: (line) => console.log(line),
   })
   // Each register is also the offer of a sweep of unused app keys (at most one per 6 hours, on one
@@ -670,7 +699,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       dropSessions: cutRelay,
       selfPub: () => b64e(relayIdentityStore.getIdentity().pub),
     }, desired),
-    connectorVault: accountVault(devlog, () => relayIdentityStore.getIdentity()),
+    connectorVault: accountVault(devlog, () => relayIdentityStore.getIdentity(), () => host.events.notice({ type: 'device_keys_changed' })),
   }
 
   // The Wi-Fi device's routes about its pairings and direct links (lib/autonomous-device/localHttp.ts checks them).

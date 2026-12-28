@@ -53,10 +53,16 @@ describe('accountTrustSwitcher', () => {
 describe('accountVault', () => {
   const [here, other, waiting, removed, left] = [newIdentity(), newIdentity(), newIdentity(), newIdentity(), newIdentity()]
   const pub = (id: { pub: Uint8Array }): string => b64e(id.pub)
-  const vault = (over: { frozen?: boolean; ins?: () => string[] } = {}) => accountVault({
-    list: () => ({ frozen: over.frozen ? { reason: 'fork' } : null, members: [here, other, waiting, removed].map((id) => ({ pub: pub(id), kind: 'machine' })) }) as never,
-    sealsFor: over.ins ?? (() => [pub(here), pub(other)]),
-  }, () => here)
+  const setup = (over: { frozen?: boolean; ins?: () => string[]; hasList?: () => boolean; members?: () => Array<typeof here>; readToHead?: () => Promise<boolean> } = {}) => {
+    const lines: string[] = [], tell = vi.fn(), readToHead = vi.fn(over.readToHead ?? (async () => true))
+    const vault = accountVault({
+      hasList: over.hasList ?? (() => true), readToHead,
+      list: () => ({ frozen: over.frozen ? { reason: 'fork' } : null, members: (over.members?.() ?? [here, other, waiting, removed]).map((id) => ({ pub: pub(id), kind: 'machine' })) }) as never,
+      sealsFor: over.ins ?? (() => [pub(here), pub(other)]),
+    }, () => here, tell, (line) => lines.push(line))
+    return { vault, lines, tell, readToHead }
+  }
+  const vault = (over: Parameters<typeof setup>[0] = {}) => setup(over).vault
 
   it('seals for the machines that are in', async () => {
     const envelope = await vault().seal('kept')
@@ -74,8 +80,61 @@ describe('accountVault', () => {
     expect(await vault().open(sealVault('theirs', by, by === other ? [] : [pub(here)]))).toBeNull()
   })
 
-  it('what only a machine off the list kept is written anew', async () => {
-    expect(await vault().open(sealVault('old', left, [pub(here)]))).toEqual({ stranded: true })
+  it('what only a machine off the list kept is written anew, once the list was read to its end after it came', async () => {
+    const t = setup()
+    const byLeft = sealVault('old', left, [pub(here)])
+    expect(await t.vault.open(byLeft)).toBeNull()
+    await vi.waitFor(() => expect(t.tell).toHaveBeenCalledOnce())
+    expect(await t.vault.open(byLeft)).toEqual({ stranded: true })
+    expect(t.readToHead).toHaveBeenCalledOnce()
+    // Another one is another question, one from the same computer for the same ones too.
+    expect(await t.vault.open(sealVault('old', left, [pub(here)]))).toBeNull()
+  })
+
+  it('a list that was not read to its end answers nothing: asked again each time, never written anew', async () => {
+    const t = setup({ readToHead: async () => false })
+    const byLeft = sealVault('old', left, [pub(here)])
+    for (const times of [1, 2]) {
+      expect(await t.vault.open(byLeft)).toBeNull()
+      await vi.waitFor(() => expect(t.readToHead).toHaveBeenCalledTimes(times))
+      await new Promise(setImmediate)
+    }
+    expect(t.tell).not.toHaveBeenCalled()
+    expect(t.lines).toHaveLength(1)
+  })
+
+  it('one whose computer joined since the list was last read is opened, not written over', async () => {
+    let joined = false
+    const t = setup({ readToHead: async () => { joined = true; return true }, members: () => (joined ? [here, left] : [here]), ins: () => (joined ? [pub(here), pub(left)] : [pub(here)]) })
+    const byNew = sealVault('theirs', left, [pub(here)])
+    expect(await t.vault.open(byNew)).toBeNull()
+    await vi.waitFor(() => expect(t.tell).toHaveBeenCalledOnce())
+    expect(await t.vault.open(byNew)).toMatchObject({ plaintext: 'theirs' })
+  })
+
+  it('its own, sealed for others too, waits for the list as well: written over before, it would be for this one alone', async () => {
+    let read = false
+    const t = setup({ hasList: () => read, ins: () => (read ? [pub(here), pub(other)] : []), readToHead: async () => { await null; return (read = true) } })
+    const own = sealVault('mine', here, [pub(other)])
+    expect(await t.vault.open(own)).toBeNull()
+    await vi.waitFor(() => expect(t.tell).toHaveBeenCalledOnce())
+    expect(await t.vault.open(own)).toEqual({ plaintext: 'mine', complete: true })
+  })
+
+  it('waits while the list was not read yet, says so once, and goes by the list when it is there', async () => {
+    let read = false, answers = false
+    const t = setup({ hasList: () => read, ins: () => (read ? [pub(here), pub(other)] : []), readToHead: async () => { await null; return (read = answers) } })
+    const [byOther, byLeft] = [sealVault('theirs', other, [pub(here)]), sealVault('old', left, [pub(here)])]
+    for (const envelope of [byOther, byLeft, byOther]) expect(await t.vault.open(envelope)).toBeNull()
+    expect(t.lines).toEqual(['[connectors] the account\'s saved connections wait until its device list was read'])
+    // This computer's own is read as ever, and what it has is sealed for itself: the list is asked for then too.
+    expect(await t.vault.open(sealVault('mine', here, []))).toMatchObject({ plaintext: 'mine' })
+    await new Promise(setImmediate)
+    answers = true
+    expect(Object.keys((await t.vault.seal('mine')).keys as object)).toEqual([pub(here)])
+    await vi.waitFor(() => expect(t.tell).toHaveBeenCalledOnce())
+    expect(await t.vault.open(byOther)).toEqual({ plaintext: 'theirs', complete: true })
+    expect(Object.keys((await t.vault.seal('mine')).keys as object).sort()).toEqual([pub(here), pub(other)].sort())
   })
 
   it('seals nothing from a frozen list, nor while it cannot be told who is in', async () => {
@@ -176,8 +235,8 @@ describe('the trust group as the gateway starts', () => {
   const key = (n: number) => Buffer.alloc(32, n).toString('base64')
   const id = (n: number) => String(n).repeat(32)
   const machine = (n: number) => ({ pub: key(n), kind: 'machine', machineId: id(n), label: `box ${n}`, at: n })
-  const start = (signedIn: boolean) => startGateway({
-    events: new Proxy({}, { get: () => () => undefined }) as GatewayEvents, tokens: { accessToken: async () => { throw new Error('offline') } },
+  const start = (signedIn: boolean, heard: Partial<GatewayEvents> = {}) => startGateway({
+    events: new Proxy(heard, { get: (own, name) => own[name as keyof GatewayEvents] ?? (() => undefined) }) as GatewayEvents, tokens: { accessToken: async () => { throw new Error('offline') } },
     machineId: id(1), computerId: id(1), autonomousEnv: 'test', signedIn, machineName: 'here', hostname: 'here', account: { machineId: signedIn ? id(1) : null } as never,
   })
   const trusted = () => { const store = new E2eeStore(); store.init(); return [2, 3].filter((n) => store.isPaired(key(n)) || new MachinePeerStore().get(id(n))) }
@@ -202,6 +261,16 @@ describe('the trust group as the gateway starts', () => {
       if (signedIn) return
       started.ops.account({ machineId: id(1), signIn: null })
       expect(trusted()).toEqual([2, 3])
+    } finally { await started.stop() }
+  })
+
+  it('a change of the device list is told to the windows and the services that go by it', async () => {
+    new DeviceLogStore().write({ ...new DeviceLogStore().read(), state: emptyDevLogState('acct'), pending: [key(2)] })
+    const notice = vi.fn()
+    const started = start(true, { notice })
+    try {
+      await started.requests.gateway_http({ method: 'POST', target: '/api/devices/dismiss', body: '{}' }, { local: true, owner: true, door: 'socket' } as never, new AbortController().signal)
+      expect(notice).toHaveBeenCalledWith({ type: 'device_keys_changed' })
     } finally { await started.stop() }
   })
 })
