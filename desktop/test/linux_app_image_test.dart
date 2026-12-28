@@ -41,10 +41,18 @@ void main() {
 
   File entry() => File('$home/.local/share/applications/harness.desktop');
 
-  Future<void> launch(String appImage) async {
+  /// Starts [appImage]; [version] is the one packaged beside its executable,
+  /// none in a development build.
+  Future<void> launch(String appImage, {String? version}) async {
     File(appImage)
       ..parent.createSync(recursive: true)
       ..writeAsStringSync('');
+    final stamp = File('$bundle/version.txt');
+    if (version != null) {
+      stamp.writeAsStringSync('$version\n');
+    } else if (stamp.existsSync()) {
+      stamp.deleteSync();
+    }
     await registerAppImageLauncher(
       environment: {'APPIMAGE': appImage, 'HOME': home},
       executable: '$bundle/harness',
@@ -277,6 +285,79 @@ void main() {
     expect(entry().lastModifiedSync(), when);
     expect(icon.lastModifiedSync(), when);
     expect(log.messages, isEmpty);
+  }, skip: posixHome);
+
+  // The CLI reads the installed version here, without starting Tim (#6375).
+  test('a new entry says which version it starts', () async {
+    await launch('$home/Applications/Tim.AppImage', version: '1.5.3');
+
+    expect(
+      entry().readAsLinesSync().where((line) => line.startsWith('X-Harness-')),
+      ['X-Harness-Version=1.5.3'],
+    );
+  }, skip: posixHome);
+
+  test('an update at the same path writes its version', () async {
+    final path = '$home/Applications/Tim.AppImage';
+    await launch(path, version: '1.5.3');
+    final before = entry().readAsStringSync();
+
+    await launch(path, version: '1.5.4');
+
+    expect(entry().readAsStringSync(), before.replaceFirst('1.5.3', '1.5.4'));
+    expect(before, contains('\nX-Harness-Version=1.5.3\n'));
+  }, skip: posixHome);
+
+  test("this copy's entry without a version gains it", () async {
+    // An older Tim's entry, or the website installer's.
+    final path = '$home/Applications/Tim.AppImage';
+    await launch(path);
+    expect(entry().readAsStringSync(), isNot(contains('X-Harness-Version')));
+
+    await launch(path, version: '1.5.3');
+
+    expect(entry().readAsStringSync(), contains('\nX-Harness-Version=1.5.3\n'));
+  }, skip: posixHome);
+
+  test(
+    'an entry that already says this version is not written again',
+    () async {
+      final path = '$home/Applications/Tim.AppImage';
+      await launch(path, version: '1.5.3');
+      final when = DateTime(2020);
+      entry().setLastModifiedSync(when);
+
+      await launch(path, version: '1.5.3');
+
+      expect(entry().lastModifiedSync(), when);
+      expect(
+        entry().readAsStringSync(),
+        contains('\nX-Harness-Version=1.5.3\n'),
+      );
+    },
+    skip: posixHome,
+  );
+
+  test('a build with no version of its own claims none', () async {
+    final path = '$home/Applications/Tim.AppImage';
+    await launch(path, version: '1.5.3');
+
+    // The same path, now a development build: the old version would be false.
+    await launch(path);
+    expect(entry().readAsStringSync(), isNot(contains('X-Harness-Version')));
+
+    await launch(path, version: '');
+    expect(entry().readAsStringSync(), isNot(contains('X-Harness-Version')));
+  }, skip: posixHome);
+
+  test("another copy's entry keeps its version", () async {
+    await launch('$home/.local/opt/Tim.AppImage', version: '1.5.3');
+    final before = entry().readAsStringSync();
+
+    await launch('$home/Downloads/Tim-linux-x64.AppImage', version: '1.5.4');
+
+    expect(entry().readAsStringSync(), before);
+    expect(before, contains('\nX-Harness-Version=1.5.3\n'));
   }, skip: posixHome);
 
   test('an entry whose AppImage is gone follows the one running', () async {
