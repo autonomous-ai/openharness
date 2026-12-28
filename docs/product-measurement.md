@@ -638,8 +638,8 @@ are written); release desktop, phone and CLI with the updated "See what's shared
 later. Rotating the key: delete every `product_usage_activity` document first. Losing the key while
 marks live prevents deleting a person's marks when they turn sharing off.
 
-The daily counts by account roll out words first: release desktop, phone and CLI with their text, then turn the
-backend's switch on. The conditions are on #6375.
+The daily counts by account roll out words first: release desktop and CLI with their text, then turn the backend's
+switch on; the phone follows in its next release. The conditions are on #6375.
 
 Suggested visible release note:
 
