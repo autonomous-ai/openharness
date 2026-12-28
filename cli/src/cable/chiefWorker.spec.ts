@@ -3,6 +3,8 @@ import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
 import { rewardWorker } from './chiefLearning.js'
 
+const programPath = vi.hoisted(() => vi.fn((): string | null => '/system/bin/ssh'))
+vi.mock('../lib/binaryOnPath.js', () => ({ programPath }))
 const spawn = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', () => ({ spawn }))
 const job = { op: 'forget' as const, owner: 'a'.repeat(64) }
@@ -18,12 +20,19 @@ afterEach(() => {
   spawn.mockReset()
 })
 
+it('refuses to start a worker without a resolved SSH program', async () => {
+  programPath.mockReturnValueOnce(null)
+  await expect(rewardWorker().run(job)).rejects.toThrow('Chief needs SSH')
+  expect(spawn).not.toHaveBeenCalled()
+})
+
 it('uses the configured transport once, accepts a split reply and closes the idle connection', async () => {
   vi.useFakeTimers()
   const worker = rewardWorker()
   const proc = connection()
   const attempt = worker.run(job)
-  expect(spawn).toHaveBeenCalledWith('ssh', expect.arrayContaining([
+  expect(programPath).toHaveBeenCalledWith('ssh')
+  expect(spawn).toHaveBeenCalledWith('/system/bin/ssh', expect.arrayContaining([
     '-oBatchMode=yes', '-oStrictHostKeyChecking=yes', '-oForwardAgent=no', 'harness-chief-gpu', 'harness-chief-policy',
   ]), expect.objectContaining({ stdio: 'pipe' }))
   expect(String(proc.stdin.read())).toBe(JSON.stringify(job) + '\n')

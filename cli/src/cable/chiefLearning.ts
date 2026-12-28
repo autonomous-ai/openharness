@@ -1,4 +1,5 @@
 import { errorKind } from '../lib/log.js'
+import { programPath } from '../lib/binaryOnPath.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import type { Comparison } from './chiefPolicy.js'
@@ -26,7 +27,9 @@ export function rewardWorker() {
     pending?.(new Error('Chief worker offline'))
   }
   function connect() {
-    const proc = spawn('ssh', [
+    const ssh = programPath('ssh')
+    if (!ssh) throw Error('Chief needs SSH')
+    const proc = spawn(ssh, [
       '-T', '-oBatchMode=yes', '-oForwardAgent=no', '-oStrictHostKeyChecking=yes', '-oConnectTimeout=6',
       'harness-chief-gpu', 'harness-chief-policy',
     ], { windowsHide: true, stdio: 'pipe' })
