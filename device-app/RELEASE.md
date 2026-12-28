@@ -85,7 +85,7 @@ The first Windows and Linux release:
 | `sign-windows` | windows, with `all` | Signs both exes, then bundles each installer with that Tauri CLI, whose sign command (`scripts/windows-sign.ps1`) signs the plugin DLLs, the uninstaller and the installer; then writes their update signatures and records their sums; keeps them for 7 days. Compiles and installs nothing. |
 | `check-windows` | windows, with `all` | Checks the installers `sign-windows` made; hands nothing on. |
 | `build-linux` | ubuntu-22.04 x64 and ubuntu-22.04-arm, with `all` | Compiles, bundles the AppImage, then signs it as an update in a step of its own, checks it; keeps it for 7 days. |
-| `publish` | ubuntu, only with `publish=true` | Checks each artifact against the sums its build recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every build, and uploads the one-line Linux installer after the version checks, before the manifest. |
+| `publish` | ubuntu, only with `publish=true` | Checks that each artifact brings only its own files, with the sums its build recorded, uploads to GCS, writes the manifest, verifies the public downloads. With `all` it waits for every build, and uploads the one-line Linux installer after the version checks, before the manifest. |
 
 - **Every run's commit is on `main`.** With `publish=true` the run's ref must be `refs/tags/v<version>_device`; without
   it, `refs/heads/main`. Only `main` may be prepared: the repository is public, so anyone can download a run's
@@ -106,9 +106,11 @@ The first Windows and Linux release:
   signature, last, over the bytes that ship. This job runs no build code: the Tauri CLI comes from
   `tauri-cli-windows`, which checks out no app code, so a crate's build script or an npm package cannot replace the
   program that runs beside the signing identity and the updater key. The sums `publish` checks are recorded here too,
-  as the files are made. A job that runs build code could still replace another job's artifact, so the CLI's sha256
-  and the sums' travel as job outputs, which only the job that made them can set: `sign-windows` runs the CLI, and
-  `publish` takes the Windows sums, only when they match.
+  as the files are made.
+- **Each job takes only the files the job before it recorded.** The sha256 of the Tauri CLI, of each unsigned exe and of
+  each part's sums (macOS, Windows, each Linux) travel as job outputs, which only the job that made them can set:
+  `sign-windows` runs the CLI and signs the exes, and `publish` takes a part, only when they match. When one is missing,
+  the job says which job owed it and what to re-run.
 - **Each AppImage builds on its own arch**, on the oldest Ubuntu the desktop app supports: an AppImage carries the
   libraries of the machine that bundled it.
 - **Two notarizations.** Tauri notarizes and staples the app; it signs the dmg but does not notarize it, so the
@@ -225,10 +227,8 @@ A red run names its step.
   to the version's own folder before it writes the manifest. A transient failure (Apple's notary service or stapler, the
   network, the runner) gets **Re-run failed jobs** on the same run: the same commit, and `publish` takes the same
   artifact. The dmg's staple already tries six times over about 8 minutes first.
-- **A fix that needs a new commit:** once a manifest is live, cut a higher version (the bump passes the failed tag).
-  While none is live (the first release), `--allow-no-manifest` refuses once a tag exists: delete the unreleased tag
-  (`git push origin :refs/tags/v0.1.0_device`, then `git tag -d v0.1.0_device`) and cut it again. Never move or delete
-  a tag a manifest has named.
+- **A fix that needs a new commit:** cut a higher version; the bump passes the failed tag. A pushed tag is never moved
+  or deleted.
 - **A failed `Verify`** comes after `Publish` wrote the manifest: it already names the new release. **Re-run failed
   jobs**: `publish` finds this build live under its version, writes nothing and goes on to `Verify` again (other files
   under that version are refused). Still failing: download the dmg it names from the CDN and compare its sha256 with

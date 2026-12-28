@@ -325,10 +325,9 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `cursor: a transcript that was replaced, then is back, …: its turn closed by its Stop, then a Cancel: true` (`cli/e2e/transcriptOpen.e2e.ts:137`): the daemon answered the Stop hook 403 in place of 200, once in the same run (#6272); green alone, there and on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-26 | #6272 at `701be67af0` |
 | `the master killed mid-update, as a power cut would: …` (`cli/e2e/updateHostile.e2e.ts:454`): timed out waiting 15 s, once in seven runs, in a whole end-to-end run for #6327, which changes no update code; 5 of 5 on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | #6327 |
 | `keeps a later Cursor turn open when Cancel superseded its linked Stop registration` (`cli/e2e/hookclient.e2e.ts:165`): timed out at 20 s once in five runs on `main`, with the Mac Studio's load near 34; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | seen on `main` while #6327 was tested |
-| `registers this computer once, uses PKCE and saves a renewable token` (`cli/src/lib/connectors/connectors.spec.ts:75`): two registrations for one (line 84), once in a whole `test:core` with four workers, for #6327, which changes no connector; 69 of 69 alone; its cause is not found yet | `cli-core`, run locally on a Mac | 2026-12-27 | #6327 |
 | `desktop/test/new_harness_guest_test.dart`: `Connection closed before test suite loaded`, once in a whole run with four workers on a busy Mac Studio (#6321); 7 of 7 alone; its cause is not found yet | whole Desktop suite, run locally on a Mac | 2026-12-28 | #6321 at `c99eb52df7` |
-| `a client that stops reading is cut off alone, and memory stays bounded while it lasts` (`cli/e2e/input-safety.e2e.ts`): timed out after 45 s `waiting for turn_ended`, once on `main`; 10 of 10 on Linux at that commit and at the last green one. The test's fake Codex loses a long paste when the mark at its end is cut between two reads, so its turn never starts; the row goes with the fake's mend, in the CLI's next batch | `cli-e2e` (Linux) | 2026-12-28 | [52241385701](https://github.com/autonomous-ai/openharness/actions/runs/52241385701) |
 | `leaves the pane of that number on the next server as it was, given another server` (`cli/src/lib/paneOwnServer.spec.ts`): `waitFor` timed out in `processOf` (line 113) with the Mac Studio's load near 43, once in a whole `test:core` for #6353, which changes no pane code; 3 of 3 alone | `cli-core`, run locally on a Mac | 2026-12-28 | #6353 at `39c28d97ca6` |
+| `device_app_install_windows_linux_native_test.dart`: its step "End to end" stood for 31 minutes where it takes 2 to 4, until the run was cancelled, and GitHub kept no log of it, on a PR that changes no app code (#6377); green in 2 min 27 s on the rerun; its cause is not found yet; if it stands again, don't cancel it, so that its log stays | `device-app-desktop` (windows-latest) | 2026-12-28 | [52262311853](https://github.com/autonomous-ai/openharness/actions/runs/52262311853) (attempt 1) |
 
 ### Suite details
 
@@ -493,8 +492,12 @@ reuse records both source identities and the matching input fingerprint. GitHub'
 immutable tree objects must independently confirm the producer's inputs. Truncated
 or malformed responses cannot authorize reuse. The workflow checks the
 producer run's successful completion, repository, workflow, source, attempt and
-immutable receipt digest. Promotion copies only the exact object generations
-whose sizes and SHA-256 hashes were verified, with atomic no-overwrite conditions.
+immutable receipt digest. Before the first copy it downloads the nine files and
+compares them with the receipt: size, SHA-256 and the Linux signatures. The
+installer's version is read from the installer, and publish takes only the exact
+addresses this release's files were written to. Promotion
+copies only the exact object generations whose sizes and SHA-256 hashes were
+verified, with atomic no-overwrite conditions.
 The normal version check, serialized manifest publication and nine public-download
 checks still apply. Candidate packaging never substitutes for application tests
 or authorizes a merge or release.

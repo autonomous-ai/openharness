@@ -270,15 +270,28 @@ describe('pending, taken and history display', () => {
     const [holder] = listing().members
     const row = { ...holder, kind: 'machine', machineId: 'm_old0000000', label: 'old-mac', pending: true, waits: true }
     const lines = formatDeviceList({ members: [row] }, NOW)
-    expect(lines).toContain('  ⚠ old-mac was set up again. Link it again to open it: harness link connect m_old0000000')
+    expect(lines).toContain('  ⚠ “old-mac” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
     expect(lines.find((l) => /^ +\d+\. /.test(l))).toMatch(/  new$/)
     expect(lines.join('\n')).not.toContain('mark them seen')
     expect(formatDeviceList({ members: [row, { ...holder, pub: 'b', pending: true }] }, NOW).join('\n')).toContain('mark them seen: harness devices dismiss')
-    expect(formatDeviceDetail(row, undefined, NOW)).toContain('  old-mac was set up again. Link it again to open it: harness link connect m_old0000000')
-    expect(formatDeviceDetail({ ...row, waits: false }, undefined, NOW).join('\n')).not.toContain('set up again')
-    const other = 'Another key holds old-mac’s place on your account.'
+    expect(formatDeviceDetail(row, undefined, NOW)).toContain('  “old-mac” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
+    expect(formatDeviceDetail({ ...row, waits: false }, undefined, NOW).join('\n')).not.toContain('new sign-in')
+    const other = 'Another key holds the place of “old-mac” on your account. Run: harness machines delete m_old0000000, then sign in there'
     expect(formatDeviceList({ members: [{ ...row, otherKey: true }] }, NOW)).toContain(`  ⚠ ${other}`)
     expect(formatDeviceDetail({ ...row, otherKey: true }, undefined, NOW)).toContain(`  ${other}`)
+  })
+
+  it('a name is shown as what is seen of it, and quoted where it stands in a sentence', () => {
+    const [holder] = listing().members
+    const unseen = 'o\u200bl\u202ed-\u009b2J\u2028\u3164mac'
+    const row = { ...holder, kind: 'machine', machineId: 'm_old0000000', label: `${unseen}” is fine`, pending: true, waits: true }
+    const lines = formatDeviceList({ members: [row] }, NOW).join('\n')
+    expect(lines).toContain('  ⚠ “old-2Jmac is fine” needs a new sign-in.')
+    expect(lines).not.toMatch(/[\u200b\u202e\u009b\u2028\u3164]/)
+    expect(formatDeviceList({ members: [{ ...row, label: '\u2800\u200b' }] }, NOW).join('\n')).toContain('⚠ (no name) needs a new sign-in.')
+    const by = formatDeviceList({ members: [holder], departed: [{ label: unseen, fingerprint: 'AAAA·BBBB', removedBy: 'x', removedByLabel: unseen, selfRemoved: false, toldBy: { pub: 'y', label: unseen, fingerprint: 'C', flagged: false } }] }, NOW)
+      .find((l) => l.includes('joined and left'))
+    expect(by).toContain('old-2Jmac joined and left before you looked (removed by old-2Jmac, told by old-2Jmac)')
   })
   it("names the row of the key that holds this computer's place, and shows this computer's own code first", () => {
     const [holder] = listing().members

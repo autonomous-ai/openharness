@@ -117,9 +117,9 @@ describe.skipIf(!herdrBinary || !weztermBinary)("herdr's client in WezTerm", () 
       if (!own) throw new Error(`no process of the mux server's on WezTerm's pane ${pane.pane}`)
       return { ...pane, pid: Number(own[0]) }
     })
-    // Another tab of the client's window, which a new tab makes the active one.
+    // Another tab of the client's window, which a new tab makes the active one, a moment after `spawn` answers.
     const other = (await mux.cli('spawn', '--pane-id', client.pane, '--', '/bin/cat')).trim()
-    expect(await mux.activeTab(other)).toBe(true)
+    await until('the new tab to be the active one', () => mux.activeTab(other), 10_000, 50)
     expect(await mux.activeTab(client.pane)).toBe(false)
     const agent = await server.hooked('api')
     const pid = Number(d.hookLog().match(new RegExp(`claude pid=(\\d+) SessionStart\\(startup\\) session=${agent.sessionId} ran`))![1])

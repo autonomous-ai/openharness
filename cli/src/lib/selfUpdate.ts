@@ -752,6 +752,10 @@ export function startSelfUpdater(opts: {
    *  handoff) is ONE critical section, and the lock `withLock` takes must outlive all of it. `ptyVersion`: the
    *  terminal host `beforeStage` installed into the same handover, or null. */
   onStaged: (version: string, ptyVersion: string | null) => void | Promise<void>
+  /** Asked under the lock, the last thing before anything goes in: whether [version] waits (a voice message is open,
+   *  ./voiceOpen.ts). It is kept, checked, and asked for again at the next check. Before the stage, never after it: any
+   *  start of the daemon meanwhile would run a build that is staged. */
+  holdStage?: (version: string) => boolean
   /** Called under the lock right before `stage`: what else goes into this handover, first (Windows: a terminal host
    *  payload already prepared, ./windows/ptyUpdate.ts `readyToStage`). Its version reaches `onStaged`. It hears the
    *  host protocol the build needs, so a paired host goes in only with the build that needs it, and says the protocol
@@ -981,6 +985,7 @@ export function startSelfUpdater(opts: {
           console.log(`[update] ${ready.version} is no longer an update: the installed build is now ${pointedNow}. Nothing was staged.`)
           return
         }
+        if (opts.holdStage?.(ready.version)) return
         // The terminal host first, in this same lock hold and handover (spec §5): one restart for both.
         const host = opts.beforeStage ? await opts.beforeStage(ready.ptyProtocol) : null
         const ptyVersion = host?.version ?? null

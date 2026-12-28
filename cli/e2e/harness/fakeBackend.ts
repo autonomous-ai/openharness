@@ -158,6 +158,8 @@ export class FakeBackend {
   /** What `POST /api/voice/stt` hears in any upload, as the real route answers it (backend routes/voice.ts); null, a 404 as
    *  before. Speech to text runs only on production, so a test that speaks to a dial hears it here. */
   speech: string | null = null
+  /** The size of each upload `speech` answered, with its WAV header and the form around it. */
+  readonly spokenBytes: number[] = []
   /** `POST /api/route/jev`, Harness's hosted Jev. Unset answers 503 JEV_BUSY, which callers treat as unavailable. */
   jev: ((body: Record<string, any>) => Record<string, unknown>) | null = null
   readonly seen: string[] = []
@@ -258,8 +260,10 @@ export class FakeBackend {
       }
       if (backend.speech !== null && req.method === 'POST' && req.url?.split('?')[0] === '/api/voice/stt') {
         const transcript = backend.speech
-        req.resume()
+        let bytes = 0
+        req.on('data', (chunk: Buffer) => { bytes += chunk.length })
         req.on('end', () => {
+          backend.spokenBytes.push(bytes)
           const lang = new URL(req.url!, backend.httpUrl).searchParams.get('lang')
           res.end(json({ success: true, data: { transcript, lang } }))
         })

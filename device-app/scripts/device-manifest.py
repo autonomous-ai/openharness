@@ -178,7 +178,12 @@ def file_sums(folder, names):
 
 
 def check_sums(folder, path, part):
+    """Each part brings only its own files: folder holds the part's, as path has their sums, and its sums.json."""
     names = PARTS[part]
+    others = sorted(entry.name for entry in Path(folder).iterdir()
+                    if entry.name not in (*names, "sums.json") or entry.is_symlink() or not entry.is_file())
+    if others:
+        raise ValueError(f"the {part} part in {folder} may hold only its own plain files, not {', '.join(others)}")
     expected, actual = json.loads(Path(path).read_text()), file_sums(folder, names)
     if expected != actual:
         differ = [name for name in names if not isinstance(expected, dict) or expected.get(name) != actual[name]]
