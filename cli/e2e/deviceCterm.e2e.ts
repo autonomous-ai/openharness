@@ -4,7 +4,7 @@
  * harness's fake (HARNESS_OPEN_BIN, harness/daemon.ts), so a tap brings nothing forward.
  */
 import { randomUUID } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -65,6 +65,31 @@ describe.skipIf(process.platform !== 'darwin')('an agent in CTerm on the dial', 
       await until('the tap\'s open', () => d.opens().length > index, 30_000, 50)
     }
     expect(d.opens()).toEqual(sessions.map((session) => ['-b', CTERM, `cterm://session/${session}`]))
+  })
+
+  // Every update of Harness restarts it while agents sit idle (#6332): the hints of an agent's last hook are kept with
+  // its very process, so it answers before its next one.
+  it('an idle agent answers a tap after Harness restarts, before its next hook', async () => {
+    const { d, dial } = await fresh()
+    const session = randomUUID().toUpperCase()
+    const agent = await Outside.start(d, 'web', { TERM_PROGRAM: 'CTerm', CTERM_SESSION: session }, 'cterm')
+    outside.push(agent)
+    expect(await listed(dial, agent)).toMatchObject({ host: 'cterm' })
+    // The scan lists a session with a turn behind it.
+    agent.type('hello')
+    await until('its turn over', () => agent.ran(d, 'Stop'), 30_000, 100)
+    await agent.idle(d)
+    const file = join(d.dataDir, 'dial-places.json')
+    // Its process's start comes with the next look at the processes, 30 s apart.
+    await until('its place kept', () => existsSync(file) && readFileSync(file, 'utf8').includes(session), 60_000, 200)
+    await desk!.unplug('E2E-A')
+    await d.restart()
+    const again = await desk!.plug('E2E-A', 'e2:e0:00:00:00:0c', { appFilter: 'v1' })
+    expect(await listed(again, agent)).toMatchObject({ host: 'cterm' })
+    const before = d.opens().length
+    again.send({ t: 'agent.open', agentId: agent.id })
+    await until('the tap\'s open', () => d.opens().length > before, 30_000, 50)
+    expect(d.opens().slice(before)).toEqual([['-b', CTERM, `cterm://session/${session}`]])
   })
 
   it('a session that is no UUID never reaches a link: the tap only brings CTerm forward', async () => {
