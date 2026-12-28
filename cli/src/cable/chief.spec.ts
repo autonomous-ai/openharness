@@ -243,6 +243,55 @@ describe('Chief', () => {
     expect(chief['focus'].pending).toHaveLength(0)
     chief.close()
   })
+  it('leaves time for the usual ranker when a personal model is cold', async () => {
+    vi.useFakeTimers()
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    let finish!: (score: number) => void
+    const cold = new Promise<number>(resolve => { finish = resolve })
+    vi.spyOn(policy, 'rank').mockReturnValueOnce(cold)
+    const { chief, set, sent, language } = harness(200, undefined, undefined, undefined, policy)
+    const rank = vi.fn(async () => 2)
+    Object.assign(language, { rank })
+    set(agents, [row('a'), { ...row('b'), agentId: agents[1].id }])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(800)
+    expect(rank).toHaveBeenCalledOnce()
+    finish(1)
+    await vi.advanceTimersByTimeAsync(2700)
+    expect(sent.filter(m => m.t === 'chief.focus').at(-1)).toMatchObject({ row: 'b' })
+    expect(language.speak).toHaveBeenCalledOnce()
+    chief.close()
+  })
+  it.each(['interrupt','preference','replace','reject','invalid','personal'] as const)(
+    'discards stale ranking work or falls back without missing a cue on %s', async change => {
+      vi.useFakeTimers()
+      const file = join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json')
+      const policy = new ChiefPolicy(file)
+      let finish!: (score?: number) => void
+      const personal = new Promise<number | undefined>(resolve => { finish = resolve })
+      vi.spyOn(policy, 'rank').mockReturnValueOnce(personal)
+      const { chief, language, set, sent } = harness(200, undefined, undefined, undefined, policy)
+      const rank = vi.fn(async () => {
+        if (change === 'reject') throw new Error('private diagnostic')
+        return 90
+      })
+      Object.assign(language, { rank })
+      set(agents, [row('first'), { ...row('second'), agentId: agents[3].id }])
+      chief.sync()
+      await vi.advanceTimersByTimeAsync(600)
+      if (change === 'interrupt') chief.interrupt()
+      if (change === 'preference') policy.feedback('Remember that releases first.')
+      if (change === 'replace') {
+        set(agents, [row('first'), { ...row('new'), agentId: agents[4].id }])
+        chief.sync()
+      }
+      finish(change === 'personal' ? 2 : undefined)
+      await vi.advanceTimersByTimeAsync(2900)
+      expect(rank).toHaveBeenCalledTimes(change === 'reject' || change === 'invalid' ? 1 : 0)
+      expect(sent.filter(m => m.t === 'chief.focus').at(-1)?.row).toBe(change === 'personal' ? 'second' : 'first')
+      expect(language.speak).toHaveBeenCalledTimes(change === 'interrupt' ? 0 : 1)
+      chief.close()
+    })
   it('drops a ranked choice when the person changes their preferences before the cue', async () => {
     vi.useFakeTimers()
     const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))

@@ -1225,19 +1225,31 @@ export class Chief {
     const order = this.ordering = new AbortController()
     const signal = AbortSignal.any([order.signal, AbortSignal.timeout(2450)])
     const notices = items.map((f, i) => ({ position: i + 1, kind: f.kind, name: clean(f.name, 52), issue: clean(f.line, 160) }))
-    try {
-      const score = await policy.rank(notices.map(f => f.name + ' · ' + f.issue))
-      if (signal.aborted) return
-      const first = score ?? await this.language.rank(JSON.stringify({ personal: policy.context(), notices }), signal)
-      if (signal.aborted || !this.timer || this.locked || view.revision !== policy.view().revision ||
-          !Number.isInteger(first) || first < 1 || first > items.length) return
+    const current = () => {
+      if (signal.aborted || !this.timer || this.locked || view.revision !== policy.view().revision) return false
       const now = this.pendingNotices().slice(0, 16)
-      if (now.length !== items.length || now.some((item, i) => item.key !== items[i].key || item.line !== items[i].line)) return
-      const chosen = now[first - 1]
-      this.ranked = { revision: view.revision, key: chosen.key, batch: items.map(item => item.key) }
+      return now.length === items.length && now.every((item, i) => item.key === items[i].key && item.line === items[i].line)
+    }
+    let fallback: ReturnType<typeof setTimeout> | undefined
+    try {
+      // Warm scores typically arrive in under 120 ms. A cold model can take
+      // seconds to load. Let it warm for the next batch without delaying this one.
+      const personal = policy.rank(notices.map(f => f.name + ' · ' + f.issue))
+      const score = personal && await Promise.race([personal, new Promise<undefined>(resolve => {
+        fallback = setTimeout(() => {
+          if (current()) this.port.log('chief model timeout · using usual ranker')
+          resolve(undefined)
+        }, 200)
+      })])
+      clearTimeout(fallback)
+      if (!current()) return
+      const first = score ?? await this.language.rank(JSON.stringify({ personal: policy.context(), notices }), signal)
+      if (!Number.isInteger(first) || first < 1 || first > items.length || !current()) return
+      this.ranked = { revision: view.revision, key: items[first - 1].key, batch: items.map(item => item.key) }
       this.port.log('chief ranked=' + items.length + ' ms=' + (Date.now() - at))
     } catch (error) {
-      if (!order.signal.aborted) this.port.log('chief ranking unavailable · local order' + ' · ' + errorKind(error))
+      clearTimeout(fallback)
+      if (!order.signal.aborted) this.port.log('chief ranking unavailable · local order · ' + errorKind(error))
     }
   }
   private schedule() {

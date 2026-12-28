@@ -26,7 +26,10 @@ The first coordinator is the machine provisioned for the Pro relay.
    removed rows. Reuse the CLI's registered machine connections and session_get. No terminal scraping.
 4. At 1,000 sessions, rank before clipping the spoken queue. Cap each inference batch and run it
    during the existing grouping delay. Record counts, inference time and timeouts without content.
-   Additional bursts coalesce. A model outage cannot hold an urgent cue.
+   Give the optional personal scorer 200 ms. On a cold start, give the usual ranker the
+   rest of the same window. Recheck the pending items and the owner's preferences before
+   sending that request and before using the result. A model outage cannot hold an urgent cue.
+   Matching check names in different tabs stay separate when Chief groups or snoozes failures.
 5. Older Desktop ignores this path. Older hosts reject the new patch. Existing dial settings,
    replies and approved sends still use their own handlers. No change to the wire format of audio.
 6. New account state is separate from the old desk. Deploy the host before the clients.
