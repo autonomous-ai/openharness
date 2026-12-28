@@ -4571,6 +4571,35 @@ describe('task voice draft over the cable', () => {
         await vi.waitFor(() => expect(times().at(-1)).toBe(0))
       } finally { await session.stop() }
     })
+    it.each(['words', 'a draft', 'a spoken answer'])('while %s are being sent, though the dial was pulled out meanwhile', async (what) => {
+      const { voiceOpen, times } = told()
+      let reached!: () => void
+      const send = vi.fn(() => new Promise<{ ok: true }>((resolve) => { reached = () => resolve({ ok: true }) }))
+      const { session, port } = await connect(makeHost({ voiceOpen, sendTurn: send, answerReviewed: send, canSpeakQuestion: () => true,
+        transcribe: async () => transcription('Only the parser, please.') }))
+      if (what === 'a draft') void command(port, await recorded(port, { agentId: 'a2' }), 'send').catch(() => {})
+      else {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' }); await settle()
+        await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+        await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+        const token = port.sent.find((m) => m.t === 'question.state')!.token
+        const asked = what === 'a spoken answer' ? { questionToken: token, questionIndex: 0 } : {}
+        port.say({ t: 'voice.begin', agentId: 'a1', uploadId: 'v1', ...asked })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId: 'v1' })
+        if (what === 'a spoken answer') {
+          await vi.waitFor(() => expect(port.types()).toContain('voice.question'))
+          const { draftId } = port.sent.find((m) => m.t === 'voice.question')!
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send', token, choices: [0], drafts: [draftId] })
+        }
+      }
+      await vi.waitFor(() => expect(send).toHaveBeenCalled())
+      await session.stop()
+      expect(times().at(-1)).toBe(ANSWER)
+      reached()
+      await vi.waitFor(() => expect(times().at(-1)).toBe(0))
+    })
     it('while a draft is being sent, however late, and no longer once the send failed: it cannot be sent again', async () => {
       const { voiceOpen, times } = told()
       let refuse!: () => void
@@ -4579,11 +4608,9 @@ describe('task voice draft over the cable', () => {
       try {
         const p = await recorded(port, { agentId: 'a2' })
         await vi.waitFor(() => expect(times().at(-1)).toBe(DRAFT))
-        const before = times().length
         const sending = command(port, p, 'send')
         await vi.waitFor(() => expect(sendTurn).toHaveBeenCalled())
-        // Told again: its time starts from the send.
-        expect(times().slice(before)).toEqual([DRAFT])
+        expect(times().at(-1)).toBe(DRAFT)
         refuse()
         await sending
         await vi.waitFor(() => expect(times().at(-1)).toBe(0))

@@ -30,8 +30,9 @@ const FRAME = Buffer.alloc(3_200, 7)
 const FIRST_FRAMES = 10
 /** Spoken on after the updater said that it waits: several of its checks, one a second. */
 const REST_FRAMES = 30
-/** As long as a message runs at most, here: the download and the build's check fit on a busy machine. */
-const FRAMES_MAX = 900
+/** As long as the message runs at most: the download and the build's check fit on a busy machine, and the whole message
+ *  in one upload (cable/voiceSegments.ts cuts one at 55 s). */
+const FRAMES_MAX = 500
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 type Row = Record<string, any>
 
