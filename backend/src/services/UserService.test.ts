@@ -12,6 +12,7 @@ vi.mock('../lib/prisma.js', () => ({
   prisma: {
     user: { findUnique, create, update, delete: remove },
     deviceBinding: { updateMany: updateManyDevices },
+    accountUsageDay: { deleteMany: vi.fn() }, accountUsageDial: { deleteMany: vi.fn() },
     $transaction: transaction,
   },
 }))

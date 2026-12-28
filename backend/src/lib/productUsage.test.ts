@@ -5,7 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 vi.mock('node:timers/promises', () => ({ setTimeout: vi.fn(async () => {}) }))
 
 const db = vi.hoisted(() => ({
-  productUsagePreference: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
+  productUsagePreference: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn(), updateMany: vi.fn() },
+  accountUsageDay: { deleteMany: vi.fn() }, accountUsageDial: { deleteMany: vi.fn() },
   analyticsMachineState: { findFirst: vi.fn(), findMany: vi.fn() },
   productUsageReceipt: { findMany: vi.fn(), createMany: vi.fn() },
   productUsageTotal: { upsert: vi.fn(), update: vi.fn(), groupBy: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn() },
@@ -816,9 +817,10 @@ describe('voice seconds', () => {
   })
 })
 
-it('the legacy delete path erases all six linked activity collections', async () => {
+it('the legacy delete path erases every linked activity collection', async () => {
   await deleteLegacyProductUsage('account')
-  for (const name of ['userDailyPresence', 'userDailyClientPresence', 'userDailyRemoteUsage', 'userDailyDevicePresence', 'machineDailyPresence', 'agentDailyPresence'] as const)
+  for (const name of ['userDailyPresence', 'userDailyClientPresence', 'userDailyRemoteUsage', 'userDailyDevicePresence', 'machineDailyPresence', 'agentDailyPresence',
+    'accountUsageDay', 'accountUsageDial'] as const)
     expect(db[name].deleteMany).toHaveBeenCalledWith({ where: { userId: 'account' } })
   expect(db.productUsageActivity.deleteMany).toHaveBeenCalledWith({ where: { subject: activitySubject('account', 'k'.repeat(32)) } })
 })
@@ -999,6 +1001,7 @@ describe('activity marks', () => {
     db.productUsagePreference.upsert.mockResolvedValue({ enabled: true, revision: 3 })
     await setProductUsageChoice('a', true)
     expect(db.productUsageActivity.deleteMany).not.toHaveBeenCalled()
+    expect(db.accountUsageDay.deleteMany).not.toHaveBeenCalled()
   })
 
   it('deletes nothing without a key', async () => {
