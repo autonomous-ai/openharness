@@ -29,7 +29,7 @@ def plain(text):
             if mark := MARK.fullmatch(line):
                 end = block_end(lines, number, len(mark[1]) + 1)
                 block = (len(mark[1]), mark[4] or "", lines[number:end])
-                if not block[2] or blocks.setdefault(mark[3], block) != block:
+                if all(re.match(r" *(#|$)", held) for held in block[2]) or blocks.setdefault(mark[3], block) != block:
                     raise ValueError(f"no block of its own: {line.strip()}")
                 start(mark[1], mark[2], mark[3])
                 number = end

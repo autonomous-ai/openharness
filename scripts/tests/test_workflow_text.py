@@ -33,6 +33,7 @@ class PlainTests(unittest.TestCase):
     def test_an_alias_whose_block_is_not_certain_is_an_error(self):
         for text in ("a: *gone", "a: &b\n  c: d\ne:\n  f: *b",
                      "a: &b\n- c\nd: *b",  # a list as deep as its key: its end isn't told
+                     "a: &b\n  # why\n- c\nd: *b",
                      "a: &b\n  c: d\ne: &b\n  c: e\nf: *b"):  # a name used twice
             with self.subTest(text=text), self.assertRaises(ValueError):
                 plain(text)
