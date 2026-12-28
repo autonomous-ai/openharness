@@ -98,15 +98,17 @@ void main() {
     );
   }
 
-  test('a removal cut off on the daemon’s own socket or pipe is not confirmed; one it never got is not asked for', () async {
-    ApiClient over(LocalDaemonTransport transport) => ApiClient(
-      config: const AppConfig(
-        apiBaseUrl: 'http://127.0.0.1:1',
-        localCliBaseUrl: 'http://127.0.0.1:28999',
-      ),
-      session: AuthSession(),
-      localTransport: transport,
-    );
+  ApiClient over(LocalDaemonTransport transport) => ApiClient(
+    config: const AppConfig(
+      apiBaseUrl: 'http://127.0.0.1:1',
+      localCliBaseUrl: 'http://127.0.0.1:28999',
+    ),
+    session: AuthSession(),
+    localTransport: transport,
+  );
+
+  // Dart has no such socket on Windows: the daemon's pipe is there instead.
+  test('a removal cut off on the daemon’s own socket is not confirmed; one it never got is not asked for', () async {
     final dir = Directory('/tmp').createTempSync('b');
     final path = '${dir.path}/d.sock';
     final server = await HttpServer.bind(
@@ -146,7 +148,9 @@ void main() {
       ),
     );
     dir.deleteSync(recursive: true);
+  }, skip: Platform.isWindows);
 
+  test('a removal cut off on the daemon’s own pipe is not confirmed; one it never got is not asked for', () async {
     final token = Uint8List.fromList(List.generate(32, (i) => i));
     ApiClient overPipe(PipeStream Function() dial) => over(
       LocalDaemonTransport(
