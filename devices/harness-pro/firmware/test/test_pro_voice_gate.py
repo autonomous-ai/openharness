@@ -2,7 +2,7 @@
 """Replay Chief and Live through the production voice path: pro_app.c's gate and effects, pod_glue.c, and
 the real state machine in audio/pro_voice.c, with the recorder (pro_recorder.h), the cable and the clock as host fakes.
 
-Run with --chief for the current voice paths alone. The default also runs the older card Reply and pet Ask replays.
+Screen replays use rendered touch targets. The shared card controller's direct replies are tested at its effect boundary.
 No USB, hardware writes or microphone.
 """
 from pathlib import Path
@@ -32,6 +32,7 @@ code = r'''
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
 #include "pod/home/ph.h"
+#include "pod/pod_card.h"
 #include "pro_app_api.h"
 #include "pro_canvas.h"
 #include "sys/config_store.h"
@@ -50,13 +51,17 @@ code = r'''
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+// Decisions routes through Chief. To also test the shared card controller's agent replies, feed its effects
+// through pro_app's own settle/leave queue, including the upload ID, pending-start guard and lock handoff.
+#include "app/pro_app.c"
+
 // Pod's "plain voice to a named agent" is A_VOICE value 9 in the round firmware; here it is POD_FX_VOICE_BEGIN. Value 9
 // skips the Player-1 pane gates, so the replays below must pass for any agent the library lists.
 enum { A_VOICE = 9 };
 #define U (*pro_app_test_pod())
 static ht_scene_t S;
 static uint32_t now = 1000;
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #c); exit(1); } } while (0)
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: %s: %s\n", __FILE__, __LINE__, __func__, #c); exit(1); } } while (0)
 
 static void render(void) { ht_scene_clear(&S, ht_rgb(0xffffff)); pod_ui_render(&U, &S, now); }
 static pod_view_t top(void) { return U.nav.stack[U.nav.depth - 1].view; }
@@ -96,8 +101,6 @@ void audio_silence(void) {}
 bool audio_speaking(void) { return false; }
 bool audio_played(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }
-bool pro_cable_chief(const char *op, uint32_t id) { (void)op; (void)id; return true; }
-bool pro_cable_chief_question(const char *row) { (void)row; return true; }
 void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "vi"); }
@@ -116,7 +119,24 @@ pro_touch_sample_t pro_touch_poll(int *x, int *y) { (void)x; (void)y; return PRO
 bool pro_touch_wait(uint32_t timeout_ms) { (void)timeout_ms; return false; }
 
 // The cable: what pro_app and pro_voice send. `wire` is what the daemon hears about clips, in order.
-static struct { int opens, cancels; char cancel_id[24]; bool dead; char wire[256]; } CAB;
+static struct {
+    int opens, cancels, asks, questions, confirms;
+    uint32_t confirmed;
+    char cancel_id[24], question[16];
+    bool dead;
+    char wire[256];
+} CAB;
+bool pro_cable_chief(const char *op, uint32_t id) {
+    CHECK(LOCK_DEPTH == 0);
+    if (!strcmp(op, "confirm")) { CAB.confirms++; CAB.confirmed = id; }
+    return true;
+}
+bool pro_cable_chief_question(const char *row) {
+    CHECK(LOCK_DEPTH == 0);
+    CAB.questions++;
+    snprintf(CAB.question, sizeof CAB.question, "%s", row);
+    return true;
+}
 static void on_wire(const char *what, const char *id) {
     const size_t n = strlen(CAB.wire);
     snprintf(CAB.wire + n, sizeof CAB.wire - n, "%s %s;", what, id);
@@ -131,7 +151,7 @@ bool pro_cable_needs_ignore_supported(void) { return false; }
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
 bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0); (void)id; (void)key; return true; }
 bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
-bool pro_cable_ask(const char *agent, const char *ask) { CHECK(LOCK_DEPTH == 0); (void)agent; (void)ask; return true; }
+bool pro_cable_ask(const char *agent, const char *ask) { CHECK(LOCK_DEPTH == 0); (void)agent; (void)ask; CAB.asks++; return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
 void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
@@ -144,7 +164,7 @@ bool pro_cable_connected(void) { return !CAB.dead; }
 void (*pro_test_in_start)(void);
 static struct {
     bool tick_inside;   // the render task ticks while the recorder is starting (the stream is already live)
-    bool init_ok, refuse, active, recording, mic_tried, finalising;
+    bool init_ok, refuse, active, recording, mic_tried, speaking, finalising;
     bool abort, quiet, ended;   // what the sender decides on, and whether its voice.end went
     int starts, stops, aborts, aborts_quiet;
     char agent[ID_MAX], lang[CFG_VLANG_MAX], upload[24], reply[16];
@@ -155,7 +175,7 @@ bool pro_rec_start(const char *agent, const char *lang, const char *upload, cons
     if (REC.refuse || REC.active) return false;
     REC.starts++;
     REC.active = REC.recording = true;
-    REC.mic_tried = REC.abort = REC.quiet = REC.ended = false;
+    REC.mic_tried = REC.speaking = REC.abort = REC.quiet = REC.ended = false;
     snprintf(REC.agent, sizeof REC.agent, "%s", agent);
     snprintf(REC.reply, sizeof REC.reply, "%s", reply ? reply : "");
     snprintf(REC.lang, sizeof REC.lang, "%s", lang);
@@ -192,7 +212,7 @@ bool pro_rec_active(void) { return REC.active; }
 bool pro_rec_recording(void) { return REC.recording; }
 bool pro_rec_mic_tried(void) { return REC.mic_tried; }
 bool pro_rec_heard(void) { return false; }
-bool pro_rec_speaking(void) { return false; }
+bool pro_rec_speaking(void) { return REC.speaking; }
 unsigned pro_rec_level(void) { return 0; }
 // The capture task opened the mic, and (later) the sender finished with the clip.
 static void mic_opens(void) { REC.mic_tried = true; }
@@ -258,16 +278,19 @@ static void situation(void) {
     pro_app_chief_ready();
     render();
 }
-static void live(void) {
+static void swipe_to(const char *screen, bool right) {
     const int starts = REC.starts;
-    CHECK(hit(POD_A_CHIEF, CHIEF_TALK));
-    CHECK(pro_app_touch(true, 610, 330));
+    CHECK(pro_app_touch(true, right ? 110 : 610, 330));
     now += 80;
     CHECK(pro_app_touch(true, 360, 330));
     now += 80;
-    CHECK(pro_app_touch(false, 110, 330));
+    CHECK(pro_app_touch(false, right ? 610 : 110, 330));
     render();
-    CHECK(!strcmp(pod_ui_screen_name(&U), "live") && REC.starts == starts);
+    CHECK(!strcmp(pod_ui_screen_name(&U), screen) && REC.starts == starts && LOCK_DEPTH == 0);
+}
+static void live(void) {
+    CHECK(hit(POD_A_CHIEF, CHIEF_TALK));
+    swipe_to("live", false);
 }
 // A hold focuses this worker. Both taps of the voice note must land on that same worker.
 static void focus_key(const char *id) {
@@ -441,25 +464,6 @@ static void no_turn_start_still_times_out(void) {
     now += 1000; pro_app_tick();
     CHECK(!pro_voice_open() && CAB.cancels == 1 && U.notice_on && !strcmp(U.notice, "No response yet. Check Harness on your computer."));
 }
-// #5643: no ask while a voice is out. A sent voice whose screen went still waits for its result: the pet takes no hold,
-// so the 65 s wait's "No response yet" is never over an ask's screen. Once that wait ends, the hold is offered again.
-static void no_ask_while_the_reply_waits(void) {
-    situation(); to_agent(0);
-    pro_app_asks_on(true);
-    render();
-    CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
-    press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
-    CHECK(pro_voice_waiting() && top() == POD_V_TALK && U.nav.sending);
-    now += POD_SENT_WAIT_MS; pro_app_tick(); render();   // no turn: the sending screen gives way, the reply still awaited
-    CHECK(top() == POD_V_AGENT && pro_voice_waiting());
-    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
-    now += 65000 - POD_SENT_WAIT_MS - 1000; pro_app_tick(); render();
-    CHECK(pro_voice_waiting() && !hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
-    now += 1000; pro_app_tick(); render();
-    CHECK(!pro_voice_open() && U.notice_on && !strcmp(U.notice, "No response yet. Check Harness on your computer."));
-    CHECK(top() == POD_V_AGENT && hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
-}
 static void library_only_after_message_view(void) {   // a notice on screen (the old MESSAGE view) strands nothing
     situation(); to_agent(0);
     pro_app_notice("Something else");
@@ -553,6 +557,29 @@ static void capped_note(void) {
     CHECK(REC.stops == 1 && pro_voice_waiting() && top() == POD_V_AGENT && !pod_ui_talking(&U) && !U.model.chief.sending);
     sender_done();
     CHECK(wire_is("begin end"));
+}
+// #5643: Chief now takes questions. The cap releases the worker's screen while its receipt is outstanding.
+// A tap on the light must not start a question under the old upload's 65 s timeout.
+static void no_ask_while_the_reply_waits(void) {
+    capped_note();
+    const uint32_t sent = now;
+    pro_app_asks_on(true);
+    render();
+    CHECK(U.voice_out && !hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    swipe_to("live", true);
+    swipe_to("chief", true);
+    const uint32_t waits[] = {POD_SENT_WAIT_MS, 64000};
+    for (unsigned i = 0; i < 2; i++) {
+        now = sent + waits[i]; pro_app_tick(); render();
+        tap(POD_A_CHIEF, CHIEF_TALK);
+        CHECK(pro_voice_waiting() && U.voice_out && !pod_ui_talking(&U) && !U.model.chief.thinking);
+        CHECK(REC.starts == 1 && !CAB.asks && !CAB.questions && !U.notice_on && wire_is("begin end"));
+    }
+    now = sent + 65000; pro_app_tick(); render();
+    CHECK(!pro_voice_open() && !U.voice_out && U.notice_on && !strcmp(U.notice, "No response yet. Check Harness on your computer."));
+    CHECK(CAB.cancels == 1 && wire_is("begin end cancel"));
+    tap(POD_A_CHIEF, CHIEF_TALK);
+    CHECK(REC.starts == 2 && recording_for("@chief") && !REC.reply[0]);
 }
 static void cap_and_reply_wait(void) {
     // Once the tile has closed, a receipt still marks the worker as Working until its own turn arrives.
@@ -856,52 +883,226 @@ static void chief_after_note(void) {
     }
 }
 
-// ---- a Needs you card's Reply: the row's act "v" says a voice takes it (#4725) ---------------------------------------
-// Needs on, and c1 for `agent` (Reply alone), whose page took the screen over Home by itself; its dead time over.
-static void card_for(const char *agent) {
+static void request_for(const char *agent) {
     pro_app_needs_on(true, true);
-    ht_need_t r;
-    memset(&r, 0, sizeof r);
-    snprintf(r.id, sizeof r.id, "c1");
+    const pod_agent_t *a = pod_model_find(&U.model, agent);
+    ht_need_t r = {.id = "c1", .text = "Ship it?", .kind = HT_NEED_CARD, .act = HT_NEED_VOICE, .take = true};
     snprintf(r.agent, sizeof r.agent, "%s", agent);
-    snprintf(r.name, sizeof r.name, "Bravo");
-    snprintf(r.engine, sizeof r.engine, "codex");
-    snprintf(r.text, sizeof r.text, "Ship it?");
-    r.kind = HT_NEED_CARD;
-    r.act = HT_NEED_VOICE;
-    r.take = true;
+    snprintf(r.name, sizeof r.name, "%s", a ? a->name : "Zulu");
+    snprintf(r.engine, sizeof r.engine, "%s", a ? a->engine : "codex");
     pro_app_needs(&r, 1);
-    if (top() == POD_V_TABS && !pod_ui_card_up(&U)) {
-        render();
+}
+
+// ---- Decisions and the question badge in Live ------------------------------------------------------------------
+// Selecting a row asks Chief to read that question. Only completed playback can invite spoken dictation.
+static void spoken_decision(void) {
+    for (int from_live = 0; from_live <= 1; from_live++) {
+        situation();
+        request_for("a2");
+        if (from_live) live();
+        else swipe_to("decisions", true);
+        const pod_hit_t *row = hit(POD_A_NEED, 0);
+        CHECK(row && !strcmp(row->id, "c1") && !pod_ui_card_up(&U) && !REC.starts);
+        CHECK(from_live ? shows("?") : shows("Bravo") && shows("Ship it?"));
         tap(POD_A_NEED, 0);
+        CHECK(CAB.questions == 1 && !strcmp(CAB.question, "c1") && !CAB.opens && !CAB.confirms);
+        CHECK(U.model.chief.thinking && !strcmp(pod_ui_screen_name(&U), "chief") && !REC.starts);
+        pro_app_chief("chief.answer", 91, "Bravo asks, Ship it?", "", "", "", "", 1, "Bravo", "Ship it?", false);
+        const uint8_t pcm[4] = {0};
+        CHECK(pro_app_chief_audio(91, 0, 4, pcm, 2) == 2);
+        now += 500; pro_app_tick();
+        CHECK(!REC.starts && !pro_voice_open());
+        CHECK(pro_app_chief_audio(91, 2, 4, pcm + 2, 2) == 4);
+        pro_app_tick();
+        now += 179; pro_app_tick();
+        CHECK(!REC.starts && !pro_voice_open());
+        now++; pro_app_tick(); render();
+        CHECK(REC.starts == 1 && recording_for("@chief") && !REC.reply[0] && wire_is("begin"));
+        CHECK(!strcmp(U.model.chief.asker, "Bravo") && !strcmp(U.model.chief.question, "Ship it?"));
+        mic_opens();
+        pro_app_needs(NULL, 0);
+        now += 1000; pro_app_tick(); render();
+        CHECK(recording_for("@chief") && !REC.aborts && !CAB.confirms);
+        tap(POD_A_CHIEF, CHIEF_SEND);
+        sender_done();
+        CHECK(REC.stops == 1 && pro_voice_waiting() && U.model.chief.sending && wire_is("begin end"));
+        // A worker starting on its own is never a receipt for a question directed to Chief.
+        pro_app_turn("a2", "started", "", 0);
+        now += 1000; pro_app_tick();
+        CHECK(pro_voice_waiting() && !CAB.cancels && !CAB.confirms && !U.notice_on);
+        pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);
+        CHECK(!pro_voice_open() && U.model.chief.thinking && !CAB.confirms);
     }
+}
+
+// A muted priority with no list entry can be read and replied to directly from Decisions.
+static void read_priority(void) {
+    swipe_to("decisions", true);
+    CHECK(shows("Bravo") && shows("Ship it?"));
+    tap(POD_A_CHIEF, CHIEF_REVIEW);
+    CHECK(U.model.chief.reading && shows("Bravo") && shows("Ship it?") && hit(POD_A_CHIEF, CHIEF_REPLY));
+    CHECK(!pro_voice_open() && !CAB.questions && !CAB.confirms && !CAB.opens);
+}
+static void pinned_question(void) {
+    situation();
+    CHECK(pro_app_touch(true, 360, 330));
+    now += 600;
+    CHECK(pro_app_touch(false, 360, 330));
+    CHECK(U.model.chief.quiet && !REC.starts);
+    pro_app_chief_focus(23, "question", "Bravo", "Ship it?", "c1", true, 1, 0, 0, 0);
+    render();
+    read_priority();
+}
+static void dictate(void) {
+    tap(POD_A_CHIEF, CHIEF_REPLY);
+    CHECK(recording_for("@chief") && !strcmp(REC.reply, "23") && !CAB.confirms && !U.notice_on);
+    CHECK(!strcmp(U.model.chief.asker, "Bravo") && !strcmp(U.model.chief.question, "Ship it?"));
+    mic_opens();
+    REC.speaking = true;
+    now += 100; pro_app_tick();
+    REC.speaking = false;
+}
+static void pinned_reply_review(void) {
+    pinned_question();
+    STEP_AT = 1; STEP_DO = pro_app_tick;
+    dictate();
+    STEP_AT = 0;
+    pro_app_chief_focus(24, "question", "Alpha", "Wait?", "c2", true, 1, 0, 0, 0);
+    now += 1000; pro_app_tick(); render();
+    CHECK(recording_for("@chief") && !strcmp(REC.reply, "23") && !REC.aborts && !CAB.confirms);
+    CHECK(!strcmp(U.model.chief.asker, "Bravo") && !strcmp(U.model.chief.question, "Ship it?"));
+    tap(POD_A_CHIEF, CHIEF_SEND);
+    sender_done();
+    CHECK(pro_voice_waiting() && REC.stops == 1 && wire_is("begin end") && !CAB.confirms);
+    pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);
+    CHECK(!pro_voice_open() && !pod_ui_talking(&U) && U.model.chief.thinking && !U.notice_on);
+    pro_app_chief("chief.answer", 92, "Ship today.", "Bravo", "", "", "", 1, "", "", false);
+    render();
+    CHECK(shows("Bravo") && shows("Ship today.") && shows("Send") && !shows("Alpha") && !CAB.confirms);
+    CHECK(!pod_model_find(&U.model, "a2")->sent);
+    tap(POD_A_CHIEF, CHIEF_CONFIRM);
+    CHECK(CAB.confirms == 1 && CAB.confirmed == 92 && !CAB.opens && !hit(POD_A_CHIEF, CHIEF_CONFIRM));
+}
+static void pinned_reply_retry(void) {
+    static const char *const errors[] = {"Didn't catch that", "Quota"};
+    for (unsigned i = 0; i < 2; i++) {
+        pinned_question();
+        dictate();
+        tap(POD_A_CHIEF, CHIEF_SEND);
+        sender_done();
+        CHECK(pro_voice_waiting() && wire_is("begin end"));
+        pro_app_voice_result(PRO_VOICE_ERROR, errors[i], REC.upload);
+        render();
+        CHECK(!pro_voice_open() && !pod_ui_talking(&U) && !U.model.chief.thinking && !CAB.confirms);
+        CHECK(U.notice_on && !strcmp(U.notice, errors[i]) && U.notice_until == now + 3000 && shows(errors[i]));
+        now += 3000; pro_app_tick(); render();
+        CHECK(!U.notice_on);
+        read_priority();
+        dictate();
+        CHECK(REC.starts == 2 && !CAB.cancels && !CAB.confirms);
+    }
+}
+static void pinned_reply_cancel(void) {
+    pinned_question();
+    dictate();
+    pro_app_button_press();
+    CHECK(!pro_voice_open() && !pod_ui_talking(&U) && !REC.recording && !U.notice_on);
+    sender_done();
+    CHECK(!REC.stops && !CAB.cancels && wire_is("begin abort"));
+    render();
+    read_priority();
+    dictate();
+    CHECK(REC.starts == 2 && !CAB.confirms);
+}
+
+// The side button can land before pro_voice_begin claims the mic, or after the recorder has started.
+static void back_at_start(void) {
+    CHECK(LOCK_DEPTH == 0 && pod_ui_talking(&U));
+    STEP_AT = 0;
+    pro_app_button_press();
+}
+static void button_during_start(void) {
+    enum { TALK, DECISION, LIVE, FOCUSED };
+    static const char *const names[] = {"Chief", "Decisions", "Live", "focused worker"};
+    for (int path = TALK; path <= FOCUSED; path++) {
+        for (int step = 1; step <= 5; step++) {
+            fprintf(stderr, "Side button during %s startup, step %d\n", names[path], step);
+            if (path == DECISION) pinned_question();
+            else {
+                situation();
+                if (path == LIVE) live();
+                if (path == FOCUSED) to_agent(0);
+            }
+            STEP_AT = step; STEP_DO = back_at_start;
+            if (path == TALK) tap(POD_A_CHIEF, CHIEF_TALK);
+            if (path == DECISION) tap(POD_A_CHIEF, CHIEF_REPLY);
+            if (path == LIVE) tap(POD_A_FOLLOW, 0);
+            if (path == FOCUSED) press();
+            CHECK(!STEP_AT && !LOCK_DEPTH && !U.notice_on && !pod_ui_talking(&U) && !U.model.chief.sending);
+            CHECK(REC.starts == 1 && !strcmp(REC.agent, path == LIVE || path == FOCUSED ? "a1" : "@chief"));
+            CHECK(!strcmp(REC.reply, path == DECISION ? "23" : ""));
+            CHECK(!pro_voice_open() && !pro_voice_waiting() && !pro_voice_start_pending() && !REC.recording);
+            // Check before sender_done can close the mic. Only the sender counts aborts on the wire.
+            CHECK(REC.abort && !REC.quiet && !REC.stops && !CAB.cancels && !CAB.confirms);
+            sender_done();
+            pro_app_tick(); render();
+            CHECK(wire_is("begin abort") && !U.voice_out && !U.notice_on);
+            now += 65000; pro_app_tick(); render();
+            CHECK(!pro_voice_open() && !pod_ui_talking(&U) && !REC.active && !U.notice_on && wire_is("begin abort"));
+        }
+    }
+}
+
+// ---- Direct replies from the shared card controller (#4725) -----------------------------------------------------
+// Pro no longer renders the card. Exercise the real controller and gate without inventing touch targets.
+static void card_for(const char *agent) {
+    request_for(agent);
+    pod_card_res_t result;
+    const ht_needs_guard_t guard = pod_card_guard(&U.model, U.ota, pod_ui_talking(&U), U.down, U.touched, U.last_touch_ms, now);
+    CHECK(pod_card_take(&U.model, &U.nav.card, &guard, now, &result));
     CHECK(pod_ui_card_up(&U));
     now += HT_NEEDS_DEAD_MS;
-    render();
+    CHECK(!ht_needs_dead(&U.model.needs, now, now));
 }
 static const char *page_id(void) { const ht_need_t *p = ht_needs_page(&U.model.needs); return p ? p->id : ""; }
-// c1's page on the glass again, no Reply and no send out.
+// c1 is available again, no Reply and no send out.
 static bool on_page(void) { return pod_ui_card_up(&U) && !pod_ui_replying(&U) && !strcmp(page_id(), "c1") && !U.model.needs.sending[0]; }
-static void reply(void) { tap(POD_A_NEED_REPLY, 0); }
-// The Reply recorded, the scene's tap sent it, and the sender finished.
+static void card_action(pod_action_t action, pod_effect_t expected) {
+    pod_card_res_t result;
+    pro_app_lock();
+    CHECK(pod_card_act(&U.model, &U.nav.card, action, "c1", now, &result));
+    CHECK(result.out.fx == expected);
+    settle(result.out);
+    leave();
+    CHECK(LOCK_DEPTH == 0);
+}
+static void reply(void) { card_action(POD_A_NEED_REPLY, POD_FX_VOICE_BEGIN); }
+static void send_reply(void) { card_action(POD_A_TALK, POD_FX_VOICE_END); }
 static void reply_sent(const char *agent) {
+    live();
+    now += HT_NEEDS_QUIET_MS;
     card_for(agent);
     reply();
+    CHECK(recording_for(agent) && !strcmp(REC.reply, "c1"));
     mic_opens();
-    tap(POD_A_TALK, 0);
+    send_reply();
     sender_done();
+    CHECK(pro_voice_waiting() && wire_is("begin end"));
 }
 
 static void reply_gate(void) {
-    // Started, with the row as replyId: an agent its own card has asking, a terminal, one whose app takes no voice, one
-    // the Pro does not hold.
+    // A row allowing voice can take a reply even when the corresponding plain message would be refused.
     static const char *const started[] = {"a2", "a4", "a5", "zz"};
+    static const char *const blocked[] = {"Answer its question first.", "Choose an agent pane.", "See it in ChatGPT", NULL};
     for (unsigned i = 0; i < 4; i++) {
         situation();
         pro_agent_row_t rows[5] = {ROWS[0], ROWS[1], ROWS[2], {"a4", "Delta", "terminal", "m-a", "Mac", NULL, 0},
                                    {"a5", "Echo", "codex", "m-a", "Mac", "codex", POD_CAP_V}};
         pro_app_agents(rows, 5, false, true);
         card_for(started[i]);
+        pro_app_question("a2", "r1", "Ship it?", true);
+        const char *reason = pro_app_voice_block_reason(started[i]);
+        CHECK(blocked[i] ? reason && !strcmp(reason, blocked[i]) : !reason);
         reply();
         CHECK(recording_for(started[i]) && !strcmp(REC.reply, "c1") && pod_ui_replying(&U) && !U.notice_on);
     }
@@ -933,7 +1134,7 @@ static void reply_survives_tick(void) {
     now += 1000;
     pro_app_tick();
     CHECK(recording_for("zz") && REC.aborts == 0 && pod_ui_replying(&U) && pod_ui_card_up(&U));
-    tap(POD_A_TALK, 0);   // the scene's tap: sent
+    send_reply();
     CHECK(REC.stops == 1 && pro_voice_waiting() && U.nav.card.reply_sending);
     sender_done();
     now += 1000;
@@ -1033,7 +1234,7 @@ static void reply_error(void) {
     CHECK(!pro_voice_open() && on_page() && !U.model.needs.again[0]);
     CHECK(U.notice_on && !strcmp(U.notice, "Quota") && U.notice_until == now + 3000);
 }
-// The side button during a Reply: the voice ends unsent (the daemon hears one voice.abort), back on the page, its button on.
+// The side button cancels once. Try recording another reply to the same row after the guard interval.
 static void button_cancels_reply(void) {
     situation();
     card_for("zz");
@@ -1041,10 +1242,12 @@ static void button_cancels_reply(void) {
     mic_opens();
     pro_app_button_press();
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && REC.aborts == 1 && CAB.cancels == 0 && on_page());
-    render();
-    CHECK(hit(POD_A_NEED_REPLY, 0));
     sender_done();
     CHECK(wire_is("begin abort"));
+    now += HT_NEEDS_DEAD_MS;
+    CHECK(!ht_needs_dead(&U.model.needs, now, now));
+    reply();
+    CHECK(REC.starts == 2 && recording_for("zz") && !strcmp(REC.reply, "c1"));
 }
 // The side button while a Reply starts, its voice not open yet, ends it as one whose voice is open: back on the page, and
 // the voice that opens after is an orphan the next tick discards.
@@ -1103,8 +1306,8 @@ int main(int argc, char **argv) {
         {"late_result_after_turn_start", late_result_after_turn_start},
         {"chief_after_note", chief_after_note}, {"chief_update_gate", chief_update_gate},
         {"chief_interrupted_start", chief_interrupted_start}, {"capped_note_changes_host", capped_note_changes_host},
-    };
-    static const replay_t legacy[] = {
+        {"spoken_decision", spoken_decision}, {"pinned_reply_review", pinned_reply_review},
+        {"pinned_reply_retry", pinned_reply_retry}, {"pinned_reply_cancel", pinned_reply_cancel},
         {"reply_link_drop_mid_start_no_pill", reply_link_drop_mid_start_no_pill},
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
         {"restart_ends_reply", restart_ends_reply},
@@ -1114,14 +1317,12 @@ int main(int argc, char **argv) {
         {"tick_before_reply_begin", tick_before_reply_begin},
         {"no_ask_while_the_reply_waits", no_ask_while_the_reply_waits},
         {"reply_turn_start_ends_lost_result", reply_turn_start_ends_lost_result},
+        {"button_during_start", button_during_start},
     };
     CHECK(argc <= 2);
-    const bool chief = argc == 2 && !strcmp(argv[1], "--chief");
     int ran = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++)
-        if (argc == 1 || chief || !strcmp(argv[1], tests[i].name)) { tests[i].run(); printf("PASS %s\n", tests[i].name); ran++; }
-    for (unsigned i = 0; i < sizeof legacy / sizeof legacy[0]; i++)
-        if (argc == 1 || !strcmp(argv[1], legacy[i].name)) { legacy[i].run(); printf("PASS %s\n", legacy[i].name); ran++; }
+        if (argc == 1 || !strcmp(argv[1], tests[i].name)) { tests[i].run(); printf("PASS %s\n", tests[i].name); ran++; }
     CHECK(ran > 0);
     return 0;
 }
@@ -1157,7 +1358,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-voice-") as directory:
     subprocess.run([sys.executable, str(FW / "scripts" / "gen_fonts.py"), *font_args, "--out", str(fonts)], check=True)
     source = directory / "pro_voice_test.c"
     source.write_text(code)
-    modules = sorted(POD.glob("*.c")) + sorted(POD.glob("*/*.c")) + [APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c", AUDIO / "pro_voice.c", DISP / "scroll.c",
+    modules = sorted(POD.glob("*.c")) + sorted(POD.glob("*/*.c")) + [APP / "pod_glue.c", APP / "pro_touch.c", AUDIO / "pro_voice.c", DISP / "scroll.c",
                                          DISP / "touch_health.c", DISP / "pro_canvas.c", DISP / "terminal.c", fonts]
     # The voice state machine runs on the touch, render and cable_link tasks: no frame past 1 KB.
     subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1",

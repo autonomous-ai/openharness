@@ -1190,7 +1190,8 @@ static void voice_begin_effect(const char *agent, const char *row)
     char upload[sizeof s_begin_upload];
     pro_app_lock();
     memcpy(upload, s_begin_upload, sizeof upload);
-    if (!upload[0]) {  // Lock or disconnect before the effect left the UI task.
+    // Back can close the recording before this effect even runs.
+    if (!upload[0] || (!pod_ui_talking(&s_pod) && !pod_ui_replying(&s_pod))) {
         s_begin_pending = false;
         pro_app_unlock();
         return;
@@ -1210,6 +1211,14 @@ static void voice_begin_effect(const char *agent, const char *row)
     if (!s_begin_upload[0]) {
         pro_app_unlock();
         pro_voice_link_lost();
+        return;
+    }
+    if (!pod_ui_talking(&s_pod) && !pod_ui_replying(&s_pod)) {
+        // Back landed inside pro_voice_begin. The cable still owns this
+        // upload, so tell it to discard the clip before returning.
+        s_begin_upload[0] = 0;
+        pro_app_unlock();
+        pro_voice_end(false);
         return;
     }
     if (why || !pro_voice_start_pending()) {
@@ -1558,7 +1567,17 @@ void pro_app_button_press(void)
     const bool updating = pod_ui_updating(&s_pod);
     // A Reply still starting has no voice open yet: it ends as one that has, or the card would close under it and come back
     const bool replying = pod_ui_replying(&s_pod);
-    if (!s_button_woke && !updating) pod_ui_navigated(&s_pod, ms());
+    if (!s_button_woke && !updating) {
+        pod_ui_navigated(&s_pod, ms());
+        if (s_begin_pending) {
+            // Only the begin effect knows whether the mic has been claimed.
+            // Close the UI now and let that effect do the single abort.
+            pod_ui_talk_over(&s_pod, ms());
+            change();
+            leave();
+            return;
+        }
+    }
     pro_app_unlock();
     if (s_button_woke || updating) return;   // the update screen ignores the button as it ignores touches
     if (replying || pro_voice_open()) {
