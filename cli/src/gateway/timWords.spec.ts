@@ -44,10 +44,17 @@ it.each(PLACES)('%s: the first release with them or a newer one, and no other', 
   }
 })
 
-it('one old Tim beside a new one holds it back', async () => {
-  PLACES[0][2](TIM_WORDS_FROM); PLACES[2][2](OLD)
-  expect(await says('darwin')).toBe(false)
+it('one Tim with them is enough: an older copy beside it may never be opened again, and updates itself if it is', async () => {
+  PLACES[0][2](TIM_WORDS_FROM); PLACES[2][2](OLD); put('home/Applications/Tim.app/Contents/Info.plist', 'damaged')
+  expect(await says('darwin')).toBe(true)
   PLACES[3][2](TIM_WORDS_FROM); PLACES[4][2](OLD)
+  expect(await says('win32')).toBe(true)
+})
+
+it('several, all old or not saying their version, hold it back', async () => {
+  PLACES[0][2](OLD); PLACES[2][2](OLD); put('home/Applications/Tim.app/Contents/Info.plist', 'damaged')
+  expect(await says('darwin')).toBe(false)
+  PLACES[3][2](OLD); PLACES[4][2]('')
   expect(await says('win32')).toBe(false)
 })
 
