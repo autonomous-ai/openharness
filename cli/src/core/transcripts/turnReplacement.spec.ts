@@ -34,6 +34,8 @@ it('retains exact ordered cancellation boundaries through retries without closin
   pending.handle.closeTurn('cancel')
   expect(pending.handle.turnOpen).toBe(false)
   expect(() => pending.commit(initial, next)).toThrow('control changed')
+  // Its code is what the daemon's log says of the hold (lib/log.ts errorKind).
+  expect(() => pending.commit(initial, next)).toThrow(expect.objectContaining({ code: 'TURN_CONTROL_CHANGED' }))
   expect(pending.plan().closes.map(close => close.offset)).toEqual([3])
   expect(replacements.stage(session)).toBe(pending)
   pending.handle.closeTurn('cancel')
@@ -104,6 +106,7 @@ it.skipIf(process.platform === 'win32')('a Cancel of a transcript that is not a 
   expect(row.refused).not.toHaveBeenCalled()
   rmSync(session.transcriptPath!, { recursive: true }); writeFileSync(session.transcriptPath!, '{}\n')
   expect(() => replacements.stage(session).plan()).toThrow(/^the transcript was replaced or truncated$/)
+  expect(() => replacements.stage(session).plan()).toThrow(expect.objectContaining({ code: 'TRANSCRIPT_REPLACED_OR_TRUNCATED' }))
 })
 it('a Stop and a Cancel under its own hold leave nothing to match, and supersede what earlier ones left', () => {
   const { session, normalizers } = setup(), row = unheld(), replacements = createTurnReplacements(normalizers, row)
@@ -147,6 +150,7 @@ it('bounds retained control work without throwing through eager cancellation', (
   const { session, replacements } = setup(), pending = replacements.stage(session)
   for (let i = 0; i <= 128; i++) { pending.handle.closeTurn('cancel'); appendFileSync(session.transcriptPath!, '{}\n') }
   expect(() => pending.plan()).toThrow('too many')
+  expect(() => pending.plan()).toThrow(expect.objectContaining({ code: 'TOO_MANY_BOUNDARIES' }))
 })
 it('revokes forgotten, rebound and replaced interpretation without closing another parser', () => {
   const { session, normalizers, replacements } = setup()

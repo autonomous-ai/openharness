@@ -1408,6 +1408,42 @@ it.each(['inline', 'worker'] as const)('%s: codex: a new turn read in the same r
   appendFileSync(t.file, codexDone); await t.read()
   expect([t.open(), toldEnds(t).map(([payload]) => payload)]).toEqual([false, [{}]])
 })
+// Once a reading has gone past the turn an Interrupt ended, a reset reads as any reset does: one that comes with a new
+// turn open, and an Interrupt of that turn while it reads, ends that turn and holds nothing, and the next turn is
+// delivered. With turn_aborted never written, the reading still had to end the first turn, and the reset reads held.
+it.each((['inline', 'worker'] as const).flatMap(mode => [true, false].map(aborted => [mode, aborted] as const)))(
+  '%s: codex: an Interrupt during a later reset ends its turn and holds nothing, turn_aborted written: %s', async (mode, aborted) => {
+    const t = await codexInterrupted(mode, aborted)
+    await t.restarts()
+    appendFileSync(t.file, codexTurn('T2')); await t.read()
+    expect(t.open()).toBe(true)
+    const reset = t.attach.attachSession(t.row, true)
+    t.hooks.onTurnStop({ sessionId: t.row.sessionId, status: 'interrupted' })
+    await reset; await settled(t)
+    expect([t.held(), t.open()]).toEqual([undefined, false])
+    t.emit.mockClear()
+    appendFileSync(t.file, codexTurn('T3')); await t.read()
+    expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, true, ['T3']])
+  })
+// A later restart does not open the interrupted turn again, whichever reading ended it.
+it.each((['inline', 'worker'] as const).flatMap(mode => [true, false].map(aborted => [mode, aborted] as const)))(
+  '%s: codex: a later restart leaves the interrupted turn ended, turn_aborted written: %s', async (mode, aborted) => {
+    const t = await codexInterrupted(mode, aborted)
+    await t.restarts(); await t.restarts()
+    expect([t.held(), t.open(), userTurns(t)]).toEqual([undefined, false, ['T1']])
+  })
+// Its reading read turn_aborted: the Interrupt asks nothing of the resets after it, none of which reads held.
+it.each(['inline', 'worker'] as const)('%s: codex: five resets after an Interrupt whose turn_aborted was read hold no reading', async mode => {
+  const t = await codexInterrupted(mode, true)
+  await t.restarts()
+  for (let reset = 0; reset < 5; reset++) {
+    if (mode === 'worker') t.restartWorker()
+    const reading = t.attach.attachSession(t.row, true)
+    expect(t.row.interpretationHold).toBeUndefined()
+    await reading; await settled(t)
+  }
+  expect([t.held(), t.open()]).toEqual([undefined, false])
+})
 /** A Codex row with a Stop kept that fit no turn, and then an Interrupt that closed its open turn. */
 async function codexStoppedThenInterrupted(mode: 'inline' | 'worker') {
   const t = setup(mode, '', { on: true }, 'codex')
