@@ -1,5 +1,7 @@
 // The one part of the log stack that can do real harm: a frame can carry a live
 // credential, and a log line outlives whatever it was minted for.
+import 'dart:isolate';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/logging/redact.dart';
 
@@ -260,6 +262,54 @@ void main() {
       expect(redacted, isNot(contains('abc123def456')));
       expect(redacted, contains('api.example.test/v1/usage'));
     });
+
+    test('a secret name is found wherever it is in its word or query', () {
+      for (final (text, masked) in [
+        ('?a=b?token=x&c=d', '?a=b?token=<redacted>&c=d'),
+        ('?token?x=secret', '?token?x=<redacted>'),
+        ('a?b?mytokenid=x y', 'a?b?mytokenid=<redacted> y'),
+        ('&sig=a&sig=b=c&k=d', '&sig=<redacted>&sig=<redacted>&k=d'),
+        ('?KEY=x', '?KEY=<redacted>'),
+        ('?token=&key= sig=x', '?token=&key= sig=x'),
+        ('?code=x&pwd=y', '?code=x&pwd=y'),
+        ('mytoken=x', 'mytoken=x'),
+        (
+          '{"api_key": "abcdef", "ok": 1}',
+          '{"api_key": "<redacted>", "ok": 1}',
+        ),
+        ('my_token_id = abcdef', 'my_token_id = <redacted>'),
+        ('my_api-key_2: "abcdef"', 'my_api-key_2: "<redacted>"'),
+        ('tokentoken: abcdef', 'tokentoken: <redacted>'),
+        ('token_api-key: abcdef', 'token_api-key: <redacted>'),
+        ('token-id: abcdef', 'token-id: abcdef'),
+      ]) {
+        expect(redactSecretsInText(text), masked);
+      }
+    });
+
+    test('a long hostile line ends', () async {
+      const size = 100 * 1024;
+      final spaces = ' ' * size;
+      for (final text in [
+        '?key' * (size ~/ 4),
+        '?${'key' * (size ~/ 3)}',
+        '?${'key' * (size ~/ 3)}=',
+        '&key' * (size ~/ 4),
+        '?a' * (size ~/ 2),
+        'token' * (size ~/ 5),
+        '${'token' * (size ~/ 5)}$spaces',
+        'api-key' * (size ~/ 7),
+        'token=${spaces}x ' * 2,
+      ]) {
+        // In an isolate, where one that hangs meets the test's own timeout.
+        expect(await Isolate.run(() => redactSecretsInText(text)), text);
+        final secret = '$text token=hunter22';
+        expect(
+          await Isolate.run(() => redactSecretsInText(secret)),
+          endsWith('token=<redacted>'),
+        );
+      }
+    }, timeout: const Timeout(Duration(seconds: 30)));
 
     test('ordinary output is left exactly as it was', () {
       const line = 'harness 1.4.2 — 3 machines, 2 agents running';
