@@ -18,8 +18,9 @@ const DONE = /^\S \p{L}+ for \d+[dhms](?: \d+[dhms])*(?: ·|$)/u
 const TASKS = /^\d+ b[a-z]*(?: t[a-z]*)?…?$/
 /** Its footer while a row of the list under it is picked, which has no count. */
 const LIST_PICKED = /^ {2}(?:↑\/↓ to select|enter to view · x to stop)/
-/** The rows of that list that are no work: the agent itself, and a sub-agent that ended its own turn to wait for its command. */
+/** The agent itself in that list. */
 const LEAD = /^[ ❯] ● main$/u
+/** A sub-agent there that ended its own turn to wait for its command: no work, as a command alone is none. */
 const WAITING = /^[ ❯] ◯ \S+ +waiting on \d+ (?:(?:s[hel]*|m[onitr]*)…|(?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*(?:…| · .*(?:…| since \d.*))$)/u
 /** How long one at work has run, last in its row: what it is for stands before it and may read as a wait. */
 const RUN_TIME = /\d[smhd](?: · [↓↑].*)?$/u
@@ -33,12 +34,14 @@ const LEFT = / · (\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*) still 
  *  began no turn, and leaves the end over it. In a view scrolled up the last row isn't the last one said. */
 function endRow({ lines, raw }: ReturnType<typeof screenLines>): string | undefined {
   const over = lines.slice(0, claudeBox(raw)?.top ?? 0)
-  if (over.slice(-3).some((line) => SCROLLED.test(line))) return undefined
+  if (over.slice(over.lastIndexOf('', -2) + 1).some((line) => SCROLLED.test(line))) return undefined
   for (let at = over.length - 1, end = over.length; at >= 0; at--) {
-    if (!AT_EDGE.test(over[at]!)) continue
-    const under = over.slice(at + 1, end), own = under.filter((line, index) => OWN_UNDER.test(raw[at + 1 + index]!))
-    if (!DONE.test(over[at]!) && !STOPPED.test(over[at]!) && !own.some((line) => STOPPED_UNDER.test(line))) {
-      if (!COMMAND.test(over[at]!) || !own.length || own.some((line) => QUEUED.test(line))) return undefined
+    if (/^(?: |$)/.test(over[at]!)) continue
+    // Any other row at the edge can be work it doesn't know, and so is a message that waits.
+    if (!AT_EDGE.test(over[at]!) || over.slice(at + 1, end).some((line) => QUEUED.test(line))) return undefined
+    const under = raw.slice(at + 1, end)
+    if (!DONE.test(over[at]!) && !STOPPED.test(over[at]!) && !under.some((row) => STOPPED_UNDER.test(row))) {
+      if (!COMMAND.test(over[at]!) || !under.some((row) => OWN_UNDER.test(row))) return undefined
       end = at
       continue
     }
@@ -81,7 +84,7 @@ export function backgroundTasks(capture: string): 'over' | 'work' | undefined {
  */
 export function backgroundCommands(capture: string): number {
   // Most idle screens name neither, and are not taken apart for it. Colours may stand between a count and its word.
-  if (!/\d (?:(?:shell|monitor)s?(?:,| ·| *$)|background)|to select|to view/m.test(stripAnsi(capture))) return 0
+  if (!/\d (?:(?:shell|monitor)s?(?:,| ·| *$)|b)|to select|to view/m.test(stripAnsi(capture))) return 0
   const drawn = screenLines(capture), { lines } = drawn
   const bottom = claudeBoxBottom(lines)
   if (bottom < 0) return 0
@@ -90,7 +93,8 @@ export function backgroundCommands(capture: string): number {
   if (tasks) {
     if (backgroundTasks(capture) !== 'over') return 0
     // A turn that was stopped ends without that row: then all it counts, a timer too, so that none ends unasked.
-    return sum(LEFT.exec(endRow(drawn)!)?.[1] ?? tasks.parts.find((part) => TASKS.test(part)) ?? '1')
+    const end = endRow(drawn)!
+    return sum((DONE.test(end) ? LEFT.exec(end)?.[1] : undefined) ?? tasks.parts.find((part) => TASKS.test(part)) ?? '1')
   }
   const last = lines.slice(0, bottom).findLast((line) => SPINNER.test(line))
   if (last !== undefined && !DONE.test(last)) return 0
@@ -120,15 +124,17 @@ const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
 /** What it says at the edge once a Stop, or its key, ended a turn or its sub-agents. */
 const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
-/** The same said under the last row there, or under the question declined. */
-const STOPPED_UNDER = /^ {2}⎿ {2}Interrupted · /, DECLINED = /^● Declined to answer Claude's questions/u
+/** The same said under the last row there, its words in the colour of its `⎿`: a tool's output has another. */
+const STOPPED_UNDER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m)(?:(?:\u001b\[[\d;]*m)* ){2}(?:\u001b\[[\d;]*m)*⎿(?:(?:\u001b\[[\d;]*m|\s)*\1)?\s*Interrupted(?:\u001b\[[\d;]*m|\s)*·/
+/** The question declined, with the same under it. */
+const DECLINED = /^● Declined to answer Claude's questions/u
 /** A row of its own under one at the edge, in its colour from the first column on, which it may set again for each word
  *  (2.1.358): an answer's are two plain columns in. */
 const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:(?:\u001b\[[\d;]*m)* ){2}(?:\u001b\[[\d;]*m)*⎿(?:\u001b\[[\d;]*m)* /
 /** Under a message that waits, whose own rows are in that colour too: none of them says a turn ended. */
 const QUEUED = /^ {2}⎿ {2}Queued · /
-/** A command of its own as it was typed: it begins no turn once it has said something under it. */
-const COMMAND = /^❯ \//u
+/** A command of its own as it was typed: it begins no turn once it has said something under it. A path is none. */
+const COMMAND = /^❯ \/[\w:-]+(?: |$)/u
 /** Its banner's picture, which a new conversation has over its first prompt. */
 const BANNER = /^ ?[▐▝][▛▜▝]/u
 
@@ -180,7 +186,8 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   const queued = over.some((line, index) => index > last && QUEUED.test(line))
   const own = (index: number) => !queued && OWN_UNDER.test(raw[index] ?? '')
   const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
-    || (DECLINED.test(said) && own(last + 1)) || (COMMAND.test(said) && under > 0 && own(last + under)) || over.some((line, index) => index > last && STOPPED_UNDER.test(line) && own(index))
+    || (DECLINED.test(said) && own(last + 1)) || (COMMAND.test(said) && under > 0 && own(last + under))
+    || (!queued && raw.slice(last + 1, top).some((row) => STOPPED_UNDER.test(row)))
   if (!footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
 }

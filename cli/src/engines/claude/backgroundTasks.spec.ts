@@ -64,13 +64,44 @@ describe('Claude Code\'s `N background tasks` in its footer', () => {
     ['a message that starts with a path', ['❯ /Users/me/x.ts is broken, fix it', '']],
     ['a skill that waits', ['❯ /deploy now', '\u001b[38;5;246m  ⎿  Queued · ctrl+x ctrl+s to send now\u001b[39m', '']],
     ['its view scrolled up', ['        Jump to bottom (ctrl+end) ↓']],
+    ['its view scrolled up over a mod\'s band', ['        Jump to bottom (ctrl+end) ↓', '▔▔▔▔', ' band', '▁▁▁▁']],
+    ['a command of the person\'s own at work', ['! sleep 100', '\u001b[38;5;246m  ⎿  Running…\u001b[39m', '']],
+    ['a spinner it doesn\'t know', ['❯ /deploy now', '◐ Pondering', '\u001b[38;5;246m  ⎿  Tip: Use /memory\u001b[39m', '']],
+    ['a path with a file read under it', ['❯ /Users/me/x.ts is broken, see @y.ts', '\u001b[38;5;246m  ⎿  Read y.ts (12 lines)\u001b[39m', '']],
+    ['a tool whose output reads as a stop', ['● Bash(run)', '\u001b[38;5;246m  ⎿  \u001b[39mInterrupted · by signal', '']],
+    ['a message that waits and quotes a stop', ['❯ why this:', '\u001b[38;5;246m  ⎿  Interrupted · What should Claude do instead?', '\u001b[38;5;246m  ⎿  Queued · ctrl+x ctrl+s to send now\u001b[39m', '']],
   ])('made: %s after the row that ends the turn is not told as over', (_what, under) => {
     const end = at(/^✻ Churned for/)
     expect(made(end, rows[end]!, '', ...under).busy).toBe(true)
   })
-  it('made: its hint that a turn is at work keeps it at work', () => {
+  it.each(['esc to interrupt', 'esc to…'])('made: its hint `%s` that a turn is at work keeps it at work', (hint) => {
     const footer = at(/2 background tasks/)
-    expect(made(footer, stripVTControlCharacters(rows[footer]!).replace('tasks', 'tasks · esc to interrupt')).busy).toBe(true)
+    expect(made(footer, stripVTControlCharacters(rows[footer]!).replace('tasks', `tasks · ${hint}`)).busy).toBe(true)
+  })
+  it.each(['  ⏸ manual mode on · 2 backgro', '  ⏵⏵ bypass permissions on (shift+tab to cycle) · 2 background t…'])('made: its count cut at the pane\'s edge, %s', (footer) => {
+    expect(made(at(/2 background tasks/), footer)).toMatchObject({ busy: false, background: 1 })
+  })
+  it('made: a stop said at the edge ends its turn too', () => {
+    expect(made(at(/^✻ Churned for/), '∷ Interrupted by user')).toMatchObject({ busy: false, background: 2 })
+  })
+  it('made: of a turn that was stopped, no count is taken from what its last tool or message says', () => {
+    const stopped = fixture('shell-timer-stopped-2.1.358-130x40').split('\n')
+    const tool = stopped.findLastIndex((line) => /^● Bash/.test(stripVTControlCharacters(line)))
+    stopped[tool] = '● Bash(echo "x · 7 shells still running")'
+    expect(screen.inspect(stopped.join('\n'))).toMatchObject({ busy: false, background: 2 })
+  })
+  it.each(['  ↑/↓ to select · enter to view', '  enter to view · x to stop'])('made: a row of its list picked, none at work, and no count in sight: one at least (%s)', (footer) => {
+    const stopped = fixture('shell-timer-stopped-2.1.358-130x40').split('\n'), at = stopped.findLastIndex((line) => /2 background tasks/.test(stripVTControlCharacters(line)))
+    stopped.splice(at, 1, footer, '  ● main', '❯ ◯ general-purpose  waiting on 1 shell · h · since 2:50 PM')
+    expect(screen.inspect(stopped.join('\n'))).toMatchObject({ busy: false, background: 1 })
+  })
+  it('on Windows, where the count is its own only one', () => {
+    const was = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      expect(read('shell-timer-2.1.358-130x40')).toMatchObject({ busy: false, background: 1 })
+      expect(read('shell-timer-subagent-woken-2.1.358-130x40').busy).toBe(true)
+    } finally { Object.defineProperty(process, 'platform', was) }
   })
   it('made: a row it doesn\'t know under the footer keeps it at work', () => {
     expect(made(at(/2 background tasks/), rows[at(/2 background tasks/)]!, '  ◌ something  new').busy).toBe(true)
