@@ -193,6 +193,12 @@ function hinted(capture: string, count: number): boolean | null {
   return first < 0 ? null : raw.slice(first, first + count).some(hasPlaceholderSgr)
 }
 
+/** Whether a box in sight whole, [shown] with every space out, that may be the prompt is no more than a draft: letters the prompt
+ *  happens to hold, with no label or mark that stands for others; or Claude Code's label for as many lines, which it opens at the
+ *  same paste, so the prompt pasted again is there once (`paste again to expand`, 2.1.358). */
+const onlyDraft = (engine: AgentEngine, shown: string): boolean =>
+  engine === 'claude' && CLAUDE_LABEL.test(shown) || !DRAWN_LABEL.test(shown) && shown.search(MARK) < 0
+
 /** Where in [held], every space out, the marks of [prompt] with its words, or Codex's label for them, end: behind its marks, or a
  *  command's marks behind its words (#6162). */
 function picturesEnd(engine: AgentEngine, held: string, prompt: string): number[] {
@@ -244,7 +250,8 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     const pictures = boxPictures(engine, box, found)
     const hint = hinted(capture, found.rows.length)
     // A box cut above its marker has the last message's in its place, which says nothing of a hint.
-    const unsure = box !== 'own' && box !== 'maybe' ? {} : hint && !found.cut ? { unsure: 'hint' as const } : DRAWN_LABEL.test(prompt) ? { unsure: 'label' as const } : {}
+    const unsure = box !== 'own' && box !== 'maybe' ? {} : hint && !found.cut ? { unsure: 'hint' as const }
+      : box === 'maybe' && hint === false && pictures && found.whole !== false && onlyDraft(engine, shown) ? { unsure: 'draft' as const } : DRAWN_LABEL.test(prompt) ? { unsure: 'label' as const } : {}
     // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint.
     const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
       && hint === false ? { exact: true as const } : {}

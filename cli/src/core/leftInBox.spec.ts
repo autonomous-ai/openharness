@@ -77,6 +77,8 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
         t.at?.('pasted')
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
         options?.at?.('pasting')
+        // Claude Code opens its label at the same paste (`paste again to expand`, pasted-lines-again-2.1.358).
+        if (engine === 'claude' && t.box === `[Pasted text #1 +${text.split('\n').length - 1} lines]`) t.box = ''
         // Claude Code draws a picture's quoted path pasted alone as its next mark (#6162).
         t.box += engine === 'claude' && /^'\/.*'$/.test(text) ? `[Image #${++t.pictures}]` : text
         options?.at?.('pasted')
@@ -1359,10 +1361,9 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
     }
   })
 
-  // Claude Code opens its label at the same paste (pasted-lines-again-2.1.358), so the message typed again is there once.
+  // The same paste opens it, so the message typed again is there once.
   it.runIf(engine === 'claude')('shown as Claude Code\'s label: it is typed again, which opens the label, and goes once', async () => {
-    const label = '[Pasted text #1 +11 lines]', r = left(label), { submitTerminalAction } = r.deps.terminal
-    r.deps.terminal.submitTerminalAction = async (...args) => { if (r.t.box === label) r.t.box = ''; return submitTerminalAction(...args) }
+    const label = '[Pasted text #1 +11 lines]', r = left(label)
     await r.ask(lines, true)
     await pass(5_000)
     expect(r.t).toMatchObject({ box: '', sent: [lines], keys: [] })

@@ -102,8 +102,10 @@ export interface SubmissionReading {
    *  the box's width is known. Absent: not read so. */
   exact?: true
   /** Why rows that read as the prompt, whole or in part, may not hold it: `hint`, some of them are drawn as a suggestion,
-   *  which stands in an empty box or behind words typed; `label`, the prompt has the letters an engine draws for what it folds (#6394). */
-  unsure?: 'hint' | 'label'
+   *  which stands in an empty box or behind words typed; `label`, the prompt has the letters an engine draws for what it folds;
+   *  `draft`, all of the box is in sight and is a part of the prompt alone, or a label that the same paste opens, so the prompt is
+   *  typed there as behind any draft (#6394). */
+  unsure?: 'hint' | 'label' | 'draft'
   /** The pictures in it. Null with no box, with one that shows only part of what it holds, and for an engine that takes none. */
   pictures?: BoxPictures | null
 }

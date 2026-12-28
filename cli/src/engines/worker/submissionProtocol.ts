@@ -40,7 +40,7 @@ export function submissionReading(value: unknown): value is SubmissionReading {
   return record(value) && Object.keys(value).length === 5 + Number('exact' in value) + Number('unsure' in value) && typeof value.draft === 'boolean'
     && typeof value.composer === 'boolean' && DRAFTS.includes(value.nativeDraft as string)
     && BOXES.includes(value.box as string) && (!('exact' in value) || value.exact === true)
-    && (!('unsure' in value) || value.unsure === 'hint' || value.unsure === 'label')
+    && (!('unsure' in value) || value.unsure === 'hint' || value.unsure === 'label' || value.unsure === 'draft')
     && (value.pictures === null || boxPictures(value.pictures))
 }
 
