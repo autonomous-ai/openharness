@@ -138,6 +138,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for arch in ("x64", "arm64"):
             name, artifact = f"{arch.upper()}_SHA256", f"unsigned/device-windows-{arch}-unsigned"
             changes = [dict(change=lambda folder: (folder / artifact / "harness-device.exe").write_bytes(b"another")),
+                       dict(change=lambda folder: (folder / artifact / "harness-device.exe").unlink()),
                        # The artifact holds its exe alone.
                        dict(change=lambda folder: (folder / artifact / "another.dll").write_bytes(b""))]
             changes += [{name: sum} for sum in self.refused(hashlib.sha256(arch.encode()).hexdigest())]
@@ -170,16 +171,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
         cli = b"the Tauri CLI"
         right = hashlib.sha256(cli).hexdigest()
 
-        def take(sum):
-            done, path, _ = self.take_for_signing(TAURI_CLI_SHA256=sum)
+        def take(sum, change=lambda folder: None):
+            done, path, _ = self.take_for_signing(change, TAURI_CLI_SHA256=sum)
             return done, path
 
         done, path = take(dotted(right))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(path.endswith("/tauri\n"), path)
-        for sum in self.refused(right):
+        for sum, change in [(sum, lambda folder: None) for sum in self.refused(right)] + [
+                (dotted(right), lambda folder: (folder / "tauri/cargo-tauri.exe").unlink())]:
             with self.subTest(sum=sum):
-                done, path = take(sum)
+                done, path = take(sum, change)
                 self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
                 self.assertIn("::error::The tauri-cli-windows artifact is not the Tauri CLI that job made: Re-run all jobs\n",
                               done.stdout)
@@ -250,11 +252,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             done = self.check_parts(folder, right)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual({path.name for path in Path(folder, "out").iterdir()}, names)
-        for part in ("macos", "windows", "linux-x64", "linux-arm64"):
+        for part, job, _ in self.PARTS:
             with self.subTest(refused=part), tempfile.TemporaryDirectory() as folder:
                 self.make_parts(folder, sums)
                 done = self.check_parts(folder, right, REFUSED=part)
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(f"::error::The {part} artifact's files are not the ones {job} recorded: Re-run all jobs\n",
+                              done.stdout)
                 self.assertEqual(list(Path(folder).glob("out/*")), [])
 
     def test_publish_never_moves_a_file_over_another(self):
