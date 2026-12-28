@@ -322,6 +322,10 @@ class MacOSSigningTests(unittest.TestCase):
         environment.pop("APP_BUNDLE", None)
         if "--no-build" in options:
             environment["APP_BUNDLE"] = str(app)
+            # sign-macos has no Flutter: signing must not ask for it.
+            (self.root / "bin/flutter").unlink(missing_ok=True)
+            environment["PATH"] = os.pathsep.join(folder for folder in environment["PATH"].split(os.pathsep)
+                                                  if not Path(folder, "flutter").exists())
         done = subprocess.run(["bash", str(self.root / "desktop/scripts/publish-macos-variant.sh"), variant, "1.2.3", *options],
                               env=environment, capture_output=True, text=True, timeout=30)
         return app, done, [json.loads(line) for line in (self.root / "signed").read_text().splitlines()]

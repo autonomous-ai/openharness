@@ -517,6 +517,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 ("inside", link("MacOS"), True), ("a name with dots", link("a..b"), True),
                 ("absolute", link("/etc/hosts"), False), ("above", link("../../beside"), False),
                 ("above, later", link("MacOS/../../../beside"), False), ("above, alone", link(".."), False),
+                ("above, after a byte that is no text", link(os.fsdecode(b"b\xff/../../x")), False),
                 ("one file, two names", twice, False), ("the app itself", elsewhere, False)):
             with self.subTest(why=why), tempfile.TemporaryDirectory() as folder:
                 desktop = self.mac_app(folder)
@@ -527,7 +528,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 subprocess.run(["tar", "-C", release, "-cf", tar, *os.listdir(release)], check=True, timeout=30)
                 shutil.rmtree(release)
                 sum = dotted(hashlib.sha256(tar.read_bytes()).hexdigest())
-                done, _ = run_step(step, desktop, RECORDED=f"Harness.app.tar={sum}")
+                # As a person's Mac has it: the check must not read the links by the runner's language.
+                done, _ = run_step(step, desktop, RECORDED=f"Harness.app.tar={sum}", LC_ALL="en_US.UTF-8")
                 self.assertEqual(done.returncode, 0 if taken else 1, done.stdout + done.stderr)
                 if not taken:
                     self.assertIn("::error::Harness.app holds more than folders, files of its own and links that stay inside "
@@ -549,7 +551,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             "cli/scripts/lib/gcs.sh"})
         order = [self.step(job, text) for text in (
             "actions/download-artifact@", "check-recorded.sh build-macos signed", "uses: ./.github/actions/macos-signing\n",
-            "python3 -I scripts/build-macos-variants.py", "id: record\n", "name: desktop-macos-signed\n", "security delete-keychain")]
+            "python3 -I scripts/build-macos-variants.py", "security delete-keychain", "id: record\n", "name: desktop-macos-signed\n")]
         self.assertEqual(order, sorted(set(order)))
         holders = [index for index, step in enumerate(steps(job)) if "secrets." in step]
         self.assertEqual(holders, order[2:4])
@@ -557,8 +559,9 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         sign = steps(job)[order[3]]
         self.assertIn('build-macos-variants.py "$VERSION" --only sign ', sign)
         self.assertIn("SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}\n", sign)
-        self.assertIn("path: desktop/build/macos-variants/*/tim/Tim-macos-*\n", steps(job)[order[5]])
-        self.assertIn("if: always()\n", steps(job)[order[6]])
+        self.assertIn("path: desktop/build/macos-variants/*/tim/Tim-macos-*\n", steps(job)[order[6]])
+        self.assertEqual(order[4], order[3] + 1)
+        self.assertIn("if: always()\n", steps(job)[order[4]])
 
     def test_upload_macos_holds_the_bucket_and_no_certificate(self):
         job = self.job("upload-macos")
