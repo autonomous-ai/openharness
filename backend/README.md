@@ -304,7 +304,8 @@ legacy account-cohort retention percentage or an industry benchmark.
 
 The `accounts` section adds up the counts kept by account: how many accounts and how much for each count, engine and app,
 turns, when a dial was last connected, and new accounts back after 1, 7 and 28 days. The team is apart, a cell of fewer than
-five accounts shows "<5", and no account ID is printed.
+five accounts shows "<5", a total that would give one away "hidden", and no account ID is printed. If it can't be read it is
+`null` and the rest still prints.
 
 Ship the backend and its worker together, verify the unique and TTL indexes using synthetic reports,
 then ship the CLI and settings surfaces with a visible release note explaining the default and switch.

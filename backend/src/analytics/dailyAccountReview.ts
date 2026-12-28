@@ -23,8 +23,10 @@ const RETURN_DAYS = [1, 7, 28] as const
 // As the dial's section (dailyDialReview.ts): a smaller cell is a person.
 const FEWEST = 5
 const count = (n = 0): Count => n < FEWEST ? '<5' : n
-/** Counts that add up to one printed beside them: delivered, failed and rings, or nearly. */
-const PARTS = [/^voice_lang_/, /^voice_(short|middle|long)$/, /^voice_failed_/, /^answered_/]
+/** Counts that add up to others printed beside them, or nearly, and which small cells that would give away. The languages add up to
+ *  delivered, the failures to failed, the answers to rings; the lengths, of every message sent, to delivered, queued and no_turn. */
+const SUMS = [/^voice_lang_/, /^voice_failed_/, /^answered_/].map(parts => ({ parts, small: parts }))
+  .concat({ parts: /^voice_(short|middle|long)$/, small: /^voice_(short|middle|long|delivered|queued|failed_no_turn)$/ })
 const TEAM_EMAIL = /@autonomous\.ai$/.source
 
 export async function dailyAccountReview(db: PrismaClient, now: Date) {
@@ -100,10 +102,9 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
     const sums = Object.fromEntries(COLUMNS.map(column => [column, mine(byColumn[column])[0]])) as unknown as Record<Column, Sums | undefined>
     const counts = ACCOUNT_DIAL_COUNTS.flatMap(name => counted(name, column => sums[column]?.[`n_${name}`] ?? 0, column => sums[column]?.[`s_${name}`] ?? 0))
     // What few accounts did is their sum less the other parts: the smallest of those goes too.
-    for (const parts of PARTS) for (const column of COLUMNS) {
-      const family = counts.filter(({ name }) => parts.test(name))
-      if (!family.some(({ name, accounts }) => accounts[column] === '<5' && sums[column]?.[`n_${name}`])) continue
-      const least = family.filter(({ total }) => typeof total[column] === 'number').sort((a, b) => Number(a.total[column]) - Number(b.total[column]))[0]
+    for (const { parts, small } of SUMS) for (const column of COLUMNS) {
+      if (!counts.some(({ name, accounts }) => small.test(name) && accounts[column] === '<5' && sums[column]?.[`n_${name}`])) continue
+      const least = counts.filter(({ name, total }) => parts.test(name) && typeof total[column] === 'number').sort((a, b) => Number(a.total[column]) - Number(b.total[column]))[0]
       if (least) least.total[column] = 'hidden'
     }
     const seen = mine(last)[0], returned = mine(back)[0]

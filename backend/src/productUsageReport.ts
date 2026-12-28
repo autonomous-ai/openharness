@@ -28,7 +28,7 @@ try {
   const dialRows = await readDialRows(db, new Date())
   // Grows with the accounts, unlike the totals above: it may fail alone. The error itself can hold account ids.
   const accounts = await dailyAccountReview(db, new Date()).catch(() => {
-    console.error('Could not read the accounts section: a read was refused or did not end in 15 s. The rest is whole.')
+    console.error('The accounts section could not be read. The rest is whole.')
     process.exitCode = 1
     return null
   })
