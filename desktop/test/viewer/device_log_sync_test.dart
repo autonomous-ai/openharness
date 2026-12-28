@@ -329,6 +329,148 @@ void main() {
     expect(backend.state.active[b64e(box2.pub)], isNull);
   });
 
+  group('a removal the backend does not answer', () {
+    late String target;
+    late int appends;
+    late bool lands;
+    void Function()? onAppend;
+
+    /// Its answer never comes; the entry itself [lands] or not.
+    Future<ViewerDeviceLog> open() async {
+      appends = 0;
+      onAppend = null;
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await makeLog().register();
+      target = b64e(box2.pub);
+      return ViewerDeviceLog(
+        keys: keys,
+        fetch: backend.fetch,
+        append: (entry) async {
+          appends++;
+          if (lands) await backend.append(entry);
+          onAppend?.call();
+          return null;
+        },
+        label: () => 'my-phone',
+        now: () => 5000,
+        sleep: (_) async {},
+      );
+    }
+
+    test('is done when the list read since is without the device', () async {
+      lands = true;
+      final log = await open();
+      expect(await log.remove(target), isNull);
+      expect(await log.remove(target), isNull);
+      expect(appends, 1);
+      expect(await log.remove('never on it'), 'NOT_IN_LOG');
+    });
+
+    test(
+      'is not confirmed while the device is on the list; a second one is taken',
+      () async {
+        lands = false;
+        final log = await open();
+        expect(await log.remove(target), 'UNCONFIRMED');
+        expect(appends, 1);
+        lands = true;
+        expect(await log.remove(target), isNull);
+      },
+    );
+
+    test('is not confirmed when the list cannot be read', () async {
+      lands = true;
+      final log = await open();
+      onAppend = () => backend.offline = true;
+      expect(await log.remove(target), 'UNCONFIRMED');
+      backend.offline = false;
+      await log.refresh();
+      expect(await log.remove(target), isNull);
+    });
+
+    test('is not confirmed by a list that is frozen', () async {
+      lands = false;
+      final log = await open();
+      // A list with another history than the one checked before.
+      onAppend = () => backend.lie = [];
+      expect(await log.remove(target), 'UNCONFIRMED');
+      expect((await log.list()).frozen, isNotNull);
+      // Taken out while it is frozen, by its signature alone: no proof, then or once it is not frozen.
+      final file = (await keys.deviceLog())! as Map;
+      final state = file['state'] as Map;
+      final signed = await signDevLogEntry(
+        nextDevLogEntry(
+          backend.state,
+          op: 'remove',
+          pub: target,
+          kind: 'machine',
+          machineId: _mid2,
+          label: 'box2',
+          signer: b64e((await keys.identity()).pub),
+          at: 5000,
+        ),
+        await keys.identity(),
+      );
+      for (final frozen in [file['frozen'], null]) {
+        await keys.writeDeviceLog({
+          ...file,
+          'frozen': frozen,
+          'looseRemoved': [signed.toJson()],
+          'state': {
+            ...state,
+            'active': {...state['active'] as Map}..remove(target),
+            'removed': [target],
+          },
+        });
+        expect(await log.remove(target), 'UNCONFIRMED');
+      }
+    });
+
+    test('is not confirmed by a list that is another sign-in’s', () async {
+      lands = true;
+      final log = await open();
+      expect(await log.remove(target), isNull);
+      final file = (await keys.deviceLog())! as Map;
+      await keys.writeDeviceLog({...file, 'owner': 'another sign-in'});
+      expect(await log.remove(target), 'UNCONFIRMED');
+    });
+
+    test('waits for the list 5 seconds at most', () async {
+      lands = false;
+      final log = await open();
+      final held = Completer<void>();
+      onAppend = () => backend.holdFetch = held;
+      final watch = Stopwatch()..start();
+      expect(await log.remove(target), 'UNCONFIRMED');
+      expect(watch.elapsed, lessThan(const Duration(seconds: 8)));
+      held.complete();
+    });
+
+    test('of its own key, at sign-out, reads nothing more', () async {
+      lands = false;
+      final log = await open();
+      final before = backend.fetched.length;
+      await log.leave();
+      expect(appends, 1);
+      expect(backend.fetched, hasLength(before));
+    });
+  });
+
+  test(
+    'a removal another device made first is done; one refused says why',
+    () async {
+      await backend.add(box2, 'machine', _mid2, 'box2');
+      await backend.add(box3, 'machine', _mid3, 'box3');
+      final log = makeLog();
+      await log.register();
+      backend.refuse = 'NOT_ACTIVE';
+      expect(await log.remove(b64e(box2.pub)), 'NOT_ACTIVE');
+      backend.refuse = null;
+      await backend.removeBy(b64e(box2.pub), box3);
+      expect(await log.remove(b64e(box2.pub)), isNull);
+    },
+  );
+
   test('its own key removed signs it out', () async {
     await backend.add(box2, 'machine', _mid2, 'box2');
     final log = makeLog();

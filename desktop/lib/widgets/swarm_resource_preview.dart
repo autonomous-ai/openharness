@@ -2231,7 +2231,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
                         machineId: row?.machineId,
                         signsOut:
                             _machineForm == MachinePickerFormKind.delete &&
-                            _device != null,
+                            (_device != null ||
+                                _devices?.computerRemovalAsked(
+                                      row!.machineId!,
+                                    ) ==
+                                    true),
                         remove:
                             _machineForm == MachinePickerFormKind.delete &&
                                 _devices != null

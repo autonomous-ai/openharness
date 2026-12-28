@@ -11510,6 +11510,8 @@ class AppNotifier extends ChangeNotifier {
   /// (logout and a runtime sign-out both), and so does any read still in flight, which must not write the
   /// old account's state under the next one.
   void _clearDeviceNoticeState() {
+    _removalsAsked = {};
+    computersAsked = {};
     removedMachines = const {};
     _baselineSeenLocally = false;
     _deviceListFrozen = false;
@@ -11802,11 +11804,20 @@ class AppNotifier extends ChangeNotifier {
 
   /// The account's devices, from whichever end verified the log. Null when it cannot be read.
   Future<AccountDevices?> loadDevices() async {
-    if (_deviceLog case final log?) {
-      return AccountDevices.fromListing(await log.list())
-          .withLastSeen(await api.deviceKeysSeen());
+    final asked = {
+      for (final MapEntry(:key, :value) in _removalsAsked.entries)
+        if (value == null) key,
+    };
+    final list = _deviceLog == null
+        ? AccountDevices.fromDaemon(await api.daemonDevices())
+        : AccountDevices.fromListing(await _deviceLog!.list())
+              .withLastSeen(await api.deviceKeysSeen());
+    if (list != null) {
+      for (final pub in asked) {
+        if (_removalsAsked.containsKey(pub)) _removalsAsked[pub] ??= list.head;
+      }
     }
-    return AccountDevices.fromDaemon(await api.daemonDevices());
+    return list;
   }
 
   /// Whether the list says [pub] left before anyone looked. Seeing one that is still on the account would
@@ -11821,11 +11832,44 @@ class AppNotifier extends ChangeNotifier {
     return departed.any((d) => d.pub == pub);
   }
 
-  /// Take [pub] out of the account on every device. Null when done, else why not.
-  Future<String?> removeDevice(String pub) async {
+  /// What [removeDevice] answers when it was asked for and nobody said it is done: it may be yet.
+  static const removalUnconfirmed = 'UNCONFIRMED';
+
+  /// The devices whose removal is not confirmed yet, by key, and the list's head as first read since:
+  /// null until then.
+  var _removalsAsked = <String, DevLogHead?>{};
+
+  /// The computers among them, by machine id: a list that has lost the key can't say whose it was.
+  var computersAsked = <String, String>{};
+
+  /// Whether the removal of [pub] is not confirmed yet, as [list] has it. One that waits can be taken only
+  /// as the list's next change: with any other on it, it is over. Off the list, it is done, unless the
+  /// list is frozen, which proves nothing.
+  bool removalAsked(String pub, AccountDevices? list) {
+    if (!_removalsAsked.containsKey(pub)) return false;
+    if (list == null) return true;
+    if (!list.devices.any((d) => d.pub == pub)) {
+      return list.frozenReason != null;
+    }
+    final since = _removalsAsked[pub];
+    return since == null || since == list.head;
+  }
+
+  /// Take [pub] out of the account on every device, the key of [machineId] when it is a computer's. Null
+  /// when done, else why not.
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
+    // This account's, also when the answer comes after a sign-out.
+    final asked = _removalsAsked, computers = computersAsked;
     final error = _deviceLog != null
         ? await _deviceLog!.remove(pub)
         : await api.daemonRemoveDevice(pub);
+    if (error == removalUnconfirmed) {
+      asked[pub] = null;
+      if (machineId.isNotEmpty) computers[machineId] = pub;
+    } else if (error != 'UNAVAILABLE') {
+      // One that asked nobody says nothing of an earlier one.
+      asked.remove(pub);
+    }
     // One that was new did not leave before anyone looked.
     if (error == null && await _left(pub)) {
       await dismissDeparted(pub);

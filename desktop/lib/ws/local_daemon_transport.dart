@@ -292,6 +292,22 @@ bool isConnectionFailure(Object error) {
   return false;
 }
 
+/// Whether the daemon never got the request that failed with [error]: nothing was reached to give it to.
+/// False when it may have it and was cut off, or did not answer in time.
+bool neverReachedDaemon(DioException error) =>
+    error.type == DioExceptionType.connectionTimeout ||
+    error.type == DioExceptionType.connectionError &&
+        switch (error.error) {
+          null ||
+          SocketException() ||
+          PipeRecordMissing() ||
+          PipeAbsent() ||
+          PipeBusy() ||
+          PipeOpenFailed() ||
+          PipeUnproven() => true,
+          _ => false,
+        };
+
 /// Sends Windows daemon REST over its authenticated pipe. Elsewhere it uses
 /// the Unix socket, and the loopback port only where no socket can exist.
 class LocalDaemonHttpAdapter implements HttpClientAdapter {
@@ -335,11 +351,12 @@ class LocalDaemonHttpAdapter implements HttpClientAdapter {
       return _overPipe(pipe, options, requestStream);
     }
     // Over the port, the daemon wants its local credential.
-    Future<ResponseBody> overPort() {
+    Future<ResponseBody> overPort([Object? cause]) {
       if (toDaemon && !transport.portAllowed) {
         throw DioException.connectionError(
           requestOptions: options,
           reason: 'The local daemon socket is not available',
+          error: cause,
         );
       }
       if (toDaemon) options.headers.addAll(transport.tcpHeaders());
@@ -361,7 +378,17 @@ class LocalDaemonHttpAdapter implements HttpClientAdapter {
       // this request fails as a daemon that is down.
       if (!isConnectionFailure(error) && transport.socketPresent) rethrow;
       transport.useTcp();
-      return overPort();
+      final cause = switch (error) {
+        // Not wrapped, so not from connecting: cut off while the request was written. Its own words
+        // name the socket's path.
+        SocketException() => const HttpException(
+          'Connection closed while the request was sent',
+        ),
+        DioException(:final error?) => error,
+        _ => error,
+      };
+      // One that never reached the daemon has no more to say, and would name the socket's path.
+      return overPort(isConnectionFailure(cause) ? null : cause);
     }
   }
 
