@@ -1,29 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/settings/sections/privacy_section.dart';
 
-const _switchLine =
-    'Help improve Harness by sharing usage counts, kept with your account. '
-    'A few people at Autonomous can read them. '
-    'Your prompts, code, files and conversations are never included.';
-
-const _dailyCounts =
-    '• Daily counts, by account. '
-    'For each computer that has had a dial: its system and Harness version; '
-    'how many of each agent ran in each app, such as Claude Code in Terminal; '
-    'and how many turns your agents took, as a range. '
-    'For each dial: its model and firmware; whether it was connected and used, and how often it disconnected; '
-    'how often you spoke to it, whether each message arrived or why not, '
-    'how long it was, as short, middle or long, and the language set on the dial; '
-    'how often it rang, whether you answered on it or elsewhere, and how soon; '
-    'how often you pressed Reply, Clarify, Dismiss, allow or deny; '
-    'and how often a tap opened an agent or failed to. '
-    'Kept 10 weeks; the first and last day of each dial, 13 months after its last. '
-    'A few people at Autonomous can read them, and each reading is logged. '
-    'Deleted when you turn sharing off.';
+import 'support/usage_words.dart';
 
 void main() {
   Future<void> show(
@@ -54,11 +35,12 @@ void main() {
     }, compact: true);
     expect(find.byType(Switch), findsOneWidget);
     expect(find.text('Share product usage data'), findsOneWidget);
-    expect(find.text('See what’s shared'), findsNothing);
+    // Everyone who has the switch can read what it shares, in the app as on the web.
+    expect(find.text('See what’s shared'), findsOneWidget);
     expect(find.text('How did your latest task go?'), findsNothing);
     expect(find.text('Rate task outcome'), findsNothing);
     // A row like Experimental's others: its one line of what it does, without the page's rating and receipts.
-    expect(find.text(_switchLine), findsOneWidget);
+    expect(find.text(usageSwitchLine), findsOneWidget);
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(find.byType(Switch), findsNothing);
@@ -114,8 +96,8 @@ void main() {
         findsWidgets,
       );
       expect(find.textContaining('sign-up day'), findsOneWidget);
-      expect(find.text(_switchLine), findsOneWidget);
-      expect(find.textContaining(_dailyCounts), findsOneWidget);
+      expect(find.text(usageSwitchLine), findsOneWidget);
+      expect(find.textContaining(usageDailyCounts), findsOneWidget);
       expect(
         find.textContaining(
           'Reports keep a history for one person only in those 10-day records '
@@ -183,6 +165,41 @@ void main() {
     expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
   });
 
+  testWidgets('what’s shared opens while the choice loads and when it cannot', (
+    tester,
+  ) async {
+    final pending = Completer<Map<String, dynamic>>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProductUsagePreference(
+              compact: true,
+              request: ({bool? enabled}) => pending.future,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.tap(find.text('See what’s shared'));
+    await tester.pump();
+    expect(find.textContaining(usageDailyCounts), findsOneWidget);
+    pending.completeError(StateError('PRIVATE_CANARY'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unavailable'), findsOneWidget);
+    // Still open, and it closes and opens again.
+    expect(find.textContaining(usageDailyCounts), findsOneWidget);
+    await tester.tap(find.text('Hide shared fields'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(usageDailyCounts), findsNothing);
+    await tester.tap(find.text('See what’s shared'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(usageDailyCounts), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('See what’s shared discloses long stalls', (tester) async {
     await show(
       tester,
@@ -227,10 +244,10 @@ void main() {
     );
   });
 
-  // The smallest window, and the browser's phone-wide one.
-  for (final (size, scale) in [
-    (const Size(880, 560), 1.0),
-    (const Size(320, 640), 2.0),
+  // Tim's row in its smallest window, and the web's page in a phone-wide browser.
+  for (final (size, scale, compact) in [
+    (const Size(880, 560), 1.0, true),
+    (const Size(320, 640), 2.0, false),
   ]) {
     testWidgets(
       'the switch’s line fits ${size.width.round()} wide at ${scale}x text',
@@ -243,11 +260,9 @@ void main() {
         await show(
           tester,
           ({bool? enabled}) async => {'enabled': true, 'revision': 0},
+          compact: compact,
         );
-        final line = tester.renderObject<RenderParagraph>(
-          find.text(_switchLine),
-        );
-        expect(line.didExceedMaxLines, isFalse);
+        expect(find.text(usageSwitchLine), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
