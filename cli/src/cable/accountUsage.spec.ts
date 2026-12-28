@@ -7,8 +7,11 @@ import {
   ACCOUNT_USAGE_FILE_MAX_BYTES, ACCOUNT_USAGE_PAIRS_MAX, DIAL_USAGE_AGENTS_MAX, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MAX_COUNT,
   type AccountUsageDay,
 } from '../lib/dialUsageContract.js'
+import { readAccountChoice } from '../lib/accountUsageFile.js'
 import { ACCOUNT_CHOICE_READ_MS, ACCOUNT_USAGE_WRITE_MS, AccountUsageFile, type AccountUsageDeps } from './accountUsage.js'
 
+// The real readers, their calls counted.
+vi.mock('../lib/accountUsageFile.js', { spy: true })
 // Pass-through: what a test does as the counts land on disk.
 const landed = vi.hoisted(() => ({ run: undefined as (() => void) | undefined }))
 vi.mock('node:fs', async (original) => {
@@ -239,7 +242,7 @@ describe('AccountUsageFile', () => {
     usage.dials([PRO])
     rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); mkdirSync(path(ACCOUNT_USAGE_CHOICE_FILE))
     vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
-    const read = vi.spyOn(usage as unknown as { readChoice(): unknown }, 'readChoice')
+    const read = vi.mocked(readAccountChoice).mockClear()
     for (let i = 0; i < 5; i++) usage.count(ID, 'rings')
     expect(usage.chosen()).toBe(false)
     expect(read).toHaveBeenCalledTimes(1)
