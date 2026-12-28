@@ -6,7 +6,7 @@ import { deleteAccountUsage } from './accountUsageRows.js'
 /**
  * The last guard of a dial's use by account: once a day it looks at every account with a row or a record, and removes what that
  * account may not have: all of it when it is gone or has sharing off, and what is from before its start day, which off and on again
- * or a deletion moves. Those remove the rows at once themselves; this is for one a crash or a lost connection cut short, or an older
+ * or a deletion moves. Those remove the rows themselves; this is for one a crash or a lost connection cut short, or an older
  * backend's off. A few accounts a minute, and none near the turn of the UTC day.
  */
 const DAY = 86_400_000
@@ -52,10 +52,15 @@ export function accountUsagePass(db: PrismaClient, accounts: number): () => Prom
 export function startAccountUsageSweep(db: PrismaClient, settings: Partial<{ accounts: number; everyMs: number; now: () => number;
   pass: typeof accountUsagePass; log: Pick<typeof logger, 'info' | 'error'> }> = {}): () => void {
   const { accounts, everyMs, now, pass, log } = { ...ACCOUNT_USAGE_SWEEP, now: Date.now, pass: accountUsagePass, log: logger, ...settings }
-  let day = -1, step: (() => Promise<SweepStep>) | null = null, running = false, accountsSeen = 0, removed = 0
+  let day = -1, waited = -1, step: (() => Promise<SweepStep>) | null = null, running = false, accountsSeen = 0, removed = 0
   const run = async () => {
     const at = now(), today = Math.floor(at / DAY), into = at % DAY
-    if (running || into < QUIET_MS || into >= DAY - QUIET_MS) return
+    if (into < QUIET_MS || into >= DAY - QUIET_MS) return
+    if (running) {
+      if (today !== day && today !== waited) log.error('[account-usage] the daily pass still waits for the database on a step of an earlier day: until it answers, rows of an account deleted or turned off during a crash stay. Restart the worker')
+      waited = today
+      return
+    }
     if (today !== day) {
       // The walk goes on where it was, so no account is left out for good.
       if (step) log.error('[account-usage] the daily pass did not end in a day: rows of accounts with sharing off may still wait for it. Raise ACCOUNT_USAGE_SWEEP.accounts')

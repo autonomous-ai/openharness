@@ -57,6 +57,15 @@ it('skips a step while the last one still runs, and says so when a day was not e
   stop()
 })
 
+it('says each day that a step never ended: until then the pass stands still', async () => {
+  const { taken, log, stop } = sweeping(NOON, () => new Promise(() => {}))
+  await vi.advanceTimersByTimeAsync(5 * 24 * HOUR)
+  stop()
+  expect(taken).toHaveBeenCalledTimes(1)
+  expect(log.error).toHaveBeenCalledTimes(5)
+  expect(log.error).toHaveBeenCalledWith(expect.stringContaining('still waits for the database'))
+})
+
 it('logs nothing on a day with no rows', async () => {
   const { log, stop } = sweeping(NOON, async () => step({ accounts: 0, done: true, rows: { account_usage_days: 0, account_usage_dials: 0 } }))
   await vi.advanceTimersByTimeAsync(3 * MINUTE)

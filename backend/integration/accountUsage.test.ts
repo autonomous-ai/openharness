@@ -1,7 +1,7 @@
 import type { MongoMemoryReplSet } from 'mongodb-memory-server-core'
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { DIAL_USAGE_HOSTS, type AccountUsageDay } from '../src/types/dialUsage.js'
+import { DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, type AccountUsageDay } from '../src/types/dialUsage.js'
 import { plan, planDatabase, profiled, reads } from './plans.test-support.js'
 
 // A dial's days by account (#6375), on a fresh loopback database: what is written, refused and removed. Never DATABASE_URL.
@@ -127,12 +127,37 @@ it('keeps at most 40 pairs of an engine and an app in a row', async () => {
   expect((await prisma.accountUsageDay.findFirst())!.agents).toEqual(pairs(['claude', 'codex']))
 })
 
+it('keeps every limit when an account\'s sends come at the same moment', async () => {
+  const who = await account(5)
+  const pairs = DIAL_USAGE_ENGINES.flatMap(engine => DIAL_USAGE_HOSTS.map(app => [engine, app] as const))
+  const agents = (from: number) => pairs.slice(from, from + 40).reduce<Record<string, Record<string, number>>>((all, [engine, app]) => { (all[engine] ??= {})[app] = 1; return all }, {})
+  await Promise.all(Array.from({ length: 8 }, (_, n) => send(who, Array.from({ length: 5 }, (_, ago) => aDay(ago, { agents: agents(n * 40),
+    dials: Object.fromEntries(Array.from({ length: 4 }, (_, i) => [(n * 100 + ago * 10 + i).toString(16).padStart(16, '0'), { board: 'pro' as const, firmware: '0.1.61', counts: { connected: 1 } }])) })))))
+  const rows = await prisma.accountUsageDay.findMany()
+  expect(rows).toHaveLength(5)
+  for (const row of rows) {
+    expect(Object.keys(row.dials as object)).toHaveLength(4)
+    expect(Object.values(row.agents as Record<string, object>).flatMap(apps => Object.keys(apps))).toHaveLength(40)
+  }
+  expect(await prisma.accountUsageDial.count()).toBe(32)
+})
+
+it('a full row still counts up what it holds', async () => {
+  const who = await account(5), ids = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(16))
+  const dials = (some: string[], rings: number) => Object.fromEntries(some.map(id => [id, { board: 'pro' as const, firmware: '0.1.61', counts: { rings } }]))
+  await send(who, [aDay(0, { dials: dials(ids.slice(0, 4), 1) })]); await send(who, [aDay(0, { dials: dials(ids.slice(1), 5) })])
+  expect(Object.entries((await prisma.accountUsageDay.findFirst())!.dials as Record<string, { rings: number }>).map(([id, { rings }]) => [id[0], rings])).toEqual([['a', 1], ['b', 5], ['c', 5], ['d', 5]])
+})
+
 it('takes no new row from an account at its limit', async () => {
   const who = await account(5)
   await send(who, [aDay(0)])
   await prisma.accountUsageDay.createMany({ data: Array.from({ length: usage.ROWS_AN_ACCOUNT - 1 }, (_, i) => ({ userId: who.id, computer: `c${i}`, dayUtc: date(1), system: 'macos',
     cli: '0.9.0', turns: 0, dials: {}, agents: {}, expiresAt: new Date('2099-01-01') })) })
   expect(await send(who, [aDay(1)])).toMatchObject({ accepted: true, taken: [] })
+  expect((await left(who.id))[0]).toBe(usage.ROWS_AN_ACCOUNT)
+  await prisma.accountUsageDay.deleteMany({ where: { computer: 'c0' } })
+  await Promise.all([1, 2, 3].map(ago => send(who, [aDay(ago)])))
   expect((await left(who.id))[0]).toBe(usage.ROWS_AN_ACCOUNT)
 })
 
@@ -156,6 +181,63 @@ it('sharing saved on again while it is on keeps the start day and the rows', asy
   const { revision } = await product.setProductUsageChoice(who.id, true)
   expect(await send(who, [aDay(1)], revision)).toMatchObject({ from: day(5), taken: [day(1)] })
   expect(await left(who.id)).toEqual([2, 1])
+})
+
+it('off deletes the rows after it is saved, so a send just before it leaves none', async () => {
+  const who = await account(5)
+  const real = prisma.$transaction.bind(prisma)
+  const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce((async (save: never) => { await send(who, [aDay(0)]); return real(save) }) as never)
+  await product.setProductUsageChoice(who.id, false)
+  spy.mockRestore()
+  expect(await left(who.id)).toEqual([0, 0])
+})
+
+it('refuses a send made under an older choice, though sharing is on', async () => {
+  const who = await account(5), { revision } = await product.setProductUsageChoice(who.id, true)
+  expect(await send(who, [aDay(0)], revision - 1)).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision })
+  expect(await left(who.id)).toEqual([0, 0])
+})
+
+/** Runs [change] once the choice was read as on and the computer found, before the start day is made. */
+async function beforeStart(change: () => Promise<unknown>, run: () => Promise<unknown>) {
+  const real = prisma.machine.findFirst.bind(prisma.machine)
+  const spy = vi.spyOn(prisma.machine, 'findFirst').mockImplementationOnce(((args: never) => (async () => { const found = await real(args); await change(); return found })()) as never)
+  try { return await run() } finally { spy.mockRestore() }
+}
+
+it('makes no start day for a choice turned off meanwhile', async () => {
+  const who = await account()
+  expect(await beforeStart(() => product.setProductUsageChoice(who.id, false), () => send(who, []))).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', enabled: false, revision: 1 })
+  expect(await prisma.productUsagePreference.findUnique({ where: { userId: who.id } })).toMatchObject({ enabled: false, accountUsageFrom: null })
+})
+
+it('a removed account keeps no choice, and a send under way makes it none', async () => {
+  const { userService } = await import('../src/services/UserService.js')
+  const choice = (who: { id: string }) => prisma.productUsagePreference.findUnique({ where: { userId: who.id } })
+  const chosen = await account(5)
+  await userService.remove(chosen.id)
+  expect(await choice(chosen)).toBeNull()
+  const before = await account()
+  expect(await beforeStart(() => userService.remove(before.id), () => send(before, []))).toMatchObject({ accepted: false })
+  expect(await choice(before)).toBeNull()
+  // Removed after the start day's transaction looked, and before it was saved.
+  const amid = await account(), real = prisma.$transaction.bind(prisma)
+  const spy = vi.spyOn(prisma, '$transaction').mockImplementationOnce(((save: (tx: never) => Promise<unknown>) =>
+    real(async tx => { const made = await save(tx as never); await userService.remove(amid.id); return made })) as never)
+  expect(await send(amid, [])).toMatchObject({ accepted: false })
+  spy.mockRestore()
+  expect(await choice(amid)).toBeNull()
+})
+
+it('two first sends of a day at once are both kept: the one that lost the row runs again', async () => {
+  const who = await account(5), real = prisma.$runCommandRaw.bind(prisma)
+  let lost = 0
+  const spy = vi.spyOn(prisma, '$runCommandRaw').mockImplementation(((command: Record<string, unknown>) => (async () =>
+    command.update === 'account_usage_days' && !lost++ ? { ok: 1, writeErrors: [{ code: 11000 }] } : real(command as never))()) as never)
+  expect(await send(who, [aDay(0)])).toMatchObject({ accepted: true, taken: [day(0)] })
+  spy.mockRestore()
+  expect(lost).toBe(2)
+  expect(await left(who.id)).toEqual([1, 1])
 })
 
 /** Runs [change] after the days are written and before the choice is read again. */

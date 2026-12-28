@@ -127,7 +127,7 @@ function withoutUnknownCounters(body: unknown, allowed: Set<string>): { body: un
 
 export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   // Exhaustion loses measurement only; it never shares a gate with sign-in or product traffic.
-  const setupBudget = writeBudget(120, 4), hubBudget = writeBudget(240, 4), daysBudget = writeBudget(600, 8)
+  const setupBudget = writeBudget(120, 4), hubBudget = writeBudget(240, 4), daysBudget = writeBudget(600, 8), ownDaysBudget = writeBudget(240, 4)
   // What a computer asks before it counts or sends by account: `accountUsage` only while the backend's switch is on.
   const settings = <T extends object>(choice: T) => ({ ...choice, ...env.ACCOUNT_USAGE_ON ? { accountUsage: true } : {} })
   // Parser errors can contain a piece of malformed JSON. Keep this plugin's errors out of the
@@ -196,7 +196,8 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/product-usage/days', async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
     if (!(await ownDaysLimiter.allows(req.user.sub))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
-    return sendSuccess(reply, await accountUsageOf(req.user.sub))
+    const userId = req.user.sub, own = await ownDaysBudget(() => accountUsageOf(userId))
+    return own === 'busy' ? sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY') : sendSuccess(reply, own)
   })
   app.post('/api/product-usage/feedback', { bodyLimit: 256 }, async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)

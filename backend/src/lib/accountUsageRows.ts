@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client'
-import type { AccountUsageDay } from '../types/dialUsage.js'
+import { ACCOUNT_USAGE_DIALS_MAX, ACCOUNT_USAGE_PAIRS_MAX, type AccountUsageDay } from '../types/dialUsage.js'
 import { logger } from '../utils/logger.js'
 import { ensureIndex } from './db/indexes.js'
 import { prisma } from './prisma.js'
@@ -37,10 +37,14 @@ export async function deleteAccountUsage(userId: string, before?: Date): Promise
   return gone[0].count + gone[1].count
 }
 
-/** Once the account itself is deleted, never before or with it: a send under way sees it gone, or has ended and is removed here.
+/** The rows and the choice, once the account itself is deleted, never before or with it: a send under way sees it gone, or has ended
+ *  and is removed here.
  *  A failure does not undo the account's deletion; the daily pass removes what is left. */
 export async function deleteGoneAccountUsage(userId: string): Promise<void> {
-  try { await deleteAccountUsage(userId) } catch {
+  try {
+    await prisma.productUsagePreference.deleteMany({ where: { userId } })
+    await deleteAccountUsage(userId)
+  } catch {
     logger.error('[account-usage] rows of a deleted account were not removed; the daily pass removes them (lib/accountUsageSweep.ts)')
   }
 }
@@ -56,6 +60,34 @@ export const agentPairs = (agents: AccountUsageDay['agents']): Array<[string, nu
   Object.entries(agents).flatMap(([engine, apps]) => Object.entries(apps).map(([app, n]): [string, number] => [`${engine}.${app}`, n]))
 
 const larger = (field: string, value: number) => ({ $max: [`$${field}`, value] })
+
+const missing = (field: string) => ({ $eq: [{ $type: field }, 'missing'] })
+const size = (value: unknown) => ({ $size: { $objectToArray: value } })
+/** A row's limits, held as it is written: sends at the same moment each read a row with room. What the row has counts on. */
+const withDial = (id: string, { board, firmware, counts }: AccountUsageDay['dials'][string]) => ({ $set: { dials: { $cond: [
+  { $and: [missing(`$dials.${id}`), { $gte: [size('$dials'), ACCOUNT_USAGE_DIALS_MAX] }] }, '$dials',
+  { $mergeObjects: ['$dials', { [id]: { $mergeObjects: [`$dials.${id}`, { board, firmware,
+    ...Object.fromEntries(Object.entries(counts).map(([name, n]) => [name, larger(`dials.${id}.${name}`, n)])) }] } }] },
+] } } })
+const withPair = (engine: string, app: string, n: number) => ({ $set: { agents: { $cond: [
+  { $and: [missing(`$agents.${engine}.${app}`),
+    { $gte: [{ $sum: { $map: { input: { $objectToArray: '$agents' }, in: size('$$this.v') } } }, ACCOUNT_USAGE_PAIRS_MAX] }] }, '$agents',
+  { $mergeObjects: ['$agents', { [engine]: { $mergeObjects: [`$agents.${engine}`, { [app]: larger(`agents.${engine}.${app}`, n) }] } }] },
+] } } })
+
+/** Holds an account to [most] rows and [most] records after a write that may have passed them: the first made stay, whichever send
+ *  asks, so the last of several at once leaves no more. */
+export async function trimAccountUsage(userId: string, most: { days?: number; dials?: number }): Promise<void> {
+  const past = { where: { userId }, orderBy: { id: 'asc' as const }, select: { id: true } }
+  if (most.days !== undefined) {
+    const ids = (await prisma.accountUsageDay.findMany({ ...past, skip: most.days })).map(({ id }) => id)
+    if (ids.length) await prisma.accountUsageDay.deleteMany({ where: { userId, id: { in: ids } } })
+  }
+  if (most.dials !== undefined) {
+    const ids = (await prisma.accountUsageDial.findMany({ ...past, skip: most.dials })).map(({ id }) => id)
+    if (ids.length) await prisma.accountUsageDial.deleteMany({ where: { userId, id: { in: ids } } })
+  }
+}
 
 /** Writes [days] of one computer, each number the larger of the stored one and its own: a day sent twice or out of order changes
  *  nothing. The dials' records go first. */
@@ -77,12 +109,11 @@ export async function writeAccountDays(userId: string, computer: string, days: A
       { $set: { dials: { $ifNull: ['$dials', {}] }, agents: { $ifNull: ['$agents', {}] } } },
       { $set: {
         system, cli, turns: larger('turns', turns),
-        ...Object.fromEntries(agentPairs(agents).map(([pair, n]) => [`agents.${pair}`, larger(`agents.${pair}`, n)])),
-        ...Object.fromEntries(Object.entries(dials).flatMap(([id, dial]) => [
-          [`dials.${id}.board`, dial.board], [`dials.${id}.firmware`, dial.firmware],
-          ...Object.entries(dial.counts).map(([name, n]) => [`dials.${id}.${name}`, larger(`dials.${id}.${name}`, n)])])),
         expiresAt: { $add: [{ $ifNull: ['$expiresAt', date(at + ROW_DAYS * DAY + spread())] }, inTime] },
-      } }] }
+      } },
+      ...Object.entries(dials).map(([id, dial]) => withDial(id, dial)),
+      ...Object.entries(agents).flatMap(([engine, apps]) => Object.entries(apps).map(([app, n]) => withPair(engine, app, n))),
+    ] }
   })
   if (dials.length) await update('account_usage_dials', dials)
   if (rows.length) await update('account_usage_days', rows)

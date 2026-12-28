@@ -105,6 +105,18 @@ it('one account asking too often is sent back alone', async () => {
   }
 })
 
+it('answers few people their rows at the same moment, and the others a little later', async () => {
+  const ends: Array<() => void> = []
+  methods.accountUsageOf.mockImplementation(() => new Promise(resolve => ends.push(() => resolve({ days: [], dials: [], more: false }))))
+  const ask = () => app.inject({ method: 'GET', url: '/api/product-usage/days', headers: { authorization: 'fixture' } })
+  const waiting = Array.from({ length: 4 }, ask)
+  await vi.waitFor(() => expect(ends).toHaveLength(4))
+  const late = await ask()
+  expect([late.statusCode, Number(late.headers['retry-after']) > 0]).toEqual([429, true])
+  for (const end of ends) end()
+  expect((await Promise.all(waiting)).map(({ statusCode }) => statusCode)).toEqual([200, 200, 200, 200])
+})
+
 it('answers a person their own rows alone', async () => {
   methods.accountUsageOf.mockResolvedValue({ days: [], dials: [] })
   expect((await app.inject({ url: '/api/product-usage/days' })).statusCode).toBe(401)
