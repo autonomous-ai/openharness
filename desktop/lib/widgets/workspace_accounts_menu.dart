@@ -15,7 +15,8 @@ import 'pane_menu.dart';
 import 'workspace_subscription_usage.dart';
 
 /// What a click on the status bar's subscriptions opens: this computer's accounts with what is used of each, a pick for
-/// new agents, and a sign-in to those that only other computers have. Where there is no list of accounts, what its subscriptions have used.
+/// new agents, and a sign-in to those that only other computers have, with what is used of each there. Where there is no
+/// list of accounts, what its subscriptions have used.
 class WorkspaceAccountsMenu extends StatefulWidget {
   const WorkspaceAccountsMenu({
     super.key,
@@ -123,7 +124,8 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
           computer,
           engine,
           account,
-          usageLine(account, widget.accounts.usageOf(account), now),
+          _signedOutHere(engine.engine, account, now) ??
+              usageLine(account, widget.accounts.usageOf(account), now),
         ),
       ),
       if (engine.moving case final moving? when moving.to == account.id)
@@ -153,6 +155,10 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
         child: PaneMenuRow(
           selected: false,
           title: signInOnLine(account, computer.name),
+          subtitle: switch (_elsewhere(engine.engine, account.key)) {
+            final joined? => usageLine(joined.account, joined.usage, now),
+            null => null,
+          },
         ),
       ),
     if (_refused case (final of, final error) when of == engine.engine)
@@ -172,6 +178,44 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
         ),
       ),
   ];
+
+  /// The account [key] of [engine] as the person's other computers have it, with its newest reading.
+  JoinedAccount? _elsewhere(AccountEngine engine, String key) => [
+    for (final each in widget.accounts.everywhere ?? const <JoinedEngine>[])
+      if (each.engine == engine)
+        for (final group in each.accounts) ...group,
+  ].where((each) => each.account.key == key).firstOrNull;
+
+  /// For [account], signed out here but in on another of the person's computers, where it is and the footer's figure of it,
+  /// with no reset, so that it fits one line. Null for any other, and for the one new agents use here, which has no figure.
+  String? _signedOutHere(
+    AccountEngine engine,
+    EngineAccount account,
+    DateTime now,
+  ) {
+    if (account.state != AccountState.signedOut || account.inUse) return null;
+    final key = account.key;
+    final joined = key == null ? null : _elsewhere(engine, key);
+    // Its figure is from where it is signed in, as the footer has it.
+    if (joined == null || joined.account.state != AccountState.signedIn) {
+      return null;
+    }
+    final figure = WorkspaceSubscriptionAccount.of(
+      joined.account,
+      id: account.id,
+      name: joined.name,
+      about: const [],
+      usageOf: (_) => joined.usage,
+      now: now,
+    ).figure;
+    return [
+      'Signed out here',
+      if (WorkspaceSubscriptionAccount.isPercent(figure))
+        '$figure used'
+      else if (figure == kLimitedFigure)
+        figure,
+    ].join(' · ');
+  }
 
   Widget _account(
     AccountsComputer computer,
