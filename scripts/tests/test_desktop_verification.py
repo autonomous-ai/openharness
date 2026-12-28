@@ -203,21 +203,11 @@ class DesktopVerificationTests(unittest.TestCase):
 
     # The installer's version is read from the installer (#6365).
     def installer(self, payload, **entry):
-        """The installer's result when its address serves payload, and the others as they were."""
-        served = verify.download
-        def download(item, timeout, kept=None):
-            if not item["url"].endswith(INSTALLER):
-                return served(item, timeout) if kept is None else served(item, timeout, kept)
-            if kept is not None:
-                kept.extend(payload)
-            return len(payload), hashlib.sha256(payload), hashlib.blake2b(payload)
-        self.manifest[INSTALLER].update(size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
-        self.manifest[INSTALLER].pop("built", None)
-        self.manifest[INSTALLER].update(entry)
-        with patch.object(verify, "download", side_effect=download):
-            receipt = self.run_verification()
-        self.assertEqual([item["key"] for item in receipt["artifacts"] if item["status"] != "passed" and item["key"] != INSTALLER], [])
-        return next(item for item in receipt["artifacts"] if item["key"] == INSTALLER)
+        """What the check says of an installer whose address serves payload."""
+        self.payload = payload
+        entry = dict(version="1.2.3", url=f"{self.base}/{INSTALLER}", size=len(payload),
+                     sha256=hashlib.sha256(payload).hexdigest(), **entry)
+        return verify.verify_artifact((INSTALLER, entry), 5)
 
     def test_the_installer_says_the_release_that_built_it(self):
         # A new one, one kept from an earlier release, and an entry from before `built`, built by its own version.

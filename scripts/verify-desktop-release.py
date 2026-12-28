@@ -7,7 +7,8 @@ deadline (a socket idle timeout alone does not bound a slow transfer).
 Only reads public endpoints; never publishes or changes a manifest.
 
 With --signed, checks Linux AppImages on disk against their Tauri signatures (<AppImage>.sig) and the key Harness
-Device pins, before they are uploaded; it writes no receipt.
+Device pins, before they are uploaded; it writes no receipt. With --installer, checks that a Tim-install.exe on disk
+says that version built it.
 """
 import argparse
 import base64
@@ -309,6 +310,16 @@ def check_signed(version, paths):
     return 1 if failed else 0
 
 
+def check_installer_file(built, path):
+    try:
+        check_installer_version(path.read_bytes(), built)
+    except ValueError as error:
+        print(f"error: {path.name}: {error}", file=sys.stderr)
+        return 1
+    print(f"{path.name}: built by {built}")
+    return 0
+
+
 def verify(version, manifest_url=MANIFEST, jobs=3, timeout=90, public_key=None):
     started = time.monotonic()
     receipt = dict(version=version, manifest_url=manifest_url, started_at=utc_now(),
@@ -335,7 +346,10 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, choices=range(1, len(KEYS) + 1), default=3)
     parser.add_argument("--timeout", type=int, choices=range(1, 301), default=90, metavar="SECONDS")
     parser.add_argument("--signed", nargs="+", type=Path, metavar="PATH")
+    parser.add_argument("--installer", type=Path, metavar="PATH")
     args = parser.parse_args(argv)
+    if args.installer:
+        return check_installer_file(args.version, args.installer)
     if args.signed:
         if any(path.name not in SIGNED.values() for path in args.signed):
             parser.error(f"--signed takes {', '.join(SIGNED.values())}")
