@@ -1044,14 +1044,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
     { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
-  /** One tap on a row: go, wait, dismiss, go back, cancel, close, or Now, which stops the turn a switch waits for and [mayEnd] of its
+  /** One tap on a row: go, wait, dismiss, go back, cancel, dismissLeft, or Now, which stops the turn a switch waits for and [mayEnd] of its
    *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
    *  the account its button named, which it goes to or nowhere. [menu]: the rows of Claude Code's own menu at that limit, where
    *  the person saw it open as they chose to wait. */
   async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [] }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(agentId) || !isCount(mayEnd)) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
-    if (action === 'close') return switcher.closeLeft(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
+    if (action === 'dismissLeft') return switcher.dismissLeft(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (action === 'now') {
       if (running.get(agentId)?.guest) return { error: 'NOT_YOURS' }
       return await switcher.hurry(agentId, mayEnd) === 'ok' ? { ok: true } : { error: 'NOT_FOUND' }

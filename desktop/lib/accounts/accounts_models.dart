@@ -210,8 +210,8 @@ class AgentAccountState {
 
 /// What a person can answer about an agent's account. [go]: switch it. [wait]: at its limit, in Claude Code's own menu as
 /// well. [dismiss]: the line alone goes. [cancel]: not the switch that waits, or the line of one that was not made is read.
-/// [now]: the switch that waits stops the agent's turn and is made at once. [close]: the commands a Now left are read.
-enum SwitchTap { go, wait, dismiss, back, cancel, now, close }
+/// [now]: the switch that waits stops the agent's turn and is made at once. [dismissLeft]: the commands a Now left are read.
+enum SwitchTap { go, wait, dismiss, back, cancel, now, dismissLeft }
 
 /// What an agent's pane shows its owner of the account, as `AccountsController.choice` has it now.
 class AccountChoice {

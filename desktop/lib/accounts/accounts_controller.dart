@@ -931,7 +931,7 @@ class AccountsController extends ChangeNotifier {
     final stop = state.stop;
     final answer = await _switch(id, {
       ...switch (tap) {
-        SwitchTap.cancel || SwitchTap.close => {'action': tap.name},
+        SwitchTap.cancel || SwitchTap.dismissLeft => {'action': tap.name},
         // The commands its button named as it was pressed: where more run by then, nothing stops, and it says the new count.
         SwitchTap.now => {'action': 'now', 'mayEnd': mayEnd ?? state.mayEnd},
         SwitchTap.go when stop == null => {'to': to ?? state.to},
@@ -1045,7 +1045,7 @@ class AccountsController extends ChangeNotifier {
           ..isOver =
               error == 'STALE_STOP' ||
               // Gone there already, or its Harness is from before #6380: it was only to be read.
-              action == 'close' &&
+              action == 'dismissLeft' &&
                   (error == 'NOT_FOUND' || error == 'INVALID_REQUEST');
         _changed();
       }

@@ -438,7 +438,7 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
 
 /// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
 /// anywhere else. The second also takes a line away that is about none.
-const kWait = 'Wait', kNotNow = 'Not now', kCloseLine = 'Close';
+const kWait = 'Wait', kNotNow = 'Not now';
 
 /// What the agent at work is told to do, by the switch and by Remove alike: one line for one state (#6005). Another try
 /// at once would only be refused again.

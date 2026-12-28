@@ -932,7 +932,7 @@ class AccountsController extends ChangeNotifier {
       if (stop != null &&
           tap != SwitchTap.cancel &&
           tap != SwitchTap.now &&
-          tap != SwitchTap.close)
+          tap != SwitchTap.dismissLeft)
         'stop': stop,
       // At no limit a switch names its account alone.
       if (stop != null || goesTo == null)
@@ -953,7 +953,7 @@ class AccountsController extends ChangeNotifier {
       ..isOver =
           error == 'STALE_STOP' ||
           // Gone there already, or its Harness is from before #6380: it was only to be read.
-          tap == SwitchTap.close &&
+          tap == SwitchTap.dismissLeft &&
               (error == 'NOT_FOUND' || error == 'INVALID_REQUEST');
     // Another account is offered by now: the agent's own frame says which.
     if (!agent.held && error != 'STALE_STOP' && error != 'STALE_OFFER') {
