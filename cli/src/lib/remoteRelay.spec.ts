@@ -1088,8 +1088,8 @@ describe('RemoteRelayPool keeps background (isolated) clients cheap', () => {
       await pool.acquireIsolated('m1', 'env', select, sink(), busy)
       const [background] = [...(pool as unknown as { busyIsolated: Map<string, Set<{ denied(id: string): void }>> }).busyIsolated.get('m1')!]
       background.denied('m1')
-      expect(shared.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
-      expect(busy.mock.calls).toEqual([[4404, 'NO_PEER_LINK']])
+      expect(shared.mock.calls).toEqual([[4404, 'E2E_DENIED']])
+      expect(busy.mock.calls).toEqual([[4404, 'E2E_DENIED']])
 
       // Nor does the window's outlive the backend's word that the machine was deleted.
       pub = 'old'
@@ -1566,7 +1566,7 @@ describe('RemoteRelayPool when a machine denies this one', () => {
   // unreadable during the dial (an older build writing it in place) is said, and the dial answers as for any denial.
   it('a pin that cannot be dropped is said, and the relay goes on', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await expect(deniedDial(pinned(), { onHello: () => writeFileSync(pins, torn) })).rejects.toThrow('NO_PEER_LINK')
+    await expect(deniedDial(pinned(), { onHello: () => writeFileSync(pins, torn) })).rejects.toThrow('E2E_DENIED')
     expect(warn).toHaveBeenCalledWith('[relay] could not drop the pin of a machine that denied this one: StateFileUnreadable')
     expect(readFileSync(pins, 'utf8')).toBe(torn)
   })
@@ -1576,7 +1576,7 @@ describe('RemoteRelayPool when a machine denies this one', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const peers = pinned()
     vi.spyOn(peers, 'unlink').mockImplementation(() => { throw Object.assign(new Error(`EACCES: permission denied, open '${pins}'`), { code: 'EACCES' }) })
-    await expect(deniedDial(peers)).rejects.toThrow('NO_PEER_LINK')
+    await expect(deniedDial(peers)).rejects.toThrow('E2E_DENIED')
     expect(warn).toHaveBeenCalledWith('[relay] could not drop the pin of a machine that denied this one: EACCES')
   })
 
@@ -1585,7 +1585,7 @@ describe('RemoteRelayPool when a machine denies this one', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const peers = pinned()
     const expectsTrust = (): boolean => { throw new StateFileUnreadable('devlog.json', 'not valid JSON') }
-    await expect(deniedDial(peers, { expectsTrust })).rejects.toThrow('NO_PEER_LINK')
+    await expect(deniedDial(peers, { expectsTrust })).rejects.toThrow('E2E_DENIED')
     expect(peers.get(machineId)).toBeNull()
     expect(warn).toHaveBeenCalledWith('[relay] could not tell whether a machine that denied this one will trust it: StateFileUnreadable')
   })

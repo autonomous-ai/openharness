@@ -7,8 +7,11 @@
 #   <folder> holds Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe.
 # Environment, from release-desktop.yml's version job: ARTIFACT_PREFIX (harness/desktop/<version>, a candidate's
 # prefix, or the disposable promotion check's), SCRATCH_PREFIX (harness/desktop/.ci/<run>-<attempt>),
-# CDN_ASSET_BASE_URL and GCS_BUCKET. From its windows-installer job, when Tim-install.exe is the last release's (#6348):
-# INSTALLER_BUILT, the release that built it, and INSTALLER_SHA256, the sha-256 it was checked with.
+# CDN_ASSET_BASE_URL and GCS_BUCKET. SIGN_RESULT, the sign-windows job's result, and FILES_SHA256: the upload takes only
+# the files the signing job recorded, `<name>=<sha-256>` for the three in the order above with one space between, a
+# kept Tim-install.exe's from the windows-installer job (#6363). A dot follows each character of a sum: GitHub may drop
+# an output that contains a masked value. The line may be empty only when sign-windows was `skipped`.
+# INSTALLER_KEPT, `true` when Tim-install.exe is the last release's (#6348), and then INSTALLER_BUILT, who built it.
 set -euo pipefail
 set +x
 
@@ -23,8 +26,10 @@ GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 ARTIFACT_PREFIX="${ARTIFACT_PREFIX:-harness/desktop/$VERSION}"
 SCRATCH_PREFIX="${SCRATCH_PREFIX:-}"
+SIGN_RESULT="${SIGN_RESULT:-}"
+INSTALLER_KEPT="${INSTALLER_KEPT:-}"
 INSTALLER_BUILT="${INSTALLER_BUILT:-}"
-INSTALLER_SHA256="${INSTALLER_SHA256:-}"
+FILES_SHA256="${FILES_SHA256:-}"
 if [[ ! "$GCS_BUCKET" =~ ^[a-z0-9][a-z0-9._-]*[a-z0-9]$ ]]; then
   echo "error: GCS_BUCKET must be a bucket name without a path; nothing was uploaded." >&2
   exit 2
@@ -38,9 +43,33 @@ if [[ ! "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/[1-9][0-9]*-[1-9][0-9]*$ ]]; 
   echo "error: SCRATCH_PREFIX '$SCRATCH_PREFIX' is not harness/desktop/.ci/<run>-<attempt>; nothing was uploaded." >&2
   exit 2
 fi
-if [ -n "$INSTALLER_BUILT$INSTALLER_SHA256" ] &&
-  [[ ! "$INSTALLER_BUILT $INSTALLER_SHA256" =~ ^[0-9]+\.[0-9]+\.[0-9]+\ [0-9a-f]{64}$ ]]; then
-  echo "error: a kept Tim-install.exe needs INSTALLER_BUILT (X.Y.Z) and INSTALLER_SHA256 (64 hex); nothing was uploaded." >&2
+if [[ ! "$SIGN_RESULT" =~ ^(success|skipped)$ ]]; then
+  echo "error: SIGN_RESULT '$SIGN_RESULT' is not success or skipped; nothing was uploaded." >&2
+  exit 2
+fi
+# The signing job cannot run again: it signed its own input, and cleanup has taken the other platforms' parts away.
+if [ "$SIGN_RESULT" = success ] || [ "$INSTALLER_KEPT" = true ]; then
+  for name in Tim-windows-x64.zip Tim-windows-arm64.zip Tim-install.exe; do
+    if [[ " $FILES_SHA256" != *" $name="[!\ ]* ]]; then
+      job=sign-windows
+      [ "$name $INSTALLER_KEPT" != "Tim-install.exe true" ] || job=windows-installer
+      echo "error: $job handed on no sha256 of $name; nothing was uploaded: start a new run;" \
+        "a release goes out as the next version." >&2
+      exit 2
+    fi
+  done
+fi
+SUM='([0-9a-f]\.){64}'
+if [ -n "$FILES_SHA256" ] &&
+  [[ ! "$FILES_SHA256" =~ ^Tim-windows-x64\.zip=$SUM\ Tim-windows-arm64\.zip=$SUM\ Tim-install\.exe=$SUM$ ]]; then
+  echo "error: FILES_SHA256 '$FILES_SHA256' does not name Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe" \
+    "in this order, once each, as <name>=<64 lower-case hex, a dot after each>; nothing was uploaded." >&2
+  exit 2
+fi
+BUILT='^$'
+[ "$INSTALLER_KEPT" != true ] || BUILT='^[0-9]+\.[0-9]+\.[0-9]+$'
+if [[ ! "$INSTALLER_BUILT" =~ $BUILT ]]; then
+  echo "error: INSTALLER_BUILT '$INSTALLER_BUILT' must be X.Y.Z for a kept Tim-install.exe and empty for a new one; nothing was uploaded." >&2
   exit 2
 fi
 for tool in gcloud python3; do
@@ -69,19 +98,24 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/parts"
 python3 -I - "$WORK/parts" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "${INSTALLER_BUILT:-$VERSION}" \
-  "$INSTALLER_SHA256" "${FILES[@]}" <<'PY'
+  "$FILES_SHA256" "${FILES[@]}" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
 
-work, version, base, built, kept, *paths = sys.argv[1:]
+work, version, base, built, recorded, *paths = sys.argv[1:]
 files = {pathlib.Path(path).name: pathlib.Path(path) for path in paths}
+recorded = {name: dotted.replace(".", "") for name, dotted in (item.split("=") for item in recorded.split())}
 
 
 def entry(name):
     data = files[name].read_bytes()
-    return dict(version=version, url=f"{base}/{name}", sha256=hashlib.sha256(data).hexdigest(), size=len(data))
+    sha256 = hashlib.sha256(data).hexdigest()
+    # Before any upload: every file is the one that was recorded, or nothing goes up.
+    if recorded and sha256 != recorded[name]:
+        sys.exit(f"error: {name} has sha256 {sha256}, not the recorded {recorded[name]}; nothing was uploaded.")
+    return dict(version=version, url=f"{base}/{name}", sha256=sha256, size=len(data))
 
 
 # publish-desktop-manifest.py's PARTS: the installer goes with x64, one x64 program for every PC.
@@ -92,10 +126,6 @@ parts = {
 for name, keys in parts.items():
     part = {key: entry(file) for key, file in keys.items()}
     if installer := part.get("tim-windows-installer"):
-        # Before any upload: a kept file is the one that was checked, or nothing goes up.
-        if kept and installer["sha256"] != kept:
-            sys.exit(f"error: Tim-install.exe has sha256 {installer['sha256']}, not the {kept} it was checked with; "
-                     "nothing was uploaded.")
         installer["built"] = built
     (pathlib.Path(work) / name).write_text(json.dumps(part, indent=2) + "\n")
 PY

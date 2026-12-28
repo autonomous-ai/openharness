@@ -43,7 +43,8 @@ def expression(text, values):
         part = re.sub(r"\b(?:github|inputs|needs|vars)(?:\.[\w-]+)+", lambda name: f"values.get({name[0]!r})", parts[index])
         parts[index] = re.sub(r"!(?!=)", " not ", part).replace("&&", " and ").replace("||", " or ")
     return eval("".join(parts).strip(), {"values": values, "always": lambda: True, "cancelled": lambda: False,
-                                         "startsWith": lambda text, start: (text or "").startswith(start)})
+                                         "startsWith": lambda text, start: (text or "").startswith(start),
+                                         "format": lambda text, *args: text.format(*args)})
 
 
 def needed(job):
@@ -280,13 +281,62 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn("windows-installer", needs(sign))
         self.assertNotIn("kept-windows-installer", sign)
         moves = [line.strip() for line in sign.splitlines() if "Tim-install.exe" in line]
-        self.assertEqual(len(moves), 2)
-        for move in moves:
-            self.assertRegex(move, r"^if \(\$env:INSTALLER_KEPT -ne 'true'\) \{ Move-Item .+ \}$")
+        # Moved in, moved back, and recorded.
+        self.assertEqual(len(moves), 3)
+        for move, does in zip(moves, (r"Move-Item", r"Move-Item", r"\$files \+=")):
+            self.assertRegex(move, rf"^if \(\$env:INSTALLER_KEPT -ne 'true'\) \{{ {does} .+ \}}$")
         for index in (index for index, step in enumerate(steps(sign)) if "Tim-install.exe" in step):
             self.assertIn("INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}\n", steps(sign)[index])
 
-    def test_upload_windows_takes_the_checked_file_and_its_sha256(self):
+    # The upload takes only the files the signing job recorded (#6363).
+    def test_sign_windows_records_its_files_after_its_last_change_to_them(self):
+        job = self.job("sign-windows")
+        listed = steps(job)
+        output = re.search(r"(?m)^    outputs:\n      signed: \$\{\{ steps\.([\w-]+)\.outputs\.signed \}\}\n    \S", header(job))
+        self.assertIsNotNone(output, "sign-windows has no output `signed`, or another one beside it")
+        write = self.step(job, f"id: {output[1]}\n")
+        self.assertTrue(listed[write].startswith("name: Write the signed zips\n"), listed[write])
+        self.assertEqual([index for index, step in enumerate(listed) if "GITHUB_OUTPUT" in step], [write])
+        # Within the step: the zips are closed and the installer is moved back, then each is read, then said.
+        order = [listed[write].rindex(text) for text in ("$archive.Dispose()", "Move-Item ", "$files = ", "$files += ",
+                                                         "Get-FileHash ", "GITHUB_OUTPUT")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("        shell: pwsh", header(job))
+        self.assertIn("$files = @('desktop-windows-x64/Tim-windows-x64.zip', 'desktop-windows-arm64/Tim-windows-arm64.zip')\n",
+                      listed[write])
+        self.assertIn("$files += 'desktop-windows-x64/Tim-install.exe' }\n", listed[write])
+        # A dot after each character of a sum, the one form upload-desktop-windows.sh reads.
+        self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", listed[write])
+        # After it only the hand-over, which changes no file.
+        self.assertEqual(len(listed[write + 1:]), 2)
+        for step in listed[write + 1:]:
+            self.assertTrue(step.startswith("uses: actions/upload-artifact@"), step)
+
+    def test_upload_windows_passes_on_what_each_job_recorded(self):
+        job = self.job("upload-windows")
+        upload = steps(job)[self.step(job, 'upload-desktop-windows.sh "$VERSION"')]
+        line = re.search(r"(?m)^          FILES_SHA256: (.+)$", upload)
+        self.assertIsNotNone(line, "the upload gets no FILES_SHA256")
+
+        def passed(keep, signed="", sha256=""):
+            values = {"needs.sign-windows.outputs.signed": signed, "needs.windows-installer.outputs.keep": keep,
+                      "needs.windows-installer.outputs.sha256": sha256}
+            return re.sub(r"\$\{\{(.+?)\}\}", lambda part: expression(part[1], values), line[1])
+
+        zips = f"Tim-windows-x64.zip={'a' * 64} Tim-windows-arm64.zip={'b' * 64}"
+        new = f"{zips} Tim-install.exe={'c' * 64}"
+        self.assertEqual(passed("false", signed=new), new)
+        self.assertEqual(passed("true", signed=zips, sha256="d" * 64), f"{zips} Tim-install.exe={'d' * 64}")
+        # windows-installer's sha256 counts only for an installer it keeps.
+        self.assertEqual(passed("false", signed=new, sha256="d" * 64), new)
+        # Signing off: nothing was signed, and nothing is kept.
+        self.assertEqual(passed("false"), "")
+        # Whether the line may be empty comes from the job that writes it.
+        self.assertIn("          SIGN_RESULT: ${{ needs.sign-windows.result }}\n", upload)
+        self.assertNotIn("WINDOWS_SIGNING", upload)
+        self.assertNotIn("${{", upload.split("        run: ", 1)[1])
+
+    def test_upload_windows_takes_the_kept_file_and_the_release_that_built_it(self):
         job = self.job("upload-windows")
         self.assertIn("windows-installer", needs(job))
         kept = self.step(job, "name: kept-windows-installer\n")
@@ -295,8 +345,10 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         upload = self.step(job, 'upload-desktop-windows.sh "$VERSION"')
         self.assertLess(self.step(job, "pattern: desktop-windows-*"), kept)
         self.assertLess(kept, upload)
-        for name in ("built", "sha256"):
-            self.assertIn(f"INSTALLER_{name.upper()}: ${{{{ needs.windows-installer.outputs.{name} }}}}\n", steps(job)[upload])
+        for name, output in (("KEPT", "keep"), ("BUILT", "built")):
+            self.assertIn(f"INSTALLER_{name}: ${{{{ needs.windows-installer.outputs.{output} }}}}\n", steps(job)[upload])
+        # FILES_SHA256 says every file's hash, the kept one's too.
+        self.assertNotIn("INSTALLER_SHA256", job)
 
     def test_the_installers_build_step_stays_as_it_was_for_the_last_file(self):
         # The step is no file of installer/, so windows-installer does not see it change.

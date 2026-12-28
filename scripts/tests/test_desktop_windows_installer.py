@@ -454,7 +454,9 @@ class RunnerTests(Release):
     def test_a_kept_file_its_outputs_and_one_line_of_summary(self):
         self.assertEqual(self.main(), 0)
         sha256 = hashlib.sha256(LAST).hexdigest()
-        self.assertEqual(self.outputs(), {"keep": "true", "built": "1.5.1", "sha256": sha256})
+        # The sum as sign-windows writes its own, with a dot after each character: the upload reads one form.
+        dotted = "".join(f"{character}." for character in sha256)
+        self.assertEqual(self.outputs(), {"keep": "true", "built": "1.5.1", "sha256": dotted})
         self.assertEqual(self.kept.read_bytes(), LAST)
         summary = (self.store / "summary").read_text()
         self.assertEqual(summary.count("\n"), 1)

@@ -114,6 +114,8 @@ export function runGatewayService(options: GatewayServiceOptions): ServiceProces
       account: (payload.account as GatewayAccount | null) ?? { machineId: null, signIn: null },
       // Only the core can ask for the Wi-Fi device's process (core/gatewayLink.ts `wifi_serving`).
       wifiServing: async () => (await core?.query('wifi_serving').catch(() => null))?.serving === true,
+      // The core says `start` to a link that comes back: the gateway is built afresh, with the key now on disk.
+      startAgain: () => service.reconnect?.(),
     })
     running = started
     started.port.keepFiles(drops)

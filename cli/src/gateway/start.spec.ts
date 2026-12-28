@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DevLogMember } from '../lib/e2ee/deviceLog.js'
 import type { DeviceRemovalNotice } from '../lib/e2ee/deviceLogSyncer.js'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import type { GatewayEvents } from '../core/api.js'
@@ -9,7 +9,7 @@ import { emptyDevLogState } from '../lib/e2ee/deviceLog.js'
 import { DeviceLogStore } from '../lib/e2ee/deviceLogStore.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { E2eeStore } from '../lib/e2ee/store.js'
-import { accountTrustSwitcher, accountVault, announceNewDevice, markDevicesSeen, postDeviceAck, reportRemovedDevice, signDropped, startGateway } from './start.js'
+import { accountTrustSwitcher, accountVault, announceNewDevice, markDevicesSeen, postDeviceAck, reportRemovedDevice, signDropped, startGateway, type GatewayHost } from './start.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import { openVault, sealVault } from '../lib/e2ee/connectorVault.js'
 
@@ -235,9 +235,9 @@ describe('the trust group as the gateway starts', () => {
   const key = (n: number) => Buffer.alloc(32, n).toString('base64')
   const id = (n: number) => String(n).repeat(32)
   const machine = (n: number) => ({ pub: key(n), kind: 'machine', machineId: id(n), label: `box ${n}`, at: n })
-  const start = (signedIn: boolean, heard: Partial<GatewayEvents> = {}) => startGateway({
+  const start = (signedIn: boolean, heard: Partial<GatewayEvents> = {}, over: Partial<GatewayHost> = {}) => startGateway({
     events: new Proxy(heard, { get: (own, name) => own[name as keyof GatewayEvents] ?? (() => undefined) }) as GatewayEvents, tokens: { accessToken: async () => { throw new Error('offline') } },
-    machineId: id(1), computerId: id(1), autonomousEnv: 'test', signedIn, machineName: 'here', hostname: 'here', account: { machineId: signedIn ? id(1) : null } as never,
+    machineId: id(1), computerId: id(1), autonomousEnv: 'test', signedIn, machineName: 'here', hostname: 'here', account: { machineId: signedIn ? id(1) : null } as never, ...over,
   })
   const trusted = () => { const store = new E2eeStore(); store.init(); return [2, 3].filter((n) => store.isPaired(key(n)) || new MachinePeerStore().get(id(n))) }
   beforeEach(() => {
@@ -251,6 +251,7 @@ describe('the trust group as the gateway starts', () => {
 
   it.each([
     ['trusts its members but the ones the device log holds back', true, () => { new DeviceLogStore().write({ ...new DeviceLogStore().read(), state: emptyDevLogState('acct'), suspended: [key(2)] }) }, [3]],
+    ['never trusts a key this computer had', true, () => { writeFileSync(join(E2E, 'own-keys.json'), JSON.stringify({ former: [{ pub: key(2), acct: 'acct' }] })) }, [3]],
     ['trusts nobody new while the device log cannot be read', true, () => { writeFileSync(join(E2E, 'devlog.json'), '{') }, []],
     ['waits for the sign-in', false, () => {}, []],
   ] as Array<[string, boolean, () => void, number[]]>)('%s', async (_name, signedIn, log, there) => {
@@ -272,5 +273,24 @@ describe('the trust group as the gateway starts', () => {
       await started.requests.gateway_http({ method: 'POST', target: '/api/devices/dismiss', body: '{}' }, { local: true, owner: true, door: 'socket' } as never, new AbortController().signal)
       expect(notice).toHaveBeenCalledWith({ type: 'device_keys_changed' })
     } finally { await started.stop() }
+  })
+
+  it.each([['goes aside, and the gateway starts again', true], ['cannot be read, and the gateway goes on', false]])('a key to be replaced %s', async (_name, held) => {
+    const pub = b64e(new E2eeStore().init().pub)
+    const signIn = { epoch: 'two', adopted: false, at: Date.now(), acct: null }
+    new DeviceLogStore().write({ ...new DeviceLogStore().read(), state: { ...emptyDevLogState('acct'), removed: [pub] }, owner: 'two' })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const startAgain = vi.fn()
+    const started = start(true, {}, { startAgain, account: { machineId: id(1), signIn } as never })
+    try {
+      const identity = join(E2E, 'identity.json')
+      if (!held) writeFileSync(identity, '{')
+      vi.advanceTimersByTime(10 * 60_000)
+      const said = () => vi.mocked(console.log).mock.calls.map(String).some((line) => line.includes(held ? 'takes a new key' : 'could not take a new key'))
+      await vi.waitFor(() => expect(said()).toBe(true))
+      expect(startAgain).toHaveBeenCalledTimes(held ? 1 : 0)
+      expect(existsSync(identity)).toBe(!held)
+      expect(readdirSync(E2E).some((f) => f.startsWith('identity.json.removed-'))).toBe(held)
+    } finally { vi.useRealTimers(); await started.stop() }
   })
 })

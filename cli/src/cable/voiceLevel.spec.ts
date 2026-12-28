@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { PITCHES, spoken, TAPS, unspoken, type Family, type Tap } from './__fixtures__/voiceClips.js'
 import { VoiceLevel } from './voiceLevel.js'
 
 const pcm = (...samples: number[]) => {
@@ -71,14 +72,15 @@ describe('VoiceLevel clip', () => {
   })
 })
 
+/** [ms] of alternating ±[amp] at [rate]. */
+const tone = (ms: number, amp: number, rate = 16_000) => {
+  const samples = Math.round(ms * rate / 1000)
+  return pcm(...Array.from({ length: samples }, (_, i) => i % 2 ? -amp : amp))
+}
+
 // The dial firmware's own voice gate (voice_buffer.c voice_gate_feed): 10 ms blocks, a block loud when its mean |sample|
 // is over 600, heard once 320 ms of loud blocks run unbroken.
 describe('VoiceLevel heard', () => {
-  /** [ms] of alternating ±[amp] at [rate]. */
-  const tone = (ms: number, amp: number, rate = 16_000) => {
-    const samples = Math.round(ms * rate / 1000)
-    return pcm(...Array.from({ length: samples }, (_, i) => i % 2 ? -amp : amp))
-  }
   const heard = (rate: number, ...parts: Buffer[]) => {
     const level = new VoiceLevel(rate)
     for (const part of parts) level.add(part)
@@ -119,5 +121,89 @@ describe('VoiceLevel heard', () => {
 
   it('hears nothing in no audio', () => {
     expect(heard(16_000)).toBe(false)
+  })
+})
+
+// #6372: words the gate misses, as they are short, quiet or said with pauses.
+describe('VoiceLevel speech', () => {
+  const read = (rate: number, ...parts: Buffer[]) => {
+    const level = new VoiceLevel(rate)
+    for (const part of parts) level.add(part)
+    return level.read()
+  }
+  const speech = (...parts: Buffer[]) => read(16_000, ...parts).speech
+  const quiet = tone(400, 0)
+
+  it('is an unbroken 160 ms over the bar, not 140 ms', () => {
+    expect(speech(quiet, tone(160, 1000), quiet)).toBe(true)
+    expect(speech(quiet, tone(140, 1000), quiet)).toBe(false)
+    expect(speech(quiet, tone(140, 1000), tone(20, 0), tone(140, 1000), quiet)).toBe(false)
+  })
+
+  it('the bar is an RMS of 300, or twice the room\'s when that is higher', () => {
+    expect(speech(quiet, tone(160, 300), quiet)).toBe(false)
+    expect(speech(quiet, tone(160, 301), quiet)).toBe(true)
+    const room = tone(400, 200)
+    expect(speech(room, tone(160, 400), room)).toBe(false)
+    expect(speech(room, tone(160, 401), room)).toBe(true)
+  })
+
+  it('the room is the frame a tenth of the way up from the quietest', () => {
+    // 20 frames: the third quietest is the room, so two silent ones do not make it silent, and three do.
+    expect(speech(tone(40, 0), tone(200, 200), tone(160, 400))).toBe(false)
+    expect(speech(tone(60, 0), tone(180, 200), tone(160, 400))).toBe(true)
+  })
+
+  it('a run split across two adds inside a frame is one run', () => {
+    const clip = Buffer.concat([quiet, tone(160, 1000), quiet])
+    expect(speech(clip.subarray(0, 2 * 7_501), clip.subarray(2 * 7_501))).toBe(true)
+  })
+
+  it('counts its frames at the recording\'s rate', () => {
+    const around = tone(400, 0, 48_000)
+    expect(read(48_000, around, tone(160, 1000, 48_000), around).speech).toBe(true)
+    expect(read(48_000, around, tone(140, 1000, 48_000), around).speech).toBe(false)
+  })
+
+  it('what the gate heard is speech, with no room to stand over', () => {
+    expect(read(16_000, tone(400, 1000))).toMatchObject({ heard: true, speech: true })
+  })
+
+  it('a short word is speech the gate does not hear', () => {
+    expect(read(16_000, spoken('one syllable', { rms: 1500, room: 110 }))).toMatchObject({ heard: false, speech: true })
+  })
+
+  it('no audio, or less than a frame, is no speech', () => {
+    expect(speech()).toBe(false)
+    expect(speech(tone(10, 1000))).toBe(false)
+  })
+
+  const taps = Object.keys(TAPS) as Tap[]
+  /** The clips taken for speech, of those of a family at a loudness: two voices, two taps, each room of 110, 270 and 380
+   *  the voice stands twice over. */
+  const taken = (family: Family, rms: number) => {
+    const clips = [110, 270, 380].filter(room => rms >= 2 * room).flatMap(room => PITCHES.flatMap(pitch =>
+      taps.map(tap => spoken(family, { rms, room, pitch, tap }))))
+    return `${clips.filter(clip => speech(clip)).length} of ${clips.length}`
+  }
+
+  // The rule's true numbers, misses included: a change to one of its constants moves them. The gate hears none of these.
+  it.each<[Family, Record<number, string>]>([
+    ['one syllable', { 700: '6 of 8', 1000: '11 of 12', 1500: '12 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+    ['two syllables', { 700: '4 of 8', 1000: '4 of 12', 1500: '10 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+    ['a hiss at its end', { 700: '2 of 8', 1000: '4 of 12', 1500: '10 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+    ['a sentence with pauses', { 700: '8 of 8', 1000: '12 of 12', 1500: '12 of 12', 2400: '12 of 12', 3300: '12 of 12' }],
+  ])('%s, by loudness', (family, want) => {
+    expect(Object.fromEntries(Object.keys(want).map(rms => [rms, taken(family, Number(rms))]))).toEqual(want)
+  })
+
+  it.each([300, 600, 800, 3000])('%i ms of taps alone, of silence and of a steady fan is no speech', ms => {
+    for (const room of [110, 270, 380]) {
+      for (const tap of taps) expect(speech(unspoken(ms, room, tap)), `${tap} taps in ${room}`).toBe(false)
+      expect(speech(unspoken(ms, room)), `a room of ${room}`).toBe(false)
+    }
+    expect(speech(tone(ms, 0))).toBe(false)
+    // Over the bar's 300, under the gate's mean of 600.
+    for (const fan of [500, 700]) expect(speech(unspoken(ms, fan)), `a fan of ${fan}`).toBe(false)
   })
 })
