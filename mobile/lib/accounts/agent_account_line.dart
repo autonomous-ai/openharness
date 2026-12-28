@@ -14,7 +14,7 @@ import 'accounts_models.dart';
 
 /// `Work · 37% used`, once [agent]'s computer has said which account it runs on, as the Desktop's footer asks it
 /// (`accounts_list {agentId}`); null until then, and for nothing to say. Asked as the menu opens, never on a timer. Only
-/// of the person's own Claude Code and Codex agents, where their computer has two accounts of that engine or more.
+/// of the person's own Claude Code and Codex agents, with one account of that engine on their computer or more (#6347).
 class AgentAccountLine extends ChangeNotifier {
   AgentAccountLine._(
     this._accounts,
@@ -63,7 +63,7 @@ class AgentAccountLine extends ChangeNotifier {
 
   String? line(DateTime now) {
     final accounts = _accountsOf();
-    if (_id == null || !hasChoice) return null;
+    if (_id == null) return null;
     final account = accounts.where((each) => each.id == _id).firstOrNull;
     if (account == null) return null;
     // What is used now, never when it resets: the row is one line on a narrow phone (#5852). While Limited, that and
@@ -116,7 +116,7 @@ class AgentAccountLine extends ChangeNotifier {
 
   Future<void> _read() async {
     await _accounts.openFor(this, _machineId);
-    if (_closed || !hasChoice) return;
+    if (_closed || _accountsOf().isEmpty) return;
     final said = await _accounts.accountOf(_machineId, _agentId);
     if (_closed || said == null) return;
     _id = said.id;
