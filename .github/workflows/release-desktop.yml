@@ -175,6 +175,7 @@ jobs:
   # Whether the last signed Tim-install.exe goes out again or a new one is made (scripts/desktop-windows-installer.py).
   # Windows' reputation gathers per file, so a new one is made only for a reason. On Windows, whose own check says if
   # the signature holds; it only reads, and has no environment: WINDOWS_SIGNING_PUBLISHER is a repository variable.
+  # preflight waits for it: a stop here comes before anything is uploaded, so the same version can be run again.
   windows-installer:
     if: ${{ github.event_name != 'schedule' && (inputs.test_installer || !inputs.test_publication) }}
     runs-on: windows-latest
@@ -211,7 +212,7 @@ jobs:
 
   # Reject duplicate/older versions and broken credentials before expensive builds.
   preflight:
-    needs: version
+    needs: [version, windows-installer]
     runs-on: ubuntu-latest
     timeout-minutes: 24  # follows an existing candidate for at most its 20-minute budget
     outputs:

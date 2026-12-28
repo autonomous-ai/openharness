@@ -199,8 +199,8 @@ def main(argv=None):
                 KEPT.parent.mkdir(exist_ok=True)
                 shutil.copyfile(path, KEPT)
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        print(f"error: {error}\nRun it again if the network failed. To make a new Tim-install.exe instead, raise `version` "
-              "in installer/Cargo.toml and in its Cargo.lock line.", file=sys.stderr)
+        print(f"error: {error}\nNothing was uploaded: rerun the failed job if the network failed. To make a new Tim-install.exe "
+              "instead, raise `version` in installer/Cargo.toml and in its Cargo.lock line.", file=sys.stderr)
         return 1
     append("GITHUB_OUTPUT", f"keep={str(choice.keep).lower()}\nbuilt={choice.built}\nsha256={choice.sha256}\n")
     said = f"Tim-install.exe: {'keep' if choice.keep else 'new'}, {choice.why}"

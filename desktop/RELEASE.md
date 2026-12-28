@@ -761,9 +761,10 @@ test holds that step, and asks for a new file when it changes.
 **By hand:** raise `version` in `installer/Cargo.toml` and in its line of `installer/Cargo.lock`, in a pull request. The
 next release then makes a new file.
 
-**When the last file is wrong, the release stops:** its size, its sha256, its signature or its timestamp does not
-hold, or it cannot be read. If the network failed, run the release again. Otherwise ask for a new file by hand: that
-gets past the stop.
+**When the last file is wrong, the release stops** before anything is built or uploaded: its size, its sha256, its
+signature or its timestamp does not hold, or it cannot be read. If the network failed, `gh run rerun <run> --failed`
+goes on with the same version. Otherwise ask for a new file by hand, which gets past the stop, and release it as the
+next version.
 
 **The version inside the file** (its properties, its log, its user agent) is the release that built the program, not
 the app's. The manifest, the download address and the release page carry the app's version. The manifest's
