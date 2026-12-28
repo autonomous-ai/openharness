@@ -2997,8 +2997,8 @@ describe('cable session', () => {
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
       await settle()
 
-      // 0.8 s of silence: a press with nothing said.
-      expect(await record('quiet', Buffer.alloc(25_600))).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'quiet' })
+      // A sample under a second of silence: a press with nothing said.
+      expect(await record('quiet', Buffer.alloc(31_998))).toEqual({ t: 'voice.error', message: "Didn't catch that", uploadId: 'quiet' })
       expect(transcribe).not.toHaveBeenCalled()
       expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'too_short', agentId: 'a1' }]])
       expect(sent()).toEqual(['0'])

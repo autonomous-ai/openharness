@@ -3638,7 +3638,7 @@ export class CableSession {
     }
     if (!transcript) {
       // Speech with no word in the transcript is the transcriber's miss (language, noise, clipping), not a press with
-      // nothing said; that one is told apart at a second, under which it is not uploaded (voiceSegments.ts, #6372).
+      // nothing said; that one is told apart at a second, under which segments upload none (voiceSegments.ts, #6372).
       decide({ outcome: 'failed', code: level.speech ? 'speech_no_words' : seconds < 1 ? 'too_short' : 'silent', agentId: turn.agentId })
       this.cancelFormVoice()
       this.cancelSearchVoice()
