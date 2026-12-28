@@ -297,6 +297,10 @@ the preceding complete week's working computers; opt-outs, reinstallations, pref
 offline gaps and client upgrades affect coverage. Do not compare this estimate directly with the
 legacy account-cohort retention percentage or an industry benchmark.
 
+The `accounts` section adds up the counts kept by account: how many accounts and how much for each count, engine and app,
+turns, when a dial was last connected, and new accounts back after 1, 7 and 28 days. The team is apart, a cell of fewer than
+five accounts shows "<5", and no account ID is printed.
+
 Ship the backend and its worker together, verify the unique and TTL indexes using synthetic reports,
 then ship the CLI and settings surfaces with a visible release note explaining the default and switch.
 The worker installs measurement keys explicitly even when the general Prisma schema push declines
