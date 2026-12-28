@@ -20,9 +20,12 @@ KeymapMatch match(
 
 void main() {
   // Signing in links a person's computers: no command, nor a word the command
-  // search reads, offers this computer's remote password (#6349).
+  // search reads, offers this computer's remote password (#6349). Machines'
+  // commands only: a password of something else (Wi-Fi, a proxy) may have one.
   test('no command is found by this computer\'s password', () {
-    for (final command in harnessCommands) {
+    for (final command in harnessCommands.where(
+      (command) => command.id.startsWith('machines.'),
+    )) {
       expect(
         [command.id, command.label, ...command.keywords].join(' '),
         isNot(contains(RegExp('password', caseSensitive: false))),
