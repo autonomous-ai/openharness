@@ -22,6 +22,8 @@ describe('Claude Code\'s `N background tasks` in its footer', () => {
     ['shell-timer-command-2.1.358-130x40', 1],
     // Its next turn stopped with Esc, which leaves no row with what runs on: all the footer counts.
     ['shell-timer-stopped-2.1.358-130x40', 2], ['shell-timer-stopped-2.1.358-40x40', 2],
+    // A new conversation, with nothing said in it yet.
+    ['shell-timer-clear-2.1.358-130x40', 2],
   ])('%s: its turn is over, and %i commands run on', (name, background) => {
     expect(read(name)).toMatchObject({ busy: false, background })
   })
@@ -43,8 +45,9 @@ describe('Claude Code\'s `N background tasks` in its footer', () => {
     expect('background' in reading).toBe(false)
   })
 
-  it('shell-timer-skill-2.1.358-130x40: a turn a skill has begun', () => {
-    expect(read('shell-timer-skill-2.1.358-130x40').busy).toBe(true)
+  // `! sleep 90`, the person's own command, where no `esc to interrupt` is in sight, and a turn a skill has begun.
+  it.each(['shell-timer-bash-2.1.358-40x40', 'shell-timer-bash-draft-2.1.358-130x40', 'shell-timer-skill-2.1.358-130x40'])('%s: at work', (name) => {
+    expect(read(name).busy).toBe(true)
   })
   it.each(['waiting on 1 shell', 'waiting on 2 builds to finish', 'fix  waiting on 1 test', 'waiting on 1 shell · h · since 2:50 PM'])(
     'made: a sub-agent at work on "%s" is at work', (task) => {
@@ -65,7 +68,8 @@ describe('Claude Code\'s `N background tasks` in its footer', () => {
     ['a skill that waits', ['❯ /deploy now', '\u001b[38;5;246m  ⎿  Queued · ctrl+x ctrl+s to send now\u001b[39m', '']],
     ['its view scrolled up', ['        Jump to bottom (ctrl+end) ↓']],
     ['its view scrolled up over a mod\'s band', ['        Jump to bottom (ctrl+end) ↓', '▔▔▔▔', ' band', '▁▁▁▁']],
-    ['a command of the person\'s own at work', ['! sleep 100', '\u001b[38;5;246m  ⎿  Running…\u001b[39m', '']],
+    ['its view scrolled up over a band with a blank row', ['        Jump to bottom (ctrl+end) ↓', '  a band', '', '  its last row']],
+    ['a spinner it doesn\'t know that reads as an end', ['◐ Pondering for 3s', '']],
     ['a spinner it doesn\'t know', ['❯ /deploy now', '◐ Pondering', '\u001b[38;5;246m  ⎿  Tip: Use /memory\u001b[39m', '']],
     ['a path with a file read under it', ['❯ /Users/me/x.ts is broken, see @y.ts', '\u001b[38;5;246m  ⎿  Read y.ts (12 lines)\u001b[39m', '']],
     ['a tool whose output reads as a stop', ['● Bash(run)', '\u001b[38;5;246m  ⎿  \u001b[39mInterrupted · by signal', '']],
@@ -105,6 +109,16 @@ describe('Claude Code\'s `N background tasks` in its footer', () => {
   })
   it('made: a row it doesn\'t know under the footer keeps it at work', () => {
     expect(made(at(/2 background tasks/), rows[at(/2 background tasks/)]!, '  ◌ something  new').busy).toBe(true)
+  })
+  it('made: a sub-agent that waits on one of its own keeps it at work', () => {
+    expect(made(at(/2 background tasks/), rows[at(/2 background tasks/)]!, '  ● main', '  ◯ general-purpose  waiting on 1 agent · h · since 2:50 PM').busy).toBe(true)
+  })
+  // Real screens whose footer had no count, with one put in it.
+  it.each(['limit-wait-2.1.354-80x24', 'stop-draft-question-ended-2.1.358-80x24'])('made: %s, a turn that ended another way', (name) => {
+    const its = readFileSync(new URL(`./__fixtures__/${name}.txt`, import.meta.url), 'utf8').split('\n')
+    const footer = its.findLastIndex((line) => /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/.test(stripVTControlCharacters(line)))
+    its[footer] = '  ⏸ manual mode on · 2 background tasks'
+    expect(screen.inspect(its.join('\n'))).toMatchObject({ busy: false, background: 2 })
   })
   it('made: a goal beside the tasks is work', () => {
     expect(made(at(/2 background tasks/), rows[at(/2 background tasks/)]!, '  ◎ /goal active (41m)').busy).toBe(true)

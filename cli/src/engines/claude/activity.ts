@@ -31,17 +31,19 @@ const LEFT = / · (\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*) still 
 
 /** The row its last turn ended with, with those a narrow pane wraps it onto; none where anything came after it that is no
  *  end: a sub-agent it waits for, an answer, the person's next message. A command of its own that has said something under it
- *  began no turn, and leaves the end over it. In a view scrolled up the last row isn't the last one said. */
+ *  began no turn, and leaves the end over it. Empty in a new conversation. In a view scrolled up the last row isn't the last
+ *  one said. */
 function endRow({ lines, raw }: ReturnType<typeof screenLines>): string | undefined {
   const over = lines.slice(0, claudeBox(raw)?.top ?? 0)
-  if (over.slice(over.lastIndexOf('', -2) + 1).some((line) => SCROLLED.test(line))) return undefined
+  if (over.some((line) => SCROLLED.test(line))) return undefined
   for (let at = over.length - 1, end = over.length; at >= 0; at--) {
+    if (BANNER.test(over[at]!)) return ''
     if (/^(?: |$)/.test(over[at]!)) continue
     // Any other row at the edge can be work it doesn't know, and so is a message that waits.
     if (!AT_EDGE.test(over[at]!) || over.slice(at + 1, end).some((line) => QUEUED.test(line))) return undefined
-    const under = raw.slice(at + 1, end)
-    if (!DONE.test(over[at]!) && !STOPPED.test(over[at]!) && !under.some((row) => STOPPED_UNDER.test(row))) {
-      if (!COMMAND.test(over[at]!) || !under.some((row) => OWN_UNDER.test(row))) return undefined
+    const own = (sign: RegExp) => over.some((line, index) => index > at && index < end && UNDER.test(line) && sign.test(raw[index]!))
+    if (!DONE.test(over[at]!) && !STOPPED.test(over[at]!) && !LIMITED.test(over[at]!) && !own(STOPPED_UNDER) && !(DECLINED.test(over[at]!) && own(OWN_UNDER))) {
+      if (!COMMAND.test(over[at]!) || !own(OWN_UNDER)) return undefined
       end = at
       continue
     }
@@ -124,7 +126,11 @@ const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 
 /** What it says at the edge once a Stop, or its key, ended a turn or its sub-agents. */
 const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
-/** The same said under the last row there, its words in the colour of its `⎿`: a tool's output has another. */
+/** A turn its account's limit ended, which goes on by itself once that resets. */
+const LIMITED = /^∷ Usage limit reached · /u
+/** A row under one at the edge, drawn as any of the next two. */
+const UNDER = /^ {2}⎿ /
+/** The same as [STOPPED] said under the last row there, its words in the colour of its `⎿`: a tool's output has another. */
 const STOPPED_UNDER = /^(?:\u001b\[[\d;]*m)*?(\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m)(?:(?:\u001b\[[\d;]*m)* ){2}(?:\u001b\[[\d;]*m)*⎿(?:(?:\u001b\[[\d;]*m|\s)*\1)?\s*Interrupted(?:\u001b\[[\d;]*m|\s)*·/
 /** The question declined, with the same under it. */
 const DECLINED = /^● Declined to answer Claude's questions/u
@@ -184,10 +190,10 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   if (agents) return { drawn: false, agents, ...empty }
   if (waits || near.some((line) => OVER_WORDS.test(line))) return undefined
   const queued = over.some((line, index) => index > last && QUEUED.test(line))
-  const own = (index: number) => !queued && OWN_UNDER.test(raw[index] ?? '')
+  const own = (index: number) => !queued && UNDER.test(over[index] ?? '') && OWN_UNDER.test(raw[index]!)
   const ended = last < 0 ? over.some((line) => BANNER.test(line)) : (spins && DONE.test(said)) || STOPPED.test(over[last]!)
     || (DECLINED.test(said) && own(last + 1)) || (COMMAND.test(said) && under > 0 && own(last + under))
-    || (!queued && raw.slice(last + 1, top).some((row) => STOPPED_UNDER.test(row)))
+    || (!queued && over.some((line, index) => index > last && UNDER.test(line) && STOPPED_UNDER.test(raw[index]!)))
   if (!footer || !(hinted || ended)) return { drawn: null }
   return room ? { drawn: false, ...empty } : { gone: true }
 }

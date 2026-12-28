@@ -700,6 +700,8 @@ Its footer says `N background tasks` once a timer (CronCreate) or a sub-agent is
 | background-shell-timer-subagent-waiting-2.1.358-{130x40,40x40}.txt | the sub-agent ended its own turn to wait for its command: `waiting on 1 shell` in the list |
 | background-shell-timer-subagent-woken-2.1.358-{130x40,40x40,100x9}.txt, background-shell-subagent-woken-2.1.358-130x40.txt | that command ended and the sub-agent works on, under the same row that ended the lead's turn |
 | background-shell-timer-command-2.1.358-130x40.txt | a command of Claude Code's own typed after the turn |
+| background-shell-timer-clear-2.1.358-130x40.txt | after `/clear`: its banner alone, the command and the timer left |
+| background-shell-timer-bash-2.1.358-40x40.txt, background-shell-timer-bash-draft-2.1.358-130x40.txt | the person's `! sleep 90` at work under the row that ended the turn, with no `esc to interrupt` in a narrow pane or beside words in the box |
 | background-shell-timer-skill-2.1.358-130x40.txt | a turn that a skill has begun, `esc to interrupt` beside the count |
 | background-shell-timer-stopped-2.1.358-{130x40,40x40}.txt | its next turn stopped with Esc in a tool: `Interrupted` in the place of the row that ends a turn |
 | background-shell-timer-subagents-more-2.1.358-100x24.txt | seven sub-agents, the list cut to five and `↓ 2 more`: the one at work isn't drawn |
