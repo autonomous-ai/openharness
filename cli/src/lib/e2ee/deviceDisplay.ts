@@ -20,6 +20,10 @@ export type DeviceRow = Pick<DeviceLogListing['members'][number], 'pub' | 'label
    *  joined-point marks sends them; absent, `new` falls back to the 7-day `firstSeen` rule. */
   pending?: boolean
   suspended?: boolean
+  /** Set up again, and waits for the person's link here: only a daemon that can tell sends it. */
+  waits?: boolean
+  /** The person linked it with another key than this one. */
+  otherKey?: boolean
 }
 
 const MIN = 60_000
@@ -142,6 +146,11 @@ const nameOf = (row: Pick<DeviceRow, 'label'>): string => row.label || '(no name
 
 const kindOf = (row: Pick<DeviceRow, 'kind' | 'machineId'>): string => (row.kind === 'machine' ? `computer ${row.machineId.slice(0, 8)}` : 'app')
 
+/** What a computer that waits for its link waits for. */
+export const waitsForLink = (row: Pick<DeviceRow, 'label' | 'machineId' | 'otherKey'>): string => row.otherKey
+  ? `Another key holds ${nameOf(row)}’s place on your account.`
+  : `${nameOf(row)} was set up again. Link it again to open it: harness link connect ${row.machineId}`
+
 /** The lines of `harness devices list`: shown in `orderDevices` order, each row keeping its `logOrder`
  *  number. Above the rows, when the listing has them: the key holding this computer's place
  *  (`conflict`, worded by `afterJoin`), keys not trusted here after a fork (`suspended`), new keys
@@ -150,7 +159,7 @@ const kindOf = (row: Pick<DeviceRow, 'kind' | 'machineId'>): string => (row.kind
 export function formatDeviceList(
   listing: {
     members: DeviceRow[]; lastSeen?: Record<string, number>; pending?: string[]; suspended?: string[]
-    conflict?: Pick<DevLogConflict, 'label' | 'fingerprint' | 'addedAt' | 'afterJoin'> | null
+    conflict?: Pick<DevLogConflict, 'pub' | 'label' | 'fingerprint' | 'addedAt' | 'afterJoin'> | null
     departed?: Array<Pick<DevLogDeparted, 'label' | 'fingerprint' | 'removedBy' | 'removedByLabel' | 'selfRemoved' | 'toldBy'>>
     registerError?: string
   },
@@ -185,6 +194,8 @@ export function formatDeviceList(
   if (suspended.length) {
     lines.push(`  ⚠ Not trusted here until you review the list: ${suspended.map(nameOf).join(', ')} — added after this computer's and another device's lists split apart. Review it: harness devices rebaseline   Yours? harness devices dismiss <key code>`, '')
   }
+  const waiting = listing.members.filter((m) => m.waits)
+  if (waiting.length) lines.push(...waiting.map((m) => `  ⚠ ${waitsForLink(m)}`), '')
   // A new key that was removed again before anyone looked: gone, but nobody saw it come.
   // Removed by a key that is itself new here (unlooked at): said so.
   const unlooked = new Set([...(listing.pending ?? []), ...listing.members.filter((m) => m.pending).map((m) => m.pub)])
@@ -193,13 +204,13 @@ export function formatDeviceList(
     lines.push(`  ⚠ ${nameOf(d)} joined and left before you looked${by} — mark it seen: harness devices dismiss ${d.fingerprint}`)
   }
   if (listing.departed?.length) lines.push('')
-  if (listing.members.some((m) => !m.self && (m.pending || listing.pending?.includes(m.pub)))) {
+  if (listing.members.some((m) => !m.self && !m.waits && (m.pending || listing.pending?.includes(m.pub)))) {
     lines.push('  New since you last looked — mark them seen: harness devices dismiss', '')
   }
   lines.push('  Devices on this account — each one trusts every other:', '')
   rows.forEach((m) => {
     const flag = m.self ? '  (this machine)' : m.suspended ? '  suspended' : isNewDevice(m, now) ? '  new' : ''
-    lines.push(`   ${String(numbers.get(m.pub)).padStart(2)}. ${nameOf(m)}  ${kindOf(m)}  ${m.fingerprint}  ${activityPhrase(listing.lastSeen?.[m.pub], m.addedAt, now)}${flag}`)
+    lines.push(`   ${String(numbers.get(m.pub)).padStart(2)}. ${nameOf(m)}  ${kindOf(m)}  ${m.fingerprint}  ${activityPhrase(listing.lastSeen?.[m.pub], m.addedAt, now)}${flag}${m.pub === c?.pub ? "  (another key, in this machine's place)" : ''}`)
   })
   // `remove` takes the key code here, not a number: a code names one device however the list moves.
   lines.push('', '  Details: harness devices show <#|fingerprint>   Not yours? harness devices remove <fingerprint>')
@@ -243,6 +254,7 @@ export function formatDeviceDetail(row: DeviceRow, lastSeen: number | undefined,
   // was looked at here — this machine never showed it as new for long.
   if (row.confirmed) lines.push(`    confirmed    on ${row.confirmed.label || 'another device'}`)
   lines.push(`    key code     ${row.fingerprint}`, '')
+  if (row.waits) lines.push(`  ${waitsForLink(row)}`, '')
   lines.push(`  ${COMPARE_HINT}`, '')
   lines.push(row.self ? '  This is this machine.' : `  Not yours? harness devices remove ${row.fingerprint}`, '')
   return lines

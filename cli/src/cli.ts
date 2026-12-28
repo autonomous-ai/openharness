@@ -113,7 +113,7 @@ import { runAutonomousDeviceCommand } from './lib/autonomous-device/command.js'
 import { E2eeStore, identitySpent, linkedByPerson, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
 import { deleteHeld, errnoOf, SecretNotDeleted } from './lib/deleteSecretFile.js'
 import type { DevLogToldBy } from './lib/e2ee/deviceHistory.js'
-import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation } from './lib/e2ee/deviceDisplay.js'
+import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation, waitsForLink } from './lib/e2ee/deviceDisplay.js'
 import { b64e } from './lib/e2ee/core.js'
 import { MachinePeerStore } from './lib/e2ee/machinePeers.js'
 import { connectWithPassword, type PwConnectProgress } from './lib/e2ee/relayClient.js'
@@ -2516,7 +2516,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     console.error('\n  ✗ This needs a newer Harness running here. Restart it: harness stop && harness start\n')
     process.exit(1)
   }
-  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean }
+  type Row = { pub: string; label: string; kind: string; machineId: string; addedAt: number; fingerprint: string; self: boolean; seq?: number; firstSeen?: number; pending?: boolean; suspended?: boolean; otherKey?: boolean }
   const listing = async (): Promise<{
     members: Row[]; frozen: { reason: string } | null; frozenPeers: string[]; lastSeen?: Record<string, number>
     pending?: string[]; suspended?: string[]; conflict?: { pub: string; label: string; fingerprint: string; addedAt: number; afterJoin: boolean } | null
@@ -2612,7 +2612,7 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     process.exit(0)
   }
   if (sub === 'dismiss') {
-    let target: { pub: string; label: string } | null = null
+    let target: { pub: string; label: string; machineId?: string; otherKey?: boolean } | null = null
     if (arg) {
       const out = await listing()
       // A key that joined and left before anyone looked is no longer in the list: named by its key code.
@@ -2625,9 +2625,13 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     // it as new. Every device at once is only "seen here" — nobody vouched for each one.
     const { status, json: out } = await call('POST', '/api/devices/dismiss', target ? { pub: target.pub, confirm: true } : {})
     needsNewerDaemon(status)
-    if (status !== 200) { console.error(`\n  ✗ Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).\n`); process.exit(1) }
+    if (status !== 200) {
+      console.error(`\n  ✗ ${target?.machineId && out.error === 'WAITS_FOR_LINK' ? waitsForLink({ ...target, machineId: target.machineId }) : `Could not mark ${target ? 'it' : 'them'} as seen (is this machine signed in?).`}\n`)
+      process.exit(1)
+    }
     const name = target?.label || '(no name)'
     console.log(!target ? '\n  ✓ Marked every device as seen.\n'
+      : target.machineId && out.waits === true ? `\n  ✓ Trusted again. ${waitsForLink({ ...target, machineId: target.machineId })}\n`
       : out.shared === true ? `\n  ✓ Marked ${name} as yours, here and on your other devices.\n`
         : `\n  ✓ Marked ${name} as seen.\n`)
     process.exit(0)

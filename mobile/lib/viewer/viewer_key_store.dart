@@ -57,7 +57,11 @@ class MachinePeer {
 
 /// The key each computer has here ([pinned]), or had when its pin went ([former]), by machine id.
 class MachineKeys {
-  const MachineKeys(this.pinned, this.former);
+  const MachineKeys(this.pinned, this.former, {this.unread = false});
+
+  /// A record of them is there and cannot be read: which key a computer not in [pinned] had is not known,
+  /// so none is taken for it until [ViewerKeyStore.mendKeys].
+  final bool unread;
 
   final Map<String, String> pinned;
   final Map<String, ({String pub, bool letGo})> former;
@@ -77,6 +81,7 @@ class MachineKeys {
   /// is the key it has, or the log names it ([fromLog]) after it let the last one go.
   bool takes(String machineId, String pub, {bool fromLog = false}) {
     if (pinned[machineId] case final has?) return has == pub;
+    if (unread) return false;
     return switch (former[machineId]) {
       null =>
         (fromLog || pinned.containsValue(pub) || !isComputers(pub)) &&
@@ -178,18 +183,30 @@ class ViewerKeyStore {
     return pending;
   }
 
+  /// Whether the record [_peers] was read from is there and cannot be read, or not every row of it.
+  bool _peersUnread = false;
+
+  static Object? _decoded(String raw) {
+    try {
+      return jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+  }
+
   Future<List<MachinePeer>> _readPeers() async {
     final raw = await _storage.read(_peersKey);
+    _peersUnread = false;
     if (raw == null) return const [];
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(raw);
-    } on FormatException {
-      return const [];
-    }
+    final decoded = _decoded(raw);
+    _peersUnread = decoded is! List;
     if (decoded is! List) return const [];
-    return decoded.map(MachinePeer.tryParse).whereType<MachinePeer>().toList()
-      ..sort((a, b) => b.linkedAt.compareTo(a.linkedAt));
+    final peers = decoded
+        .map(MachinePeer.tryParse)
+        .whereType<MachinePeer>()
+        .toList();
+    _peersUnread = peers.length < decoded.length;
+    return peers..sort((a, b) => b.linkedAt.compareTo(a.linkedAt));
   }
 
   Future<MachinePeer?> peer(String machineId) async {
@@ -298,7 +315,8 @@ class ViewerKeyStore {
     String pub, {
     required bool letGo,
   }) async {
-    final former = {...await _former()}..remove(machineId);
+    final read = await _former();
+    final former = {...read.rows}..remove(machineId);
     final all = [
       ...former.entries,
       MapEntry(machineId, (pub: pub, letGo: letGo)),
@@ -307,40 +325,70 @@ class ViewerKeyStore {
     final held = all.where((e) => !e.value.letGo),
         free = all.where((e) => e.value.letGo);
     final over = max(0, all.length - MachineKeys.formerKept);
-    await _storage.write(
-      _formerKey,
-      jsonEncode({
-        for (final e in [...held, ...free.skip(over)])
-          e.key: {'pub': e.value.pub, 'letGo': e.value.letGo},
-      }),
+    await _writeFormer(
+      Map.fromEntries([...held, ...free.skip(over)]),
+      whole: read.whole,
     );
   }
 
-  Future<Map<String, ({String pub, bool letGo})>> _former() async {
+  /// Not [whole]: it goes on as one that cannot be read, by a row that is none.
+  Future<void> _writeFormer(
+    Map<String, ({String pub, bool letGo})> rows, {
+    required bool whole,
+  }) => _storage.write(
+    _formerKey,
+    jsonEncode({
+      for (final e in rows.entries)
+        e.key: {'pub': e.value.pub, 'letGo': e.value.letGo},
+      if (!whole) '': null,
+    }),
+  );
+
+  /// The rows that can be read. Not [whole] when the record is there and not every row of it can.
+  Future<({Map<String, ({String pub, bool letGo})> rows, bool whole})>
+  _former() async {
     final raw = await _storage.read(_formerKey);
-    if (raw == null) return const {};
-    try {
-      final decoded = jsonDecode(raw);
-      return {
-        if (decoded is Map)
-          for (final e in decoded.entries)
-            if ((e.key, e.value) case (
-              final String id,
-              {'pub': final String pub, 'letGo': final bool letGo},
-            ))
-              id: (pub: pub, letGo: letGo),
-      };
-    } on FormatException {
-      return const {};
-    }
+    const none = <String, ({String pub, bool letGo})>{};
+    if (raw == null) return (rows: none, whole: true);
+    final decoded = _decoded(raw);
+    if (decoded is! Map) return (rows: none, whole: false);
+    final rows = {
+      for (final e in decoded.entries)
+        if ((e.key, e.value) case (
+          final String id,
+          {'pub': final String pub, 'letGo': final bool letGo},
+        ))
+          id: (pub: pub, letGo: letGo),
+    };
+    return (rows: rows, whole: rows.length == decoded.length);
   }
+
+  /// While [MachineKeys.unread]: a new record, in which each of [listed] (the computers on the account's
+  /// list) that is not linked here had a key nobody knows, so only the person's link gives it one.
+  /// Whether there was anything to mend.
+  Future<bool> mendKeys(Iterable<String> listed) => _change(() async {
+    final known = await machineKeys();
+    if (!known.unread) return false;
+    if (_peersUnread) await _write(await peers());
+    await _writeFormer({
+      ...(await _former()).rows,
+      for (final id in listed)
+        if (!known.pinned.containsKey(id)) id: (pub: '', letGo: false),
+    }, whole: true);
+    return true;
+  });
 
   /// The key each computer has here, or had when its pin went.
   Future<MachineKeys> machineKeys() async {
     final former = await _former();
-    return MachineKeys({
+    final pinned = {
       for (final peer in await peers()) peer.machineId: b64e(peer.pub),
-    }, former);
+    };
+    return MachineKeys(
+      pinned,
+      former.rows,
+      unread: !former.whole || _peersUnread,
+    );
   }
 
   /// The trust group as this phone last knew it (`group_sync.dart`), as stored JSON; null when
@@ -465,11 +513,20 @@ class ViewerKeyStore {
   /// orders keep [peers] sorted, because the reseeded list is sorted here the
   /// same way [_readPeers] sorts the file.
   Future<void> _write(List<MachinePeer> peers) async {
+    // What the links said is lost from here on: the other record says so until [mendKeys]. One it has as
+    // let go can have been linked since.
+    if (_peersUnread) {
+      await _writeFormer({
+        for (final e in (await _former()).rows.entries)
+          e.key: (pub: e.value.pub, letGo: false),
+      }, whole: false);
+    }
     _peers = null;
     await _storage.write(
       _peersKey,
       jsonEncode([for (final peer in peers) peer.toJson()]),
     );
+    _peersUnread = false;
     final sorted = [...peers]..sort((a, b) => b.linkedAt.compareTo(a.linkedAt));
     _peers = Future.value(sorted);
   }

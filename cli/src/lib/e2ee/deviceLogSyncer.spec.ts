@@ -3694,6 +3694,286 @@ describe('DeviceLogSyncer: a machine set up again', () => {
     await t.syncer.rebaseline(true)
     expect(t.pins.get(MID2)).toBe(taken ? next.pub : undefined)
   })
+
+  describe('while it waits for its link', () => {
+    /** box2 came back with a new key, which waits. */
+    const waiting = async (opts: Parameters<typeof setup>[0] = {}) => {
+      const t = await known(opts)
+      removal(t, box2, evil)
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(t.pins.has(MID2)).toBe(false)
+      return t
+    }
+    const row = (t: T, pub = next.pub) => t.syncer.list().members.find((m) => m.pub === pub)
+    /** Marked as seen by a version from before. */
+    const seenBefore = (t: T): void => { t.store.update((f) => ({ ...f, pending: (f.pending ?? []).filter((k) => k !== next.pub) })) }
+    const link = (t: T): void => { t.pins.set(MID2, next.pub) }
+
+    it('is new and says that it waits; one that is in, and any other device, does not', async () => {
+      const t = await waiting()
+      expect(row(t)).toMatchObject({ pending: true, waits: true })
+      for (const pub of [me.pub, phone.pub, evil.pub]) expect(row(t, pub)).toMatchObject({ waits: false })
+      link(t)
+      expect(row(t)).toMatchObject({ pending: true, waits: false })
+    })
+
+    it.each<[string, Parameters<DeviceLogSyncer['dismiss']>[0]]>([
+      ['named', { pub: next.pub, confirm: true }], ['named by a window', { pubs: [next.pub], confirm: true }],
+      ['on a list that was looked at', { pubs: [next.pub, evil.pub] }], ['with every one', {}],
+    ])('marked as seen %s, stays new, and nothing is shared', async (_name, opts) => {
+      const t = await waiting({ acks: true })
+      expect(await t.syncer.dismiss(opts)).toBe(false)
+      expect(row(t)).toMatchObject({ pending: true, waits: true })
+      expect(t.backend.acks).toEqual([])
+      expect(t.syncer.waits(next.pub)).toBe(true)
+    })
+
+    it('leaves the others that were looked at seen', async () => {
+      const t = await waiting()
+      await t.syncer.dismiss({})
+      expect(t.syncer.list().pending).toEqual([next.pub])
+    })
+
+    it('comes in as new, and is seen by the person’s word then', async () => {
+      const t = await waiting({ acks: true })
+      await t.syncer.dismiss({ pub: next.pub, confirm: true })
+      link(t)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true, waits: false })
+      expect(await t.syncer.dismiss({ pub: next.pub, confirm: true })).toBe(true)
+      expect(row(t)).toMatchObject({ pending: false, waits: false })
+      expect(t.syncer.waits(next.pub)).toBe(false)
+    })
+
+    it('is new again when it was marked as seen before, and stays so as it comes in', async () => {
+      const t = await waiting()
+      seenBefore(t)
+      t.calls.changed.mockClear()
+      await t.syncer.refresh()
+      expect(t.calls.changed).toHaveBeenCalledOnce()
+      expect(t.calls.announce).toHaveBeenCalledTimes(2) // evil and it, once each
+      link(t)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true, waits: false })
+      expect(t.calls.changed).toHaveBeenCalledOnce()
+    })
+
+    it('is not seen by another device’s word until it is in', async () => {
+      const t = await waiting({ acks: true })
+      t.backend.acks.push(t.backend.ack(phone, next.pub))
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true })
+      expect(row(t)?.confirmed).toBeUndefined()
+      link(t)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: false, confirmed: { by: phone.pub } })
+    })
+
+    it('its word on other devices waits with it', async () => {
+      const t = await waiting({ acks: true })
+      seenBefore(t)
+      const MID3 = '3'.repeat(32)
+      t.backend.add(third, 'machine', MID3, 'box3')
+      t.backend.acks.push(t.backend.ack(next, evil.pub))
+      await t.syncer.refresh()
+      expect(row(t, evil.pub)).toMatchObject({ pending: true })
+      removal(t, third, next)
+      await t.syncer.refresh()
+      expect(t.former.get(MID3)).toMatchObject({ letGo: false })
+    })
+
+    it.each(['the machines’ keys cannot be read', 'its mark is not made yet'])('its word on other devices waits with it, also while %s', async (why) => {
+      const t = await waiting({ acks: true })
+      seenBefore(t)
+      if (why.startsWith('the')) t.syncer['deps'].machineKeys = () => { throw new StateFileUnreadable('machinePeers-former.json', 'parse') }
+      t.backend.acks.push(t.backend.ack(next, evil.pub))
+      await t.syncer['applyAcks']()
+      expect(t.store.read().pending).toEqual([evil.pub])
+      t.backend.acks.push(t.backend.ack(phone, evil.pub))
+      await t.syncer['applyAcks']()
+      expect(t.store.read().pending).toEqual([])
+    })
+
+    it('suspended as well, is suspended first: the person’s word lifts that, and it waits as new', async () => {
+      const t = await waiting({ acks: true })
+      t.store.update((f) => ({ ...f, suspended: [next.pub] }))
+      expect(row(t)).toMatchObject({ suspended: true, waits: false })
+      expect(t.syncer.waits(next.pub)).toBe(false)
+      expect(await t.syncer.dismiss({ pub: next.pub, confirm: true })).toBe(false)
+      expect(row(t)).toMatchObject({ suspended: false, pending: true, waits: true })
+      expect(t.backend.acks).toEqual([])
+    })
+
+    it('is one to seal for once the person says it is theirs', async () => {
+      const t = await waiting()
+      const MID3 = '3'.repeat(32)
+      t.backend.add(third, 'machine', MID3, 'box3')
+      await t.syncer.refresh()
+      await t.syncer.dismiss({})
+      expect(t.syncer.sealsFor().sort()).toEqual([me.pub, third.pub].sort())
+      seenBefore(t)
+      expect(t.syncer.sealsFor()).not.toContain(next.pub)
+      link(t)
+      expect(t.syncer.sealsFor()).not.toContain(next.pub)
+      await t.syncer.dismiss({ pub: next.pub, confirm: true })
+      expect(t.syncer.sealsFor()).toContain(next.pub)
+      t.store.update((f) => ({ ...f, suspended: [next.pub] }))
+      expect(t.syncer.sealsFor()).not.toContain(next.pub)
+    })
+
+    describe('read to its end', () => {
+      const phone = key(41)
+      const three = async () => {
+        const t = setup()
+        t.backend.add(box2, 'machine', MID2, 'box2')
+        await t.syncer.register()
+        t.backend.add(phone, 'viewer', '', 'phone')
+        t.backend.fetch.mockClear()
+        t.calls.changed.mockClear()
+        return t
+      }
+
+      it('it says so, with what is on it now', async () => {
+        const t = await three()
+        expect(await t.syncer.readToHead()).toBe(true)
+        expect(t.syncer.list().members.map((m) => m.pub)).toContain(phone.pub)
+        expect(await t.syncer.readToHead()).toBe(true)
+      })
+
+      it('a read on its way may have come before: the list is read again', async () => {
+        const t = await three()
+        void t.syncer.refresh()
+        expect(await t.syncer.readToHead()).toBe(true)
+        expect(t.backend.fetch).toHaveBeenCalledTimes(2)
+      })
+
+      it('not without an answer; the next read that has one tells, once', async () => {
+        const t = await three()
+        await t.syncer.refresh()
+        t.calls.changed.mockClear()
+        t.backend.fetch.mockResolvedValueOnce(null)
+        expect(await t.syncer.readToHead()).toBe(false)
+        expect(t.calls.changed).not.toHaveBeenCalled()
+        await t.syncer.refresh()
+        await t.syncer.refresh()
+        expect(t.calls.changed).toHaveBeenCalledOnce()
+      })
+
+      it('nor with its first page alone', async () => {
+        const t = await three()
+        t.backend.add(key(42), 'viewer', '', 'other')
+        onePerPage(t.backend)
+        const paged = t.backend.fetch.getMockImplementation()!
+        t.backend.fetch.mockImplementationOnce(paged).mockResolvedValueOnce(null)
+        expect(await t.syncer.readToHead()).toBe(false)
+        expect(t.syncer.hasList()).toBe(true)
+        expect(await t.syncer.readToHead()).toBe(true)
+      })
+
+      it('a sign-in made while an answer was on its way: that answer is not for it, and it asks again', async () => {
+        const signedIn = { epoch: 'e1' }
+        const t = setup({ signIn: () => signedIn.epoch })
+        t.backend.add(box2, 'machine', MID2, 'box2')
+        await t.syncer.register()
+        const two = FakeBackend.of('acct-two')
+        two.add(phone, 'viewer', '', 'phone')
+        const one = t.backend.fetch.getMockImplementation()!
+        t.backend.fetch.mockImplementationOnce(async (since) => {
+          const got = await one(since)
+          signedIn.epoch = 'e2'
+          t.backend.fetch.mockImplementation(two.fetch)
+          return got
+        })
+        await t.syncer.refresh()
+        expect(t.syncer.list()).toMatchObject({ frozen: null, members: [{ pub: phone.pub }] })
+        expect(t.syncer.hasList()).toBe(true)
+      })
+
+      it('a list that waits for its review is gone by after a restart too, and is not one that was read', async () => {
+        const t = await three()
+        t.backend.lie = t.backend.entries.slice(0, 1)
+        await t.syncer.refresh()
+        expect(t.syncer.list().frozen).not.toBeNull()
+        const next = setup({ store: t.store, backend: t.backend, pins: t.pins })
+        expect(next.syncer.sealsFor()).toContain(box2.pub)
+        expect(await next.syncer.readToHead()).toBe(false)
+      })
+
+      it('nor with one that is refused', async () => {
+        const t = await three()
+        t.backend.lie = t.backend.entries.slice(0, 1)
+        expect(await t.syncer.readToHead()).toBe(false)
+      })
+    })
+
+    it('the list is there once this run read it under this sign-in; before that nothing is sealed for the others', async () => {
+      const signedIn = { epoch: 'e1' }
+      const t = setup({ signIn: () => signedIn.epoch })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      expect(t.syncer.hasList()).toBe(false)
+      expect(t.syncer.sealsFor()).toEqual([])
+      await t.syncer.register()
+      expect(t.syncer.hasList()).toBe(true)
+      expect(t.syncer.sealsFor().sort()).toEqual([me.pub, box2.pub].sort())
+      // A restart, with the list as it was left.
+      const next = setup({ store: t.store, backend: t.backend, pins: t.pins, signIn: () => signedIn.epoch })
+      expect(next.syncer.hasList()).toBe(false)
+      expect(next.syncer.sealsFor()).toEqual([])
+      await next.syncer.refresh()
+      expect(next.syncer.sealsFor().sort()).toEqual([me.pub, box2.pub].sort())
+      // Signed in again to the same account: the same list, read again, and told to who asked.
+      signedIn.epoch = 'e2'
+      expect(next.syncer.hasList()).toBe(false)
+      expect(next.syncer.sealsFor()).toEqual([])
+      expect(await next.syncer.readToHead()).toBe(true)
+      expect(next.syncer.hasList()).toBe(true)
+    })
+
+    it('one that the person linked with another key than the list’s waits too, and says so', async () => {
+      const t = await known({ acks: true })
+      t.pins.set(MID2, next.pub)
+      expect(row(t, box2.pub)).toMatchObject({ pending: true, waits: true, otherKey: true })
+      expect(await t.syncer.dismiss({ pub: box2.pub, confirm: true })).toBe(false)
+      expect(row(t, box2.pub)).toMatchObject({ pending: true })
+      expect(t.syncer.sealsFor()).toEqual([me.pub])
+      expect(row(await waiting())).not.toHaveProperty('otherKey')
+    })
+
+    it('one removed or unpaired here is not one to seal for', async () => {
+      const t = await known()
+      const MID3 = '3'.repeat(32)
+      t.backend.add(third, 'machine', MID3, 'box3')
+      await t.syncer.refresh()
+      await t.syncer.dismiss({})
+      expect(t.syncer.sealsFor().sort()).toEqual([me.pub, box2.pub, third.pub].sort())
+      t.tombstoned.add(box2.pub)
+      t.blocked.push(third.pub)
+      expect(t.syncer.sealsFor()).toEqual([me.pub])
+    })
+
+    it('while the machines’ keys cannot be read, another device’s word on a computer is read later', async () => {
+      const t = await known({ acks: true })
+      t.backend.add(third, 'machine', '3'.repeat(32), 'box3')
+      await t.syncer.refresh()
+      t.syncer['deps'].machineKeys = () => { throw new StateFileUnreadable('machinePeers-former.json', 'parse') }
+      t.backend.acks.push(t.backend.ack(phone, third.pub), t.backend.ack(phone, evil.pub))
+      await t.syncer['applyAcks']()
+      expect(t.store.read().pending).toEqual([third.pub])
+    })
+
+    it('while the machines’ keys cannot be read, nothing is sealed or marked as seen, and none is said to wait', async () => {
+      const t = await waiting()
+      const deps = t.syncer['deps']
+      const keys = deps.machineKeys
+      deps.machineKeys = () => { throw new StateFileUnreadable('machinePeers-former.json', 'parse') }
+      expect(() => t.syncer.sealsFor()).toThrow(StateFileUnreadable)
+      expect(() => t.syncer.dismiss({})).toThrow(StateFileUnreadable)
+      expect(row(t)).not.toHaveProperty('waits')
+      deps.machineKeys = keys
+      expect(t.syncer.list().pending).toEqual([evil.pub, next.pub])
+    })
+  })
 })
 
 // The phone's machine_keys_test.dart is held to the same file.
