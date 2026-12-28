@@ -11,14 +11,15 @@
  *   - between two copies of one token, the one marked `needs_reconnect` wins: that token is dead everywhere;
  *   - a disconnect (`removed.json`) wins over every token issued before it, and loses to one issued after;
  *   - a `dcr` token carries the OAuth client it was issued to (clients.json), since only that client can
- *     renew it. A copy that differs in its registration alone is not sent again: each computer keeps its own
- *     until the next renewal.
+ *     renew it. A copy that differs in its registration alone is not sent again: the account's registration
+ *     stays when it has one, and one it lacks is sent. Each computer keeps its own until the next renewal.
  * The backend keeps one envelope under a revision: a write over an older revision is refused with the
  * newer envelope, merged into, and written again.
  */
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { errorKind } from '../log.js'
 import { sync } from './agents.js'
 import { cleanToken, locked, type Client, type Store, type Token } from './store.js'
@@ -83,7 +84,8 @@ export function snapshotOf(vault: Store): Snapshot {
   const connections: Snapshot['connections'] = {}
   for (const [code, token] of Object.entries(vault.tokens())) {
     const client = token.source === 'dcr' && token.issuer ? vault.client(token.issuer) : undefined
-    connections[code] = client ? { token, client } : { token }
+    // One the other computers would not take is not sent: their copy would lack it every time.
+    connections[code] = validClient(client) ? { token, client } : { token }
   }
   return { v: 1, connections, removed: vault.removed() }
 }
@@ -145,9 +147,13 @@ export function fingerprint(snapshot: Snapshot): string {
   return createHash('sha256').update(JSON.stringify(sorted(snapshot))).digest('hex')
 }
 
-/** [snapshot] without the registrations: what is news to the account's other computers. */
-function tokensOf(snapshot: Snapshot): Snapshot {
-  return { ...snapshot, connections: Object.fromEntries(Object.entries(snapshot.connections).map(([code, { token }]) => [code, { token }])) }
+/** [merged] as the account keeps it: a token [theirs] holds with a registration keeps that one, whatever this computer's is. */
+function toSend(merged: Snapshot, theirs: Snapshot): Snapshot {
+  const connections = Object.entries(merged.connections).map(([code, entry]) => {
+    const kept = theirs.connections[code]
+    return [code, kept?.client && isDeepStrictEqual(kept.token, entry.token) ? kept : entry]
+  })
+  return { ...merged, connections: Object.fromEntries(connections) }
 }
 
 /** Write [snapshot] as this computer's connections, then give the agents their entries again. */
@@ -273,10 +279,11 @@ export class VaultSync {
       if (fingerprint(merged) !== fingerprint(mine)) await apply(vault, merged, this.deps.env)
       this.revision = read.revision
       this.filesChanged()
+      const outgoing = toSend(merged, theirs)
       const empty = !Object.keys(merged.connections).length && !Object.keys(merged.removed).length
-      const news = read.envelope ? stranded || fingerprint(tokensOf(merged)) !== fingerprint(tokensOf(theirs)) : !empty
+      const news = read.envelope ? stranded || fingerprint(outgoing) !== fingerprint(theirs) : !empty
       if (!news && complete) return
-      const sealed = await port.seal(JSON.stringify(merged))
+      const sealed = await port.seal(JSON.stringify(outgoing))
       const [over, as] = news ? ['', ''] : [`${sealedAs(read.envelope)} ${fingerprint(theirs)}`, sealedAs(sealed)]
       if (!news && this.sealedOver.get(over) === as) return
       const written = await port.write(read.revision, sealed)

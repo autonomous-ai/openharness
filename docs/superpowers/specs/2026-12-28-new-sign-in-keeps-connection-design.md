@@ -54,9 +54,11 @@ The first keeps the damage smaller: the other computers do not take an old token
 ## The person's other computers
 
 - A sign-in left: nothing changes here, so nothing is sent. Finished: the new pair is sent whole, and replaces theirs as the newest.
-- A copy that differs in its registration alone is not sent again: when the account's copy holds the same tokens and disconnects,
-  `VaultSync.exchange` has no news, whatever registrations go with them (missing ones too). Each computer keeps its own, and the next
-  renewal, a newer token, goes out with its own registration as before.
+- A copy that differs in its registration alone is not sent again: the account's registration stays when it has one, and one it
+  lacks is sent. What goes out is the merge, but where the account's copy holds the same token with a registration, that entry goes
+  out as it is; there is news when this differs from the account's copy. Each computer keeps its own, and the next renewal, a newer
+  token, goes out with its own registration as before. A registration the others would not take (its token endpoint is not https)
+  is not sent.
 - An older CLI reads and writes the same files and the same sealed snapshot: no field is added or changed. It has the fault itself
   until it is updated.
 - After a kill between the renames: a computer that renews first sends its good pair back and mends this one; if this one renews
@@ -72,7 +74,8 @@ Two presses and left; one press while another program has the port; refused, and
 two at once in both orders; the other computer after left and after finished; the saved shape an older CLI reads; the second
 rename fails: the old pair is whole and renews; a renewal and a sync that come while the pair is being saved wait for it; a preparation that fails: likewise; on Windows a rename refused for a moment goes through, one refused for good leaves the old pair;
 a file left beside its place goes with the next save, a fresh one stays; no request is made while the lock is held;
-two computers with one token and different registrations: the writes stand still, and a renewal on either reaches both; an unchanged registration writes one file.
+two computers with one token and different registrations: the writes stand still, and a renewal on either reaches both; a registration the account's copy
+lacks is sent once, and one it has stays when another service is sent: a new computer gets the right pair; an unchanged registration writes one file.
 
 ## Verification
 
@@ -84,7 +87,15 @@ real service. Two security reads. Release note: a connection already lost this w
 A renewal under way just as a new sign-in to the same service finishes: the renewal's answer comes back after the new pair is saved,
 and `renewNow` saves the old sign-in's renewed token over the new one, beside the new registration. The next renewal is refused:
 Reconnect. Seen by reading, not run; a window as long as one request, there before this change. A mend: `renewNow` saves only while
-the token it renewed is still the one kept, as it already asks before it marks a connection for Reconnect.
+the token it renewed is still the one kept, as it already asks before it marks a connection for Reconnect. In the same way a renewal
+answered after a Disconnect restores the connection; the same mend.
+
+`adoptLegacy` (`store.ts`) copies `tokens.json` before `clients.json`, outside the lock: a kill between the two leaves the
+registrations behind.
+
+The sync applies a merge made from an earlier reading: what another program saves in between can be lost.
+
+Two different tokens issued in the same second have no fixed winner between two computers.
 
 A server added by hand reaches the person's other computers without its registration until its first renewal: `snapshotOf` sends one
 only for a `dcr` token, and the sign-in of such a server is saved as `custom`. Seen by reading; there before this change.

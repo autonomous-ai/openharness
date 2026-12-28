@@ -133,12 +133,11 @@ try {
 - [ ] **Step 8: red test, `vaultSync.spec.ts`:** `one token with different registrations is not sent again, and a renewal reaches both`,
   `it.each` over A's registration, B's and who renews: `c-a`/`c-b`/A, `c-a`/`c-b`/B, `c-a`/none/A, none/`c-b`/B. Both save
   `token('t1', 100)`; one round of both, then three more leave `backend.writes` as it was and each side its own registration. The one
-  that renews saves `token('t2', 200)`; after two rounds both hold `t2` with the renewer's registration. Red: writes grow. Commit.
-- [ ] **Step 9:** in `exchange`, `news` compares `fingerprint(tokensOf(merged))` with `fingerprint(tokensOf(theirs))`, where
-  `tokensOf(snapshot: Snapshot): Snapshot` leaves every `client` out. The merge, `apply`, the comparison with `mine`, the
-  `sealedOver` key and what is sealed stay. The file's head says a copy that differs in its registration alone is not sent again.
-  Green; commit. No existing test needs a registration alone to be news: the one that saves token, then client does
-  both before its first `run`, over an empty envelope.
+  that renews saves `token('t2', 200)`; after two rounds both hold `t2` with the renewer's registration. Red: writes grow. Two more:
+  a registration the account's copy lacks is sent once; one it has stays when another service is sent. Commit.
+- [ ] **Step 9:** in `exchange`, `toSend(merged, theirs)` is what is sealed, and `news` compares it with `theirs`: a token `theirs`
+  holds with a registration keeps that entry. `snapshotOf` leaves out a registration `validClient` refuses. The merge, `apply`, the
+  comparison with `mine` and the `sealedOver` key stay. The file's head says the rule. Green; commit.
 
 ## Review focus
 
