@@ -52,6 +52,8 @@ def main():
                                     url=f'https://storage.googleapis.com/{bucket}/{prefix}/{filename}')
                 if key in candidate.verification.SIGNED:
                     entries[key]['signature'] = signer.sign(data, desktop_comment(candidate.verification.SIGNED[key], version))
+                if key == candidate.publisher.INSTALLER:
+                    entries[key]['built'] = version
             gcloud('storage', 'cp', *[str(root / file) for file in candidate.FILES.values()],
                    f'gs://{bucket}/{prefix}/', '--if-generation-match=0')
             for name, keys in candidate.publisher.PARTS.items():

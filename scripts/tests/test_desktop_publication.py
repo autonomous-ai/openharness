@@ -190,6 +190,91 @@ class DesktopPublicationTests(unittest.TestCase):
         self.assertIn("--if-generation-match=7", writes[0])
         self.assertEqual(state["objects"][URI]["generation"], 8)
 
+    # Every Tim-install.exe the releases made carries our signature, so the signature cannot say which one is the last:
+    # a file an earlier release built goes out again only when it is exactly the live entry's (#6348).
+    def installer(self, **change):
+        """This release's installer part, changed: None takes a field out."""
+        path = self.parts / "windows-x64.json"
+        part = json.loads(path.read_text())
+        entry = dict(part["tim-windows-installer"], **change)
+        part["tim-windows-installer"] = {key: value for key, value in entry.items() if value is not None}
+        path.write_text(json.dumps(part))
+
+    def live_installer(self, **change):
+        live = json.loads(self.state()["objects"][URI]["data"])
+        entry = dict(live["tim-windows-installer"], **change)
+        live["tim-windows-installer"] = {key: value for key, value in entry.items() if value is not None}
+        self.seed_live(live)
+
+    def test_the_last_installer_and_a_new_one_are_published(self):
+        size, digest = 549152, "3" * 64
+        for case, live, part in (
+                ("the last one, built by the last release", dict(built=None), dict(built="1.2.1")),
+                ("the last one, kept before", dict(built="1.1.9"), dict(built="1.1.9")),
+                ("a new one", dict(built="1.1.9"), dict(built="1.2.2", size=7, sha256="4" * 64))):
+            with self.subTest(case=case):
+                self.seed()
+                make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                self.live_installer(size=size, sha256=digest, **live)
+                self.installer(**{"size": size, "sha256": digest, **part})
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                published = json.loads(state["objects"][URI]["data"])["tim-windows-installer"]
+                self.assertEqual((published["version"], published["built"]), ("1.2.2", part["built"]))
+
+    def test_an_older_installer_of_ours_is_refused(self):
+        size, digest = 549152, "3" * 64
+        for case, live, part, why in (
+                ("an older file", dict(built="1.1.9"), dict(built="1.1.8", sha256="4" * 64, size=7), "sha256"),
+                ("an older file under the last one's version", dict(built="1.1.9"), dict(sha256="4" * 64), "sha256"),
+                ("another size", dict(built="1.1.9"), dict(size=7), "size"),
+                ("another built version", dict(built="1.1.9"), dict(built="1.1.8"), "built"),
+                ("against a live entry without built", dict(built=None), dict(built="1.1.9"), "built")):
+            with self.subTest(case=case):
+                self.seed()
+                make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                self.live_installer(size=size, sha256=digest, **live)
+                self.installer(**{"size": size, "sha256": digest, "built": "1.1.9", **part})
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("tim-windows-installer", result.stderr)
+                self.assertIn(why, result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_a_kept_installer_needs_a_live_one(self):
+        live = json.loads(self.state()["objects"][URI]["data"])
+        for entry in (None, "an entry"):
+            with self.subTest(entry=entry):
+                self.seed_live({**{key: value for key, value in live.items() if key != "tim-windows-installer"},
+                                **({"tim-windows-installer": entry} if entry else {})})
+                self.installer(built="1.2.1")
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("tim-windows-installer", result.stderr)
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_an_installer_part_says_which_release_built_it(self):
+        for built in (None, "", "1.2", "v1.2.1", "1.2.3", 7):
+            with self.subTest(built=built):
+                make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                self.installer(built=built)
+                result, state = self.run_publisher()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertRegex(result.stderr, "tim-windows-installer: .*built")
+                self.assertEqual(state["objects"][URI]["generation"], 7)
+
+    def test_another_manifest_than_the_live_one_takes_a_kept_installer(self):
+        # A dry run's manifest is not the one the file was kept from: it starts empty, or holds an older release.
+        for there in (False, True):
+            with self.subTest(there=there):
+                self.seed()
+                if not there:
+                    self.state_path.write_text(json.dumps({"objects": {}}))
+                self.installer(built="1.1.9")
+                result, state = self.run_publisher(flags=("--allow-initialize",))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(state["objects"][URI]["data"])["tim-windows-installer"]["built"], "1.1.9")
+
     def test_duplicate_and_superseded_versions_fail_in_preflight_and_publication(self):
         for live_version in ("1.2.2", "1.2.3", "1.10.0"):
             for flags in ((), ("--check-only",)):

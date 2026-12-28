@@ -13,7 +13,7 @@ signs.
 
 | Release | Job | Files |
 | --- | --- | --- |
-| Desktop (`release-desktop.yml`) | `sign-windows` | every `.exe` and `.dll` in `Harness-windows-x64.zip` and `Harness-windows-arm64.zip` (`Harness.exe`, `harness-desktop.exe`, `harness_pipe_io.dll`, Flutter's and the plugins' DLLs), then `app/<version>/harness-desktop.cat`, a catalog of every file in the version folder, and `harness-install.exe` |
+| Desktop (`release-desktop.yml`) | `sign-windows` | every `.exe` and `.dll` in `Harness-windows-x64.zip` and `Harness-windows-arm64.zip` (`Harness.exe`, `harness-desktop.exe`, `harness_pipe_io.dll`, Flutter's and the plugins' DLLs), then `app/<version>/harness-desktop.cat`, a catalog of every file in the version folder, and `Tim-install.exe` when the release makes a new one |
 | CLI (`release.yml`) | `pty-sign` | `harness-pty.exe`, `harness-launch.exe`, `harness.exe`, `harness-serial.exe` for x64 and arm64 |
 | Harness Device (`release-device.yml`) | `sign-windows` | `harness-device.exe` for x64 and arm64. Then, inside each bundle through Tauri's sign command (`device-app/scripts/windows-sign.ps1`), NSIS's five plugin DLLs, the `LangDLL.dll` only the uninstaller carries (Tauri signs the five; the script adds it), the uninstaller NSIS writes and each `Harness-Device-windows-<arch>-setup.exe`. Always on: it does not wait for `WINDOWS_SIGNING`, since Smart App Control blocks an unsigned program |
 
@@ -47,6 +47,11 @@ device tauri-cli-windows, build-windows (x64, arm64) ──> sign-windows (x64 o
 - **Desktop zips are opened, signed and written again** with the entries `package-windows.ps1` writes, under the same
   artifact names (`overwrite: true`). `upload-windows` and `check-windows-zip.py` are unchanged. The manifest's
   sha256 is the hash of the signed bytes.
+- **`Tim-install.exe` is signed once and kept.** Windows gives each file a reputation of its own, so a release publishes
+  the last signed one again until its program or our publisher changes. `windows-installer` first checks its sha256,
+  its signature and its timestamp, and a file that does not hold stops the release. A kept file is not signed again.
+  When a new one is made, and how to ask for it:
+  [desktop/RELEASE.md](../desktop/RELEASE.md#one-tim-installexe-over-releases).
 - **Gate.** `upload-windows` and `windows-staging` accept a skipped signing job only while `WINDOWS_SIGNING` is not
   `required`. Once it is, a failed or skipped signature stops the Windows publish. Nothing falls back to unsigned.
 - **Candidate reuse.** While signing is required, `desktop-release-candidate.py` refuses a prepared candidate without
@@ -126,7 +131,6 @@ The remaining steps wait for the organisation's permission grant:
    | `SIGNING_ENDPOINT` | the account's regional endpoint |
    | `SIGNING_ACCOUNT` | the account name |
    | `SIGNING_PROFILE` | the certificate profile name |
-   | `WINDOWS_SIGNING_PUBLISHER` | optional: the certificate's common name, `AUTONOMOUS INC.` when unset |
 
 2. **Deployment branches and tags.** `release` allows branch `main` and tags `v*`, which covers `v*_desktop`,
    `v*_cli` and `v*_device` tag releases and runs dispatched from `main`. A Desktop candidate prepared from a PR branch
@@ -138,6 +142,10 @@ The remaining steps wait for the organisation's permission grant:
 3. **Switch.** Settings → Secrets and variables → Actions → **Variables** (repository, not environment):
    `WINDOWS_SIGNING` = `required`. It has to be a repository variable because the jobs' `if:` reads it before any
    environment loads. Set it only after the first test below passes.
+
+   `WINDOWS_SIGNING_PUBLISHER`, the certificate's common name, is optional: `AUTONOMOUS INC.` when unset. It has to be
+   a repository variable too, not the environment's, because `windows-installer` reads it and has no environment. When it
+   changes, the next Desktop release makes a new `Tim-install.exe`.
 
 ## First run and rollout
 
@@ -168,6 +176,9 @@ The remaining steps wait for the organisation's permission grant:
 
 **Turning it off.** Set `WINDOWS_SIGNING` to anything other than `required`, or delete it. Releases then ship
 unsigned again. Files already published stay validly signed, because each signature is timestamped.
+A Desktop release made while it is off publishes a new, unsigned `Tim-install.exe`. Before turning it on again, ask for a
+new one by hand ([desktop/RELEASE.md](../desktop/RELEASE.md#one-tim-installexe-over-releases)): the next release stops
+on an unsigned last file.
 
 ## Design
 

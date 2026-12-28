@@ -32,6 +32,7 @@ PREFIX = 'harness/desktop-candidates/123-1-' + 'c' * 32
 VERSION = '1.2.55'
 NOW = datetime.now(timezone.utc)
 LINUX = ('tim-linux-x64', 'tim-linux-arm64')
+INSTALLER = 'tim-windows-installer'
 
 
 def setUpModule():
@@ -74,6 +75,8 @@ def make_receipt():
                             generation=str(index), url=f'https://storage.googleapis.com/{BUCKET}/{PREFIX}/{filename}?generation={index}')
         if key in SIGNATURES:
             entries[key]['signature'] = SIGNATURES[key]
+        if key == INSTALLER:
+            entries[key]['built'] = VERSION
     return dict(schema=2, status='passed', version=VERSION, bucket=BUCKET, prefix=PREFIX, repository=REPOSITORY,
                 run_id=123, run_attempt=1, source_sha=SHA, source_tree=TREE, build_inputs=copy.deepcopy(INPUTS),
                 created_at=(NOW - timedelta(seconds=10)).isoformat(), artifacts=entries)
@@ -101,7 +104,14 @@ def make_jobs():
                      ['version', 'preflight', 'build-macos', 'build-linux (ubuntu-22.04, x64)',
                       'build-linux (ubuntu-22.04-arm, arm64)', 'sign-linux', 'upload-linux',
                       'build-windows (windows-latest, x64)',
-                      'build-windows (windows-11-arm, arm64)', 'upload-windows', 'candidate', 'cleanup'])]
+                      'build-windows (windows-11-arm, arm64)', 'upload-windows', 'candidate', 'cleanup',
+                      'windows-installer'])]
+
+
+def live_manifest(receipt, **change):
+    """The live manifest at 1.2.54, its installer the receipt's, changed: None takes a field out."""
+    entry = dict({field: receipt['artifacts'][INSTALLER][field] for field in ('size', 'sha256')}, version='1.2.54', **change)
+    return {INSTALLER: {field: value for field, value in entry.items() if value is not None}}
 
 
 class FakeGithub:
@@ -294,6 +304,16 @@ class CandidateIdentityTests(unittest.TestCase):
                         changed = [dict(job, conclusion='skipped') if job['name'] == name else job for job in jobs]
                     candidate.check_jobs(make_run(), changed)
 
+    def test_a_candidate_without_the_installers_choice_cannot_reuse(self):
+        jobs = make_jobs()
+        for change in ['missing', 'skipped']:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                if change == 'missing':
+                    changed = [job for job in jobs if job['name'] != 'windows-installer']
+                else:
+                    changed = [dict(job, conclusion='skipped') if job['name'] == 'windows-installer' else job for job in jobs]
+                candidate.check_jobs(make_run(), changed)
+
     def test_wait_follows_one_live_run_without_starting_another(self):
         client = FakeGithub()
         client.run.update(status='in_progress', conclusion=None)
@@ -370,6 +390,7 @@ class CandidateIdentityTests(unittest.TestCase):
         with patch.object(candidate, 'context', return_value=identity), \
                 patch.object(candidate, 'find_candidate', return_value=receipt), \
                 patch.object(candidate, 'check_sources'), \
+                patch.object(candidate.publisher, 'read_live', return_value=(live_manifest(receipt), 7)), \
                 patch.object(candidate, 'output') as output, \
                 patch.object(candidate, 'promote', side_effect=RuntimeError('partial immutable copy')):
             with self.assertRaisesRegex(RuntimeError, 'partial immutable copy'):
@@ -387,6 +408,57 @@ class CandidateIdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'requires a matching'):
                 candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET, '--require-candidate'])
             promote.assert_not_called()
+
+
+    # A candidate waits up to seven days: by then another release may have put out another Tim-install.exe, and the one
+    # the candidate kept is an older one of ours (#6348).
+    def reuse(self, receipt, live):
+        """Whether the release reuses the receipt over the live manifest; the manifests it asked for."""
+        identity = {key: receipt[key] for key in ['repository', 'run_id', 'run_attempt', 'source_sha', 'source_tree', 'build_inputs']}
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), \
+                patch.object(candidate, 'context', return_value=identity), \
+                patch.object(candidate, 'find_candidate', return_value=receipt), \
+                patch.object(candidate, 'check_sources'), patch.object(candidate, 'promote') as promote, \
+                patch.object(candidate.publisher, 'read_live', side_effect=live) as read, \
+                patch.object(candidate, 'output') as output, contextlib.redirect_stdout(io.StringIO()), \
+                patch.dict(os.environ, GITHUB_STEP_SUMMARY=''):
+            self.assertEqual(candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET]), 0)
+        reused = ('reused', 'true') in [call.args for call in output.call_args_list]
+        self.assertEqual(promote.called, reused)
+        return reused, [call.args for call in read.call_args_list]
+
+    def test_a_kept_installer_is_reused_only_while_it_is_the_live_one(self):
+        receipt = make_receipt()
+        receipt['artifacts'][INSTALLER]['built'] = '1.2.50'
+        for case, change, expected in (
+                ('the live one', dict(built='1.2.50'), True),
+                ('another release made a new one', dict(built='1.2.54', sha256='4' * 64, size=7), False),
+                ('the same built, other bytes', dict(built='1.2.50', sha256='4' * 64), False),
+                ('built by another release', dict(built='1.2.54'), False),
+                ('a live entry built by its own version', dict(built=None), False)):
+            with self.subTest(case=case):
+                reused, read = self.reuse(receipt, [(live_manifest(receipt, **change), 7)])
+                self.assertEqual(reused, expected)
+                # Always the live manifest: a disposable promotion check's own is empty.
+                self.assertEqual(read, [(f'gs://{BUCKET}/harness/desktop/metadata.json',)])
+        receipt['artifacts'][INSTALLER]['built'] = '1.2.54'
+        self.assertTrue(self.reuse(receipt, [(live_manifest(receipt), 7)])[0])
+        self.assertFalse(self.reuse(receipt, [({}, 7)])[0])
+
+    def test_a_new_installer_is_reused_over_any_live_one(self):
+        receipt = make_receipt()
+        self.assertTrue(self.reuse(receipt, [(live_manifest(receipt, sha256='4' * 64, built='1.2.50'), 7)])[0])
+
+    def test_a_live_manifest_that_cannot_be_read_means_a_fresh_build(self):
+        for error in (RuntimeError('HTTPError 403'), ValueError('does not exist'), OSError('no gcloud'),
+                      subprocess.TimeoutExpired('gcloud', 90)):
+            with self.subTest(error=error):
+                self.assertFalse(self.reuse(make_receipt(), error)[0])
+
+    def test_a_candidate_that_does_not_say_who_built_its_installer_is_not_reused(self):
+        receipt = make_receipt()
+        del receipt['artifacts'][INSTALLER]['built']
+        self.assertFalse(self.reuse(receipt, [(live_manifest(receipt), 7)])[0])
 
 
 class BuildInputTests(unittest.TestCase):
@@ -476,7 +548,8 @@ class BuildInputTests(unittest.TestCase):
     # name that GitHub never gives makes check_jobs refuse every candidate, so this reads the names from the workflow.
     def test_required_matrix_jobs_are_named_as_github_names_them(self):
         workflow = (ROOT / '.github/workflows/release-desktop.yml').read_text()
-        names = ['version', 'preflight', 'build-macos', 'sign-linux', 'upload-linux', 'upload-windows', 'candidate', 'cleanup']
+        names = ['version', 'preflight', 'build-macos', 'sign-linux', 'upload-linux', 'upload-windows', 'candidate', 'cleanup',
+                 'windows-installer']
         for job in ['build-linux', 'build-windows']:
             body = re.search(rf'^  {job}:\n(.*?)(?=^  [\w-]+:|\Z)', workflow, re.M | re.S)[1]
             template = re.search(r'^    name: (.+)$', body, re.M)
@@ -493,7 +566,7 @@ class BuildInputTests(unittest.TestCase):
 
     def test_native_checkout_inputs_are_all_covered_by_the_reuse_contract(self):
         for filename, jobs in [('release-desktop.yml', ['build-macos', 'build-linux', 'build-windows', 'sign-linux',
-                                                        'upload-linux']),
+                                                        'upload-linux', 'windows-installer']),
                                ('desktop-internal-build.yml', ['build-macos'])]:
             workflow = (ROOT / '.github/workflows' / filename).read_text()
             for job in jobs:
@@ -513,6 +586,7 @@ class BuildInputTests(unittest.TestCase):
 class CandidatePromotionTests(unittest.TestCase):
     def test_copies_pinned_bytes_and_preserves_canonical_manifest_contract(self):
         receipt = make_receipt()
+        receipt['artifacts'][INSTALLER]['built'] = '1.2.50'
         objects = {candidate.source_uri(receipt, key): key.encode() for key in receipt['artifacts']}
         # A different current object cannot change which generation is copied.
         objects.update({uri.split('#')[0]: b'changed after verification' for uri in list(objects)})
@@ -557,6 +631,8 @@ class CandidatePromotionTests(unittest.TestCase):
             entries = candidate.publisher.read_parts(Path(folder), VERSION)
         self.assertTrue(all(entry['url'].startswith(f'https://cdn.autonomous.ai/harness/desktop/{VERSION}/') for entry in entries.values()))
         self.assertEqual({key: entries[key].get('signature') for key in LINUX}, SIGNATURES)
+        # Who built the installer goes with it, and is no other entry's.
+        self.assertEqual({key: entry['built'] for key, entry in entries.items() if 'built' in entry}, {INSTALLER: '1.2.50'})
         self.assertFalse(any('metadata.json' in call[3] for call in calls))
 
     def test_promotion_refuses_a_receipt_holding_an_old_key_before_any_write(self):
@@ -572,6 +648,14 @@ class CandidatePromotionTests(unittest.TestCase):
         del receipt['artifacts']['tim-linux-arm64']['signature']
         with patch.object(candidate, 'gcloud') as gcloud:
             with self.assertRaisesRegex(ValueError, r'tim-linux-arm64: signature refused \(missing\)'):
+                candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
+            gcloud.assert_not_called()
+
+    def test_promotion_refuses_a_receipt_whose_installer_has_no_built_before_any_write(self):
+        receipt = make_receipt()
+        del receipt['artifacts'][INSTALLER]['built']
+        with patch.object(candidate, 'gcloud') as gcloud:
+            with self.assertRaisesRegex(ValueError, 'tim-windows-installer: .*built'):
                 candidate.promote(receipt, f'harness/desktop/{VERSION}', 'harness/desktop/.ci/456-1')
             gcloud.assert_not_called()
 
