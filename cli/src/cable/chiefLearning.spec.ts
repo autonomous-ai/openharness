@@ -3,7 +3,7 @@ import { ChiefLearning } from './chiefLearning.js'
 import { ChiefPolicy } from './chiefPolicy.js'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 
 afterEach(() => vi.useRealTimers())
 const pair = (i: number) => ({ prompt: 'Decision ' + i, chosen: 'Wait', rejected: 'Notify now' })
@@ -218,4 +218,170 @@ it('runs no comparison before deletion succeeds, even if the next scheduled atte
   expect(run).toHaveBeenCalledOnce()
   expect(run.mock.calls[0][0].op).toBe('forget')
   worker.close()
+})
+
+const situation = 'Bridge · Release branch missing'
+const routes = ['Wait', 'Investigate', 'Ask the lead', 'Ask the builder', 'Ask me']
+async function personalModel() {
+  vi.useFakeTimers()
+  const run = vi.fn().mockResolvedValue({ ok: true, promoted: true })
+  const log = vi.fn()
+  const worker = new ChiefLearning('fictional', run, log)
+  const file = join(mkdtempSync(join(tmpdir(), 'learn-')), 'state')
+  const policy = new ChiefPolicy(file, worker)
+  for (const example of dozen) policy.record('Correction', example)
+  await worker.train()
+  const { owner, version } = run.mock.calls[0][0]
+  run.mockClear()
+  return { policy, worker, file, run, log, owner, version }
+}
+
+it('skips personal choice until the owner has a promoted model', async () => {
+  const run = vi.fn()
+  const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'learn-')), 'state'),
+    new ChiefLearning('fictional', run, vi.fn()))
+  expect(await policy.choose(situation, routes)).toBe(0)
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('invalidates restored weights on reset even without a surviving comparison', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'learn-')), 'state')
+  const run = vi.fn().mockResolvedValue({ ok: true, scores: [[0, 1]] })
+  writeFileSync(file, JSON.stringify({ version: 1, ...new ChiefPolicy(file).view(), training: { active: 'a'.repeat(64) } }),
+    { mode: 0o600 })
+  const policy = new ChiefPolicy(file, new ChiefLearning('fictional', run, vi.fn()))
+  expect(await policy.choose(situation, routes.slice(0, 2))).toBe(1)
+  policy.clear()
+  expect(await policy.choose(situation, routes.slice(0, 2))).toBe(0)
+  expect(run.mock.calls.map(([job]) => job.op)).toEqual(['score', 'forget'])
+  policy.close()
+})
+
+it('scores the proposed actions as one row with the owner’s promoted model, never as notices', async () => {
+  const { policy, worker, file, run, owner, version } = await personalModel()
+  run.mockResolvedValueOnce({ ok: true, scores: [[-5, -6, -4, -2, -3]] })
+  const chosen = await policy.choose(situation, routes)
+  expect(chosen).toBe(3)
+  const request = { op: 'score', owner, version, rows: [{ prompt: situation, actions: routes }] }
+  expect(run).toHaveBeenCalledExactlyOnceWith(request)
+  policy.predicted('demo', situation, routes, chosen)
+  policy.outcome('demo', 'Build published')
+  await worker.train()
+  expect(run).toHaveBeenCalledOnce()
+  expect(policy.examples()).toEqual(dozen)
+  policy.review('demo')
+  policy.feedback('Instead, ask the lead')
+  expect(await policy.choose(situation, routes)).toBe(2)
+  expect(await policy.choose(situation, [routes[2], routes[3]])).toBe(0)
+  expect(run).toHaveBeenCalledOnce()
+  await worker.train()
+  expect(run.mock.calls[1][0].examples).toEqual([...dozen, { prompt: situation, chosen: routes[2], rejected: routes[3] }])
+  expect(JSON.stringify(run.mock.calls)).not.toContain('Build published')
+  const fresh = new ChiefPolicy(file, new ChiefLearning('fictional', run, vi.fn()))
+  expect(await fresh.choose(situation, routes)).toBe(2)
+  expect(run).toHaveBeenCalledTimes(2)
+  run.mockResolvedValueOnce({ ok: true, scores: [[3, 7, 7]] })
+  expect(await fresh.choose('Different project', routes.slice(0, 3))).toBe(1)
+  fresh.close()
+  policy.close()
+})
+
+it('returns the default on invalid input, malformed action scores or an unavailable worker', async () => {
+  const { policy, run, log } = await personalModel()
+  const options = routes.slice(0, 2)
+  expect(await policy.choose('Lamp_hidden', options)).toBe(0)
+  expect(await policy.choose(situation, ['Wait', 'token: abc'])).toBe(0)
+  expect(await policy.choose(situation, [options[0], options[0]])).toBe(0)
+  expect(run).not.toHaveBeenCalled()
+  for (const scores of [undefined, [], [[0, 1], [1, 2]], [[1]], [[1, 2, 3]], [[0, '1']], [[0, Infinity]], [[NaN, 1]]]) {
+    run.mockResolvedValueOnce({ ok: true, scores })
+    expect(await policy.choose(situation, options)).toBe(0)
+  }
+  run.mockResolvedValueOnce({ ok: false, scores: [[0, 1]] })
+  expect(await policy.choose(situation, options)).toBe(0)
+  run.mockRejectedValueOnce(Error('private detail'))
+  expect(await policy.choose(situation, options)).toBe(0)
+  expect(log).toHaveBeenCalledWith('chief model unavailable · Error')
+  expect(JSON.stringify(log.mock.calls)).not.toContain('private')
+  policy.close()
+})
+
+it('bounds personal choice to 200 ms and ignores a late response after a reset', async () => {
+  const { policy, run, owner } = await personalModel()
+  let finish!: () => void
+  run.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ok: true, scores: [[-1, 4]] })
+  }))
+  const pending = policy.choose(situation, routes.slice(0, 2))
+  expect(await policy.choose(situation, routes)).toBe(0)
+  await vi.advanceTimersByTimeAsync(200)
+  expect(await pending).toBe(0)
+  policy.clear()
+  expect(run).toHaveBeenCalledOnce()
+  finish()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(run.mock.calls[1][0]).toEqual({ op: 'forget', owner })
+  expect(await policy.choose(situation, routes)).toBe(0)
+  expect(run).toHaveBeenCalledTimes(2)
+  policy.close()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('drops an in-flight choice when the policy, offered actions or worker changed', async () => {
+  const { policy, run } = await personalModel()
+  const options = routes.slice(0, 2)
+  run.mockResolvedValue({ ok: true, scores: [[0, 1]] })
+  const old = policy.choose(situation, options)
+  policy.feedback('Remember that I prefer status reports')
+  expect(await old).toBe(0)
+  const changed = policy.choose(situation, options)
+  options.reverse()
+  expect(await changed).toBe(0)
+  const disabled = policy.choose(situation, options)
+  policy.setLearning(undefined)
+  expect(await disabled).toBe(0)
+  expect(await policy.choose(situation, options)).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('does not let an obsolete worker completing a purge restore stale state', async () => {
+  const { policy, run, file } = await personalModel()
+  policy.clear()
+  expect(run.mock.calls[0][0].op).toBe('forget')
+  policy.close()
+  const fresh = new ChiefPolicy(file)
+  fresh.feedback('Remember to save the demo build')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(new ChiefPolicy(file).view()).toEqual(fresh.view())
+})
+
+it('replaces a corrected action once, purges its earlier label and leaves the latest Desktop revision usable', async () => {
+  const { policy, run, worker, owner } = await personalModel()
+  policy.predicted('demo', situation, routes, 3)
+  policy.review('demo')
+  policy.feedback('Instead, ask the lead')
+  await worker.train()
+  policy.review('demo')
+  policy.feedback('Instead, investigate')
+  const { revision, history } = policy.view()
+  expect(run.mock.calls[1][0]).toEqual({ op: 'forget', owner })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(policy.examples()).toEqual([...dozen, { prompt: situation, chosen: routes[1], rejected: routes[3] }])
+  expect(await policy.choose(situation, routes)).toBe(1)
+  expect(policy.edit({ op: 'forget', id: history[0].id, revision })).toMatchObject({ ok: true })
+  expect(policy.examples()).toEqual(dozen)
+  expect(await policy.choose(situation, routes)).toBe(0)
+  policy.close()
+})
+
+it('leaves an explicit action comparison intact even when the actions are named like alerts', async () => {
+  const { policy, run, worker } = await personalModel()
+  policy.predicted('timing', situation, ['Notify now', 'Notify earlier'], 0)
+  policy.review('timing')
+  policy.feedback('Instead, notify earlier')
+  await worker.train()
+  expect(run.mock.calls[0][0].examples.at(-1)).toEqual({
+    prompt: situation, chosen: 'Notify earlier', rejected: 'Notify now',
+  })
+  policy.close()
 })

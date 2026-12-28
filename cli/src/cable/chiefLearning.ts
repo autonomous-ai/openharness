@@ -5,9 +5,10 @@ import { createHash } from 'node:crypto'
 import type { Comparison } from './chiefPolicy.js'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+type Row = { prompt: string; actions: string[] }
 type Job = { owner: string } & (
   { op: 'forget' } | { op: 'train'; version: string; examples: Comparison[] } |
-  { op: 'score'; version: string; rows: { prompt: string; actions: string[] }[] }
+  { op: 'score'; version: string; rows: Row[] }
 )
 type Result = { ok: boolean; promoted?: boolean; scores?: number[][] }
 type Run = (request: Job) => Promise<Result>
@@ -91,10 +92,7 @@ export class ChiefLearning {
     this.persist = persist
   }
   changed(examples: Comparison[], erase = false) {
-    // The trainer must see both directions of the same comparison. A late
-    // alert means the owner would have wanted it now instead of waiting.
-    this.examples = examples.map(pair => pair.chosen === 'Notify earlier' && pair.rejected === 'Notify now'
-      ? { prompt: pair.prompt, chosen: 'Notify now', rejected: 'Wait' } : pair)
+    this.examples = examples
     if (erase || this.state.erase) {
       this.state = { erase: true }
       void this.purge()
@@ -116,6 +114,7 @@ export class ChiefLearning {
     if (this.job || this.scoring || this.closed) return
     this.job = this.run({ op: 'forget', owner: this.owner }).then(result => {
       if (!result.ok) throw Error('erase')
+      if (this.closed) return
       this.persist?.({})
       this.state = {}
     }).catch((error) => this.log('chief model removal pending' + ' · ' + errorKind(error))).finally(() => { this.job = undefined })
@@ -146,16 +145,35 @@ export class ChiefLearning {
     await this.job
   }
   async rank(prompts: string[]) {
+    if (!prompts.length || prompts.length > 16) return
+    const scores = await this.score(prompts.map(prompt => ({ prompt, actions: ['Notify now', 'Wait'] })))
+    if (!scores) return
+    const margin = scores.map(([now, wait]) => now - wait)
+    return margin.indexOf(Math.max(...margin)) + 1
+  }
+  async choose(prompt: string, actions: string[]): Promise<number> {
+    // As with alert ranking, let a cold worker finish warming after our deadline.
+    let timer: NodeJS.Timeout | undefined
+    try {
+      const scores = await Promise.race([this.score([{ prompt, actions }]), new Promise<undefined>(resolve => {
+        timer = setTimeout(() => {
+          this.log('chief model timeout · using proposed action')
+          resolve(undefined)
+        }, 200)
+      })])
+      return scores ? scores[0].indexOf(Math.max(...scores[0])) : 0
+    } finally { clearTimeout(timer) }
+  }
+  private async score(rows: Row[]) {
     const version = this.state.active
-    if (!version || this.closed || this.scoring || this.job || !prompts.length || prompts.length > 16) return
+    if (!version || this.closed || this.scoring || this.job) return
     this.scoring = true
     try {
-      const rows = prompts.map(prompt => ({ prompt, actions: ['Notify now', 'Wait'] }))
       const { ok, scores } = await this.run({ op: 'score', owner: this.owner, version, rows })
-      if (!ok || version !== this.state.active || this.closed || !Array.isArray(scores) ||
-        scores.length !== rows.length || scores.some(r => !Array.isArray(r) || r.length !== 2 || !r.every(Number.isFinite))) return
-      const margin = scores.map(([now, wait]) => now - wait)
-      return margin.indexOf(Math.max(...margin)) + 1
+      if (ok !== true || version !== this.state.active || this.closed || !Array.isArray(scores) ||
+        scores.length !== rows.length || rows.some(({ actions }, i) => !Array.isArray(scores[i]) ||
+          scores[i].length !== actions.length || actions.some((_, j) => !Number.isFinite(scores[i][j])))) return
+      return scores
     } catch (error) {
       this.log('chief model unavailable' + ' · ' + errorKind(error))
     } finally {

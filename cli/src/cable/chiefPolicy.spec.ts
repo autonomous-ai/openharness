@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ChiefPolicy, chiefFile, policyRequest } from './chiefPolicy.js'
@@ -160,4 +160,197 @@ it('never interprets cancellation as a permanent preference', () => {
   expect(policy.feedback('Never mind.')).toMatch(/cancel/i)
   expect(policy.feedback('Nevermind.')).toMatch(/cancel/i)
   expect(policy.view().preferences).toEqual([])
+})
+
+describe('the prediction before an owner answers', () => {
+  const prompt = 'Kite · Missing demo build'
+  const actions = ['Wait', 'Ask the builder', 'Ask the lead']
+
+  it('holds out the frozen choice and result through restart, then opens only the action shown', async () => {
+    const { policy, file, root } = setup()
+    const view = policy.view()
+    const options = [...actions]
+    const id = 'private-decision-key'
+    policy.predicted(id, prompt, options, 2)
+    options[2] = 'Changed after the prediction'
+    policy.predicted(id, 'Replay', options, 0)
+    policy.outcome(id, 'Build verified')
+    expect(policy.feedback('Instead, Wait')).toMatch(/no recent/)
+    expect(policy.feedback('What did you decide?')).toMatch(/No decisions/)
+    expect(policy.view()).toEqual(view)
+    expect(policy.context()).toEqual({ preferences: [], corrections: [] })
+    expect(policy.examples()).toEqual([])
+    expect(readFileSync(file, 'utf8')).not.toContain(id)
+    expect(new ChiefPolicy(chiefFile(root, 'another')).review(id)).toBe(false)
+
+    const shown = new ChiefPolicy(file)
+    expect(shown.review(id)).toBe(true)
+    const first = shown.view()
+    expect(first.history).toHaveLength(1)
+    expect(first.history[0].text).toContain(actions[2])
+    expect(first.history[0].text).toContain('Build verified')
+    expect(shown.feedback('What decisions did you make?')).toContain('Build verified')
+    expect(shown.edit({ op: 'mode', category: 'replies', mode: 'act', revision: view.revision }))
+      .toEqual({ error: 'CHIEF_CHANGED' })
+    shown.predicted(id, 'Changed on replay', actions, 0)
+    shown.outcome(id, 'Build verified')
+    expect(shown.review(id)).toBe(true)
+    expect(shown.view()).toEqual(first)
+    expect(shown.feedback('Instead, ask the builder.')).toMatch(/correction/)
+    const corrected = shown.view()
+    expect(corrected.history).toHaveLength(1)
+    expect(corrected.history[0].text).toContain('Build verified')
+    const pair = { prompt, chosen: actions[1], rejected: actions[2] }
+    expect(shown.examples()).toEqual([pair])
+    expect(await shown.choose(prompt, actions)).toBe(1)
+    expect(await shown.choose('Other team · Missing demo build', actions)).toBe(0)
+    expect(shown.mode('replies')).toBe('ask')
+
+    const again = new ChiefPolicy(file)
+    expect(again.review(id)).toBe(true)
+    again.feedback('Instead, ask the builder')
+    expect(again.view()).toEqual(corrected)
+    again.outcome(id, 'Reverted on retest')
+    expect(again.view().history[0].text).toContain('Reverted on retest')
+    expect(again.view().history[0].text).toContain(actions[1])
+    expect(again.examples()).toEqual([pair])
+    expect(new ChiefPolicy(file).view()).toEqual(again.view())
+    again.edit({ op: 'forget', id: corrected.history[0].id, revision: again.view().revision })
+    expect(again.review(id)).toBe(false)
+    again.outcome(id, 'Late answer')
+    expect(new ChiefPolicy(file).examples()).toEqual([])
+    expect(readFileSync(file, 'utf8')).not.toContain(prompt)
+  })
+
+  it('never teaches silence, approval, the same answer, or a one-off exception', () => {
+    const { policy, file } = setup()
+    policy.predicted('a', prompt, actions, 2)
+    policy.predicted('b', 'Another decision', actions, 0)
+    expect(policy.review('a')).toBe(true)
+    policy.outcome('a', 'Passed')
+    expect(policy.feedback('Good decision')).toMatch(/recorded/)
+    expect(policy.view().history[0].text).toMatch(/Agreed/)
+    for (const words of ['Instead, ask the lead', 'Just this time', 'Only today', 'Instead, wait, just this time.']) {
+      expect(policy.review('a')).toBe(true)
+      expect(policy.feedback(words)).toBeTruthy()
+      expect(policy.feedback('Instead, Wait')).toMatch(/no recent/)
+    }
+    policy.review('a')
+    expect(policy.review('missing')).toBe(false)
+    expect(policy.feedback('Instead, Wait')).toMatch(/no recent/)
+    expect(policy.view().history).toHaveLength(1)
+    expect(new ChiefPolicy(file).examples()).toEqual([])
+    policy.review('a')
+    policy.clear()
+    expect(policy.feedback('Good call')).toMatch(/no recent/)
+    const again = new ChiefPolicy(file)
+    expect(again.review('a')).toBe(false)
+    expect(again.review('b')).toBe(false)
+    expect(again.view().history).toEqual([])
+  })
+
+  it('keeps private updates out of settings revisions and ignores late writes after sign-out', async () => {
+    const { policy, file } = setup()
+    policy.record('First')
+    const { revision } = policy.view()
+    policy.predicted('a', prompt, actions, 2)
+    policy.predicted('b', 'Different team', actions, 1)
+    policy.outcome('a', 'Pending')
+    expect(policy.edit({ op: 'mode', category: 'replies', mode: 'recommend', revision })).toMatchObject({ ok: true })
+    expect(policy.review('a')).toBe(true)
+    policy.outcome('a', 'password: hidden')
+    policy.outcome('a', '  ')
+    expect(policy.view().history.map(h => h.text)).toEqual([expect.stringContaining('[private]'), 'First'])
+    expect(readFileSync(file, 'utf8')).not.toContain('hidden')
+    policy.close()
+    const next = new ChiefPolicy(file)
+    next.clear()
+    expect(policy.edit({ op: 'mode', category: 'replies', mode: 'act', revision: policy.view().revision }))
+      .toEqual({ error: 'CHIEF_UNAVAILABLE' })
+    policy.outcome('a', 'Late result')
+    policy.predicted('late', prompt, actions, 0)
+    expect(policy.review('b')).toBe(false)
+    expect(await policy.choose(prompt, actions)).toBe(0)
+    expect(new ChiefPolicy(file).view()).toEqual(next.view())
+  })
+
+  it('reads version 1, bounds multi-byte predictions and drops empty metadata on forget', () => {
+    const { policy, file } = setup()
+    policy.record('Legacy')
+    const legacy = JSON.parse(readFileSync(file, 'utf8'))
+    expect(legacy.version).toBe(1)
+    const wide = '界'.repeat(239)
+    const options = actions.concat('Investigate', 'Ask me').map((_, i) => wide + i)
+    const again = new ChiefPolicy(file)
+    for (let i = 0; i < 20; i++) again.predicted(String(i), wide, options, 4)
+    const restored = new ChiefPolicy(file)
+    expect(restored.view()).toEqual(policy.view())
+    expect(restored.review('0')).toBe(false)
+    expect(restored.review('19')).toBe(true)
+    expect(restored.view().history[0].text.length).toBeLessThanOrEqual(240)
+    restored.clear()
+    restored.predicted('new', prompt, actions, 0)
+    restored.review('new')
+    const view = restored.view()
+    restored.edit({ op: 'forget', id: view.history[0].id, revision: view.revision })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...legacy, history: [], revision: view.revision + 1 })
+  })
+
+  it('keeps one-off instructions out of preferences and comparisons even with a correction in the same sentence', () => {
+    const { policy } = setup()
+    policy.predicted('a', prompt, actions, 2)
+    for (const words of ['Please remember to wait only today', 'No, instead ask the builder, today only',
+      'Instead, wait just for today', 'Instead, wait this once']) {
+      policy.review('a')
+      expect(policy.feedback(words)).toMatch(/No preference/)
+    }
+    expect(policy.context()).toEqual({ preferences: [], corrections: [] })
+  })
+
+  it('applies only the latest correction for the scope, independent of alert timing', async () => {
+    const { policy, file } = setup()
+    policy.proposed(prompt, actions[0])
+    policy.feedback('Instead, ask the lead')
+    expect(await policy.choose(prompt, actions)).toBe(2)
+    policy.proposed(prompt, actions[2])
+    policy.feedback('Instead, investigate')
+    expect(await policy.choose(prompt, actions)).toBe(0)
+    expect(await policy.choose(prompt, [...actions, 'Investigate'])).toBe(3)
+    policy.predicted('same names', prompt, ['Notify now', 'Wait'], 0)
+    policy.review('same names')
+    policy.feedback('Instead, Wait')
+    expect(await policy.rank([prompt, 'Other'])).toBeUndefined()
+    expect(await new ChiefPolicy(file).choose(prompt, ['Notify now', 'Wait'])).toBe(1)
+    policy.proposed('Alert', 'Notify now')
+    policy.feedback('Too early')
+    expect(await policy.choose('Alert', ['Notify now', 'Wait'])).toBe(0)
+    expect(await policy.rank(['Alert', prompt])).toBe(2)
+  })
+
+  it('rejects ambiguous or private choices, bounds held-out records and masks outcomes', async () => {
+    const { policy, file } = setup()
+    const secret = 'sk-' + 'k'.repeat(35)
+    for (const options of [[], ['One'], [...actions, ...actions], ['One', 'one'], [' ', 'Two'],
+      [secret, 'Two'], ['One', 'Lamp_hidden'], ['One', 'Two\nThree'], ['One', 'x'.repeat(241)], Array(2)]) {
+      expect(await policy.choose(prompt, options)).toBe(0)
+      policy.predicted('bad', prompt, options, 0)
+    }
+    for (const invalid of ['', prompt + ' ' + secret, 'x'.repeat(241)]) {
+      expect(await policy.choose(invalid, actions)).toBe(0)
+      policy.predicted('bad', invalid, actions, 0)
+    }
+    for (const chosen of [-1, 1.5, NaN, 3]) policy.predicted('bad', prompt, actions, chosen)
+    policy.predicted('', prompt, actions, 0)
+    expect(policy.review('')).toBe(false)
+    expect(policy.review('bad')).toBe(false)
+    policy.record('Unrelated decision')
+    for (let i = 0; i < 40; i++) policy.predicted(String(i), prompt, actions, 1)
+    expect(policy.view().history.map(h => h.text)).toEqual(['Unrelated decision'])
+    expect(policy.review('0')).toBe(false)
+    policy.outcome('39', 'Checked ' + secret + ' Lamp_hidden')
+    expect(policy.review('39')).toBe(true)
+    expect(policy.view().history[0].text).toContain('Checked')
+    expect(readFileSync(file, 'utf8')).not.toMatch(/Lamp_hidden|kkkkkk/)
+    expect(new ChiefPolicy(file).view()).toEqual(policy.view())
+  })
 })
