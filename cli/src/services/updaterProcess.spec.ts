@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { env } from '../config/env.js'
 import { SERVICE_EXIT_RESTART, type UpdaterMessage } from '../harnessd/protocol.js'
 import type { startSelfUpdater } from '../lib/selfUpdate.js'
+import { VOICE_OPEN_FILE } from '../lib/voiceOpen.js'
 import type { startPtyUpdater } from '../lib/windows/ptyUpdate.js'
 import type { startTuiUpdater } from '../tui/update.js'
 import { VERSION } from '../version.js'
@@ -113,6 +115,38 @@ describe('the updater in its own process', () => {
     }
     return { deps, windows, calls, told, ready, cli: () => cli!, hn: () => hn!, pty: () => pty, sent: () => sent! }
   }
+
+  // #6367: both of its pollers restart the daemon, so both ask, and one wait bounds them together.
+  it('holds a build and a terminal host while a voice message is open, and lets both go once it ended', async () => {
+    await judgingPty(() => {
+      payload.platformKey = () => 'win32-x64'
+      const m = make()
+      let speaking = true
+      runUpdaterService(undefined, { ...m.deps, ...m.windows, voiceOpen: () => speaking })
+      expect(m.cli().holdStage!('9.9.9')).toBe(true)
+      expect(m.pty()!.holdStage!('terminal host 0.11.0')).toBe(true)
+      speaking = false
+      expect(m.cli().holdStage!('9.9.9')).toBe(false)
+      expect(m.pty()!.holdStage!('terminal host 0.11.0')).toBe(false)
+      expect(m.calls.filter((line) => line.includes('voice message'))).toEqual([
+        '[update] 9.9.9 is ready — waiting for a voice message to end',
+        '[update] terminal host 0.11.0 is ready — waiting for a voice message to end',
+        '[update] the voice message ended — going on',
+      ])
+    })
+  })
+
+  it('reads whether one is open from the devices\' file in this daemon\'s data folder', () => {
+    const file = join(env.ADAPTER_DATA_DIR, VOICE_OPEN_FILE)
+    mkdirSync(env.ADAPTER_DATA_DIR, { recursive: true })
+    const m = make()
+    runUpdaterService(undefined, m.deps)
+    try {
+      expect(m.cli().holdStage!('9.9.9')).toBe(false)
+      writeFileSync(file, JSON.stringify({ pid: process.pid, until: Date.now() + 60_000 }))
+      expect(m.cli().holdStage!('9.9.9')).toBe(true)
+    } finally { rmSync(file, { force: true }) }
+  })
 
   it('makes sure of Node for the build, passes the answer on, and logs what the check says as an update line', async () => {
     const m = make()
