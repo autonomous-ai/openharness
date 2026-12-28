@@ -65,6 +65,9 @@ NOT_FOR_PEOPLE = tuple((why, re.compile(pattern, re.IGNORECASE)) for why, patter
     ("the app's own name as the area",
      r"(harness device|device app)( on \w+( and \w+)*| tests| \w+ e2e)?:"),
 ))
+# The list and quote marks a line starts with. A number is one only with its dot or bracket and a space: "3 new voices"
+# and "1.5 times faster" keep theirs.
+MARKS = re.compile(r"^(?:[-*•–—>`\s]|\d+[.)]\s)+")
 MANIFEST_LIMIT = 1 << 20
 # The dmg upload is the slowest call.
 GCLOUD_TIMEOUT = 300
@@ -113,9 +116,14 @@ def next_version(tags, live, minor=False, explicit=None, allow_no_manifest=False
     return {"version": version, "last_tag": last_tag, "live": live}
 
 
+def unmarked(line):
+    """A line without the list and quote marks it starts with."""
+    return MARKS.sub("", line.strip())
+
+
 def bare(line):
-    """A note or a commit title without its bullet, its trailing (#123)s and its case, to compare the two."""
-    return re.sub(r"(\s*\(#\d+[^()]*\))+$", "", line.strip().lstrip("-* \t")).casefold()
+    """A note or a commit title without its marks, its trailing (#123)s and its case, to compare the two."""
+    return re.sub(r"(\s*\(#\d+[^()]*\))+$", "", unmarked(line)).casefold()
 
 
 def refused_notes(notes, titles):
@@ -123,7 +131,7 @@ def refused_notes(notes, titles):
     shipped = {bare(title) for title in titles.split("\n")}
     refused = []
     for number, line in enumerate(notes.split("\n"), 1):
-        text = line.strip().lstrip("-* \t")
+        text = unmarked(line)
         reasons = [why for why, pattern in NOT_FOR_PEOPLE if pattern.match(text)]
         if text and bare(line) in shipped:
             reasons.append("the title of a commit in this release")

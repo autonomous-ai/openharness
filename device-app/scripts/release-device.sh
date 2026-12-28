@@ -155,11 +155,11 @@ if [ -n "$notes_file" ]; then
   sed 's/^/    /' "$work/notes"
 elif [ "$dry_run" -eq 1 ]; then
   echo "  commits to write the notes from (they are not the notes: a release needs --notes-file)"
-  # Only the device app's commits, of a monorepo.
+  # Only the device app's commits, of a monorepo. In a terminal Git's pager would wait for a key.
   if [ -n "$last_tag" ]; then
-    git log --no-merges --pretty='    - %s' -n 100 "$last_tag..HEAD" -- device-app
+    git --no-pager log --no-merges --pretty='    - %s' -n 100 "$last_tag..HEAD" -- device-app
   else
-    git log --no-merges --pretty='    - %s' -n 20 -- device-app
+    git --no-pager log --no-merges --pretty='    - %s' -n 20 -- device-app
   fi
 fi
 echo "  runs"
