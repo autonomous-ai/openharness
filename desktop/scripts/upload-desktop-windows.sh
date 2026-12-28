@@ -103,6 +103,12 @@ for path in "${FILES[@]}"; do
       [ "$(head -c 2 "$path")" = MZ ] || {
         echo "error: $path is not a Windows program; nothing was uploaded." >&2
         exit 1
+      }
+      # The check after publish reads the same, too late to stop a release.
+      built="${INSTALLER_BUILT:-$VERSION}"
+      python3 -I "$REPO/scripts/verify-desktop-release.py" "$built" --installer "$path" || {
+        echo "error: $path is not the installer $built built; nothing was uploaded." >&2
+        exit 1
       } ;;
   esac
 done
