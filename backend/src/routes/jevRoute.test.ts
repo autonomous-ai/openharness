@@ -27,11 +27,11 @@ const body = (over: Partial<JevBody> = {}): JevBody => ({
   ...over,
 })
 
-async function build(count?: JevCounter): Promise<FastifyInstance> {
+async function build(count?: JevCounter, now?: () => number): Promise<FastifyInstance> {
   const app = Fastify()
   app.setErrorHandler(errorHandler)
   registerAuthMiddleware(app, authenticateAccessToken)
-  await app.register(jevRouteRoutes, count ? { count } : {})
+  await app.register(jevRouteRoutes, { ...(count && { count }), ...(now && { now }) })
   await app.ready()
   return app
 }
@@ -165,9 +165,10 @@ describe('POST /api/route/jev', () => {
 
   it('caps each account per minute, counted where it is told to count', async () => {
     jevSays(good)
-    const count = vi.fn(localJevCounter())
-    const app = await build(count)
-    for (let i = 0; i < 30; i++) expect((await post(app, body())).statusCode).toBe(200)
+    let at = 59_999
+    const count = vi.fn(localJevCounter(() => at))
+    const app = await build(count, () => at)
+    for (let i = 0; i < 30; i++, at = 60_000) expect((await post(app, body())).statusCode).toBe(200)
     expect((await post(app, body())).statusCode).toBe(429)
     expect(count.mock.calls[0]![0]).toMatch(/^jev:m:u1:\d+$/)
   })
@@ -184,8 +185,9 @@ describe('POST /api/route/jev', () => {
   it('still caps when the shared count fails, in this process', async () => {
     jevSays(good)
     vi.spyOn(logger, 'error').mockImplementation(() => logger)
-    const app = await build(async () => { throw new Error('redis down') })
-    for (let i = 0; i < 30; i++) expect((await post(app, body())).statusCode).toBe(200)
+    let at = 59_999
+    const app = await build(async () => { throw new Error('redis down') }, () => at)
+    for (let i = 0; i < 30; i++, at = 60_000) expect((await post(app, body())).statusCode).toBe(200)
     expect((await post(app, body())).statusCode).toBe(429)
   })
 
