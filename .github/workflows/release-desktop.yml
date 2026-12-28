@@ -427,10 +427,10 @@ jobs:
     # Build code runs here (pub packages, CMake, appimagetool): it must not mint the token the GCP federation accepts.
     permissions:
       contents: read
-    # sign-linux takes only the file recorded here. One name per architecture: the legs share the job's outputs.
+    # sign-linux takes only the file recorded here. The legs share the job's outputs: each leg gives its own name only.
     outputs:
-      x64: ${{ steps.record.outputs.x64 }}
-      arm64: ${{ steps.record.outputs.arm64 }}
+      x64: ${{ matrix.arch == 'x64' && steps.record.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.record.outputs.arm64 || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -527,6 +527,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           sparse-checkout: |
+            /desktop/scripts/check-linux-recorded.sh
             /desktop/scripts/sign-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/scripts/release-setup.sh
@@ -547,18 +548,7 @@ jobs:
           RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}
         run: |
           set -euo pipefail
-          taken=
-          for name in Tim-linux-x64.AppImage Tim-linux-arm64.AppImage; do
-            if [[ " $RECORDED" != *" $name="[!\ ]* ]]; then
-              echo "::error::build-linux handed on no sha256 of $name; nothing was signed: start a new run; a release goes out as the next version"
-              exit 1
-            fi
-            taken+=" $name=$(sha256sum <"linux-release/$name" | cut -d' ' -f1 | sed 's/./&./g')"
-          done
-          if [[ "${taken# }" != "$RECORDED" ]]; then
-            echo "::error::The AppImages are not the ones build-linux recorded; nothing was signed"
-            exit 1
-          fi
+          bash desktop/scripts/check-linux-recorded.sh build-linux signed linux-release
           echo "signed=$RECORDED" >>"$GITHUB_OUTPUT"
       # The key's only step.
       - name: Sign the AppImages
@@ -593,6 +583,7 @@ jobs:
         with:
           sparse-checkout: |
             /.github/actions/setup-gcloud/
+            /desktop/scripts/check-linux-recorded.sh
             /desktop/scripts/upload-desktop-linux.sh
             /scripts/verify-desktop-release.py
             /device-app/src-tauri/tauri.conf.json
@@ -603,6 +594,12 @@ jobs:
           pattern: desktop-linux-*
           path: linux-release
           merge-multiple: true
+      # This job takes the files that were signed.
+      - name: Check the AppImages are the ones sign-linux recorded
+        env:
+          RECORDED: ${{ needs.sign-linux.outputs.signed }}
+        run: |
+          bash desktop/scripts/check-linux-recorded.sh sign-linux uploaded linux-release
       # The merge holds build-linux's artifact too, which build code made: sign-linux's check, on the files that go up.
       - name: Check the signatures
         run: |
@@ -631,10 +628,11 @@ jobs:
     # Its build code must not mint the token the GCP federation accepts.
     permissions:
       contents: read
-    # sign-windows takes only the files recorded here. One name per architecture: the legs share the job's outputs.
+    # sign-windows takes only the files recorded here. The legs share the job's outputs: each leg gives its own name
+    # only.
     outputs:
-      x64: ${{ steps.record.outputs.x64 }}
-      arm64: ${{ steps.record.outputs.arm64 }}
+      x64: ${{ matrix.arch == 'x64' && steps.record.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.record.outputs.arm64 || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -770,7 +768,7 @@ jobs:
             "$(Split-Path -Leaf $file)=$sha"
           }
           $there = @(Get-ChildItem -LiteralPath windows-release -Recurse -File -Force)
-          if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { throw 'The artifacts are not the files build-windows recorded; nothing was signed' }
+          if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { throw 'The artifacts are not the files build-windows recorded; nothing was signed: start a new run; a release goes out as the next version' }
       - name: Open the zips
         env:
           INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}

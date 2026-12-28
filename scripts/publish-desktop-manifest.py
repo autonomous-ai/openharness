@@ -153,9 +153,10 @@ def require_recorded(entries, version, recorded):
             raise ValueError(f"{job} handed on no sha256 of {name}; {again}")
         if f"{name}={sums[name]}" != recorded_line({key: entry}):
             raise ValueError(f"{name} is not the file its job recorded: its part has sha256 {entry['sha256']}, "
-                             f"the job {sums[name]}")
+                             f"the job {sums[name]}; {again}")
     if len(said) != len(entries):
-        raise ValueError("the recorded sums do not name each file once: " + " ".join(name for name, _ in said))
+        names = " ".join(name for name, _ in said)
+        raise ValueError(f"the recorded sums do not name each file once: {names}; {again}")
 
 
 def read_parts(directory, version, recorded):

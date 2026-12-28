@@ -268,10 +268,10 @@ jobs:
         include:
           - { arch: x64, target: x86_64-pc-windows-msvc }
           - { arch: arm64, target: aarch64-pc-windows-msvc }
-    # One name per architecture: the legs share the job's outputs.
+    # The legs share the job's outputs: each leg gives its own name only.
     outputs:
-      x64: ${{ steps.take.outputs.x64 }}
-      arm64: ${{ steps.take.outputs.arm64 }}
+      x64: ${{ matrix.arch == 'x64' && steps.take.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.take.outputs.arm64 || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       DEVICE_TARGET: ${{ matrix.target }}
@@ -381,7 +381,7 @@ jobs:
           sum="$(sha256sum <tauri/cargo-tauri.exe)"
           if [[ "$(ls -A tauri)" != cargo-tauri.exe || ! "$TAURI_CLI_SHA256" =~ ^([0-9a-f]\.){64}$ ||
             "${sum%% *}" != "${TAURI_CLI_SHA256//./}" ]]; then
-            echo "::error::The tauri-cli-windows artifact is not the Tauri CLI that job made"
+            echo "::error::The tauri-cli-windows artifact is not the Tauri CLI that job made: Re-run all jobs"
             exit 1
           fi
           for pair in "x64:$X64_SHA256" "arm64:$ARM64_SHA256"; do
@@ -394,7 +394,7 @@ jobs:
             sum="$(sha256sum <"$folder/harness-device.exe")"
             if [[ "$(ls -A "$folder")" != harness-device.exe || ! "$recorded" =~ ^([0-9a-f]\.){64}$ ||
               "${sum%% *}" != "${recorded//./}" ]]; then
-              echo "::error::The $arch artifact is not the exe build-windows recorded; nothing was signed"
+              echo "::error::The $arch artifact is not the exe build-windows recorded; nothing was signed: Re-run all jobs"
               exit 1
             fi
           done
@@ -521,10 +521,10 @@ jobs:
           # so each arch builds on its own host, on the oldest Ubuntu Desktop supports.
           - { runner: ubuntu-22.04, arch: x64 }
           - { runner: ubuntu-22.04-arm, arch: arm64 }
-    # One name per architecture: the legs share the job's outputs.
+    # The legs share the job's outputs: each leg gives its own name only.
     outputs:
-      x64: ${{ steps.sums.outputs.x64 }}
-      arm64: ${{ steps.sums.outputs.arm64 }}
+      x64: ${{ matrix.arch == 'x64' && steps.sums.outputs.x64 || '' }}
+      arm64: ${{ matrix.arch == 'arm64' && steps.sums.outputs.arm64 || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
@@ -645,7 +645,7 @@ jobs:
               exit 1
             fi
             if [[ ! "$sum" =~ ^([0-9a-f]\.){64}$ || "$(sha256sum <"$folder/sums.json")" != "${sum//./}  -" ]]; then
-              echo "::error::The $part artifact's sums are not the ones $job recorded"
+              echo "::error::The $part artifact's sums are not the ones $job recorded: Re-run all jobs"
               exit 1
             fi
             python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"
