@@ -1,10 +1,41 @@
 # Chief watches the work
 
-**Chief manages the work. Qwen4 decides what to do next.** Every connected session reports its work through Harness. Chief groups related updates, adds what you asked for and what happened earlier, and gives that picture to Qwen4 through Codex. Chief carries out the decision within your permissions and watches the result.
+**Chief has two jobs.** Codex with Qwen4 manages the team. The owner's personal policy makes the decisions.
 
-**Owner clarification, 29 December 2026.** Replace the work of sitting in front of many sessions, reading updates, spotting connections and deciding when to step in. Two workers can each be making progress while their plans conflict. Qwen4 needs to see both updates together, even if neither worker reports a problem. The software can schedule a review. It must never require a rule to recognize trouble before the model sees the work.
+| Job | What goes in | What comes out |
+| --- | --- | --- |
+| **Manage the team** | A batch of changes across connected sessions, earlier attempts, project goals, dependencies, limits and commitments from memory. | Codex and Qwen4 identify who needs help, what is changing, why it matters and which actions could move the work forward. They can request more evidence. |
+| **Decide for the owner** | The situation, supporting evidence, possible actions, explicit instructions and the person's earlier corrections. | The personal policy picks a response. Two owners can choose different actions for exactly the same situation. |
 
-**Example.** One session plans to use the only prototype from 2 to 4. Another session plans a customer demo with it at 3. Both agents report that they are on track. Chief groups those updates with the inventory record. Qwen4 spots the overlap, checks whether the test can move and recommends reserving the prototype for the demo. Chief coordinates the change if authorized. Otherwise it brings you one choice. It then checks that both sessions accepted a workable schedule.
+```text
+Computer A ─┐
+Computer B ─┼─> Chief receives each session's changes
+Computer C ─┘             │
+                          ▼
+             Local SQLite on the coordinator
+             Session history · project facts · commitments
+                          │
+                  Related changes + memory
+                          ▼
+             Codex + Qwen4 manage the team
+             What needs attention? What are the options?
+                          │
+                          ▼
+             Personal policy selects an option
+                          │
+                          ▼
+             Chief checks the owner's permissions
+             Ask · Recommend · Act
+                          │
+                          ▼
+             Chief follows up and checks the result
+                          │
+             The result updates memory and feedback
+```
+
+**Owner clarification, 29 December 2026.** Chief replaces the work of sitting in front of many sessions. Keep the assessment of the situation separate from the owner's decision. No rule has to detect a failure before the model can see ordinary progress. Once the policy chooses, code checks the actual permission, current recipient and evidence. Even a perfect prediction grants no new authority.
+
+**Example.** One worker plans to use the only prototype from 2 to 4. Another schedules a demo with it at 3. Both report that they are on track. Chief sends both updates with the inventory record. Qwen4 identifies the conflict and proposes moving the test, moving the demo or asking for a choice. An owner who protects demos may choose to move the test. Another may prioritize qualification. Chief sends a change only with the appropriate authorization, then checks both workers accepted the schedule.
 
 **Where the build stands.** Harness can forward a worker’s latest paragraph, Chief can answer questions and the Pro can announce pending decisions. The current paragraph handler stores a short update. It does not run the help check below. Finding 1,000 sessions did not test supervision. This feature remains open.
 
@@ -81,12 +112,12 @@ There are two distinct steps. The first assembles fragments of a single worker�
 2. Group the new observations by the work they concern. Use project membership, explicit assignments, handoffs, shared builds, resources and dependencies. Link across projects where the evidence supports it. Keep the author, machine, time and evidence reference on every item. Identical titles alone cannot join sessions.
 3. Add the goal, owner constraints, relevant earlier decisions, outcomes and open commitments from SQLite. Include relevant facts from workers that have gone quiet. Give Qwen4 an overview of concurrent work and let it request original evidence through Codex if a relationship is unclear. It can discover a connection the initial grouping missed.
 4. Bound each request. If the group is too large, split it into smaller reviews and compare their findings against shared commitments before acting. Preserve uncovered changes for the next review. Never treat a failed or incomplete review as “all clear”.
-5. Qwen4 chooses whether to wait, investigate, help, coordinate or involve the owner. Chief records the evidence and next check for that choice. An outcome or a correction becomes input to the next review.
+5. Qwen4 describes the situation and offers relevant options. The personal policy chooses whether to wait, investigate, help, coordinate or involve the owner. Chief records the alternatives, evidence, choice and next check. An outcome or a correction becomes input to the next review.
 
 | Trigger | Proposed response |
 | --- | --- |
 | Question, explicit blocker, failure, changed instruction or conflicting result | Save the event and queue review immediately. Let the existing open-question path work even if inference is down. |
-| Ordinary progress, including apparent successes | Collect new observations for 5–10 seconds. Send related changes together with their project context. No worker needs to ask for help or fail first. |
+| Ordinary progress, including apparent successes | Collect new observations for five seconds. Send related changes together with their project context. No worker needs to ask for help or fail first. |
 | No meaningful progress for five minutes | Check whether the worker is running a long operation, waiting on an identified dependency, idle by design, disconnected or genuinely repeating work. Quiet alone cannot justify intervention. |
 | Promised check time or deadline | Read the current evidence even if the worker has sent nothing. Check follow-up permission and whether a reminder was already delivered. |
 | Heartbeat, duplicate event, replay of old history | Update liveness or rebuild the local record. Do not send a new message, alert or model request solely for that event. |
@@ -105,11 +136,18 @@ For each review, Codex receives the changed facts, goal, latest constraint, rece
 | Two agents are solving the same problem. | Check whether one is reviewing or reproducing the other’s work. Suggest one owner if the effort is accidental. | A deliberate independent review should continue. |
 | The worker is blocked on a decision reserved to the owner. | Bring one question with the impact, options, recommendation and latest useful decision time. | A resolved or superseded question must disappear before delivery. |
 
-Qwen4 supplies the judgment. Its answer must name the affected work, evidence, chosen action, intended recipient, next check and what will count as resolved. An uncertain answer can request more evidence. A decision to wait must say what event or deadline will bring the issue back.
+Qwen4 identifies the affected work, evidence, available actions, possible recipients and what would count as resolved. The private policy selects among these actions. Apply a matching owner correction before a trained preference. A cold start or unavailable scorer falls back to conservative advice. A question that needs owner approval stays open. An uncertain answer can request more evidence. A decision to wait must say what event or deadline will bring the issue back.
 
 Chief checks references, current session revision, app capability, recipient and permission in code before acting. If the worker fixes the problem while Qwen4 is thinking, discard the stale recommendation. If an action’s delivery is uncertain, reconcile its receipt before any retry. One check cannot become a loop of agents prompting one another.
 
-### 5. Prove Chief actually watched
+### 5. Check the division of work
+
+1. Present two fictional owners with identical observations, goals and options. Hold the management analysis fixed. The first owner prefers asking the builder for an update. The second prefers a review before any follow-up. Check that the private choice differs without changing the shared facts.
+2. Repeat with the same choice and different permissions. Ask queues the decision. Recommend shows an option for review. Act allows only the specifically granted routine operation. No policy output can invent an action, a recipient or a permission.
+3. Add a provider usage limit that will block a release and another on an idle session. Chief must identify which commitment is affected. The policy can prefer waiting, asking for help or bringing the release risk to the owner. Never switch accounts or spending authority from a prediction.
+4. After a result arrives, compare the outcome with the saved decision. Reopen unverified work. A repeated event cannot create a second instruction or a second training label.
+
+### 6. Prove Chief actually watched
 
 The first proof must include the source event, the exact saved observation, the recorded recommendation and evidence, the authorization check, a delivery receipt if an action occurred, and the independent outcome. Show these to the owner on request. Operational logs contain only counts, durations and error categories. Count sessions discovered, subscribed, recently updated, behind, limited and offline separately.
 
