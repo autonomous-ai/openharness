@@ -23,6 +23,12 @@ class FakeDevicesApp extends AppNotifier {
   Completer<void>? loadGate;
   Object? loadError;
   String? removeError;
+
+  /// What removing one device answers, before [removeError].
+  final removeErrors = <String, String>{};
+
+  /// Asked to be removed, and not confirmed yet.
+  final removalsAsked = <String>{};
   final removed = <String>[];
   int loads = 0;
   final dismissCalls = <(String, bool)>[];
@@ -81,9 +87,14 @@ class FakeDevicesApp extends AppNotifier {
   }
 
   @override
-  Future<String?> removeDevice(String pub) async {
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     removed.add(pub);
-    if (removeError == null) {
+    final error = removeErrors[pub] ?? removeError;
+    if (error == AppNotifier.removalUnconfirmed) {
+      removalsAsked.add(pub);
+      if (machineId.isNotEmpty) computersAsked[machineId] = pub;
+    }
+    if (error == null) {
       devices = AccountDevices(
         devices: [
           for (final d in devices?.devices ?? const <AccountDevice>[])
@@ -93,8 +104,12 @@ class FakeDevicesApp extends AppNotifier {
     }
     devicesRevision++;
     notifyListeners();
-    return removeError;
+    return error;
   }
+
+  @override
+  bool removalAsked(String pub, AccountDevices? list) =>
+      removalsAsked.contains(pub);
 }
 
 AccountDevice fakeDevice(
