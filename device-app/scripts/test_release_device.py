@@ -3,9 +3,12 @@ PATH. Nothing reaches GitHub, a bucket or the network, and no workflow starts.""
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -108,6 +111,27 @@ class ReleaseDeviceTests(unittest.TestCase):
         return subprocess.run(["bash", str(self.repo / "device-app" / "scripts" / "release-device.sh"), *args],
                               cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
 
+    def run_in_terminal(self, *args):
+        """The script with a terminal as its output: its exit code and what the terminal shows."""
+        terminal, output = pty.openpty()
+        self.addCleanup(os.close, terminal)
+        # Open here until the test ends: the last lines stay readable after the script's end, on macOS as on Linux.
+        self.addCleanup(os.close, output)
+        script = str(self.repo / "device-app" / "scripts" / "release-device.sh")
+        shown, deadline = b"", time.monotonic() + 60
+        with subprocess.Popen(["bash", script, *args], cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
+                              stdout=output, stderr=output) as process:
+            while True:
+                ended = process.poll() is not None
+                if select.select([terminal], [], [], 0.1)[0]:
+                    shown += os.read(terminal, 65536)
+                elif ended:
+                    break
+                if time.monotonic() > deadline:
+                    process.kill()
+                    self.fail(f"the script did not end in 60 s: {shown.decode(errors='replace')}")
+        return process.returncode, shown.decode().replace("\r\n", "\n")
+
     def gh_calls(self):
         return [json.loads(line) for line in self.gh_log.read_text().splitlines()] if self.gh_log.exists() else []
 
@@ -185,6 +209,12 @@ class ReleaseDeviceTests(unittest.TestCase):
                             '- Revert "Device app: the menu has no Open Harness; its opener and install check go"',
                             "- Merge pull request from autonomous-ai/fix", "* Merge branch 'main' into fix")
 
+    def test_refuses_a_title_behind_any_list_or_quote_mark(self):
+        self.assert_refused("a commit title's form", "1. fix: the menu", "2) fix: the menu", "• fix: the menu",
+                            "– fix: the menu", "— fix: the menu", "`fix: the menu`", "> - 1. fix: the menu")
+        self.assert_refused("the title of a commit in this release", "> newer change", "1. newer change",
+                            "• newer change")
+
     def test_refuses_the_apps_own_name_as_the_area(self):
         self.assert_refused("the app's own name as the area",
                             "- Device app: the menu has no Open Harness; its opener and install check go",
@@ -220,13 +250,17 @@ class ReleaseDeviceTests(unittest.TestCase):
         # Titles are data: neither is read as a pattern or an option.
         self.commit("device-app/change.txt", "- Mac: .*")
         self.commit("device-app/change.txt", "--help [")
+        # Lines below hold these after a number that is part of the sentence, not a list's.
+        self.commit("device-app/change.txt", "new voices")
+        self.commit("device-app/change.txt", "5 times faster")
         self.git("push", "-q", "origin", "main")
         notes = ("Harness Device 0.1.1\n\n# Highlights\n"
                  "- Dial: the end of a voice message is no longer lost.\n"
                  "- Mac: when Esc drops a paste, the pane says so.\n"
                  "* Fixed: the app starts again after an update.\n"
                  "- Harness Device starts faster on Windows.\n"
-                 "- Merge two tabs from the menu.\n")
+                 "- Merge two tabs from the menu.\n"
+                 "3 new voices\n- 1.5 times faster\n")
         self.notes.write_text(notes)
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -250,6 +284,29 @@ class ReleaseDeviceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("- first change", result.stdout)
         self.assertNotIn("another app's change", result.stdout)
+
+    def test_a_dry_run_in_a_terminal_opens_no_pager(self):
+        pager, opened = self.root / "pager", self.root / "pager-opened"
+        pager.write_text(f"#!/bin/sh\n: > '{opened}'\ncat\n")
+        pager.chmod(0o755)
+        self.env["GIT_PAGER"] = str(pager)
+
+        def dry_run(title, *args):
+            code, shown = self.run_in_terminal("--dry-run", *args)
+            self.assertEqual(code, 0, shown)
+            self.assertIn(f"    - {title}\n", shown)
+            self.assertIn("  runs\n    git tag -a", shown)
+            self.assertIn("    gh workflow run release-device.yml", shown)
+            self.assertFalse(opened.exists(), "Git opened its pager")
+
+        with self.subTest("since the last tag"):
+            dry_run("newer change")
+        opened.unlink(missing_ok=True)
+        with self.subTest("the first release"):
+            self.git("tag", "-d", "v0.1.0_device")
+            self.git("push", "-q", "origin", ":refs/tags/v0.1.0_device")
+            self.manifest.unlink()
+            dry_run("first change", "0.1.0", "--allow-no-manifest")
 
     def test_a_dry_run_tags_pushes_and_starts_nothing(self):
         result = self.run_script("--dry-run")
