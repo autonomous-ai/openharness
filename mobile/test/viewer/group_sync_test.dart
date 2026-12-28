@@ -331,6 +331,37 @@ void main() {
       );
     });
 
+    test('a computer unlinked here stays so over a swap', () async {
+      final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+      final machine = await E2eeIdentity.generate();
+      final bPub = await _pub();
+      await keys.pin(ms.machineId, machine.pub);
+      await keys.pin(_b, b64d(bPub), label: 'b');
+      await keys.unlink(_b);
+      final socket = rosterSwapSocket(
+        machine,
+        (_) => {
+          'members': [_machine(bPub, _b, 90).toJson()],
+          'removed': [],
+        },
+      );
+      final outcome = await syncTrustGroup(
+        machineId: ms.machineId,
+        keys: keys,
+        accessToken: 't',
+        wsBaseUrl: 'wss://relay.test',
+        autonomousEnv: 'prod',
+        label: 'phone',
+        socket: socket.factory,
+      );
+      expect(outcome.pinned, isEmpty);
+      expect(await keys.peer(_b), isNull);
+      expect(
+        GroupRoster.parse(await keys.groupRoster()).members.map((m) => m.pub),
+        isNot(contains(bPub)),
+      );
+    });
+
     for (final another in [false, true]) {
       test(
         'over a swap, a computer\'s key named as ${another ? 'another computer' : 'a phone'}\'s',

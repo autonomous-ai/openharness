@@ -34,18 +34,18 @@ class _App extends ModelManagerTestApp {
   }
 
   @override
-  Future<String?> connectWithPassword(
-    String id,
-    String value, {
-    void Function(String stage)? onProgress,
+  Future<bool> connectTrusted(
+    String id, {
+    Duration timeout = const Duration(seconds: 12),
   }) async {
-    if (value != '123456') return 'Incorrect password. Try again.';
     connections.add(id);
+    // Not signed in to the account the first time.
+    if (connections.length == 1) return false;
     stateOf(id)!
       ..needsLink = false
       ..connectionStatus = ConnectionStatus.connected;
     notifyListeners();
-    return null;
+    return true;
   }
 }
 
@@ -388,21 +388,20 @@ void main() {
       expect(journey.next, OnboardingStep.machines);
       await openWorkspaceTool(tester, 'machines');
       await selectResource(tester, 'machine:source');
-      await tap(
-        tester,
-        find.byKey(const ValueKey('resource-action:picker.resource_connect')),
+      final retry = find.byKey(
+        const ValueKey('resource-action:picker.resource_connect'),
       );
-      final field = find.byKey(const ValueKey('remote-password-connect-field'));
-      await tester.enterText(field, 'wrong');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.text('Incorrect password. Try again.'), findsOneWidget);
-      await tester.enterText(field, '123456');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
+      const cantReach =
+          'Can’t reach M2 yet. Check that it is signed in to your account.';
+      await tap(tester, retry);
       expect(app.connections, ['source']);
+      expect(find.text(cantReach), findsOneWidget);
+      await tap(tester, retry);
+      expect(app.connections, ['source', 'source']);
+      expect(find.text(cantReach), findsNothing);
       expect(resourceScope('@'), findsOneWidget);
-      // Connect hands focus to View, which lists that machine's harnesses.
+      // The keys are on View first, which lists that machine's harnesses.
+      await key(tester, LogicalKeyboardKey.enter);
       await key(tester, LogicalKeyboardKey.enter);
       expect(resourceScope('@'), findsNothing);
       expect(find.text('Existing work'), findsWidgets);
@@ -422,37 +421,36 @@ void main() {
     },
   );
 
-  testWidgets(
-    'an offline source offers recovery before asking for its password',
-    (tester) async {
-      const source = Machine(
-        machineId: 'source',
-        name: 'M2',
-        authMode: MachineAuthMode.remote,
-      );
-      app.machineStates['source'] = MachineState(source)
-        ..nodeOnline = false
-        ..needsLink = true;
-      app.machines = [...app.machines, source];
-      await mount(tester);
-      expect(journey.next, OnboardingStep.machines);
-      await openWorkspaceTool(tester, 'machines');
-      await selectResource(tester, 'machine:source');
-      expect(find.text('Offline'), findsOneWidget);
-      expect(find.text('Link'), findsNothing);
-      await runResourceCommand(tester, 'Refresh machines');
-      expect(app.refreshes, 1);
-      app.stateOf('source')!.nodeOnline = true;
-      app.notifyListeners();
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('resource-action:picker.resource_connect')),
-        findsOneWidget,
-      );
-      await key(tester, LogicalKeyboardKey.escape);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('an offline source offers recovery before it is tried again', (
+    tester,
+  ) async {
+    const source = Machine(
+      machineId: 'source',
+      name: 'M2',
+      authMode: MachineAuthMode.remote,
+    );
+    app.machineStates['source'] = MachineState(source)
+      ..nodeOnline = false
+      ..needsLink = true;
+    app.machines = [...app.machines, source];
+    await mount(tester);
+    expect(journey.next, OnboardingStep.machines);
+    await openWorkspaceTool(tester, 'machines');
+    await selectResource(tester, 'machine:source');
+    expect(find.text('Not connected · Offline'), findsOneWidget);
+    expect(find.text('Link'), findsNothing);
+    await runResourceCommand(tester, 'Refresh machines');
+    expect(app.refreshes, 1);
+    app.stateOf('source')!.nodeOnline = true;
+    app.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('resource-action:picker.resource_connect')),
+      findsOneWidget,
+    );
+    await key(tester, LogicalKeyboardKey.escape);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'skipping Machines offers Models; explore selects Local without starting a download',

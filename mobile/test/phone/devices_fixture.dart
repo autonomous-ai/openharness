@@ -125,6 +125,24 @@ class DevicesApp extends AppNotifier {
   final removeErrors = <String, String>{};
   final removed = <String>[];
 
+  /// The computers [deleteMachine] was asked for, and what it answers: null is done.
+  final deleted = <String>[];
+  String? deleteError;
+
+  @override
+  Future<String?> deleteMachine(String machineId) async {
+    deleted.add(machineId);
+    if (deleteError == null) {
+      rows = [
+        for (final r in rows)
+          if (r.member.machineId != machineId) r,
+      ];
+      devicesRevision++;
+      notifyListeners();
+    }
+    return deleteError;
+  }
+
   /// When set, a removal waits on it — to see the page while the removal is in flight.
   Completer<void>? removeGate;
 

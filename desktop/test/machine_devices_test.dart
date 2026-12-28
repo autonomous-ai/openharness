@@ -4,12 +4,15 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/models.dart';
 import 'package:harness/state/account_devices.dart';
+import 'package:harness/state/app_state.dart' show MachineState;
 import 'package:harness/state/machine_devices.dart';
 import 'package:harness/viewer/device_log.dart' show DevLogHead;
 import 'package:harness/viewer/device_log_sync.dart' show DeviceLogRebaseline;
 
 import 'support/devices_app.dart';
+import 'support/machine_api.dart' show MachineApi;
 
 /// A confirm that answers [answer] and records what it was asked.
 class _Confirm {
@@ -112,11 +115,12 @@ void main() {
     test('rows: new first, then by activity; this device is a machine row, not a device row', () async {
       await open();
       // `old` and `me` are machines with machine records; the rest are rows of their own.
-      expect(devices.rows({'abcdef0123456789'}).map((d) => d.pub), [
-        'new',
-        'phone-a',
-        'phone-b',
-      ]);
+      expect(
+        devices
+            .rows({'abcdef0123456789', 'self0123456789ab'})
+            .map((d) => d.pub),
+        ['new', 'phone-a', 'phone-b'],
+      );
       // With no machine record, a computer is a row of its own too.
       expect(devices.rows({}).map((d) => d.pub), [
         'me',
@@ -128,7 +132,7 @@ void main() {
       final phone = devices.byPub('phone-a')!;
       // Two devices go by one name: the start of the code tells them apart.
       expect(devices.detail(phone), 'App · active now · BBBB…');
-      expect(devices.detail(devices.byPub('new')!), endsWith('New'));
+      expect(devices.detail(devices.byPub('new')!), startsWith('App · New · '));
       expect(devices.detail(devices.byPub('me')!), contains('This device'));
     });
 
@@ -163,7 +167,7 @@ void main() {
         ),
       );
       final detail = devices.detail(devices.byPub('fork')!);
-      expect(detail, endsWith('Suspended'));
+      expect(detail, startsWith('App · Suspended · '));
       expect(detail, isNot(contains('New')));
     });
 
@@ -306,7 +310,7 @@ void main() {
       );
       app.removeError = 'UNAVAILABLE';
       await devices.remove(devices.byPub('b')!);
-      expect(devices.error, 'Couldn’t remove iPad (UNAVAILABLE). Try again.');
+      expect(devices.error, 'Couldn’t remove iPad. Try again.');
       expect(devices.errorIsNotice, isFalse);
       // A later success clears the message.
       app.removeError = null;
@@ -363,15 +367,43 @@ void main() {
       'a computer is signed out first; a record that cannot be deleted says so',
       () async {
         await open();
-        final remote = devices.byPub('old')!;
+        const id = 'abcdef0123456789';
+        app
+          ..api = (MachineApi()..deleteFailure = StateError('no answer'))
+          ..machineStates[id] = MachineState(
+            const Machine(machineId: id, authMode: MachineAuthMode.remote),
+          );
         final failure = await devices.removeComputer(
+          machineId: id,
+          name: 'Old laptop',
+        );
+        expect(app.removed, ['old']);
+        expect(failure, 'Couldn’t remove Old laptop. Try again.');
+      },
+    );
+
+    test('a computer with a key and no record: its key goes, done', () async {
+      await open();
+      expect(
+        await devices.removeComputer(
           machineId: 'abcdef0123456789',
           name: 'Old laptop',
-          device: remote,
+        ),
+        isNull,
+      );
+      expect(app.removed, ['old']);
+      expect(devices.error, isNull);
+    });
+
+    test(
+      'a computer already gone, key and record: nothing left to say',
+      () async {
+        await open();
+        expect(
+          await devices.removeComputer(machineId: 'gone', name: 'Old laptop'),
+          isNull,
         );
-        // FakeDevicesApp has no machine record to delete: the base app says so.
-        expect(app.removed, ['old']);
-        expect(failure, contains('Old laptop is signed out'));
+        expect(app.removed, isEmpty);
       },
     );
 
@@ -383,7 +415,6 @@ void main() {
         final said = await devices.removeComputer(
           machineId: 'abcdef0123456789',
           name: 'Old laptop',
-          device: devices.byPub('old')!,
         );
         // The page says it, for as long as the list leaves it open; FakeDevicesApp has no record to delete.
         expect(said, isNull);
@@ -439,9 +470,8 @@ void main() {
       final failure = await devices.removeComputer(
         machineId: 'abcdef0123456789',
         name: 'Old laptop',
-        device: devices.byPub('old')!,
       );
-      expect(failure, 'Couldn’t sign Old laptop out (OFFLINE). Try again.');
+      expect(failure, 'Couldn’t remove Old laptop. Try again.');
     });
   });
 }

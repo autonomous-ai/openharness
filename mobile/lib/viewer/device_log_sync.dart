@@ -16,7 +16,7 @@ export 'device_history.dart' show DeviceLogDeparted, historySentence;
 /// cli/src/lib/e2ee/deviceLogSyncer.ts.
 ///
 /// Signing in is what puts this app's key into the log ([register]); every machine the log names is
-/// then pinned here with no password, and every machine trusts this app. A backend that rewrites the
+/// then pinned here, and every machine trusts this app. A backend that rewrites the
 /// log or rolls it back FREEZES it here: nothing more is pinned from it until someone reviews what
 /// changed ([rebaseline]). A key added after this app joined the log is announced ("New device: X") and
 /// stays pending until it is marked seen; what the log says is never read against what the roster holds.
@@ -341,6 +341,7 @@ class DeviceLogRow {
     this.suspended = false,
     this.waits = false,
     this.otherKey = false,
+    this.heldBy,
     this.unconfirmed = false,
     this.confirmed,
   });
@@ -360,6 +361,10 @@ class DeviceLogRow {
 
   /// The person linked it with another key than this one.
   final bool otherKey;
+
+  /// The name of the device not known here that took its last key out, while it [waits]; null when it
+  /// has none or it cannot be told.
+  final String? heldBy;
 
   /// Its removal was asked for here and nobody answered: it may be made yet ([ViewerDeviceLog.remove]).
   final bool unconfirmed;
@@ -505,9 +510,10 @@ class DeviceLogRebaseline {
 /// kept out by a frozen log, or still missing (no log to read, the backend down, a refusal).
 enum DeviceLogRegistration { active, registered, frozen, missing }
 
-/// Why a computer known here asks for its link: it was taken out of the account, it was set up again
-/// and has another key, it refuses this phone's, or the account's list has no room for it.
-enum LinkAsk { removed, setUpAgain, refused, noRoom }
+/// Why a computer known here can't be opened: it was taken out of the account, the list holds it back
+/// (its row waits), it refuses this phone's key, it answers with another key than its own here, the
+/// account's list has no room for it, or the person unlinked it here.
+enum LinkAsk { removed, setUpAgain, refused, otherCode, noRoom, notLinked }
 
 /// How the log's entries come in: for the first time ever, after others, or while the list waits for a
 /// review.
@@ -520,6 +526,22 @@ typedef DevLogMarks = ({
   Set<String> pending,
   Set<String> suspended,
 });
+
+/// Which keys are known here as [marks] stand: on the list and looked at, not suspended and not removed
+/// here. While the log is read for the [first] time nobody was looked at yet: only what was trusted
+/// before counts.
+bool Function(String pub) _knownHere({
+  required String selfPub,
+  required DevLogMarks marks,
+  required Set<String> removedHere,
+  bool first = false,
+}) =>
+    (pub) =>
+        pub == selfPub ||
+        (marks.preLog.contains(pub) || !first && marks.list.contains(pub)) &&
+            !marks.pending.contains(pub) &&
+            !marks.suspended.contains(pub) &&
+            !removedHere.contains(pub);
 
 /// deviceLogSyncer.ts `settleKeys`, held to the same cases (machineKeys.vectors.json): which removals let
 /// their computer's key go, for the next one the log names. One the computer made itself does, and one
@@ -535,13 +557,12 @@ bool Function(DevLogEntry e) removalLetsGo(
   required MachineKeys machines,
 }) {
   final first = read == DevLogRead.first;
-  // At the first read nobody was looked at yet: only what was trusted before counts.
-  bool known(String pub) =>
-      pub == selfPub ||
-      (marks.preLog.contains(pub) || !first && marks.list.contains(pub)) &&
-          !marks.pending.contains(pub) &&
-          !marks.suspended.contains(pub) &&
-          !removedHere.contains(pub);
+  final known = _knownHere(
+    selfPub: selfPub,
+    marks: marks,
+    removedHere: removedHere,
+    first: first,
+  );
   // By the key, whatever id the removal gives it.
   bool broughtIn(String pub) =>
       first &&
@@ -617,7 +638,7 @@ class ViewerDeviceLog {
   final int Function() _now;
   final Future<void> Function(Duration) _sleep;
   final Map<String, bool> _frozenPeers = {};
-  Future<void>? _refreshing;
+  Future<bool>? _refreshing;
   final _random = Random();
   final Set<String> _removing = {};
 
@@ -842,9 +863,10 @@ class ViewerDeviceLog {
     }
   }
 
-  /// Read and verify whatever the log gained. Concurrent calls share one read. Never throws.
-  Future<void> refresh() => _refreshing ??= _doRefresh()
-      .catchError((Object _) {})
+  /// Read and verify whatever the log gained: whether it was read to where it ends, or to a freeze.
+  /// Concurrent calls share one read. Never throws.
+  Future<bool> refresh() => _refreshing ??= _doRefresh()
+      .catchError((Object _) => false)
       .whenComplete(() => _refreshing = null);
 
   /// The tail of the queue every read-modify-write of the file waits in. A refresh, a peer's tail, a
@@ -1299,13 +1321,14 @@ class ViewerDeviceLog {
     return file;
   }
 
-  Future<void> _doRefresh() async {
+  Future<bool> _doRefresh() async {
     // A sign-in by hand waiting for [register]: this read is the one its old key's removal is expected
     // in. After it, with no [register] under way, a removal of this app's key signs out again.
     final round = _signInRound;
     final expecting = _signingInAgain;
+    final bool read;
     try {
-      await _readPages();
+      read = await _readPages();
     } finally {
       // However the read ended — at the head, on a freeze, or cut short (no answer, the page cap) — the
       // first read of a log is over: what is verified from here on is news. Held open, a backend that
@@ -1318,6 +1341,7 @@ class ViewerDeviceLog {
     // every new key is — the one-time "New device: X" never waits on, or is skipped for, anyone's word —
     // and only then taken off the list.
     await _applyAcks();
+    return read;
   }
 
   /// [marks] cut to the keys still active, as a file's [_File.confirmed].
@@ -1425,7 +1449,7 @@ class ViewerDeviceLog {
     }
   }
 
-  Future<void> _readPages() async {
+  Future<bool> _readPages() async {
     await _marks();
     var bootstrap = ((await _read()).state?.head.seq ?? 0) == 0;
     // The file's own `joining` decides, each page: the first page of a fresh log is what sets it.
@@ -1437,9 +1461,9 @@ class ViewerDeviceLog {
       final seen = (await _read()).state;
       final since = seen?.head.seq ?? 0;
       final got = await fetch(since);
-      if (got == null) return;
+      if (got == null) return false;
       // A head that is not a position is the backend lying (or broken): nothing to verify it against.
-      if (!_isPosition(got.head.seq)) return;
+      if (!_isPosition(got.head.seq)) return false;
       final effects = _Effects();
       // Whether to read another page.
       final more = await _locked(() async {
@@ -1543,8 +1567,9 @@ class ViewerDeviceLog {
         return false;
       });
       await _fire(effects);
-      if (!more) return;
+      if (!more) return true;
     }
+    return false;
   }
 
   /// Under the lock, once [file] is the account's list to its head ([ViewerKeyStore.mendKeys]).
@@ -1820,25 +1845,27 @@ class ViewerDeviceLog {
 
   /// What the log says of a computer whose key here it does not have: it names another one for it
   /// ([LinkAsk.setUpAgain]), which only the person's link lets in ([ViewerKeyStore.adopt]), or took the
-  /// key out and names none. Null for any other.
+  /// key out and names none, or has nothing against the key it had until it was unlinked here
+  /// ([LinkAsk.notLinked]). Null for any other.
   Future<LinkAsk?> linkAsk(String machineId) async {
     final state = (await _read()).state;
-    if (state == null) return null;
     final machines = await keys.machineKeys();
     final known = machines.keyOf(machineId);
-    if (known == null ||
-        machines.pinned.containsKey(machineId) &&
-            !state.removed.contains(known))
-      return null;
-    final next = state.active.values
+    final removed = state?.removed.contains(known) ?? false;
+    final pinned = machines.pinned.containsKey(machineId);
+    if (known == null || pinned && !removed) return null;
+    final next = state?.active.values
         .where((m) => m.kind == 'machine' && m.machineId == machineId)
         .firstOrNull;
-    if (next == null)
-      return state.removed.contains(known) ? LinkAsk.removed : null;
-    return machines.takes(machineId, next.pub, fromLog: true) ||
-            (await suspendedPubs()).contains(next.pub)
-        ? null
-        : LinkAsk.setUpAgain;
+    if (next == null) {
+      if (removed) return LinkAsk.removed;
+    } else {
+      if ((await suspendedPubs()).contains(next.pub)) return null;
+      if (!machines.takes(machineId, next.pub, fromLog: true)) {
+        return LinkAsk.setUpAgain;
+      }
+    }
+    return machines.unlinkedHere(machineId, known) ? LinkAsk.notLinked : null;
   }
 
   /// Whether the person can link [machineId]. For one not linked here the log has to have room or name
@@ -1881,8 +1908,12 @@ class ViewerDeviceLog {
 
   /// Pin every machine the log adds, and put it in the trust group this app swaps with machines, so
   /// a machine that predates the log hears of it too. A removal made here first stands, and so does
-  /// the key a computer is known by here.
-  Future<void> _trust(List<DevLogMember> members) async {
+  /// the key a computer is known by here, and an unlink here — but for the keys in [lifted]: a fork's
+  /// suspension or a removal had unpinned those, and the person has just undone it.
+  Future<void> _trust(
+    List<DevLogMember> members, {
+    Iterable<String> lifted = const [],
+  }) async {
     final selfPub = await _selfPub();
     final machines = await keys.machineKeys();
     final stored = GroupRoster.parse(await keys.groupRoster());
@@ -1895,7 +1926,9 @@ class ViewerDeviceLog {
             !tombstoned.contains(m.pub) &&
             !suspended.contains(m.pub) &&
             (m.kind != 'machine' ||
-                machines.takes(m.machineId, m.pub, fromLog: true)))
+                machines.takes(m.machineId, m.pub, fromLog: true) &&
+                    (lifted.contains(m.pub) ||
+                        !machines.unlinkedHere(m.machineId, m.pub))))
           m,
     ];
     final incoming = [
@@ -2315,6 +2348,7 @@ class ViewerDeviceLog {
           await _archiveIn(file, trust: await keys.trustSnapshot());
           _frozenPeers.clear();
         }
+        final lifted = {if (same) ...base.suspended, ...back};
         base
           ..state = next
           ..recent = parsed
@@ -2367,7 +2401,7 @@ class ViewerDeviceLog {
             await keys.writeDeviceLogArchive(all);
         }
         if (switching) await takeOut();
-        await _trust(next.active.values.toList());
+        await _trust(next.active.values.toList(), lifted: lifted);
         effects.announce.addAll(toAnnounce);
         effects.back.addAll([
           for (final m in toAnnounce)
@@ -2563,7 +2597,7 @@ class ViewerDeviceLog {
       }
       await _write(file);
       if (lifting != null) await _unsuspendArchivedIn([lifting]);
-      if (lifted.isNotEmpty) await _trust(lifted);
+      if (lifted.isNotEmpty) await _trust(lifted, lifted: [lifting!]);
       // Only a key that was new here, and that this app trusts now: one a fork suspended here (and
       // "It's mine" did not lift) is not this app's to vouch for.
       share = confirm && wasNew && !(await suspendedPubs()).contains(one);
@@ -2743,10 +2777,47 @@ class ViewerDeviceLog {
     );
   }
 
+  /// Who took the last key each waiting computer of [file] had here out, by the computer's id, as
+  /// deviceLogSyncer.ts `takers` tells it: the one of the two its removal names that is new here, or left
+  /// before anyone looked. One known here then is never named, gone since or not, nor is a name such a
+  /// one has too.
+  Future<Map<String, String>> _heldBy(_File file, String selfPub) async {
+    final state = file.state;
+    if (state == null || file.waiting.isEmpty) return const {};
+    final machines = await keys.machineKeys();
+    final fresh = {...file.pending, for (final d in file.departed) d.pub};
+    final known = {
+      for (final m in state.active.values)
+        if (!fresh.contains(m.pub)) seenName(m.label).toLowerCase(),
+    };
+    final removals = devLogHistory(
+      file.recent,
+      selfPub: selfPub,
+      pending: file.pending,
+      active: state.active,
+      loose: file.looseRemoved,
+    ).where((r) => r.op == 'removed').toList();
+    final names = <String, String>{};
+    for (final pub in file.waiting) {
+      final machineId = state.active[pub]!.machineId;
+      final last = machines.former[machineId]?.pub;
+      final gone = removals.where((r) => r.pub == last).firstOrNull;
+      final by = [
+        if (gone?.by case final by?) (pub: by.pub, label: by.label),
+        if (gone?.toldBy case final by?) (pub: by.pub, label: by.label),
+      ].where((by) => fresh.contains(by.pub)).firstOrNull;
+      final name = seenName(by?.label ?? '');
+      if (name.isNotEmpty && !known.contains(name.toLowerCase()))
+        names[machineId] = name;
+    }
+    return names;
+  }
+
   /// The account's devices as this app's log has them.
   Future<DeviceLogListing> list() async {
     final file = await _marks();
     final selfPub = await _selfPub();
+    final heldBy = await _heldBy(file, selfPub);
     final members = (file.state?.active.values.toList() ?? [])
       ..sort((a, b) => a.seq.compareTo(b.seq));
     final labels = {for (final m in members) m.pub: m.label};
@@ -2764,6 +2835,7 @@ class ViewerDeviceLog {
             waits:
                 file.waiting.contains(m.pub) && !file.suspended.contains(m.pub),
             otherKey: file.otherKey.contains(m.pub),
+            heldBy: file.waiting.contains(m.pub) ? heldBy[m.machineId] : null,
             unconfirmed: _unconfirmed(m.pub, file.state),
             confirmed: file.confirmed[m.pub],
           ),

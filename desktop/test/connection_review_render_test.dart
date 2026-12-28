@@ -8,10 +8,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/account_devices.dart' show LinkAsk;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/add_phone_dialog.dart';
 import 'package:harness/widgets/link_machine_dialog.dart';
@@ -19,17 +19,6 @@ import 'package:harness/widgets/link_machine_screen.dart';
 
 import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'support/password_cli.dart';
-
-class _ReviewCli extends PasswordCli {
-  String connectError = "Incorrect password. Try again.";
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) async => CliLinkConnectResult(error: connectError);
-}
 
 void main() {
   setUpAll(loadPreviewFonts);
@@ -51,19 +40,12 @@ void main() {
         final oldShadows = debugDisableShadows;
         debugDisableShadows = false;
         addTearDown(() => debugDisableShadows = oldShadows);
-        final cli = _ReviewCli();
-        final multilineError = List.generate(
-          12,
-          (index) =>
-              'Connection diagnostic $index: could not complete the request.',
-        ).join('\n');
-        if (size.width == 480) cli.connectError = multilineError;
         final app =
             AppNotifier(
                 config: AppConfig.dev,
                 authSession: AuthSession(),
                 configStore: null,
-                cliLink: cli,
+                cliLink: PasswordCli(),
               )
               ..status = AppStatus.authenticated
               ..signedIn = true
@@ -176,16 +158,19 @@ void main() {
         unawaited(showLinkMachineScreenDialog(opener, app, 'remote'));
         await tester.pumpAndSettle();
         expect(find.text('Close').hitTestable(), findsOneWidget);
-        expect(find.text('Link machine').hitTestable(), findsOneWidget);
-        await capture('link-machine');
-        await tester.enterText(
-          find.byKey(const Key('remote-password-connect-field')),
-          'fixture',
-        );
-        await tester.tap(find.text('Link machine'));
+        expect(find.text('Try again').hitTestable(), findsOneWidget);
+        await capture('machine-page');
+        app.machineStates['remote']!.linkAsk = LinkAsk.setUpAgain;
+        app.notifyListeners();
         await tester.pumpAndSettle();
-        expect(find.text(cli.connectError).hitTestable(), findsOneWidget);
-        await capture('link-machine-error');
+        expect(find.text('Close').hitTestable(), findsOneWidget);
+        await capture('machine-page-sign-in');
+        await tester.tap(find.text('Remove'));
+        await tester.pumpAndSettle();
+        expect(find.text('Cancel').hitTestable(), findsOneWidget);
+        await capture('machine-remove');
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Close'));
         await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox());

@@ -15,7 +15,6 @@ enum ProductFlow {
   setupClipboard('setup_clipboard'),
   signIn('sign_in'),
   workspaceConnect('workspace_connect'),
-  computerLink('computer_link'),
   remoteConnect('remote_connect'),
   viewerOpen('viewer_open'),
   updateCheck('update_check'),

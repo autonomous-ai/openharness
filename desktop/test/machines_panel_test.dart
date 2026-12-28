@@ -12,44 +12,25 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/machine_resources.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
-import 'package:harness/shortcuts/app_keymap.dart';
-import 'package:harness/shortcuts/keymap_host.dart';
+import 'package:harness/state/account_devices.dart' show AccountDevices;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/browser_menu_guard.dart';
+import 'package:harness/widgets/link_machine_screen.dart';
 import 'package:harness/widgets/machines_panel.dart';
 import 'package:harness/widgets/sign_in_step.dart';
 
-import 'keymap_host_test.dart' show MemoryKeymap, key;
+import 'keymap_host_test.dart' show key;
 import 'support/password_cli.dart';
 import 'support/real_fonts.dart';
 
-class _Cli extends PasswordCli {
-  final connections = <(String, String)>[];
-  Completer<CliLinkConnectResult>? connectReply;
-  String? connectError;
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) async {
-    connections.add((machineId, password));
-    onProgress?.call('exchanging');
-    return connectReply?.future ??
-        CliLinkConnectResult(error: connectError, linkedMachineId: machineId);
-  }
-}
-
 class _App extends AppNotifier {
-  _App(_Cli cli)
+  _App(PasswordCli cli)
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
@@ -59,6 +40,11 @@ class _App extends AppNotifier {
       );
   String? inventoryError;
   int refreshes = 0;
+  @override
+  bool get accountDevicesReadable => true;
+  @override
+  Future<AccountDevices?> loadDevices() async =>
+      const AccountDevices(devices: []);
   final deletes = <String>[];
   @override
   Future<String?> deleteMachine(String id) async {
@@ -119,13 +105,11 @@ class _App extends AppNotifier {
 }
 
 void main() {
-  late _Cli cli;
   late _App app;
   final captureKey = GlobalKey();
   String? opened;
   setUp(() {
-    cli = _Cli();
-    app = _App(cli)..add('local', 'M2', local: true);
+    app = _App(PasswordCli())..add('local', 'M2', local: true);
     opened = null;
   });
   tearDown(() => app.dispose());
@@ -135,7 +119,6 @@ void main() {
     Size size = const Size(1000, 900),
     double scale = 1,
     Brightness brightness = Brightness.dark,
-    AppKeymap? keymap,
     bool workspace = false,
   }) async {
     tester.view.devicePixelRatio = 1;
@@ -202,17 +185,7 @@ void main() {
                 .copyWith(textScaler: TextScaler.linear(scale)),
             child: child!,
           ),
-          home: keymap == null
-              ? home
-              : KeymapProvider(
-                  keymap: keymap,
-                  child: KeymapHost(
-                    keymap: keymap,
-                    actions: const {},
-                    enabled: () => false,
-                    child: home,
-                  ),
-                ),
+          home: home,
         ),
       ),
     );
@@ -272,9 +245,7 @@ void main() {
     });
   }
 
-  final remoteInput = find.byKey(
-    const ValueKey('connect-password-remote-input'),
-  );
+  final page = find.byType(LinkMachineScreen);
 
   testWidgets(
     'this computer\'s row asks for no password and its menu offers none',
@@ -375,7 +346,7 @@ void main() {
     expect(find.textContaining('—'), findsNothing);
     expect(find.byIcon(AppIcons.ellipsis), findsNothing);
     expect(find.byIcon(AppIcons.monitorOff), findsNWidgets(2));
-    expect(find.text('Connect'), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
     expect(find.byKey(const ValueKey('machine-stats-rig')), findsNothing);
     expect(find.text('0 harnesses'), findsOneWidget);
     await capture(tester, 'machines-clean-list', panelOnly: true);
@@ -391,9 +362,7 @@ void main() {
 
     visible(find.text('1. Open Tim on your other computer.'));
     visible(find.text('Download Tim'));
-    visible(find.text('2. On it, run harness remote-password set.'));
-    // flutter_test runs as Android: a phone's word (audit finding S8).
-    visible(find.text('Back here, tap Connect and enter that password.'));
+    visible(find.text('2. It appears here and connects on its own.'));
     visible(find.text('Set up a server…'));
     await capture(tester, 'machines-clean-setup', panelOnly: true);
 
@@ -453,9 +422,6 @@ void main() {
       });
       app.add('server', 'Build server', online: false);
       await mount(tester, size: const Size(1280, 800), workspace: true);
-      final remoteInput = find.byKey(
-        const ValueKey('remote-password-connect-field'),
-      );
       expect(resourceScope('@'), findsOneWidget);
       expect(find.byKey(const ValueKey('machines-panel')), findsNothing);
       expect(find.byType(Dialog), findsNothing);
@@ -468,19 +434,19 @@ void main() {
       ]);
       expect(app.resourceReadIds, containsAll(['local', 'office']));
       await selectResource(tester, 'machine:remote');
-      await tap(
-        tester,
-        find.byKey(const ValueKey('resource-action:picker.resource_connect')),
+      final words = find.text(
+        'Can’t reach Mac mini yet. Check that it is signed in to your account.',
       );
-      expect(tester.widget<TextField>(remoteInput).focusNode!.hasFocus, isTrue);
-      expect(resourceScope('@'), findsOneWidget);
+      expect(words, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('resource-action:picker.resource_connect')),
+        findsOneWidget,
+      );
       await capture(tester, 'machines-picker-connect');
       tester.view.physicalSize = const Size(760, 620);
       await tester.pumpAndSettle();
-      expect(remoteInput, findsOneWidget);
+      expect(words, findsOneWidget);
       expect(tester.takeException(), isNull);
-      await key(tester, LogicalKeyboardKey.escape);
-      await key(tester, LogicalKeyboardKey.escape);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(resourceField, findsNothing);
@@ -497,43 +463,27 @@ void main() {
   );
 
   testWidgets(
-    'new machine appears live; retry password and open it from the same panel',
+    'new machine appears live; its page says why, and it opens from the same panel',
     (tester) async {
       await mount(tester);
       app.add('remote', 'Mac mini');
       await tester.pumpAndSettle();
-      expect(remoteInput, findsNothing);
+      expect(page, findsNothing);
       await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-      expect(remoteInput, findsOneWidget);
+      expect(page, findsOneWidget);
       expect(
-        find.text('On Mac mini, run harness remote-password set.'),
-        findsNothing,
-      );
-      await tap(
-        tester,
-        find.descendant(
-          of: find.byKey(const ValueKey('machine-remote')),
-          matching: find.byTooltip('Password help'),
+        find.text(
+          'Can’t reach Mac mini yet. Check that it is signed in to your account.',
         ),
-      );
-      expect(
-        find.text('On Mac mini, run harness remote-password set.'),
         findsOneWidget,
       );
       await capture(tester, 'connect-machine');
-      cli.connectError = 'Incorrect password. Try again.';
-      await tester.enterText(remoteInput, 'fixture wrong password');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.text(cli.connectError!), findsOneWidget);
-      expect(find.text('Machines'), findsOneWidget);
-      cli.connectError = null;
-      await tester.enterText(remoteInput, 'fixture correct password');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(app.stateOf('remote')!.needsLink, isFalse);
+      // Let in from the other side: its page closes on the panel.
+      app.stateOf('remote')!.needsLink = false;
       app.connected('remote');
       await tester.pumpAndSettle();
+      expect(page, findsNothing);
+      expect(find.text('Machines'), findsOneWidget);
       expect(find.text('Connected'), findsNothing);
       expect(
         tester
@@ -541,10 +491,6 @@ void main() {
             .data,
         '0 harnesses',
       );
-      expect(cli.connections, [
-        ('remote', 'fixture wrong password'),
-        ('remote', 'fixture correct password'),
-      ]);
       await capture(tester, 'connected-machine');
       await tap(tester, find.byKey(const ValueKey('machine-remote')));
       expect(opened, 'remote');
@@ -553,103 +499,35 @@ void main() {
     },
   );
 
-  testWidgets('another arrival never replaces the password being typed', (
-    tester,
-  ) async {
-    app.add('remote', 'Mac mini');
-    await mount(tester);
-    await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-    expect(tester.widget<TextField>(remoteInput).focusNode!.hasFocus, isTrue);
-    await tester.enterText(remoteInput, 'fixture password');
-    app.add('another', 'A build server');
-    await tester.pumpAndSettle();
-    expect(
-      tester.widget<TextField>(remoteInput).controller!.text,
-      'fixture password',
-    );
-    expect(tester.widget<TextField>(remoteInput).focusNode!.hasFocus, isTrue);
-    await key(tester, LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(cli.connections, [('remote', 'fixture password')]);
-    expect(app.stateOf('another')!.needsLink, isTrue);
-    await tap(tester, find.byKey(const ValueKey('connect-machine-another')));
-    final another = find.byKey(
-      const ValueKey('connect-password-another-input'),
-    );
-    expect(tester.widget<TextField>(another).focusNode!.hasFocus, isTrue);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('a frozen device list is offered beside a machine\'s password', (
-    tester,
-  ) async {
-    app
-      ..add('remote', 'Mac mini')
-      ..deviceListNeedsReviewForTest = true;
-    await mount(tester);
-    // The row, and the form it opens: the password stays, the review sits under it.
-    expect(find.text('Your device list needs a review.'), findsOneWidget);
-    await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-    expect(find.text('Your device list needs a review.'), findsOneWidget);
-    expect(find.byKey(const Key('device-list-review')), findsOneWidget);
-    expect(remoteInput, findsOneWidget);
-
-    app.deviceListNeedsReviewForTest = false;
-    await tester.pumpAndSettle();
-    expect(find.text('Your device list needs a review.'), findsNothing);
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  testWidgets(
-    'too many devices on the account is said beside a machine\'s password',
-    (tester) async {
-      app
-        ..add('remote', 'Mac mini')
-        ..deviceListTooManyForTest = true;
+  for (final (line, prepare) in <(String, void Function(AppNotifier, bool))>[
+    (
+      'Your device list needs a review.',
+      (app, on) => app.deviceListNeedsReviewForTest = on,
+    ),
+    (
+      'This device couldn’t join: your account has too many devices. Remove ones you no longer use.',
+      (app, on) => app.deviceListTooManyForTest = on,
+    ),
+  ]) {
+    testWidgets('$line A machine’s page says it, while it holds', (
+      tester,
+    ) async {
+      app.add('remote', 'Mac mini');
+      prepare(app, true);
       await mount(tester);
-      const line =
-          'This device couldn’t join: your account has too many devices. Remove ones you no longer use.';
-      expect(find.text(line), findsOneWidget);
-      expect(find.text('Your device list needs a review.'), findsNothing);
-      expect(find.byKey(const Key('device-list-review')), findsOneWidget);
-
-      app.deviceListTooManyForTest = false;
+      await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
+      final said = find.descendant(of: page, matching: find.text(line));
+      expect(said, findsOneWidget);
+      expect(
+        find.descendant(of: page, matching: find.text('Your devices')),
+        findsOneWidget,
+      );
+      prepare(app, false);
       await tester.pumpAndSettle();
-      expect(find.text(line), findsNothing);
+      expect(said, findsNothing);
       await tester.pumpWidget(const SizedBox());
-    },
-  );
-
-  testWidgets('connection continues across closing and reopening', (
-    tester,
-  ) async {
-    app.add('remote', 'Mac mini');
-    cli.connectReply = Completer<CliLinkConnectResult>();
-    await mount(tester);
-    await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-    await tester.enterText(remoteInput, 'fixture password');
-    await key(tester, LogicalKeyboardKey.enter);
-    await key(tester, LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    await tap(tester, find.text('open machines'));
-    expect(tester.widget<TextField>(remoteInput).readOnly, isTrue);
-    expect(tester.widget<TextField>(remoteInput).controller!.text, isEmpty);
-    cli.connectReply!.complete(
-      const CliLinkConnectResult(linkedMachineId: 'remote'),
-    );
-    await tester.pumpAndSettle();
-    app.connected('remote');
-    await tester.pumpAndSettle();
-    expect(find.text('Connected'), findsNothing);
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('machine-stats-remote')))
-          .data,
-      '0 harnesses',
-    );
-    expect(cli.connections, hasLength(1));
-    await tester.pumpWidget(const SizedBox());
-  });
+    });
+  }
 
   testWidgets(
     'loading and inventory failure never look like an empty account',
@@ -673,22 +551,21 @@ void main() {
     },
   );
 
-  testWidgets(
-    'offline machine keeps clear recovery and no password submission',
-    (tester) async {
-      app.add('remote', 'Mac mini', online: false);
-      await mount(tester);
-      expect(find.textContaining('Offline'), findsNothing);
-      expect(find.byIcon(AppIcons.monitorOff), findsOneWidget);
-      expect(
-        find.byTooltip('Open Tim on Mac mini to bring it online.'),
-        findsOneWidget,
-      );
-      expect(remoteInput, findsNothing);
-      expect(find.byKey(const ValueKey('open-machine-remote')), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('offline machine keeps clear recovery and nothing to open', (
+    tester,
+  ) async {
+    app.add('remote', 'Mac mini', online: false);
+    await mount(tester);
+    expect(find.textContaining('Offline'), findsNothing);
+    expect(find.byIcon(AppIcons.monitorOff), findsOneWidget);
+    expect(
+      find.byTooltip('Open Tim on Mac mini to bring it online.'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('connect-machine-remote')), findsNothing);
+    expect(find.byKey(const ValueKey('open-machine-remote')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'guest sees sign-in and remains on the same panel when signed in',
@@ -708,39 +585,6 @@ void main() {
   );
 
   testWidgets(
-    'custom prompt keys and composing text do not accidentally submit',
-    (tester) async {
-      final map = MemoryKeymap();
-      addTearDown(map.dispose);
-      map.apply(
-        '{"bindings":[{"when":"picker","keys":"enter","command":null},{"when":"picker","keys":"ctrl+s","command":"picker.accept"}]}',
-      );
-      app.add('remote', 'Mac mini');
-      await mount(tester, keymap: map);
-      await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-      await key(tester, LogicalKeyboardKey.tab);
-      await key(tester, LogicalKeyboardKey.keyS, ctrl: true);
-      expect(tester.widget<TextField>(remoteInput).obscureText, isFalse);
-      await tester.enterText(remoteInput, 'fixture password');
-      await key(tester, LogicalKeyboardKey.enter);
-      expect(cli.connections, isEmpty);
-      final controller = tester.widget<TextField>(remoteInput).controller!;
-      controller.value = const TextEditingValue(
-        text: 'fixture password',
-        selection: TextSelection.collapsed(offset: 7),
-        composing: TextRange(start: 0, end: 7),
-      );
-      await key(tester, LogicalKeyboardKey.escape);
-      expect(find.text('Machines'), findsOneWidget);
-      controller.value = controller.value.copyWith(composing: TextRange.empty);
-      await key(tester, LogicalKeyboardKey.keyS, ctrl: true);
-      await tester.pumpAndSettle();
-      expect(cli.connections, [('remote', 'fixture password')]);
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
-
-  testWidgets(
     'setup and forms remain usable in a narrow window at large text size',
     (tester) async {
       await mount(tester, size: const Size(460, 740), scale: 1.6);
@@ -751,11 +595,9 @@ void main() {
       app.add('remote', 'A machine with a long descriptive name');
       await tester.pumpAndSettle();
       await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-      await tester.ensureVisible(remoteInput);
-      await tester.enterText(remoteInput, 'fixture password');
-      await key(tester, LogicalKeyboardKey.enter);
+      await tester.ensureVisible(find.text('Try again'));
       await tester.pumpAndSettle();
-      expect(cli.connections, hasLength(1));
+      expect(find.text('Try again').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
@@ -939,51 +781,13 @@ void main() {
       expect(find.text('Mac mini'), findsOneWidget);
       await options(tester, 'remote');
       await tap(tester, find.text('Remove from account…'));
-      await tap(tester, find.byKey(const Key('machine-delete-confirm')));
+      await tap(tester, find.byKey(const Key('machine-remove-confirm')));
       expect(app.deletes, ['remote']);
       expect(find.text('Mac mini'), findsNothing);
       expect(find.text('Add a second machine'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );
-
-  testWidgets('password validation, visibility and help keep values private', (
-    tester,
-  ) async {
-    app.add('remote', 'Mac mini');
-    await mount(tester);
-    await tap(tester, find.byKey(const ValueKey('connect-machine-remote')));
-    await key(tester, LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(find.text('Enter a password.'), findsOneWidget);
-    expect(cli.connections, isEmpty);
-    await tester.enterText(remoteInput, 'fixture');
-    await tester.pump();
-    expect(find.text('Enter a password.'), findsNothing);
-    await tap(tester, find.byTooltip('Show password'));
-    expect(tester.widget<TextField>(remoteInput).obscureText, isFalse);
-    await tap(tester, find.byTooltip('Hide password'));
-    expect(tester.widget<TextField>(remoteInput).obscureText, isTrue);
-    tester.widget<TextField>(remoteInput).focusNode!.requestFocus();
-    await tester.pump();
-    await key(tester, LogicalKeyboardKey.tab);
-    await key(tester, LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(tester.widget<TextField>(remoteInput).obscureText, isFalse);
-    final field = tester.widget<TextField>(remoteInput);
-    field.controller!.text = 'line one\nline two';
-    await tap(tester, find.text('Connect'));
-    expect(find.text('Use a password on one line.'), findsOneWidget);
-    await key(tester, LogicalKeyboardKey.keyU, ctrl: true);
-    await tester.pump();
-    expect(find.text('Use a password on one line.'), findsNothing);
-    // The platform's Done action uses the same validation and submission.
-    await tester.enterText(remoteInput, 'fixture replacement');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pumpAndSettle();
-    expect(cli.connections, [('remote', 'fixture replacement')]);
-    await tester.pumpWidget(const SizedBox());
-  });
 
   testWidgets(
     'copy actions recover, ignore older results and reset their feedback',

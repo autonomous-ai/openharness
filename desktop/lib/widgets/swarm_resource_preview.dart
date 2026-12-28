@@ -33,7 +33,7 @@ import 'finger_target.dart';
 import '../terminal/terminal_theme.dart';
 import '../terminal/terminal_theme_store.dart';
 import 'account_device_detail.dart'
-    show confirmDeviceAction, removeDeviceDetail;
+    show confirmDeviceAction, removeDeviceQuestion;
 import 'machine_picker_form.dart';
 import 'machine_sharing_form.dart';
 import 'api_picker_form.dart';
@@ -198,7 +198,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     final name = device.label.trim().isEmpty
         ? 'this device'
         : device.label.trim();
-    if (!await _confirm('Remove $name?', removeDeviceDetail, 'Remove')) return;
+    final question = removeDeviceQuestion(device, name);
+    if (!await _confirm(question.title, question.text, 'Remove')) return;
     if (!mounted) return;
     await devices.remove(device);
   }
@@ -1159,6 +1160,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       final machine = app.stateOf(selected.machineId!);
       if (machine == null) return [];
       final secondary = _secondaryActions();
+      // One that was removed can only be removed here too.
+      final own =
+          !machine.machine.isShared &&
+          !machine.machine.isSharedMachine &&
+          _linkWords(machine)?.state == null;
       return [
         if (_isOnline(machine))
           _ResourceAction(
@@ -1172,16 +1178,14 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               a.command == 'picker.resource_intern' ||
               a.command == 'picker.resource_unlock',
         ),
-        if (!machine.machine.isShared && !machine.machine.isSharedMachine)
+        if (own)
           _ResourceAction(
             'Rename',
             busy ? null : () => _editMachine(MachinePickerFormKind.rename),
             command: 'picker.resource_rename',
           ),
         // Sharing it with other accounts is its owner's, signed in.
-        if (!machine.machine.isShared &&
-            !machine.machine.isSharedMachine &&
-            !app.isGuest)
+        if (own && !app.isGuest)
           _ResourceAction(
             'Share',
             busy ? null : _shareMachine,
@@ -1300,15 +1304,17 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           ),
         ],
       ] else if (selected?.isMachine == true && machine != null) ...[
-        // A machine shared with this account is reached by its key, never a password: it links as
-        // soon as both daemons have read the sharing.
-        if (!machine.isLocalMachine &&
-            !machine.machine.isSharedMachine &&
-            machine.needsLink &&
-            machine.nodeOnline != false)
+        if (_linkWords(machine)?.steps.contains(LinkStep.retry) == true)
           _ResourceAction(
-            'Connect',
-            busy ? null : () => _editMachine(MachinePickerFormKind.connect),
+            busy ? 'Connecting…' : LinkStep.retry.label,
+            busy
+                ? null
+                : () => unawaited(
+                    _run(() async {
+                      await app.connectTrusted(machine.machine.machineId);
+                      return null;
+                    }),
+                  ),
             command: 'picker.resource_connect',
           ),
         // An Intern 3 of this account: managed while it is online, unlocked over its hotspot while
@@ -1798,31 +1804,53 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     ], controls: true);
   }
 
+  /// Why [machine] can't be opened, and what to do; null when it can.
+  LinkWords? _linkWords(MachineState machine) =>
+      app.whyNotOpened(machine.machine.machineId, device: _device);
+
+  /// Under the title: the state [facts], and with [words] why it can't be opened and what to do, each
+  /// said once and with no gap, so all of it is read beside the buttons, however small the window.
+  List<Object> _stateLines(LinkWords? words, List<String> facts) {
+    final state = [?words?.state, ...facts].join(' · ');
+    return [
+      if (words != null && words.state == null) words.line,
+      if (state.isNotEmpty) state,
+      if (words != null) ...[
+        if (words.state != null || words.text != words.line) words.text,
+        ...words.more,
+      ],
+    ];
+  }
+
   Widget _machinePreview() {
     final machine = app.stateOf(row!.machineId!);
     if (machine == null) return _details([row!.title, 'Unavailable']);
     final resources = _isOnline(machine)
         ? widget.search.machineResources[row!.machineId]
         : null;
-    final status = machine.nodeOnline == false
-        ? 'Offline'
-        : machine.needsLink
-        ? 'Link required'
-        : switch (machine.connectionStatus) {
-            ConnectionStatus.connected => 'Connected',
-            ConnectionStatus.connecting => 'Connecting',
-            ConnectionStatus.reconnecting => 'Reconnecting',
-            ConnectionStatus.disconnected => 'Offline',
-          };
+    final words = _linkWords(machine);
+    final reach = machine.outOfReach();
+    final facts = [
+      if (words != null)
+        ...reach.where((word) => word != notConnected)
+      else if (reach.isNotEmpty)
+        ...reach
+      else
+        switch (machine.connectionStatus) {
+          ConnectionStatus.connected => 'Connected',
+          ConnectionStatus.connecting => 'Connecting',
+          ConnectionStatus.reconnecting => 'Reconnecting',
+          ConnectionStatus.disconnected => 'Offline',
+        },
+      ?_devices?.mark(_device),
+      if (machine.isLocalMachine) 'This computer',
+      if (machine.machine.isShared) 'View only',
+      if (machine.machine.machineShare case final share?)
+        'Shared by ${share.owner}',
+    ];
     return _details([
       row!.title,
-      [
-        status,
-        if (machine.isLocalMachine) 'This computer',
-        if (machine.machine.isShared) 'View only',
-        if (machine.machine.machineShare case final share?)
-          'Shared by ${share.owner}',
-      ].join(' · '),
+      ..._stateLines(words, facts),
       '',
       // A guest's harnesses run as their own account there, on the owner's plans
       // (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
@@ -1835,18 +1863,12 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (resources?.memoryUsedBytes != null &&
           resources?.memoryTotalBytes != null)
         'RAM ${(resources!.memoryUsedBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)} / ${(resources.memoryTotalBytes! / (1024 * 1024 * 1024)).toStringAsFixed(0)} GB',
-      ?machine.linkAskLine ??
-          switch (_device) {
-            final device? => _devices?.waitsLine(device),
-            null => null,
-          },
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
       ..._internFacts(machine),
       ..._deviceFacts(_device),
       ..._ownCodeFacts(row!.machineId!),
       ?app.machineListError,
       ?_messages[row!.id],
-      ?_devices?.error,
     ], controls: true);
   }
 
@@ -1904,19 +1926,16 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     if (device == null) {
       return _details([row!.title, 'No longer on your account']);
     }
+    final words = app.whyNotOpened(device.machineId, device: device);
+    final facts = [
+      if (words == null) device.isMachine ? 'Computer' : 'App',
+      ?_devices?.mark(device),
+      if (device.self) 'This device',
+    ];
     return _details([
       row!.title,
-      [
-        device.isMachine ? 'Computer' : 'App',
-        if (device.self) 'This device',
-        if (device.suspended)
-          'Suspended'
-        else if (_devices?.isNew(device) == true)
-          'New',
-      ].join(' · '),
-      ?_devices?.waitsLine(device),
+      ..._stateLines(words, facts),
       ..._deviceFacts(device),
-      ?_devices?.error,
     ], controls: true);
   }
 
@@ -2251,22 +2270,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
                         app: app,
                         kind: _machineForm!,
                         machineId: row?.machineId,
-                        signsOut:
-                            _machineForm == MachinePickerFormKind.delete &&
-                            (_device != null ||
-                                _devices?.computerRemovalAsked(
-                                      row!.machineId!,
-                                    ) ==
-                                    true),
-                        remove:
-                            _machineForm == MachinePickerFormKind.delete &&
-                                _devices != null
-                            ? () => _devices!.removeComputer(
-                                machineId: row!.machineId!,
-                                name: row!.title,
-                                device: _device,
-                              )
-                            : null,
+                        devices: _devices,
                         onClose: _closeMachineForm,
                         onFocusChanged: widget.search.setManaging,
                         onSwitchPane: _switchPane,

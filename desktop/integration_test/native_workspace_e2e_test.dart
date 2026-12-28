@@ -13,8 +13,6 @@ import 'package:window_manager/window_manager.dart';
 import 'package:xterm/xterm.dart';
 
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
-import 'package:harness/auth/peer_link_client.dart';
 import 'package:harness/bootstrap/environment_provisioner.dart';
 import 'package:harness/screens/login_screen.dart';
 import 'package:harness/core/config.dart';
@@ -56,7 +54,6 @@ import 'package:harness/ws/ws_conn.dart';
 import '../test/keymap_host_test.dart' show key;
 import '../test/support/mixed_agents.dart';
 import '../test/support/guest_app.dart';
-import '../test/support/password_cli.dart';
 import '../test/support/machine_api.dart';
 import '../test/support/rename_connection.dart';
 import '../test/support/resource_picker.dart';
@@ -232,34 +229,9 @@ class _FirstCreationApp extends AppNotifier {
   }) async => '/fixture/harnesses/${request.folderName}';
 }
 
-class _WorkspaceLinks implements PeerLinkClient {
-  final requests = <String>[];
-  final replies = <Completer<CliLinkConnectResult>>[];
-
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) {
-    requests.add(machineId);
-    final reply = Completer<CliLinkConnectResult>();
-    replies.add(reply);
-    onProgress?.call('verifying');
-    return reply.future;
-  }
-
-  @override
-  Future<CliLinkListResult> list() async => const CliLinkListResult();
-
-  @override
-  Future<String?> unlink(String machineId) async => null;
-}
-
 /// Run with FLUTTER_TEST=1. This fixture never bootstraps the real CLI, loads a
 /// Harness home, or creates real agents; it mounts the real native workspace
-/// around in-memory sessions and simulates creation and machine-link requests.
+/// around in-memory sessions and simulates creation requests.
 Future<void> waitForWorkspace(
   WidgetTester tester,
   bool Function() ready, {
@@ -1877,95 +1849,13 @@ void main() {
     },
   );
 
-  testWidgets(
-    'native link prompt retries and resumes without losing terminal input',
-    (tester) async {
-      final links = _WorkspaceLinks();
-      final app = AppNotifier(
-        config: AppConfig.dev,
-        authSession: AuthSession(),
-        configStore: null,
-        peerLinks: links,
-        cliLink: PasswordCli(),
-      )..hasNavigationRail = false;
-      seedMixedAgents(app);
-      final input = <TerminalBinaryFrame>[];
-      final session = terminal('a0', input);
-      final pane = app.adoptSessionForTest(session);
-      app.machineStates['studio']!.needsLink = true;
-      app.selectedMachineId = 'studio';
-      final projects = SwarmProjectStore();
-      addTearDown(app.dispose);
-      addTearDown(projects.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: grid.buildAppTheme(brightness: Brightness.dark),
-          home: SwarmScreen(
-            notifier: app,
-            nativeTabs: true,
-            projectStore: projects,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 200));
-      final field = find.byKey(const ValueKey('remote-password-connect-field'));
-      await tester.pumpAndSettle();
-      await openMachineEditor(tester, 'studio', 'resource_connect');
-      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-      await tester.enterText(field, 'fixture password');
-      await key(tester, LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(links.requests, ['studio']);
-      expect(tester.widget<TextField>(field).readOnly, isTrue);
-      links.replies.first.complete(
-        const CliLinkConnectResult(error: 'Incorrect password'),
-      );
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(find.text('Incorrect password'), findsOneWidget);
-      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-      await tester.enterText(field, 'correct fixture password');
-      await key(tester, LogicalKeyboardKey.enter);
-      expect(links.requests, ['studio', 'studio']);
-      await key(tester, LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      await closeMachinePicker(tester);
-      expect(app.focusedPane, same(pane));
-      expect(input, isEmpty);
-      await key(tester, LogicalKeyboardKey.arrowLeft);
-      expect(input.single.bytes, [27, 91, 68]);
-      input.clear();
-      await key(tester, LogicalKeyboardKey.keyM, cmd: true);
-      await tester.pumpAndSettle();
-      await openMachineEditor(tester, 'studio', 'resource_connect');
-      expect(tester.widget<TextField>(field).readOnly, isTrue);
-      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
-      await key(tester, LogicalKeyboardKey.enter);
-      expect(links.requests, ['studio', 'studio']);
-      links.replies.last.complete(
-        const CliLinkConnectResult(linkedMachineId: 'studio'),
-      );
-      await tester.pumpAndSettle();
-      expect(app.machineStates['studio']!.needsLink, isFalse);
-      expect(field, findsNothing);
-      expect(pane.session, same(session));
-      expect(input, isEmpty);
-      await closeMachinePicker(tester);
-      await key(tester, LogicalKeyboardKey.arrowRight);
-      await tester.pump(const Duration(milliseconds: 20));
-      expect(input.single.bytes, [27, 91, 67]);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-      await tester.pump(const Duration(milliseconds: 100));
-    },
-  );
-
   testWidgets('native Machines keeps pending edits and terminal ownership', (
     tester,
   ) async {
     final api = MachineApi()
       ..renameReply = Completer<String?>()
       ..deleteReply = Completer<void>();
-    final app = createApp()..api = api;
+    final app = MachineApiApp(api);
     seedMixedAgents(app);
     final input = <TerminalBinaryFrame>[];
     final session = terminal('a0', input);
@@ -2013,13 +1903,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.deletes, isEmpty);
     await action('Remove from account…');
-    await tester.tap(find.byKey(const ValueKey('machine-form:Delete')));
+    await tester.tap(find.byKey(const ValueKey('machine-form:Remove')));
     await tester.pumpAndSettle();
     expect(api.deletes, ['studio']);
     await key(tester, LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await action('Remove from account…');
-    expect(find.text('Deleting…'), findsOneWidget);
+    expect(find.text('Removing…'), findsOneWidget);
     expect(api.deletes, hasLength(1));
     api.deleteReply!.complete();
     await tester.pumpAndSettle();

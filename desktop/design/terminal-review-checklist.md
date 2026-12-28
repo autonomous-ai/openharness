@@ -249,7 +249,7 @@ available by name in **Cmd-Shift-P** command search.
     prompts and refresh. Try keyboard-only machine renaming if desired.
 29. **Link machine.** Search existing machines or open desktop/SSH setup.
     Copy controls, links, refresh, and back navigation should work without a
-    mouse. A machine's password prompt should accept typing immediately.
+    mouse. A machine that can't be opened should say why and what to do.
 30. **Links from this computer.** Open it from this computer's row in
     Machines → Connection settings…. Review the wording and keyboard
     navigation; unlinking makes a real change. The unlink confirmation starts

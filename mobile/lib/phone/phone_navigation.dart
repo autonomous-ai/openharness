@@ -42,11 +42,11 @@ class _PhoneRoute<T> extends CupertinoPageRoute<T> {
   bool get popGestureEnabled => swipeToGoBack && super.popGestureEnabled;
 }
 
-/// Where a tap on a machine goes. A machine this device holds no link to opens on ITS password
-/// form — each machine has its own remote password — and only a linked one opens on its agents.
+/// Where a tap on a machine goes. A machine this device can't open
+/// opens on the page that says why, and only a linked one opens on its agents.
 void openMachine(BuildContext context, AppNotifier notifier, String machineId) {
   final machine = notifier.stateOf(machineId);
-  // Offline: no password form to show and no agents to list — every caller also draws the row inert.
+  // Offline: nothing to unlock and no agents to list — every caller also draws the row inert.
   if (machine == null || machine.nodeOnline == false) return;
   Navigator.of(context).push(
     phoneRoute(

@@ -3,14 +3,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/api/api_client.dart' show ApiException;
+import 'package:harness/core/models.dart';
 import 'package:harness/widgets/account_device_detail.dart';
 import 'package:harness/shared/widgets/fingerprint_text.dart';
 import 'package:harness/state/account_devices.dart';
+import 'package:harness/state/app_state.dart' show MachineState;
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/theme/app_theme.dart' show AppColors;
 
 import 'support/devices_app.dart';
+import 'support/machine_api.dart';
 
 const fp = fakeFingerprint;
 
@@ -55,7 +60,7 @@ void main() {
 
   for (final waits in [true, false]) {
     testWidgets(
-      'a computer set up again, ${waits ? 'waiting for its link: says so, no It’s mine' : 'in: It’s mine'}',
+      'a computer set up again, ${waits ? 'held back: says so, no It’s mine' : 'in: It’s mine'}',
       (tester) async {
         await open(
           tester,
@@ -72,10 +77,12 @@ void main() {
             'waits': waits,
           }),
         );
-        expect(
-          find.text('Build box was set up again. Link it again to open it.'),
-          waits ? findsOneWidget : findsNothing,
-        );
+        for (final line in [
+          'Build box needs a new sign-in',
+          'Its access was removed by a device you haven’t confirmed. Check your devices, then remove Build box and sign in on it again.',
+        ]) {
+          expect(find.text(line), waits ? findsOneWidget : findsNothing);
+        }
         expect(
           find.byKey(const Key('device-detail-mine')),
           waits ? findsNothing : findsOneWidget,
@@ -84,6 +91,154 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'a computer with a name of its own goes by that; let in while its page is open, the page follows',
+    (tester) async {
+      const id = 'abcdef0123456789';
+      AccountDevice listed({required bool waits}) => AccountDevice.fromDaemon({
+        'pub': 'p1',
+        'label': 'build-box.local',
+        'kind': 'machine',
+        'machineId': id,
+        'addedAt': 1,
+        'fingerprint': fp,
+        'self': false,
+        'pending': true,
+        'waits': waits,
+      })!;
+      app.machineStates[id] = MachineState(
+        const Machine(
+          machineId: id,
+          name: 'Build box',
+          authMode: MachineAuthMode.remote,
+        ),
+      );
+      app.localFailureForTest(id, 4404, 'MACHINE_SET_UP_AGAIN');
+      await open(tester, pub: 'p1', device: listed(waits: true));
+      expect(find.text('Build box'), findsOneWidget);
+      expect(find.text('Build box needs a new sign-in'), findsOneWidget);
+      expect(find.textContaining('build-box.local'), findsNothing);
+
+      app.devices = AccountDevices(devices: [listed(waits: false)]);
+      app.connectionStatusForTest(id, ConnectionStatus.connected);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Build box needs a new sign-in'), findsNothing);
+      expect(find.byKey(const Key('device-detail-mine')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      app = FakeDevicesApp();
+    },
+  );
+
+  /// What the dialog on top offers, left to right.
+  List<String> buttons(WidgetTester tester) => [
+    for (final button in tester.widgetList<ButtonStyleButton>(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+      ),
+    ))
+      if (button.child case final Text text when text.data != 'Copy')
+        text.data!,
+  ];
+
+  testWidgets(
+    'a computer that can’t be opened: the words and buttons of its page, after a failed delete too',
+    (tester) async {
+      const id = 'abcdef0123456789';
+      final edits = MachineApi()
+        ..deleteFailure = ApiException('Harness answered 500', status: 500);
+      app.api = edits;
+      app.machineStates[id] = MachineState(
+        const Machine(
+          machineId: id,
+          name: 'M2',
+          authMode: MachineAuthMode.remote,
+        ),
+      );
+      app.localFailureForTest(id, 4404, 'MACHINE_SET_UP_AGAIN');
+      await open(
+        tester,
+        pub: 'p1',
+        device: AccountDevice.fromDaemon({
+          'pub': 'p1',
+          'label': 'm2.local',
+          'kind': 'machine',
+          'machineId': id,
+          'addedAt': 1,
+          'fingerprint': fp,
+          'self': false,
+          'waits': true,
+        }),
+      );
+      expect(find.text('M2 needs a new sign-in'), findsOneWidget);
+      expect(buttons(tester), ['Close', 'Your devices', 'Remove']);
+      for (var press = 0; press < 2; press++) {
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('machine-remove-confirm')));
+        await tester.pumpAndSettle();
+        expect(edits.deletes, hasLength(press + 1));
+        expect(find.byKey(const Key('machine-remove')), findsNothing);
+        expect(find.text('M2'), findsOneWidget);
+        expect(
+          find.text(
+            'M2 was removed from your account. Remove it here, then sign in to Harness on it again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Couldn’t remove M2. Try again.'), findsOneWidget);
+        expect(find.textContaining('no longer on your account'), findsNothing);
+        expect(find.textContaining('haven’t confirmed'), findsNothing);
+        expect(buttons(tester), ['Close', 'Remove']);
+      }
+      edits.deleteFailure = null;
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('machine-remove-confirm')));
+      await tester.pumpAndSettle();
+      expect(app.stateOf(id), isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      app = FakeDevicesApp();
+    },
+  );
+
+  testWidgets(
+    'Your devices goes to Machines; a computer that refuses is tried again',
+    (tester) async {
+      const id = 'abcdef0123456789';
+      app.machineStates[id] = MachineState(
+        const Machine(
+          machineId: id,
+          name: 'M2',
+          authMode: MachineAuthMode.remote,
+        ),
+      );
+      app.localFailureForTest(id, 4404, 'E2E_DENIED');
+      final device = fakeDevice('p1', label: 'M2', kind: 'machine');
+      await open(tester, pub: 'p1', device: device);
+      expect(
+        find.text(
+          'M2 doesn’t let this computer in. Look on M2: it says what to do.',
+        ),
+        findsOneWidget,
+      );
+      expect(buttons(tester), ['Close', 'Try again', 'Remove']);
+      app.localFailureForTest(id, 4404, 'MACHINE_SET_UP_AGAIN');
+      await tester.pump();
+      expect(buttons(tester), ['Close', 'Your devices', 'Remove']);
+      await tester.tap(find.text('Your devices'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+      app = FakeDevicesApp();
+    },
+  );
 
   testWidgets('a list that cannot be read does not stay at Loading', (
     tester,
@@ -218,6 +373,90 @@ void main() {
     expect(find.text(fp), findsOneWidget);
   });
 
+  for (final record in [true, false]) {
+    testWidgets(
+      'Remove on a computer ${record ? 'with' : 'without'} a machine record: the one question, never by Return',
+      (tester) async {
+        final edits = MachineApi();
+        app.api = edits;
+        final device = fakeDevice('p1', label: 'M2', kind: 'machine');
+        if (record) {
+          app.machineStates[device.machineId] = MachineState(
+            Machine(
+              machineId: device.machineId,
+              name: 'M2',
+              authMode: MachineAuthMode.remote,
+            ),
+          );
+        }
+        await open(tester, pub: 'p1', device: device);
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove M2?'), findsOneWidget);
+        expect(find.text(removeComputerQuestion('M2').text), findsOneWidget);
+        final confirm = find.byKey(
+          Key(record ? 'machine-remove-confirm' : 'account-device-confirm'),
+        );
+        Focus.of(
+          tester.element(
+            find.descendant(of: confirm, matching: find.text('Remove')),
+          ),
+        ).requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+        await tester.pumpAndSettle();
+        expect(app.removed, isEmpty);
+        expect(confirm, findsOneWidget);
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(app.removed, ['p1']);
+        expect(edits.deletes, record ? [device.machineId] : isEmpty);
+        expect(find.byKey(const Key('device-detail-remove')), findsNothing);
+      },
+    );
+  }
+
+  testWidgets(
+    'the key that holds this computer’s place goes alone: its record stays',
+    (tester) async {
+      final edits = MachineApi();
+      app.api = edits;
+      final device = fakeDevice('p1', label: 'M2', kind: 'machine');
+      // By its own daemon's word, before the account's list of machines says so.
+      app
+        ..machineStates[device.machineId] = MachineState(
+          Machine(
+            machineId: device.machineId,
+            name: 'M2',
+            authMode: MachineAuthMode.remote,
+          ),
+        )
+        ..ownDaemonMachineIdForTest(device.machineId);
+      await open(tester, pub: 'p1', device: device);
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('machine-remove-confirm')), findsNothing);
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['p1']);
+      expect(edits.deletes, isEmpty);
+    },
+  );
+
+  testWidgets('Remove on a device: the keyboard starts on Cancel', (
+    tester,
+  ) async {
+    await open(tester, pub: 'p1', device: fakeDevice('p1'));
+    await tester.tap(find.byKey(const Key('device-detail-remove')));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('account-device-confirm')), findsNothing);
+    expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+    expect(app.removed, isEmpty);
+  });
+
   testWidgets('Remove, confirmed, takes the device out and closes', (
     tester,
   ) async {
@@ -288,10 +527,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(app.removed, ['p1']);
-    expect(
-      find.text('Couldn’t remove iPad (UNAVAILABLE). Try again.'),
-      findsOneWidget,
-    );
+    expect(find.text('Couldn’t remove iPad. Try again.'), findsOneWidget);
     expect(find.text(fp), findsOneWidget);
     expect(find.text('Remove'), findsOneWidget);
     // A failure, not a state to review again: red.

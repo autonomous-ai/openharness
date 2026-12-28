@@ -7,8 +7,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
-import '../state/account_devices.dart' show LinkAsk;
+import '../state/account_devices.dart' show removeComputerQuestion;
 import '../state/app_state.dart';
+import '../state/machine_devices.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_theme.dart';
 import '../terminal/terminal_theme_store.dart';
@@ -21,19 +22,9 @@ import 'link_another_machine_dialog.dart'
         kLinkServerLoginCommand,
         kLinkServerStartCommand,
         kLinkServerWindowsNote;
-import 'device_list_review.dart'
-    show DeviceListReviewLine, showDeviceListReview;
 import 'terminal_text_action.dart';
 
-enum MachinePickerFormKind { connect, rename, delete, app, cli }
-
-/// What a password link in progress is doing, for anything that shows it — this
-/// form, and whatever lists the machine beside it.
-String machineLinkProgress(String? stage) => switch (stage) {
-  'deriving_key' => 'Checking password…',
-  'exchanging' || 'verifying' => 'Verifying the link…',
-  _ => 'Connecting…',
-};
+enum MachinePickerFormKind { rename, delete, app, cli }
 
 /// An editor in the resource preview, not another route or machine picker.
 /// Pending writes belong to AppNotifier and survive leaving this editor.
@@ -46,19 +37,14 @@ class MachinePickerForm extends StatefulWidget {
     required this.onFocusChanged,
     this.onSwitchPane,
     this.machineId,
-    this.remove,
-    this.signsOut = false,
+    this.devices,
   });
   final AppNotifier app;
   final MachinePickerFormKind kind;
   final String? machineId;
 
-  /// What [MachinePickerFormKind.delete] does instead of deleting the machine record alone: the
-  /// Machines picker signs the computer out of the account as well ([signsOut]).
-  final Future<String?> Function()? remove;
-
-  /// The delete also signs the computer out of the account, and its confirmation says so.
-  final bool signsOut;
+  /// The picker's own list of the account's devices, which says a removal not confirmed yet.
+  final MachineDevices? devices;
   final ValueChanged<String?> onClose;
   final ValueChanged<bool> onFocusChanged;
   final VoidCallback? onSwitchPane;
@@ -72,7 +58,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   final _input = FocusNode(debugLabel: 'Machine value');
   final _buttons = <String, FocusNode>{};
   final _value = TextEditingController();
-  bool _busy = false, _showPassword = false;
+  late final _devices = widget.devices ?? MachineDevices(app);
+  bool _busy = false;
   String? _message;
   bool _error = false;
   int _clipboardRevision = 0;
@@ -82,41 +69,18 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   bool get _setup =>
       widget.kind == MachinePickerFormKind.app ||
       widget.kind == MachinePickerFormKind.cli;
-  bool get _noRoom =>
-      widget.kind == MachinePickerFormKind.connect &&
-      !_busy &&
-      machine?.noRoom == true;
-  bool get _hasInput =>
-      widget.kind == MachinePickerFormKind.rename ||
-      (widget.kind == MachinePickerFormKind.connect && !_noRoom);
+  bool get _hasInput => widget.kind == MachinePickerFormKind.rename;
   bool get _composing =>
       _value.value.composing.isValid && !_value.value.composing.isCollapsed;
 
-  LinkAsk? _ask;
-
-  /// Why it asks for its link changed, and with it whether there is a password to give.
-  void _askChanged() {
-    final ask = machine?.linkAsk;
-    if (widget.kind != MachinePickerFormKind.connect || ask == _ask) return;
-    final held = _scope.hasFocus;
-    final sameFields = LinkAsk.tooMany != ask && LinkAsk.tooMany != _ask;
-    setState(() {
-      _ask = ask;
-      // What the last try was told is of the reason before; and no word stays half composed in a field that goes.
-      if (!_busy) _message = null;
-      _value.clearComposing();
-    });
-    if (!held || sameFields) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) focus();
-    });
-  }
+  /// The keyboard is on the button that removes.
+  bool get _onRemove =>
+      widget.kind == MachinePickerFormKind.delete &&
+      _buttons['Remove']?.hasFocus == true;
 
   @override
   void initState() {
     super.initState();
-    _ask = machine?.linkAsk;
-    app.addListener(_askChanged);
     if (widget.kind == MachinePickerFormKind.rename) {
       _value.text =
           app.pendingMachineName(widget.machineId!) ??
@@ -128,9 +92,6 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       );
     }
     final pending = switch (widget.kind) {
-      MachinePickerFormKind.connect => app.pendingMachineLink(
-        widget.machineId!,
-      ),
       MachinePickerFormKind.rename => app.pendingMachineRename(
         widget.machineId!,
       ),
@@ -148,7 +109,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
 
   @override
   void dispose() {
-    app.removeListener(_askChanged);
+    if (widget.devices == null) _devices.dispose();
     _scope.dispose();
     _input.dispose();
     for (final node in _buttons.values) {
@@ -178,8 +139,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   List<FocusNode> get _nodes => [
     if (_hasInput) _input,
     for (final action in _actions)
-      if (action.run != null && _buttons[_buttonId(action.label)] != null)
-        _buttons[_buttonId(action.label)]!,
+      if (action.run != null && _buttons[action.label] != null)
+        _buttons[action.label]!,
   ];
 
   void _move(bool forward, {bool buttonsOnly = false}) {
@@ -242,9 +203,10 @@ class MachinePickerFormState extends State<MachinePickerForm> {
   }
 
   void _accept() {
-    if (_composing) return;
+    // Return never removes: a press or Space does.
+    if (_composing || _onRemove) return;
     final action = _actions
-        .where((a) => _buttons[_buttonId(a.label)]?.hasFocus == true)
+        .where((a) => _buttons[a.label]?.hasFocus == true)
         .firstOrNull;
     if (action != null) {
       action.run?.call();
@@ -266,47 +228,20 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       _say('This machine is no longer available to manage.');
       return;
     }
-    if (widget.kind == MachinePickerFormKind.connect &&
-        (machine!.isLocalMachine ||
-            !machine!.needsLink ||
-            machine!.isOffline)) {
-      _say(
-        machine!.isOffline
-            ? 'This machine is offline.'
-            : 'This machine is already connected.',
-      );
+    if (_hasInput && _value.text.trim().isEmpty) {
+      _say('Enter a name.');
+      _input.requestFocus();
       return;
     }
-    if (_hasInput) {
-      if (widget.kind == MachinePickerFormKind.rename
-          ? _value.text.trim().isEmpty
-          : _value.text.isEmpty) {
-        _say(
-          widget.kind == MachinePickerFormKind.rename
-              ? 'Enter a name.'
-              : 'Enter a password.',
-        );
-        _input.requestFocus();
-        return;
-      }
-      if (widget.kind != MachinePickerFormKind.rename &&
-          _value.text.contains(RegExp(r'[\r\n]'))) {
-        _say('Use a password on one line.');
-        _input.requestFocus();
-        return;
-      }
-    }
     final request = switch (widget.kind) {
-      MachinePickerFormKind.connect => app.connectWithPassword(
-        widget.machineId!,
-        _value.text,
-      ),
       MachinePickerFormKind.rename => app.renameMachine(
         widget.machineId!,
         _value.text.trim(),
       ),
-      MachinePickerFormKind.delete =>
-        widget.remove?.call() ?? app.deleteMachine(widget.machineId!),
+      MachinePickerFormKind.delete => _devices.removeComputer(
+        machineId: widget.machineId!,
+        name: machine!.machine.displayName,
+      ),
       _ => null,
     };
     if (request == null) return;
@@ -326,14 +261,16 @@ class MachinePickerFormState extends State<MachinePickerForm> {
       error = 'Could not finish. Try again.';
     }
     if (!mounted) return;
-    if (error == null) {
+    if (widget.devices == null) error ??= _devices.error;
+    // What the page says itself is said there alone.
+    if (error == null || error == widget.devices?.error) {
       _value.clear();
       widget.onClose(null);
       return;
     }
     setState(() {
       _busy = false;
-      _message = _noRoom ? null : error;
+      _message = error;
       _error = true;
     });
     focus();
@@ -389,47 +326,15 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         (label: 'Back', run: close),
       ];
     }
-    if (_noRoom) {
-      return [
-        (
-          label: 'Machines',
-          run: () {
-            showDeviceListReview(context, app);
-            // Machines may be what this form stands in: back to its list.
-            close();
-          },
-        ),
-        (label: 'Close', run: close),
-      ];
+    final cancel = (label: 'Cancel', run: close);
+    if (widget.kind == MachinePickerFormKind.delete) {
+      return [cancel, (label: 'Remove', run: _busy ? null : _submit)];
     }
-    return [
-      (
-        label: switch (widget.kind) {
-          MachinePickerFormKind.connect => 'Connect',
-          MachinePickerFormKind.delete => widget.signsOut ? 'Remove' : 'Delete',
-          _ => 'Save',
-        },
-        run: _busy ? null : _submit,
-      ),
-      if (_hasInput && widget.kind != MachinePickerFormKind.rename)
-        (
-          label: _showPassword ? 'Hide' : 'Show',
-          run: () => setState(() => _showPassword = !_showPassword),
-        ),
-      (label: 'Cancel', run: close),
-    ];
+    return [(label: 'Save', run: _busy ? null : _submit), cancel];
   }
 
-  String _buttonId(String label) =>
-      label == 'Show' || label == 'Hide' ? 'visibility' : label;
-
-  String get _progress => switch (widget.kind) {
-    MachinePickerFormKind.connect => machineLinkProgress(
-      app.machineLinkStage(widget.machineId!),
-    ),
-    MachinePickerFormKind.delete => widget.signsOut ? 'Removing…' : 'Deleting…',
-    _ => 'Saving…',
-  };
+  String get _progress =>
+      widget.kind == MachinePickerFormKind.delete ? 'Removing…' : 'Saving…';
 
   Map<String, VoidCallback> get _keyActions => {
     'picker.accept': _accept,
@@ -488,12 +393,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     );
   }
 
-  Widget _field(
-    String label,
-    TextEditingController controller,
-    FocusNode focus,
-    String key,
-  ) {
+  Widget _nameField() {
     final desktop = DesktopChrome.of(context);
     final theme = terminalThemeFor(
       grid.AppTheme.palette.value,
@@ -501,32 +401,26 @@ class MachinePickerFormState extends State<MachinePickerForm> {
     );
     final cell = terminalCellSizeOf(context);
     if (desktop) {
-      final fieldLabel = switch (label) {
-        'name' => 'Name',
-        _ => 'Password',
-      };
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            fieldLabel,
+            'Name',
             style: DesktopChrome.text(size: 12, color: DesktopChrome.muted),
           ),
           const SizedBox(height: 6),
           ReadlineKeys(
-            controller: controller,
+            controller: _value,
             enabled: !_busy,
             onChanged: (_) {
               if (_message != null) setState(() => _message = null);
             },
             child: TextField(
-              key: ValueKey(key),
-              controller: controller,
-              focusNode: focus,
+              key: const ValueKey('machine-rename-input'),
+              controller: _value,
+              focusNode: _input,
               readOnly: _busy,
               onTapOutside: (_) {},
-              obscureText:
-                  widget.kind != MachinePickerFormKind.rename && !_showPassword,
               enableSuggestions: false,
               autocorrect: false,
               style: DesktopChrome.text(size: 13),
@@ -575,25 +469,23 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         SizedBox(
           width: cell.width * 10,
           child: Text(
-            '$label >',
+            'name >',
             style: terminalContentStyle(color: theme.muted),
           ),
         ),
         Expanded(
           child: ReadlineKeys(
-            controller: controller,
+            controller: _value,
             enabled: !_busy,
             onChanged: (_) {
               if (_message != null) setState(() => _message = null);
             },
             child: TextField(
-              key: ValueKey(key),
-              controller: controller,
-              focusNode: focus,
+              key: const ValueKey('machine-rename-input'),
+              controller: _value,
+              focusNode: _input,
               readOnly: _busy,
               onTapOutside: (_) {},
-              obscureText:
-                  widget.kind != MachinePickerFormKind.rename && !_showPassword,
               enableSuggestions: false,
               autocorrect: false,
               style: terminalContentStyle(color: theme.foreground),
@@ -646,6 +538,7 @@ class MachinePickerFormState extends State<MachinePickerForm> {
           );
     final gap = SizedBox(height: cell.height);
     final name = machine?.machine.displayName ?? '';
+    final question = removeComputerQuestion(name);
     final email = app.currentUser?.email;
     final body = SingleChildScrollView(
       padding: EdgeInsets.symmetric(
@@ -658,6 +551,8 @@ class MachinePickerFormState extends State<MachinePickerForm> {
           Text(
             _setup
                 ? 'Add machine · ${widget.kind == MachinePickerFormKind.app ? 'App' : 'CLI'}'
+                : widget.kind == MachinePickerFormKind.delete
+                ? question.title
                 : name,
             style: desktop
                 ? DesktopChrome.heading()
@@ -689,40 +584,14 @@ class MachinePickerFormState extends State<MachinePickerForm> {
               line(kLinkServerWindowsNote, selectable: true),
             ],
             gap,
-            // Signing in is what makes this app trust it (the device key log): no password to set.
+            // Signing in is what makes this app trust it (the device key log).
             line('It appears here and connects on its own.'),
-          ] else if (widget.kind == MachinePickerFormKind.delete &&
-              widget.signsOut) ...[
-            line('Remove this computer from your account?'),
-            line('It is signed out, and its machine record is deleted.'),
-            line(
-              'Its panes in this window will close. Signing in on it again adds it back as a new device.',
-            ),
-          ] else if (widget.kind == MachinePickerFormKind.delete) ...[
-            line('Delete this machine from your account?'),
-            line('Its panes in this window will close.'),
-          ] else if (_noRoom) ...[
-            Semantics(liveRegion: true, child: line(machine!.linkAskLine!)),
-          ] else if (_hasInput) ...[
-            if (widget.kind == MachinePickerFormKind.rename)
-              line('Rename machine')
-            else
-              line('Enter the password set on $name.'),
+          ] else if (widget.kind == MachinePickerFormKind.delete)
+            line(question.text)
+          else ...[
+            line('Rename machine'),
             gap,
-            _field(
-              widget.kind == MachinePickerFormKind.rename ? 'name' : 'password',
-              _value,
-              _input,
-              widget.kind == MachinePickerFormKind.rename
-                  ? 'machine-rename-input'
-                  : 'remote-password-connect-field',
-            ),
-            // Asked for a password because this app's device list is frozen, or the account had no room
-            // for it: the devices list is the other way in, here as under every other password prompt.
-            if (widget.kind != MachinePickerFormKind.rename) ...[
-              gap,
-              DeviceListReviewLine(notifier: app, machine: machine),
-            ],
+            _nameField(),
           ],
           gap,
           if (_busy || _message != null) ...[
@@ -752,30 +621,25 @@ class MachinePickerFormState extends State<MachinePickerForm> {
                 for (final action in _actions)
                   if (desktop)
                     DesktopPill(
-                      key: ValueKey('machine-form:${_buttonId(action.label)}'),
-                      label: switch (action.label) {
-                        'Show' => 'Show password',
-                        'Hide' => 'Hide password',
-                        _ => action.label,
-                      },
+                      key: ValueKey('machine-form:${action.label}'),
+                      label: action.label,
                       compact: true,
                       focusNode: _buttons.putIfAbsent(
-                        _buttonId(action.label),
+                        action.label,
                         () => FocusNode(debugLabel: action.label),
                       ),
-                      foregroundColor:
-                          action.label == 'Delete' || action.label == 'Remove'
+                      foregroundColor: action.label == 'Remove'
                           ? Theme.of(context).colorScheme.error
                           : null,
                       onPressed: action.run,
                     )
                   else
                     TerminalTextAction(
-                      key: ValueKey('machine-form:${_buttonId(action.label)}'),
+                      key: ValueKey('machine-form:${action.label}'),
                       label: action.label,
                       padding: EdgeInsets.zero,
                       focusNode: _buttons.putIfAbsent(
-                        _buttonId(action.label),
+                        action.label,
                         () => FocusNode(debugLabel: action.label),
                       ),
                       onPressed: action.run,
@@ -797,9 +661,9 @@ class MachinePickerFormState extends State<MachinePickerForm> {
         focusNode: _scope,
         onFocusChange: widget.onFocusChanged,
         onKeyEvent: (_, event) {
-          // Do not let the editor's native Enter bypass a deliberate unbinding.
+          // Do not let the editor's native Enter bypass a deliberate unbinding, nor a button's remove.
           if (KeymapTheme.of(context) != null &&
-              _input.hasFocus &&
+              (_input.hasFocus || _onRemove) &&
               (event.logicalKey == LogicalKeyboardKey.enter ||
                   event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
             return _composing

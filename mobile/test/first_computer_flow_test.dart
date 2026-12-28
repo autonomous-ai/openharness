@@ -6,6 +6,7 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
+import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
@@ -30,7 +31,7 @@ class _Conn extends WsConn {
 }
 
 /// A new account's first minutes on the phone, signed in: no computer yet → "On your computer, go
-/// to"; the computer appears → its moment ("studio is ready."); locked → its unlock, right there;
+/// to"; the computer appears → its moment ("studio is ready."); locked → its page, right there;
 /// unlocked with nothing running → New.
 void main() {
   testWidgets('no computer, then one joining locked, then an empty one', (
@@ -75,7 +76,7 @@ void main() {
       findsOneWidget,
     );
 
-    // It appears — awake, and waiting for its phone password.
+    // It appears — awake, and not letting this phone in.
     const studio = Machine(
       machineId: 'studio',
       authMode: MachineAuthMode.remote,
@@ -92,12 +93,18 @@ void main() {
     expect(find.text(OnboardingCopy.ready('studio')), findsOneWidget);
     await tester.pump();
     expect(app.welcomedMachines, contains('studio'));
-    // …then, as it wants its password, the unlock.
+    // …then, as it can't be opened, why.
     await tester.pump(const Duration(milliseconds: 2300));
     await settle();
-    expect(find.text('Unlock studio'), findsOneWidget);
+    expect(find.byType(UnlockComputer), findsOneWidget);
+    expect(
+      find.text(
+        'Can’t reach studio yet. Check that it is signed in to your account.',
+      ),
+      findsOneWidget,
+    );
 
-    // Unlocked (what a right password does), with nothing running: New, to start the first one.
+    // Let in, with nothing running: New, to start the first one.
     linked.value = 'studio';
     app.machineStates['studio']!
       ..needsLink = false

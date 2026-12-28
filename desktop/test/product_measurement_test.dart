@@ -299,12 +299,12 @@ void main() {
       usage.begin(ProductFlow.viewerOpen)(ProductOutcome.ok);
       await account('OTHER_PRIVATE_ACCOUNT');
       expect(reports, isEmpty);
-      usage.begin(ProductFlow.computerLink)(ProductOutcome.failed);
+      usage.begin(ProductFlow.updateCheck)(ProductOutcome.failed);
       await usage.flush();
       expect(jsonEncode(reports), isNot(contains('PRIVATE')));
       expect(
         (reports.single['counters'] as Map).keys,
-        everyElement(startsWith('ui_desktop_computer_link_')),
+        everyElement(startsWith('ui_desktop_update_check_')),
       );
     },
   );

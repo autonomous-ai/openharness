@@ -22,6 +22,7 @@ import 'package:harness/widgets/api_picker_form.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/color_palette.dart';
+import 'package:harness/state/account_devices.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/terminal/terminal_text.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
@@ -156,13 +157,15 @@ class _MachineApp extends ModelManagerTestApp {
   }
 
   @override
-  Future<String?> connectWithPassword(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-  }) => change('connect', machineId, password);
+  bool get accountDevicesReadable => true;
   @override
-  Future<String?>? pendingMachineLink(String machineId) => pending['connect'];
+  Future<AccountDevices?> loadDevices() async =>
+      const AccountDevices(devices: []);
+  @override
+  Future<bool> connectTrusted(
+    String machineId, {
+    Duration timeout = const Duration(seconds: 12),
+  }) async => await change('connect', machineId, '') == null;
   @override
   Future<String?> renameMachine(String machineId, String name) =>
       change('rename', machineId, name);
@@ -315,54 +318,23 @@ void main() {
         final editor = tester.widget<TextField>(field).controller;
         expect(origin.selected!.machineId, 'other');
         expect(origin.rows.last.title, 'Add machine');
+        const cantReach =
+            'Can’t reach Other computer yet. Check that it is signed in to your account.';
+        expect(find.text(cantReach), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+        await capture(tester, 'machine-try-again-inline');
         await key(tester, LogicalKeyboardKey.enter);
+        app.editReply = Completer<String?>();
         await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        final password = find.byKey(
-          const ValueKey('remote-password-connect-field'),
-        );
-        expect(password, findsOneWidget);
-        expect(find.byType(Dialog), findsNothing);
-        expect(field, findsOneWidget);
-        expect(origin.managing, isTrue);
-        await tester.enterText(password, 'fixture password');
-        await key(tester, LogicalKeyboardKey.tab);
-        expect(
-          tester
-              .widget<TextButton>(
-                find.descendant(
-                  of: find.byKey(const ValueKey('machine-form:Connect')),
-                  matching: find.byType(TextButton),
-                ),
-              )
-              .focusNode!
-              .hasFocus,
-          isTrue,
-        );
-        expect(origin.selected!.machineId, 'other');
-        expect(app.edits, isEmpty);
-        await key(tester, LogicalKeyboardKey.tab, shift: true);
-        expect(tester.widget<TextField>(password).focusNode!.hasFocus, isTrue);
-        expect(
-          tester.widget<TextField>(password).controller!.text,
-          'fixture password',
-        );
-        await key(tester, LogicalKeyboardKey.arrowLeft);
-        expect(
-          tester.widget<TextField>(password).controller!.selection.extentOffset,
-          15,
-        );
-        expect(origin.selected!.machineId, 'other');
-        app.editError = 'Password did not match.';
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(find.text('Password did not match.'), findsOneWidget);
-        expect(app.edits.single.action, 'connect');
-        await capture(tester, 'machine-connect-inline');
-        app.editError = null;
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
         expect(find.byType(MachinePickerForm), findsNothing);
+        expect(find.byType(Dialog), findsNothing);
+        expect(find.text('Connecting…'), findsOneWidget);
+        app.editReply!.complete(null);
+        app.editReply = null;
+        await tester.pumpAndSettle();
+        expect(app.edits.single.action, 'connect');
+        expect(find.text(cantReach), findsNothing);
+        expect(find.text('Try again'), findsNothing);
         expect(origin.selected!.machineId, 'other');
         expect(origin.query, '@');
         await tester.tap(
@@ -401,8 +373,20 @@ void main() {
           find.byKey(const ValueKey('resource-action:picker.resource_remove')),
         );
         await tester.pumpAndSettle();
+        expect(find.text('Remove Remote office?'), findsOneWidget);
+        expect(
+          find.text(removeComputerQuestion('Remote office').text),
+          findsOneWidget,
+        );
+        await capture(tester, 'machine-remove-inline');
+        // Return never removes, wherever the keys are.
         await key(tester, LogicalKeyboardKey.arrowLeft);
         await key(tester, LogicalKeyboardKey.enter);
+        await key(tester, LogicalKeyboardKey.numpadEnter);
+        await tester.pumpAndSettle();
+        expect(app.edits.where((edit) => edit.action == 'delete'), isEmpty);
+        expect(find.byType(MachinePickerForm), findsOneWidget);
+        await key(tester, LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
         expect(
           app.edits.where((edit) => edit.action == 'delete'),

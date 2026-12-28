@@ -281,7 +281,7 @@ class _LinkMachineDialogState extends State<_LinkMachineDialog> {
 
   List<Widget> _confirmationBody() => [
     Text(
-      'Remove this computer’s saved link to ${_name(_unlinkTarget!)}? A new connection will need that machine’s password.',
+      'Remove this computer’s saved link to ${_name(_unlinkTarget!)}? To use it again, sign in to Harness on ${_name(_unlinkTarget!)} itself.',
       style: DesktopChrome.text(color: DesktopChrome.muted),
     ),
   ];
@@ -297,7 +297,7 @@ class _LinkMachineDialogState extends State<_LinkMachineDialog> {
           'Unlink',
           () => unawaited(_unlink()),
           danger: true,
-          key: const Key('remote-password-unlink-confirm-button'),
+          key: const Key('unlink-confirm-button'),
         ),
       ];
     }

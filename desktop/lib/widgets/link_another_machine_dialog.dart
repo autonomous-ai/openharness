@@ -9,6 +9,7 @@ import '../shared/widgets/app_dialog.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../shortcuts/keymap_commands.dart' show describeKeyBinding;
+import '../state/account_devices.dart' show notConnected;
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import 'box_chrome.dart';
@@ -160,12 +161,12 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
         _LinkEntry(
           'machine:${state.machine.machineId}',
           state.machine.displayName,
-          '${state.nodeOnline == false
+          '${state.needsLink ? notConnected.toLowerCase() : 'already linked'}'
+              ' · ${state.nodeOnline == false
                   ? 'offline'
                   : state.nodeOnline == true
                   ? 'online'
-                  : 'checking'}'
-              ' · ${state.needsLink ? 'enter remote password' : 'already linked'}',
+                  : 'checking'}',
           machine: state,
         ),
       const _LinkEntry(
@@ -595,13 +596,8 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
           Text('2. Sign in as $email.', style: boxMonoStyle()),
           const SizedBox(height: 10),
           Text(
-            '3. On it, run harness remote-password set.',
+            '3. It appears here and connects on its own.',
             style: boxMonoStyle(),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'Then enter that password here.',
-            style: boxMonoStyle(color: kBoxFaint),
           ),
         ],
         const SizedBox(height: 16),
@@ -616,7 +612,7 @@ class _LinkAnotherMachineDialogState extends State<_LinkAnotherMachineDialog> {
             _LinkEntry(
               'machine:${state.machine.machineId}',
               state.machine.displayName,
-              'Enter remote password',
+              app.linkWordsOf(state).line,
               machine: state,
             ),
           ),

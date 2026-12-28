@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show StringCharacters;
+
 import '../core/relative_time.dart';
 import '../e2ee/keys.dart' show fingerprint;
 import '../viewer/device_log.dart';
@@ -23,6 +25,7 @@ class AccountDevice {
     this.suspended = false,
     this.waits,
     this.otherKey = false,
+    this.heldBy,
     this.confirmedOn,
   });
 
@@ -50,23 +53,24 @@ class AccountDevice {
   /// Not trusted here after a fork, until the list is reviewed.
   final bool suspended;
 
-  /// A computer set up again, which waits for the person's link here. Null when the daemon predates the
-  /// field: [AppNotifier.waitsForLink] then goes by why its link is asked for.
+  /// A computer that needs a new sign-in. Null when the daemon predates the field:
+  /// [AppNotifier.waitsForLink] then goes by why it can't be opened.
   final bool? waits;
 
-  /// The person linked it with another key than this one.
+  /// Another key than the one trusted here holds its place.
   final bool otherKey;
 
-  /// Why it waits, when it does ([AppNotifier.waitsForLink]).
-  String waitsSentence(String name) => otherKey
-      ? 'Another key holds $name’s place on your account.'
-      : LinkAsk.setUpAgain.sentence(name);
+  /// The device whose removal it waits over, by the name that device gave itself. Null when not known.
+  final String? heldBy;
 
   /// What the device that said "It's mine" for it was called, when another of the person's devices
   /// confirmed it while it was new here ('' when it had no name); null when none did.
   final String? confirmedOn;
 
   bool get isMachine => kind == 'machine';
+
+  /// The list itself says it needs a new sign-in. One that is suspended waits for the review first.
+  bool get heldBack => !suspended && (waits == true || otherKey);
 
   AccountDevice withLastSeen(DateTime? at) => AccountDevice(
     pub: pub,
@@ -82,6 +86,7 @@ class AccountDevice {
     suspended: suspended,
     waits: waits,
     otherKey: otherKey,
+    heldBy: heldBy,
     confirmedOn: confirmedOn,
   );
 
@@ -112,6 +117,7 @@ class AccountDevice {
       suspended: raw['suspended'] == true,
       waits: raw['waits'] is bool ? raw['waits'] as bool : null,
       otherKey: raw['otherKey'] == true,
+      heldBy: _plainName(raw['heldBy']),
       // A daemon that predates "It's mine" for the account sends none.
       confirmedOn: confirmed is Map && confirmed['label'] is String
           ? confirmed['label'] as String
@@ -184,25 +190,177 @@ String deviceConflictSentence(DeviceConflict conflict) {
             'joins on its own once it is gone.';
 }
 
-/// Why a machine asks for its link, as this computer's daemon says it in the reason of the close that asks.
+/// Why a computer can't be opened, as this computer's daemon says it in the reason of the close.
 enum LinkAsk {
   removed('MACHINE_REMOVED'),
   setUpAgain('MACHINE_SET_UP_AGAIN'),
-  tooMany('TOO_MANY');
+  tooMany('TOO_MANY'),
+  otherCode('E2EE_WELCOME_INVALID'),
+  refused('E2E_DENIED');
 
   const LinkAsk(this.reason);
   final String reason;
 
-  /// Null for a reason that says no more than that it asks, as an older daemon's does.
+  /// Null for a reason that says no more than that it can't, as an older daemon's does.
   static LinkAsk? of(String reason) =>
       values.where((ask) => ask.reason == reason).firstOrNull;
+}
 
-  String sentence(String name) => switch (this) {
-    removed => '$name was removed from your account.',
-    setUpAgain => '$name was set up again. Link it again to open it.',
-    tooMany =>
+/// What the person can do about a computer that can't be opened.
+enum LinkStep {
+  devices('Your devices'),
+  retry('Try again'),
+  remove('Remove');
+
+  const LinkStep(this.label);
+  final String label;
+}
+
+/// Why a computer can't be opened, and what to do.
+class LinkWords {
+  const LinkWords(
+    this.text, {
+    this.title,
+    this.state,
+    String? line,
+    this.more = const [],
+    this.steps = const [],
+  }) : line = line ?? title ?? text;
+
+  /// A word for its state, where the words stand whole under it and need no [line].
+  final String? state;
+
+  final String? title;
+  final String text;
+
+  /// The small lines under it.
+  final List<String> more;
+
+  /// Its buttons, the first of them the main one.
+  final List<LinkStep> steps;
+
+  /// Where one line is all there is room for: the title, else the text, unless it has its own.
+  final String line;
+}
+
+/// What a removal of [name] that failed says, whatever failed: that goes to the log.
+String removalFailedMessage(String name) => 'Couldn’t remove $name. Try again.';
+
+/// A computer that can't be opened, where a word or two is all there is room for.
+const notConnected = 'Not connected';
+
+/// The words for the computer [name], which can't be opened for [ask], or whose [device] on the account's
+/// list waits. [here] is this computer's name; [review] and [tooMany] are about this one's own place on
+/// the list. A reason nobody knows here says the least, and so does any of a computer [shared] with this
+/// account: only its owner can mend it.
+LinkWords linkWords(
+  String name,
+  LinkAsk? ask, {
+  AccountDevice? device,
+  String here = 'this computer',
+  bool shared = false,
+  bool review = false,
+  bool tooMany = false,
+}) {
+  name = _computerName(name);
+  here = _plainName(here) ?? 'this computer';
+  if (ask == LinkAsk.tooMany) {
+    return const LinkWords(
       'Your account has too many devices. Remove ones you no longer use.',
+      steps: [LinkStep.devices],
+    );
+  }
+  if (!shared && (ask == LinkAsk.setUpAgain || device?.heldBack == true)) {
+    final by = switch (device?.heldBy) {
+      final by? => '$by, a device you haven’t confirmed',
+      null => 'a device you haven’t confirmed',
+    };
+    final why = device?.otherKey == true
+        ? 'Another key holds $name’s place on your account.'
+        : 'Its access was removed by $by.';
+    return LinkWords(
+      '$why Check your devices, then remove $name and sign in on it again.',
+      title: '$name needs a new sign-in',
+      steps: const [LinkStep.devices, LinkStep.remove],
+    );
+  }
+  // With a key on the list again it was signed in since: not removed any more.
+  if (!shared && ask == LinkAsk.removed && device == null) {
+    final removed = '$name was removed from your account.';
+    return LinkWords(
+      '$removed Remove it here, then sign in to Harness on it again.',
+      state: 'Removed',
+      line: removed,
+      steps: const [LinkStep.remove],
+    );
+  }
+  if (review || tooMany) {
+    final full = registerRefusalSentence('TOO_MANY');
+    return LinkWords(
+      review ? 'Your device list needs a review.' : full,
+      more: [if (review && tooMany) full],
+      steps: const [LinkStep.devices],
+    );
+  }
+  if (shared) return LinkWords('Can’t reach $name yet.');
+  return switch (ask) {
+    LinkAsk.otherCode => LinkWords(
+      '$name answers with another code. Look on $name: it says what to do.',
+      more: [
+        'In Tim on $name: Machines. Without Tim, run there: harness devices list',
+      ],
+      steps: const [LinkStep.retry],
+    ),
+    LinkAsk.refused => LinkWords(
+      '$name doesn’t let this computer in. Look on $name: it says what to do.',
+      more: [
+        'In Tim on $name: Machines, $here. Without Tim, run there: harness devices list',
+        'Nothing there? Try again in a minute.',
+      ],
+      steps: const [LinkStep.retry],
+    ),
+    _ => LinkWords(
+      'Can’t reach $name yet. Check that it is signed in to your account.',
+      steps: const [LinkStep.retry],
+    ),
   };
+}
+
+/// The one question before a computer is removed, wherever that is asked.
+({String title, String text}) removeComputerQuestion(String name) {
+  name = _computerName(name);
+  return (
+    title: 'Remove $name?',
+    text:
+        'It leaves your tabs and shares. To use it again, sign in to Harness on '
+        '$name itself. When it’s back, compare its code.',
+  );
+}
+
+String _computerName(String name) => _plainName(name) ?? 'Unnamed computer';
+
+const _nameMax = 40;
+
+/// Controls and marks that draw nothing, and letters and signs that draw a blank (U+115F, U+1160, U+2800,
+/// U+3164, U+FFA0).
+final _unseen = RegExp(
+  r'(?!\s)[\p{Cc}\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]',
+  unicode: true,
+);
+
+/// A name another device gave itself, for the middle of a sentence: one short line, with nothing in it that
+/// moves or hides the words around it. Null when nothing is left.
+String? _plainName(Object? raw) {
+  if (raw is! String) return null;
+  final line = raw
+      .replaceAll(_unseen, '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (line.isEmpty) return null;
+  final letters = line.characters;
+  return letters.length <= _nameMax
+      ? line
+      : '${letters.take(_nameMax).toString().trimRight()}…';
 }
 
 /// What the Devices list says when the backend refused this device a place on the account ([code]).
@@ -215,6 +373,7 @@ class AccountDevices {
   const AccountDevices({
     required this.devices,
     this.head,
+    this.neverRead = false,
     this.frozenReason,
     this.frozenPeers = const [],
     this.pending = const [],
@@ -231,6 +390,10 @@ class AccountDevices {
 
   /// The last change of the list; null when it could not be read, or a daemon does not send it.
   final DevLogHead? head;
+
+  /// This end says it has not read the account's list once: what is not on this one says nothing. An older
+  /// daemon doesn't say.
+  final bool neverRead;
 
   /// Set when this end's copy of the log is FROZEN: the backend served a list that does not match
   /// what was verified before (`fork`, `rollback` or `invalid`). No device is added until someone
@@ -347,6 +510,7 @@ class AccountDevices {
         d.withLastSeen(seen[d.pub] == null ? null : signedTime(seen[d.pub]!)),
     ],
     head: head,
+    neverRead: neverRead,
     frozenReason: frozenReason,
     frozenPeers: frozenPeers,
     pending: pending,
@@ -373,6 +537,7 @@ class AccountDevices {
                 .toList()
           : const [],
       head: DevLogHead.fromJson(raw['head']),
+      neverRead: raw.containsKey('head') && raw['head'] == null,
       frozenReason: frozen is Map && frozen['reason'] is String
           ? frozen['reason'] as String
           : null,
@@ -411,6 +576,7 @@ class AccountDevices {
   static AccountDevices fromListing(DeviceLogListing listing) => AccountDevices(
     devices: listing.members.map(AccountDevice.fromRow).toList(),
     head: listing.head,
+    neverRead: listing.head == null,
     frozenReason: listing.frozen?.reason,
     frozenPeers: listing.frozenPeers,
     pending: listing.pending,
@@ -505,15 +671,16 @@ Map<String, int> parseLastSeen(Object? raw) => {
 const removalAskedRow = 'Removal not confirmed yet';
 
 /// The line under a device's name in the list: `Computer · active now`, `App · last active 2 days ago`.
-/// With [sameName] — another device goes by the same name — it ends in the first group of the key code,
-/// the one thing that tells the two apart without putting the whole code in the row.
+/// [mark], New or Suspended, comes first of what is said about it. With [sameName] — another device goes
+/// by the same name — it ends in the first group of the key code, the one thing that tells the two apart without putting the whole code in the row.
 String deviceDetailLine(
   AccountDevice d, {
   required DateTime now,
   required bool sameName,
   bool asked = false,
+  String? mark,
 }) {
-  final what = d.isMachine ? 'Computer' : 'App';
+  final what = [d.isMachine ? 'Computer' : 'App', ?mark].join(' · ');
   final when = asked
       ? removalAskedRow
       : activityPhrase(lastSeen: d.lastSeen, addedAt: d.addedAt, now: now);

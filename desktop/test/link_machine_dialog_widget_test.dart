@@ -126,6 +126,8 @@ void main() {
       await tester.tap(find.byKey(const Key('unlink-build-box')));
       await tester.pumpAndSettle();
       expect(find.text('Unlink machine'), findsOneWidget);
+      expect(find.textContaining('sign in to Harness on'), findsOneWidget);
+      expect(find.textContaining('password'), findsNothing);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.text('Unlink machine'), findsOneWidget);

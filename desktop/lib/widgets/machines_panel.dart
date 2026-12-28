@@ -18,7 +18,6 @@ import '../state/app_state.dart';
 import '../state/workspace_onboarding.dart';
 import 'onboarding_card.dart';
 import '../terminal/terminal_text.dart';
-import 'box_chrome.dart' show ReadlineKeys;
 import 'link_another_machine_dialog.dart'
     show
         kHarnessDownloadUrl,
@@ -27,8 +26,7 @@ import 'link_another_machine_dialog.dart'
         kLinkServerStartCommand;
 import 'link_machine_dialog.dart';
 import 'machine_actions.dart';
-import 'device_list_review.dart' show DeviceListReviewLine;
-import 'pointer_words.dart';
+import 'link_machine_screen.dart';
 import 'terminal_name_prompt.dart';
 import 'terminal_prompt.dart';
 import 'transient_menus.dart';
@@ -40,13 +38,7 @@ Future<String?> showMachinesPanel(
   BuildContext context,
   AppNotifier notifier, {
   AppKeymap? keymap,
-  String? initialMachineId,
-}) => openMachinesPanel(
-  context,
-  notifier,
-  keymap: keymap,
-  initialMachineId: initialMachineId,
-).closed;
+}) => openMachinesPanel(context, notifier, keymap: keymap).closed;
 
 /// An anchored toolbar surface, on the same overlay and with the same bounds
 /// as Harnesses. It never pushes a route or dims the workspace.
@@ -54,20 +46,17 @@ MachinesPanelHandle openMachinesPanel(
   BuildContext context,
   AppNotifier notifier, {
   AppKeymap? keymap,
-  String? initialMachineId,
   double toolbarHeight = 0,
   WorkspaceOnboarding? onboarding,
 }) {
-  if (initialMachineId != null) notifier.revisitLinkPrompt(initialMachineId);
   final activeKeymap = keymap ?? KeymapTheme.of(context, listen: false);
-  final handle = MachinesPanelHandle._(notifier, initialMachineId);
+  final handle = MachinesPanelHandle._();
   handle._entry = OverlayEntry(
     builder: (context) => LayoutBuilder(
       builder: (context, constraints) {
         final panel = _MachinesPanel(
           notifier: notifier,
           onboarding: onboarding,
-          initialMachineId: initialMachineId,
           onClose: () => handle.close(),
           onOpen: (id) => handle.close(destination: id, restoreFocus: false),
           onModalChanged: handle.hideForModal,
@@ -118,9 +107,7 @@ MachinesPanelHandle openMachinesPanel(
 }
 
 class MachinesPanelHandle {
-  MachinesPanelHandle._(this._app, this._initialMachineId);
-  final AppNotifier _app;
-  final String? _initialMachineId;
+  MachinesPanelHandle._();
   final _result = Completer<String?>();
   late final OverlayEntry _entry;
   VoidCallback? _unregister;
@@ -142,10 +129,6 @@ class MachinesPanelHandle {
     this.restoreFocus = restoreFocus;
     _unregister?.call();
     _unregister = null;
-    if (_initialMachineId case final id?
-        when _app.stateOf(id)?.needsLink == true) {
-      _app.dismissLinkPrompt(id);
-    }
     _entry.remove();
     _entry.dispose();
     _result.complete(destination);
@@ -156,7 +139,6 @@ class _MachinesPanel extends StatefulWidget {
   const _MachinesPanel({
     required this.notifier,
     this.onboarding,
-    this.initialMachineId,
     required this.onClose,
     required this.onOpen,
     required this.onModalChanged,
@@ -164,7 +146,6 @@ class _MachinesPanel extends StatefulWidget {
   });
   final AppNotifier notifier;
   final WorkspaceOnboarding? onboarding;
-  final String? initialMachineId;
   final VoidCallback onClose;
   final ValueChanged<String> onOpen;
   final ValueChanged<bool> onModalChanged;
@@ -182,8 +163,6 @@ class _MachinesPanelState extends State<_MachinesPanel>
   final _serverSetupKey = GlobalKey();
   bool _showSetup = false, _server = false, _signingIn = false;
   bool _downloadFailed = false;
-  String? _expandedMachine;
-  String? _focusMachine;
   final _resources = <String, MachineResources>{};
   final _resourceMachines = <String, MachineState>{};
   final _nextResourceRead = <String, int>{};
@@ -307,14 +286,6 @@ class _MachinesPanelState extends State<_MachinesPanel>
     WidgetsBinding.instance.addObserver(this);
     app.addListener(_machinesChanged);
     _syncResourcePolling();
-    _expandedMachine =
-        widget.initialMachineId ??
-        _remotes
-            .where((m) => app.pendingMachineLink(m.machine.machineId) != null)
-            .firstOrNull
-            ?.machine
-            .machineId;
-    _focusMachine = _expandedMachine;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _panelFocus.requestFocus();
     });
@@ -420,7 +391,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           ),
         );
       case 'delete':
-        await confirmDeleteMachine(
+        await confirmRemoveComputer(
           context,
           app,
           machineId: id,
@@ -432,7 +403,6 @@ class _MachinesPanelState extends State<_MachinesPanel>
   }
 
   bool _shareSetup = false;
-  String? _onboardingConnect;
 
   Widget _introduction() {
     final receiving = !widget.onboarding!.completed(OnboardingStep.harnesses);
@@ -473,11 +443,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
               if (linked) {
                 widget.onOpen(source.machine.machineId);
               } else {
-                setState(() {
-                  _onboardingConnect = source.machine.machineId;
-                  _expandedMachine = source.machine.machineId;
-                  _focusMachine = source.machine.machineId;
-                });
+                unawaited(_details(source.machine.machineId));
               }
             }
           : local == null
@@ -505,7 +471,9 @@ class _MachinesPanelState extends State<_MachinesPanel>
           const SizedBox(height: 6),
           _CopyButton('Copy download link', kHarnessDownloadUrl.toString()),
           const SizedBox(height: 8),
-          _Detail('2. Open Machines → Connect to $name.'),
+          _Detail(
+            '2. $name appears in Machines there and connects on its own.',
+          ),
           const SizedBox(height: 8),
           _Detail('Keep $name awake and Harness running.'),
           TextButton(
@@ -597,12 +565,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           ),
         ],
         const SizedBox(height: 16),
-        const Text('2. On it, run harness remote-password set.'),
-        const SizedBox(height: 6),
-        _Detail(
-          'Back here, ${clickWord(capital: false)} Connect and enter that '
-          'password.',
-        ),
+        const Text('2. It appears here and connects on its own.'),
         const SizedBox(height: 12),
         _button(_server ? 'Hide server setup' : 'Set up a server…', () {
           setState(() => _server = !_server);
@@ -656,55 +619,33 @@ class _MachinesPanelState extends State<_MachinesPanel>
     final id = machine.machine.machineId;
     final name = machine.machine.displayName;
     final offline = machine.nodeOnline == false;
-    final linking = app.pendingMachineLink(id) != null;
     final connected = machine.connectionStatus == ConnectionStatus.connected;
-    final ready = connected && !machine.needsLink && !linking;
-    final canConnect =
-        !offline && machine.needsLink && !machine.machine.isShared;
+    final ready = connected && !machine.needsLink;
+    final refused = !offline && machine.needsLink && !machine.machine.isShared;
     final status = offline
         ? 'Offline'
-        : linking
-        ? 'Connecting…'
-        : machine.needsLink
-        ? 'Online'
+        : refused
+        ? app.linkWordsOf(machine).line
         : connected
         ? 'Connected'
         : 'Connecting…';
     Widget menu(Widget child) => _actions(machine, child: child);
-    if (!offline &&
-        (machine.needsLink || linking) &&
-        _expandedMachine == id &&
-        !machine.machine.isShared) {
-      return _MachinePassword(
-        key: ValueKey('connect-password-$id'),
-        app: app,
-        machine: machine,
-        menuBuilder: menu,
-        autofocus: _focusMachine == id,
-        onLinked: _onboardingConnect == id ? () => widget.onOpen(id) : null,
-        onClose: widget.onClose,
-      );
-    }
-    void connect() => setState(() {
-      _expandedMachine = id;
-      _focusMachine = id;
-      _showSetup = false;
-    });
+    void details() => unawaited(_details(id));
     return _MachineRow(
       key: ValueKey('machine-$id'),
       name: name,
       annotation: machine.machine.isShared ? 'Shared with you' : null,
       onTap: !offline && ready
           ? () => widget.onOpen(id)
-          : canConnect
-          ? connect
+          : refused
+          ? details
           : null,
       subtitle: _machineDetails(machine, _resources[id]),
       hint: offline ? 'Open Tim on $name to bring it online.' : status,
-      action: canConnect
+      action: refused
           ? _button(
-              'Connect',
-              connect,
+              'Details',
+              details,
               key: ValueKey('connect-machine-$id'),
               primary: true,
               width: 120,
@@ -712,9 +653,12 @@ class _MachinesPanelState extends State<_MachinesPanel>
           : null,
       menuBuilder: machine.machine.isShared ? null : menu,
       offline: offline,
-      footer: canConnect ? DeviceListReviewLine(notifier: app) : null,
     );
   }
+
+  /// Why [machineId] can't be opened, and what to do.
+  Future<void> _details(String machineId) =>
+      _modal(() => showLinkMachineScreenDialog(context, app, machineId));
 
   Widget _local(MachineState? machine) {
     if (machine != null && !app.isGuest) {
@@ -810,10 +754,6 @@ class _MachinesPanelState extends State<_MachinesPanel>
         final local = app.localMachineState;
         final remotes = _remotes;
         _pruneRowMenus([?local, ...remotes]);
-        // New arrivals must not replace a password someone is already typing.
-        if (!remotes.any((m) => m.machine.machineId == _expandedMachine)) {
-          _expandedMachine = null;
-        }
         final empty = remotes.isEmpty;
         return FocusScope(
           child: TerminalPromptKeys(
@@ -875,8 +815,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
                         ),
                         if (widget.onboarding?.next ==
                                 OnboardingStep.machines &&
-                            !_shareSetup &&
-                            _onboardingConnect == null)
+                            !_shareSetup)
                           _introduction(),
                         Divider(
                           height: 1,
@@ -959,7 +898,6 @@ class _MachinesPanelState extends State<_MachinesPanel>
 }
 
 /// Every computer has the same silhouette: icon, name, one detail line, action.
-/// The detail line becomes the password field while setting up a connection.
 class _MachineRow extends StatelessWidget {
   const _MachineRow({
     super.key,
@@ -973,7 +911,6 @@ class _MachineRow extends StatelessWidget {
     this.offline = false,
     this.onTap,
     this.hint,
-    this.footer,
   });
   final String name;
   final bool local;
@@ -985,9 +922,6 @@ class _MachineRow extends StatelessWidget {
   final bool offline;
   final VoidCallback? onTap;
   final String? hint;
-
-  /// A line under the row, aligned with its text.
-  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -1065,11 +999,6 @@ class _MachineRow extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 10),
                   child: Align(alignment: Alignment.centerRight, child: action),
-                ),
-              if (footer case final footer?)
-                Padding(
-                  padding: const EdgeInsets.only(left: 34, top: 4),
-                  child: footer,
                 ),
             ],
           );
@@ -1181,253 +1110,6 @@ Widget? _machineDetails(MachineState machine, MachineResources? resources) {
       color: grid.AppPalette.textSecondary,
     ),
   );
-}
-
-/// The small, inline form that links to another machine with its password.
-/// Password buffers belong only to this widget and are cleared on success.
-class _MachinePassword extends StatefulWidget {
-  const _MachinePassword({
-    super.key,
-    required this.app,
-    required this.machine,
-    required this.onClose,
-    this.menuBuilder,
-    this.autofocus = false,
-    this.onLinked,
-  });
-  final AppNotifier app;
-  final MachineState machine;
-  final VoidCallback onClose;
-  final Widget Function(Widget child)? menuBuilder;
-  String get machineId => machine.machine.machineId;
-  final bool autofocus;
-  final VoidCallback? onLinked;
-  @override
-  State<_MachinePassword> createState() => _MachinePasswordState();
-}
-
-class _MachinePasswordState extends State<_MachinePassword> {
-  final _password = TextEditingController();
-  final _input = FocusNode(debugLabel: 'Machine password');
-  bool _busy = false, _obscure = true;
-  bool _showHelp = false;
-  String? _error;
-  bool get _composing =>
-      _password.value.composing.isValid &&
-      !_password.value.composing.isCollapsed;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.app.pendingMachineLink(widget.machineId) case final pending?) {
-      _busy = true;
-      unawaited(_finishLink(pending));
-    }
-    if (widget.autofocus) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ModalRoute.of(context)?.isCurrent != false) {
-          _input.requestFocus();
-        }
-      });
-    }
-  }
-
-  @override
-  void dispose() {
-    _password.dispose();
-    _input.dispose();
-    super.dispose();
-  }
-
-  Future<void> _finishLink(Future<String?> request) async {
-    final error = await request;
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = error;
-    });
-    if (error == null) {
-      _password.clear();
-      widget.onLinked?.call();
-    } else {
-      _input.requestFocus();
-    }
-  }
-
-  void _submit() {
-    if (_busy || _composing) return;
-    if (_password.text.isEmpty || _password.text.contains(RegExp(r'[\r\n]'))) {
-      setState(
-        () => _error = _password.text.isEmpty
-            ? 'Enter a password.'
-            : 'Use a password on one line.',
-      );
-      _input.requestFocus();
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    unawaited(
-      _finishLink(
-        widget.app.connectWithPassword(widget.machineId, _password.text),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final form = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final field = ReadlineKeys(
-              controller: _password,
-              enabled: !_busy,
-              onChanged: (_) {
-                if (_error != null) setState(() => _error = null);
-              },
-              child: TextField(
-                key: ValueKey('connect-password-${widget.machineId}-input'),
-                controller: _password,
-                focusNode: _input,
-                autofocus: widget.autofocus,
-                obscureText: _obscure,
-                readOnly: _busy,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: grid.AppType.monoLabel(),
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  hintText: 'Harness password',
-                  hintStyle: grid.AppType.monoLabel(
-                    color: grid.AppPalette.textFaint,
-                  ),
-                  isDense: true,
-                  filled: false,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  border: OutlineInputBorder(
-                    borderSide: BorderSide(
-                      color: grid.AppPalette.textPrimary.withValues(alpha: .20),
-                    ),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide(
-                      color: grid.AppPalette.textPrimary.withValues(alpha: .20),
-                    ),
-                  ),
-                  suffixIconConstraints: const BoxConstraints(
-                    minWidth: 64,
-                    minHeight: 32,
-                  ),
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 32,
-                          height: 32,
-                        ),
-                        tooltip: _obscure ? 'Show password' : 'Hide password',
-                        onPressed: () => setState(() => _obscure = !_obscure),
-                        icon: Icon(
-                          _obscure ? AppIcons.eye : AppIcons.eyeOff,
-                          semanticLabel: _obscure
-                              ? 'Show password'
-                              : 'Hide password',
-                          size: 15,
-                        ),
-                      ),
-                      IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 32,
-                          height: 32,
-                        ),
-                        tooltip: 'Password help',
-                        isSelected: _showHelp,
-                        onPressed: () => setState(() => _showHelp = !_showHelp),
-                        icon: const Icon(
-                          AppIcons.circleHelp,
-                          semanticLabel: 'Password help',
-                          size: 16,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                onChanged: (_) {
-                  if (_error != null) setState(() => _error = null);
-                },
-                onEditingComplete: () {},
-                onSubmitted: (_) => _submit(),
-              ),
-            );
-            final button = _button(
-              _busy ? 'Connecting…' : 'Connect',
-              _busy ? null : _submit,
-              primary: true,
-            );
-            if (constraints.maxWidth <
-                340 * MediaQuery.textScalerOf(context).scale(1)) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  field,
-                  const SizedBox(height: 8),
-                  Align(alignment: Alignment.centerLeft, child: button),
-                ],
-              );
-            }
-            return Row(
-              children: [
-                Expanded(child: field),
-                const SizedBox(width: 10),
-                button,
-              ],
-            );
-          },
-        ),
-        if (_error case final error?) ...[
-          const SizedBox(height: 8),
-          _Feedback(error, error: true),
-        ],
-        if (_showHelp) ...[
-          const SizedBox(height: 8),
-          _Detail(
-            'On ${widget.machine.machine.displayName}, run harness remote-password set.',
-          ),
-        ],
-        DeviceListReviewLine(notifier: widget.app),
-      ],
-    );
-    return _MachineRow(
-      key: ValueKey('machine-${widget.machine.machine.machineId}'),
-      name: widget.machine.machine.displayName,
-      menuBuilder: widget.menuBuilder,
-      // Keep form shortcuts inside the row's MenuAnchor, so its traversal
-      // shortcuts cannot intercept Escape or remapped password controls.
-      subtitle: TerminalPromptKeys(
-        inputFocus: _input,
-        composing: () => _composing,
-        cancel: widget.onClose,
-        accept: () {
-          if (_input.hasFocus) {
-            _submit();
-          } else {
-            activatePromptControl();
-          }
-        },
-        child: form,
-      ),
-    );
-  }
 }
 
 Widget _button(

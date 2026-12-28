@@ -4,8 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
-import 'package:harness/auth/peer_link_client.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
@@ -16,35 +14,16 @@ import 'package:harness/widgets/link_machine_screen.dart';
 import 'package:harness/widgets/machines_manager.dart';
 
 import 'keymap_host_test.dart' show key, MemoryKeymap;
-
-class _Links implements PeerLinkClient {
-  final requests = <String>[];
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) async {
-    requests.add(machineId);
-    return CliLinkConnectResult(linkedMachineId: machineId);
-  }
-
-  @override
-  Future<CliLinkListResult> list() async => const CliLinkListResult();
-  @override
-  Future<String?> unlink(String machineId) async => null;
-}
+import 'support/password_cli.dart';
 
 class _App extends AppNotifier {
-  _App(this.links)
+  _App()
     : super(
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
-        peerLinks: links,
+        peerLinks: PasswordCli(),
       );
-  final _Links links;
   int refreshes = 0;
   Completer<void>? refresh;
   String? error;
@@ -124,7 +103,7 @@ void main() {
   late List<String> clipboard;
   var failCopy = false;
   setUp(() {
-    app = _App(_Links());
+    app = _App();
     clipboard = [];
     failCopy = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -145,7 +124,7 @@ void main() {
   });
 
   testWidgets(
-    'filter, link, and return to the same machine query by keyboard',
+    'filter, open its page, and return to the same machine query by keyboard',
     (tester) async {
       app.add('build', 'build-box');
       app.add('studio', 'studio');
@@ -159,13 +138,12 @@ void main() {
       expect(find.text('studio'), findsNothing);
       await key(tester, LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      final password = find.byKey(const Key('remote-password-connect-field'));
-      expect(tester.widget<TextField>(password).focusNode!.hasFocus, isTrue);
-      tester.testTextInput.enterText('fixture password');
-      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.byType(LinkMachineScreen), findsOneWidget);
+      // Let in from the other side: its page closes.
+      app.machineStates['build']!.needsLink = false;
+      app.notifyListeners();
       await tester.pumpAndSettle();
       expect(find.byType(LinkMachineScreen), findsNothing);
-      expect(app.links.requests, ['build']);
       expect(tester.widget<TextField>(_input).controller!.text, 'bdbx');
       expect(tester.widget<TextField>(_input).focusNode!.hasFocus, isTrue);
       expect(find.text('build-box is linked.'), findsOneWidget);

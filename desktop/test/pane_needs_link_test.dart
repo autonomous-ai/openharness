@@ -1,61 +1,36 @@
-// A tile whose machine is not linked is not a dead end.
+// A tile whose machine can't be opened is not a dead end.
 //
-// It used to say "<machine> is not linked to this computer yet." and stop
-// there: the only way on was to know that ⌘M opens the Machines panel, find
-// the row and press Connect. The way in belongs where the person is looking,
-// so the tile asks for the machine's remote password itself — the same card
-// the panel opens, which closes on its own the moment the link lands.
+// It says why in one line, where the person is looking, and its button goes on: to the machine's page, which
+// says what to do, or to the account's devices when it is this computer's own place on that list. The page
+// closes on its own the moment the machine can be opened.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/auth/auth_session.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/state/account_devices.dart' show LinkStep;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
-import 'package:harness/widgets/device_list_review.dart';
 import 'package:harness/widgets/link_machine_screen.dart';
-import 'package:harness/widgets/machine_picker_form.dart';
 import 'package:harness/widgets/pane_grid.dart';
 
+import 'support/password_cli.dart';
 import 'swarm_screen_test.dart' show terminal;
 
-class _Link implements CliLink {
-  _Link(this.onConnect);
-  final Future<CliLinkConnectResult> Function(String machineId, String password)
-  onConnect;
-  final asked = <String>[];
-
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) {
-    asked.add(password);
-    return onConnect(machineId, password);
-  }
-
-  @override
-  Future<CliLinkListResult> list() async => const CliLinkListResult();
-
-  @override
-  Future<String?> unlink(String machineId) async => null;
-}
+const _cantReach =
+    'Can’t reach build-box yet. Check that it is signed in to your account.';
 
 void main() {
-  late _Link link;
   late AppNotifier app;
 
-  AppNotifier appWith({bool local = false}) {
+  AppNotifier appWith() {
     final built = AppNotifier(
       config: AppConfig.dev,
       authSession: AuthSession(),
       configStore: null,
-      cliLink: link,
+      cliLink: PasswordCli(),
     )..hasNavigationRail = false;
     const machine = Machine(
       machineId: 'remote-1',
@@ -64,19 +39,12 @@ void main() {
     );
     built.machines = [machine];
     built.machineStates['remote-1'] = MachineState(machine)
-      ..localOnly = local
       ..nodeOnline = true
       ..needsLink = true
       ..agentLoadStatus = AgentLoadStatus.needsLink
       ..agents = [const Agent(id: 'a0', name: 'A0', terminalAvailable: true)];
     return built;
   }
-
-  setUp(() {
-    link = _Link(
-      (machineId, _) async => CliLinkConnectResult(linkedMachineId: machineId),
-    );
-  });
 
   Future<void> pump(WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
@@ -107,55 +75,36 @@ void main() {
     );
   }
 
-  testWidgets('the tile says how, and its button asks for the password', (
+  /// A tile that still shows its last screen.
+  void placeOpenPane() {
+    app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
+    app.panes.single.machineId = 'remote-1';
+  }
+
+  final page = find.byType(LinkMachineScreen);
+  Finder onPage(String text) =>
+      find.descendant(of: page, matching: find.text(text));
+
+  testWidgets('the tile says why, and its button opens the machine’s page', (
     tester,
   ) async {
     app = appWith();
     placeEmptyPane();
     await pump(tester);
 
-    expect(
-      find.textContaining('is not linked to this computer yet'),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('remote password'),
-      findsWidgets,
-      reason: 'the sentence says what the button will ask for',
-    );
-
-    await tester.tap(find.text('Link…'));
+    expect(find.text(_cantReach), findsOneWidget);
+    expect(find.textContaining('password'), findsNothing);
+    await tester.tap(find.text('Details'));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const Key('remote-password-connect-field')),
-      findsOneWidget,
-    );
-    await finish(tester);
-  });
+    expect(onPage(_cantReach), findsOneWidget);
+    expect(onPage('Try again'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
 
-  testWidgets('the password links the machine and the card closes itself', (
-    tester,
-  ) async {
-    app = appWith();
-    placeEmptyPane();
-    await pump(tester);
-    await tester.tap(find.text('Link…'));
+    // Let in from the other side: the page has nothing left to say.
+    app.stateOf('remote-1')!.needsLink = false;
+    app.notifyListeners();
     await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.byKey(const Key('remote-password-connect-field')),
-      'correct horse battery staple',
-    );
-    await tester.tap(find.text('Link machine'));
-    await tester.pumpAndSettle();
-
-    expect(link.asked, ['correct horse battery staple']);
-    expect(app.stateOf('remote-1')!.needsLink, isFalse);
-    expect(
-      find.byKey(const Key('remote-password-connect-field')),
-      findsNothing,
-      reason: 'the card is done the moment the link lands',
-    );
+    expect(page, findsNothing);
     await finish(tester);
   });
 
@@ -163,56 +112,128 @@ void main() {
     tester,
   ) async {
     app = appWith();
-    final session = terminal('a0', <TerminalBinaryFrame>[]);
-    app.adoptSessionForTest(session);
-    app.panes.single.machineId = 'remote-1';
+    placeOpenPane();
     await pump(tester);
 
     // The header's own button, over the retained output — the detail sits in
     // its tooltip, so the label is what is on screen.
-    expect(
-      find.byKey(const Key('remote-password-connect-field')),
-      findsNothing,
-      reason: 'nothing asked yet',
-    );
-    await tester.tap(find.text('Link required'));
+    expect(page, findsNothing);
+    await tester.tap(find.text('Not connected'));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const Key('remote-password-connect-field')),
-      findsOneWidget,
-    );
+    expect(onPage(_cantReach), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
     await finish(tester);
   });
 
-  for (final (reason, line, action) in [
-    ('MACHINE_REMOVED', 'build-box was removed from your account.', 'Link…'),
+  testWidgets('off as well: a tile says that after why', (tester) async {
+    const line = 'build-box needs a new sign-in';
+    AppNotifier asked() => appWith()
+      ..localFailureForTest('remote-1', 4404, 'MACHINE_SET_UP_AGAIN')
+      ..stateOf('remote-1')!.nodeOnline = false;
+    app = asked();
+    placeEmptyPane();
+    await pump(tester);
+    expect(find.text('$line\nOffline'), findsOneWidget);
+    await finish(tester);
+
+    app = asked();
+    placeOpenPane();
+    await pump(tester);
+    expect(find.text('Not connected · Offline'), findsWidgets);
+    expect(find.text(line), findsOneWidget);
+    expect(find.text('Details'), findsOneWidget);
+    await finish(tester);
+  });
+
+  for (final open in [false, true]) {
+    testWidgets(
+      'only off, ${open ? 'still showing its last screen' : 'empty'}: its state, once, and no button',
+      (tester) async {
+        app = appWith()..stateOf('remote-1')!.nodeOnline = false;
+        open ? placeOpenPane() : placeEmptyPane();
+        await pump(tester);
+        expect(find.text('Not connected · Offline'), findsOneWidget);
+        expect(find.textContaining('Can’t reach'), findsNothing);
+        for (final message in tester.widgetList<Tooltip>(
+          find.byType(Tooltip),
+        )) {
+          expect(message.message ?? '', isNot(contains('Can’t reach')));
+        }
+        expect(find.text('Details'), findsNothing);
+        expect(find.text('Try again'), findsNothing);
+        await finish(tester);
+      },
+    );
+
+    testWidgets(
+      'off, with a list to review, ${open ? 'still showing its last screen' : 'empty'}: that, with the way there',
+      (tester) async {
+        app = appWith()
+          ..stateOf('remote-1')!.nodeOnline = false
+          ..deviceListNeedsReviewForTest = true;
+        open ? placeOpenPane() : placeEmptyPane();
+        await pump(tester);
+        expect(
+          find.textContaining('Your device list needs a review.'),
+          findsOneWidget,
+        );
+        // Its page and its row in Machines take their words from here.
+        final words = app.whyNotOpened('remote-1', device: null)!;
+        expect(words.line, 'Your device list needs a review.');
+        expect(words.steps, [LinkStep.devices]);
+        await tester.tap(find.text('Your devices'));
+        await tester.pump();
+        expect(app.machinesRequest, (phones: false));
+        await finish(tester);
+      },
+    );
+  }
+
+  for (final (reason, label, line, action) in [
+    (
+      'MACHINE_REMOVED',
+      'Not connected',
+      'build-box was removed from your account.',
+      'Details',
+    ),
     (
       'MACHINE_SET_UP_AGAIN',
-      'build-box was set up again. Link it again to open it.',
-      'Link…',
+      'Not connected',
+      'build-box needs a new sign-in',
+      'Details',
+    ),
+    (
+      'E2EE_WELCOME_INVALID',
+      'Not connected',
+      'build-box answers with another code. Look on build-box: it says what to do.',
+      'Details',
+    ),
+    (
+      'E2E_DENIED',
+      'Not connected',
+      'build-box doesn’t let this computer in. Look on build-box: it says what to do.',
+      'Details',
     ),
     (
       'TOO_MANY',
+      'Too many devices',
       'Your account has too many devices. Remove ones you no longer use.',
-      'Machines',
+      'Your devices',
     ),
   ]) {
     Future<void> press(WidgetTester tester) async {
       await tester.tap(find.text(action));
       await tester.pumpAndSettle();
-      final field = find.byKey(const Key('remote-password-connect-field'));
-      if (action == 'Machines') {
+      if (action == 'Your devices') {
         expect(app.machinesRequest, (phones: false));
-        expect(field, findsNothing);
+        expect(page, findsNothing);
       } else {
-        expect(field, findsOneWidget);
         expect(
-          find.descendant(
-            of: find.byType(LinkMachineScreen),
-            matching: find.text(line),
-          ),
+          find.descendant(of: page, matching: find.textContaining(line)),
           findsOneWidget,
-          reason: 'the link window says it too',
+          reason: 'its page says it too',
         );
       }
     }
@@ -225,7 +246,7 @@ void main() {
       await pump(tester);
 
       expect(find.text(line), findsOneWidget);
-      expect(find.textContaining('is not linked'), findsNothing);
+      expect(find.text(_cantReach), findsNothing);
       await press(tester);
       await finish(tester);
     });
@@ -234,9 +255,8 @@ void main() {
       '$reason while a harness is open: its tile stays, says it, and offers $action',
       (tester) async {
         app = appWith()..stateOf('remote-1')!.needsLink = false;
-        final session = terminal('a0', <TerminalBinaryFrame>[]);
-        app.adoptSessionForTest(session);
-        app.panes.single.machineId = 'remote-1';
+        placeOpenPane();
+        final session = app.panes.single.session;
         await pump(tester);
         expect(find.text(line), findsNothing);
 
@@ -245,22 +265,17 @@ void main() {
         expect(app.panes.single.session, same(session));
         expect(
           find.text(
-            action == 'Machines' ? 'Remove ones you no longer use.' : line,
+            reason == 'TOO_MANY' ? 'Remove ones you no longer use.' : line,
           ),
           findsOneWidget,
         );
-        expect(
-          find.text(
-            action == 'Machines' ? 'Too many devices' : 'Link required',
-          ),
-          findsWidgets,
-        );
+        expect(find.text(label), findsWidgets);
         await press(tester);
         await finish(tester);
       },
     );
 
-    testWidgets('$reason, then only that it needs a link: as before', (
+    testWidgets('$reason, then no reason: only that it can’t be reached', (
       tester,
     ) async {
       app = appWith()
@@ -270,185 +285,11 @@ void main() {
       await pump(tester);
 
       expect(find.text(line), findsNothing);
-      expect(find.textContaining('is not linked'), findsOneWidget);
-      expect(find.text('Link…'), findsOneWidget);
+      expect(find.text(_cantReach), findsOneWidget);
+      expect(find.text('Details'), findsOneWidget);
       await finish(tester);
     });
   }
-
-  testWidgets(
-    'no room for a machine: its link window offers Machines alone, and the password once there is room',
-    (tester) async {
-      app = appWith()..localFailureForTest('remote-1', 4404, 'NO_PEER_LINK');
-      placeEmptyPane();
-      await pump(tester);
-      await tester.tap(find.text('Link…'));
-      await tester.pumpAndSettle();
-      final field = find.byKey(const Key('remote-password-connect-field'));
-      Finder inWindow(String text) => find.descendant(
-        of: find.byType(LinkMachineScreen),
-        matching: find.text(text),
-      );
-      expect(field, findsOneWidget);
-
-      app.localFailureForTest('remote-1', 4404, 'TOO_MANY');
-      await tester.pumpAndSettle();
-      expect(
-        inWindow(
-          'Your account has too many devices. Remove ones you no longer use.',
-        ),
-        findsOneWidget,
-      );
-      expect(field, findsNothing);
-      expect(find.textContaining('remote password'), findsNothing);
-      expect(inWindow('Link machine'), findsNothing);
-      expect(inWindow('Close'), findsOneWidget);
-
-      app.localFailureForTest('remote-1', 4404, 'NO_PEER_LINK');
-      await tester.pumpAndSettle();
-      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-      expect(inWindow('Machines'), findsNothing);
-
-      app.localFailureForTest('remote-1', 4404, 'TOO_MANY');
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(app.machinesRequest, (phones: false));
-      expect(find.byType(LinkMachineScreen), findsNothing);
-      await finish(tester);
-    },
-  );
-
-  for (final form in [false, true]) {
-    testWidgets(
-      'refused for lack of room, ${form ? 'in Machines' : 'in the link window'}: said once, and not anymore once there is room',
-      (tester) async {
-        const line =
-            'Your account has too many devices. Remove ones you no longer use.';
-        link = _Link((_, _) async => const CliLinkConnectResult(error: line));
-        app = appWith()..localFailureForTest('remote-1', 4404, 'NO_PEER_LINK');
-        if (form) {
-          await tester.pumpWidget(
-            MaterialApp(
-              home: Scaffold(
-                body: MachinePickerForm(
-                  app: app,
-                  kind: MachinePickerFormKind.connect,
-                  machineId: 'remote-1',
-                  onClose: (_) {},
-                  onFocusChanged: (_) {},
-                ),
-              ),
-            ),
-          );
-        } else {
-          placeEmptyPane();
-          await pump(tester);
-          await tester.tap(find.text('Link…'));
-        }
-        await tester.pumpAndSettle();
-        final surface = find.byType(
-          form ? MachinePickerForm : LinkMachineScreen,
-        );
-        Finder said(String text) =>
-            find.descendant(of: surface, matching: find.textContaining(text));
-        final field = find.byKey(const Key('remote-password-connect-field'));
-        await tester.enterText(field, 'correct horse battery staple');
-        await tester.tap(find.text(form ? 'Connect' : 'Link machine'));
-        await tester.pumpAndSettle();
-        expect(link.asked, hasLength(1));
-
-        app.localFailureForTest('remote-1', 4404, 'TOO_MANY');
-        await tester.pumpAndSettle();
-        expect(field, findsNothing);
-        expect(said(line), findsOneWidget);
-        final semantics = tester.ensureSemantics();
-        expect(
-          tester.getSemantics(said(line)),
-          isSemantics(isLiveRegion: true),
-        );
-        semantics.dispose();
-
-        app.localFailureForTest('remote-1', 4404, 'NO_PEER_LINK');
-        await tester.pumpAndSettle();
-        expect(field, findsOneWidget);
-        expect(said(line), findsNothing);
-        await finish(tester);
-      },
-    );
-
-    testWidgets(
-      'the field goes while a word is being composed, ${form ? 'in Machines' : 'in the link window'}: the keys still answer',
-      (tester) async {
-        app = appWith()..localFailureForTest('remote-1', 4404, 'NO_PEER_LINK');
-        var closed = false;
-        final surface = form
-            ? MachinePickerForm(
-                app: app,
-                kind: MachinePickerFormKind.connect,
-                machineId: 'remote-1',
-                onClose: (_) => closed = true,
-                onFocusChanged: (_) {},
-              )
-            : LinkMachineScreen(
-                notifier: app,
-                machineState: app.stateOf('remote-1')!,
-                onClose: () => closed = true,
-              );
-        await tester.pumpWidget(MaterialApp(home: Scaffold(body: surface)));
-        await tester.pumpAndSettle();
-        final field = find.byKey(const Key('remote-password-connect-field'));
-        await tester.showKeyboard(field);
-        tester.testTextInput.updateEditingValue(
-          const TextEditingValue(
-            text: 'vie',
-            selection: TextSelection.collapsed(offset: 3),
-            composing: TextRange(start: 0, end: 3),
-          ),
-        );
-        await tester.pump();
-        app.localFailureForTest('remote-1', 4404, 'TOO_MANY');
-        await tester.pumpAndSettle();
-        expect(field, findsNothing);
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        expect(closed, isTrue);
-        await finish(tester);
-      },
-    );
-  }
-
-  testWidgets('removed, then linked again: it is not said anymore', (
-    tester,
-  ) async {
-    app = appWith()..localFailureForTest('remote-1', 4404, 'MACHINE_REMOVED');
-    placeEmptyPane();
-    await pump(tester);
-    await tester.tap(find.text('Link…'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const Key('remote-password-connect-field')),
-      'correct horse battery staple',
-    );
-    await tester.tap(find.text('Link machine'));
-    await tester.pumpAndSettle();
-    expect(app.stateOf('remote-1')!.needsLink, isFalse);
-    expect(app.stateOf('remote-1')!.linkAskLine, isNull);
-
-    // Wherever its password is asked for next, as in Machines.
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: DeviceListReviewLine(
-            notifier: app,
-            machine: app.stateOf('remote-1'),
-          ),
-        ),
-      ),
-    );
-    expect(find.byType(Text), findsNothing);
-    await finish(tester);
-  });
 
   testWidgets('a linked machine says nothing about linking', (tester) async {
     app = appWith();
@@ -459,71 +300,43 @@ void main() {
     placeEmptyPane();
     await pump(tester);
 
-    expect(find.text('Link…'), findsNothing);
+    expect(find.text('Details'), findsNothing);
+    expect(find.text(_cantReach), findsNothing);
     await finish(tester);
   });
 
-  // A browser whose copy of the device log is frozen pins no machine from it until the list is
-  // reviewed: the password is one way in, the review the other, and the tile offers both.
-  testWidgets('a frozen device list is offered beside the password', (
-    tester,
-  ) async {
-    app = appWith()..deviceListNeedsReviewForTest = true;
-    placeEmptyPane();
-    await pump(tester);
+  // This app's own copy of the device log is frozen until its list is reviewed, or found no room: it is let
+  // in nowhere new until then, so the tile sends the person to that list and to nothing else.
+  for (final open in [false, true]) {
+    final tile = open ? 'one still showing its last screen' : 'an empty tile';
+    for (final (name, line, prepare)
+        in <(String, String, void Function(AppNotifier))>[
+          (
+            'to review',
+            'Your device list needs a review.',
+            (app) => app.deviceListNeedsReviewForTest = true,
+          ),
+          (
+            'full',
+            'This device couldn’t join: your account has too many devices. Remove ones you no longer use.',
+            (app) => app.deviceListTooManyForTest = true,
+          ),
+        ]) {
+      testWidgets('a list $name, on $tile: said, with the way there', (
+        tester,
+      ) async {
+        app = appWith();
+        prepare(app);
+        open ? placeOpenPane() : placeEmptyPane();
+        await pump(tester);
 
-    expect(find.text('Your device list needs a review.'), findsOneWidget);
-    expect(find.byKey(const Key('device-list-review')), findsOneWidget);
-    expect(find.text('Link…'), findsOneWidget, reason: 'the password stays');
-    // The review is in Machines now, where the account's devices are listed.
-    await tester.tap(find.byKey(const Key('device-list-review')));
-    await tester.pump();
-    expect(app.machinesRequest, (phones: false));
-    await finish(tester);
-  });
-
-  testWidgets('…and on a tile still showing its last screen', (tester) async {
-    app = appWith()..deviceListNeedsReviewForTest = true;
-    final session = terminal('a0', <TerminalBinaryFrame>[]);
-    app.adoptSessionForTest(session);
-    app.panes.single.machineId = 'remote-1';
-    await pump(tester);
-
-    expect(
-      find.textContaining('Your device list needs a review.'),
-      findsOneWidget,
-    );
-    expect(find.text('Machines'), findsOneWidget);
-    expect(find.text('Link…'), findsOneWidget, reason: 'the password stays');
-    await finish(tester);
-  });
-
-  testWidgets('too many devices on the account is said on the tile too', (
-    tester,
-  ) async {
-    app = appWith()..deviceListTooManyForTest = true;
-    final session = terminal('a0', <TerminalBinaryFrame>[]);
-    app.adoptSessionForTest(session);
-    app.panes.single.machineId = 'remote-1';
-    await pump(tester);
-
-    expect(
-      find.textContaining('your account has too many devices'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('needs a review'), findsNothing);
-    expect(find.text('Machines'), findsOneWidget);
-    await finish(tester);
-  });
-
-  testWidgets('a list that needs no review says nothing about it', (
-    tester,
-  ) async {
-    app = appWith();
-    placeEmptyPane();
-    await pump(tester);
-
-    expect(find.textContaining('device list'), findsNothing);
-    await finish(tester);
-  });
+        expect(find.textContaining(line), findsOneWidget);
+        expect(find.text('Details'), findsNothing);
+        await tester.tap(find.text('Your devices'));
+        await tester.pump();
+        expect(app.machinesRequest, (phones: false));
+        await finish(tester);
+      });
+    }
+  }
 }

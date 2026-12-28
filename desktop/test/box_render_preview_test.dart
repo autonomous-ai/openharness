@@ -48,18 +48,6 @@ import 'support/restart_connection.dart';
 import 'terminal_find_test.dart' show findField, finishFind, output;
 
 class _PreviewLink implements PeerLinkClient {
-  final result = Completer<CliLinkConnectResult>();
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) {
-    onProgress?.call('verifying');
-    return result.future;
-  }
-
   @override
   Future<CliLinkListResult> list() async => const CliLinkListResult(
     machines: [
@@ -379,11 +367,11 @@ void main() {
           await shot('fork-uncertain', 'Close');
           await close();
 
-          final machineApp = fixture(_PreviewConnection());
           final machineApi = MachineApi()..deleteReply = Completer<void>();
-          machineApp.api = machineApi;
+          final machineApp = MachineApiApp(machineApi);
+          addTearDown(machineApp.dispose);
           await open(
-            (context) => confirmDeleteMachine(
+            (context) => confirmRemoveComputer(
               context,
               machineApp,
               machineId: 'm',
@@ -391,7 +379,7 @@ void main() {
             ),
           );
           await shot('delete-machine', 'Cancel');
-          await tester.tap(find.byKey(const Key('machine-delete-confirm')));
+          await tester.tap(find.byKey(const Key('machine-remove-confirm')));
           await tester.pumpAndSettle();
           await shot('delete-machine-pending', 'Close');
           machineApi.deleteReply!.completeError(
@@ -897,14 +885,12 @@ void main() {
 
       tester.view.physicalSize = const Size(1280, 800);
       tester.platformDispatcher.clearTextScaleFactorTestValue();
-      final links = _PreviewLink();
-      final passwordCli = PasswordCli();
       final linkApp = AppNotifier(
         config: AppConfig.dev,
         authSession: AuthSession(),
         configStore: null,
-        peerLinks: links,
-        cliLink: passwordCli,
+        peerLinks: _PreviewLink(),
+        cliLink: PasswordCli(),
       )..hasNavigationRail = false;
       seedMixedAgents(linkApp);
       linkApp.adoptSessionForTest(terminal('a0', []));
@@ -913,19 +899,6 @@ void main() {
       await mount(tester, linkApp);
       await tester.pumpAndSettle();
       await shot('40-link-machine');
-      await tester.enterText(
-        find.byKey(const ValueKey('connect-password-studio-input')),
-        'fixture password',
-      );
-      await key(tester, LogicalKeyboardKey.enter);
-      await shot('41-link-pending');
-      links.result.complete(
-        const CliLinkConnectResult(
-          error: 'Incorrect password. Enter the password set on iMac · Office.',
-        ),
-      );
-      await tester.pumpAndSettle();
-      await shot('42-link-error');
       tester.view.physicalSize = const Size(600, 420);
       tester.platformDispatcher.textScaleFactorTestValue = 1.7;
       await shot('43-link-small-large-text');
@@ -980,7 +953,7 @@ void main() {
       tester.view.physicalSize = const Size(1280, 800);
       tester.platformDispatcher.clearTextScaleFactorTestValue();
       final machineApi = MachineApi();
-      final managerApp = createApp()..api = machineApi;
+      final managerApp = MachineApiApp(machineApi);
       seedMixedAgents(managerApp);
       managerApp.machineStates['m']!.localOnly = true;
       managerApp.adoptSessionForTest(terminal('a0', []));
@@ -1041,7 +1014,7 @@ void main() {
       machineApi.deleteFailure = ApiException(
         'Could not reach your account. Try again.',
       );
-      await tester.tap(find.byKey(const Key('machine-delete-confirm')));
+      await tester.tap(find.byKey(const Key('machine-remove-confirm')));
       await tester.pumpAndSettle();
       await shot('64-machine-delete-error');
       await key(tester, LogicalKeyboardKey.escape);

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:harness/auth/cli_link.dart';
 
 /// In-memory CLI for password UI/native fixtures. Never invokes a process or
-/// reads a Harness home. Every password used with this fake is fixture text.
+/// reads a Harness home.
 class PasswordCli implements CliLink {
   String? unlinkError;
   CliLinkListResult links = const CliLinkListResult();
@@ -33,12 +33,4 @@ class PasswordCli implements CliLink {
     }
     return error;
   }
-
-  @override
-  Future<CliLinkConnectResult> connect(
-    String machineId,
-    String password, {
-    void Function(String stage)? onProgress,
-    String? displayName,
-  }) async => const CliLinkConnectResult();
 }

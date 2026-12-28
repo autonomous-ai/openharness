@@ -566,7 +566,7 @@ void main() {
     },
   );
 
-  testWidgets('machine rename and connection forms cancel without mutations', (
+  testWidgets('a rename cancels, and an unreachable machine says why', (
     tester,
   ) async {
     await mount(tester, '@Other computer');
@@ -577,10 +577,8 @@ void main() {
     app.machineStates['other']!.needsLink = true;
     app.notifyListeners();
     await tester.pump();
-    await invoke(tester, 'picker.resource_connect');
-    expect(find.textContaining('Other computer'), findsWidgets);
+    expect(find.textContaining('Can’t reach Other computer'), findsOneWidget);
     expect(find.byType(Dialog), findsNothing);
-    await invoke(tester, 'picker.cancel');
     expect(app.deleted, isEmpty);
     expect(choices, isEmpty);
     expect(search.selected!.machineId, 'other');

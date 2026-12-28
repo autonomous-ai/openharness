@@ -94,11 +94,11 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   // list and no push: [AgentHome] is the stack's root, and it reads the last-agent record, waits
   // for the machines to answer and picks the agent, all as part of drawing itself.
   //
-  // One move is left, because no page can make it alone: a password accepted on a page pushed over
+  // One move is left, because no page can make it alone: a computer unlocked on a page pushed over
   // the home screen takes the person back to it, where the machine they just opened is about to
   // bring its agents with it.
 
-  /// The machine whose password was just accepted, for [AgentHome] to open once it answers.
+  /// The machine just unlocked, for [AgentHome] to open once it answers.
   ///
   /// ⚠️ **A notifier and not a field on this State, because a field cannot reach [AgentHome] at
   /// all.** The stack's root is built inside `onGenerateRoute`, which a nested [Navigator] runs ONCE
@@ -112,7 +112,7 @@ class _PhoneShellState extends State<PhoneShell> with WidgetsBindingObserver {
   /// agent arriving or on a swipe away from it.
   final _linkedMachineId = ValueNotifier<String?>(null);
 
-  /// A password was accepted: the agent is what the person came for, so the phone points itself at
+  /// A computer was unlocked: the agent is what the person came for, so the phone points itself at
   /// that machine.
   ///
   /// No waiting and no timeout here, which is what this used to be full of. The machine is still
