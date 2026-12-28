@@ -106,9 +106,11 @@ The first Windows and Linux release:
   signature, last, over the bytes that ship. This job runs no build code: the Tauri CLI comes from
   `tauri-cli-windows`, which checks out no app code, so a crate's build script or an npm package cannot replace the
   program that runs beside the signing identity and the updater key. The sums `publish` checks are recorded here too,
-  as the files are made. A job that runs build code could still replace another job's artifact, so the CLI's sha256
-  and the sums' travel as job outputs, which only the job that made them can set: `sign-windows` runs the CLI, and
-  `publish` takes the Windows sums, only when they match.
+  as the files are made.
+- **Each job takes only the files the job before it recorded.** The sha256 of the Tauri CLI, of each unsigned exe and of
+  each part's sums (macOS, Windows, each Linux) travel as job outputs, which only the job that made them can set:
+  `sign-windows` runs the CLI and signs the exes, and `publish` takes a part, only when they match. When one is missing,
+  the job says which job owed it and what to re-run.
 - **Each AppImage builds on its own arch**, on the oldest Ubuntu the desktop app supports: an AppImage carries the
   libraries of the machine that bundled it.
 - **Two notarizations.** Tauri notarizes and staples the app; it signs the dmg but does not notarize it, so the
