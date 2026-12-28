@@ -1885,6 +1885,37 @@ describe('what became of a message, told to the app that sent it', () => {
       expect([states(run, FIRST), states(run, NEXT)]).toEqual([['sent'], ['sent']])
       inputs.input.forget(agentId)
     })
+
+    // The first was typed into a running turn and may be nowhere; the second's own turn ran, and its words alone came back.
+    it.each<[string, boolean]>([['typed over by the person', true], ['its paste only may have gone in', false]])(
+      'one queued before the words put back is not told sent with them: %s', async (_how, typedOver) => {
+        for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+        const run = deps(), inputs = createInput(run.deps), SECOND = '2b7f4c1e-8d3a-4b6c-9e5f-1a0d7c3b9f42'
+        run.setPane(READY_PANE)
+        inputs.input.setTurnOpen('a1', true)
+        vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (id: string, text: string) => {
+          run.calls.push(`submit ${id} ${text}`)
+          if (text !== 'fix the gate') return ok
+          if (!typedOver) return { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }
+          inputs.input.personTyped('a1')
+          return ok
+        })
+        send(inputs, 'a1', 'fix the gate', FIRST)
+        await vi.waitFor(() => expect(inputs.input.awaitingConfirmation('a1')).toBe(true))
+        send(inputs, 'a1', 'paint the fence', SECOND)
+        await vi.waitFor(() => expect(states(run, SECOND)).toEqual(['sent']))
+        inputs.input.onTurnEnded('a1')
+        inputs.input.onTurnStarted('a1', 'paint the fence')
+        inputs.input.personTyped('a1')
+        run.setPane(claudeBox('paint the fence'))
+        inputs.input.onTurnEnded('a1')
+        send(inputs, 'a1', ' and the door', NEXT)
+        await vi.waitFor(() => expect(run.calls).toContain('submit a1  and the door'))
+        inputs.input.onTurnStarted('a1', 'paint the fence and the door')
+        await vi.waitFor(() => expect(states(run, NEXT)).toEqual(['sent']))
+        expect([states(run, FIRST), states(run, SECOND)]).toEqual([['unknown'], ['sent']])
+        inputs.input.forget('a1')
+      })
   })
 
   it('a copy of one already sent is answered sent, typed once and counted once', async () => {

@@ -306,6 +306,7 @@ export class RelayGateway implements GatewayPort {
   async stop(): Promise<void> {
     // No reconnect from here on, whatever the socket does while the channels below close.
     this.link.close()
+    this.e2ee.stop()
     this.keptUploads.stop()
     this.keptMessages.stop()
     await this.terminalP2p.stop()

@@ -36,8 +36,9 @@ function leadsWidth(capture: string, start: number): number {
     ? cells(lines[top].trimEnd()) : 0
 }
 
-/** How many rows of a dialog stand over its pane, by its scroll mark. */
-const OVER_PANE_RE = /\u2191 ([\d,]+) more/
+/** How many rows of a dialog stand over its pane, by its scroll mark. A row that begins with that arrow, set in by two at
+ *  most, says that some do, in whatever words; `\u2191/\u2193` begins the footer. */
+const OVER_PANE_RE = /\u2191 ([\d,]+) more/, SAYS_OVER_RE = /^ {0,2}\u2191(?!\/)/
 
 /** A rule from the pane's first column on, its rows' own edge. */
 const DRAWN_RULE_RE = /^([\u2500\u2594\u254c])\1+$/
@@ -46,15 +47,16 @@ const DRAWN_RULE_RE = /^([\u2500\u2594\u254c])\1+$/
  *  drawn anew: a letter stands in the last column, which Claude Code leaves free (#6247). Only its frame, its rules and its
  *  boxes start in the first. Whether nothing stands there, not a blank: no row under its frame is a cut one. How many rows
  *  the capture has from that frame on, and how many of them its pane is to show, where a mark under its rows says how many
- *  stand over it. None of them where its frame is off the pane. */
+ *  stand over it. None of them where its frame is off the pane, or where a mark's words aren't known. */
 function drawnFor(capture: string, start: number): Pick<QuestionView, 'frame' | 'tall' | 'inPane' | 'undrawn' | 'uncut'> {
   const lines = plainRows(capture), top = claudeTop(lines, start)
   if (top < 0) return {}
   const frame = cells(lines[top].trimEnd())
   const full = lines.slice(top + 1).some((line) => line.startsWith(' ') && leastCells(line.trimEnd()) >= frame)
   const uncut = lines.slice(top + 1).every((line) => DRAWN_RULE_RE.test(line) || mostCells(line) < frame)
-  const over = lines.slice(start).filter((line) => SCROLLED_RE.test(line)).map((line) => OVER_PANE_RE.exec(line)).findLast(Boolean)
-  const inPane = over ? Math.max(0, lines.findLastIndex((line) => line.trim()) + 1 - top - Number(over[1]!.replaceAll(',', ''))) : null
+  const under = lines.slice(start), unread = under.some((line) => SAYS_OVER_RE.test(line) && !SCROLLED_RE.test(line))
+  const over = under.filter((line) => SCROLLED_RE.test(line)).map((line) => OVER_PANE_RE.exec(line)).findLast(Boolean)
+  const inPane = unread ? 0 : over ? Math.max(0, lines.findLastIndex((line) => line.trim()) + 1 - top - Number(over[1]!.replaceAll(',', ''))) : null
   return { frame, tall: lines.length - top - (lines.at(-1) === '' ? 1 : 0), ...(inPane !== null && { inPane }), ...(full && { undrawn: true }), ...(uncut && { uncut: true }) }
 }
 

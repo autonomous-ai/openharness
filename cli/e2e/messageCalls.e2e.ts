@@ -27,8 +27,8 @@ const load = (text: string): string => `load-buffer -b <buffer> - < ${JSON.strin
 const BESIDE_A_TURN = [
   // Every caller's check, a hook's and the question watcher's too.
   CHECK,
-  // Whose pane a hook came from.
-  'display-message -p -t <pane> #{pane_pid}|#{session_name}|#{@harness_daemon}',
+  // Whose pane a hook came from, and whether the engine started there has ended: one call a hook (hook/notify.mjs).
+  'display-message -p -t <pane> #{pane_pid}:#{@harness_engine_exit}|#{session_name}|#{@harness_daemon}',
   // The question watcher's look, every 1.5 s (lib/questionController.ts).
   'capture-pane -p -e -J -t <pane> -S -60',
   // The size its look may ask in the same command, so a card waits for its pane drawn anew (#6247).

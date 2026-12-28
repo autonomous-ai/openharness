@@ -293,6 +293,22 @@ describe('a card drawn anew before the first read after a change of size, and st
     expect(read(TALL.pane)).not.toHaveProperty('inPane')
   })
 
+  // Another version may say it in other words: how many rows are over the pane isn't known then.
+  it.each(['\u2191 14 lines above', '\u2191 14 more lines \u00b7 +2 more options', '\u2191 more', '\u2191 14 more lines\n \u2191 more', ' \u2191 14 above', '\u219114 more lines'])('there, rows over the pane said in words not known, %j: the computer\'s', async (words) => {
+    const pane = LOWERED.pane.replace('\u2191 14 more lines', words)
+    expect(pane).not.toBe(LOWERED.pane)
+    expect(read(pane)).toMatchObject({ inPane: 0 })
+    const t = daemon({ ...TALL, pane, rows: LOWERED.rows, unread: true })
+    await t.after(POLL_MS * 4)
+    await computers(t)
+  })
+
+  it('there, an arrow in the command\'s own rows says nothing of the pane', () => {
+    const pane = TALL.pane.replace('touch v5-3x31.txt', '\u2191 2 lines up')
+    expect(pane).not.toBe(TALL.pane)
+    expect(read(pane)).not.toHaveProperty('inPane')
+  })
+
   it('there, read between the change and its last rows, which say so: told only as those stand', async () => {
     const now = { ...TALL, pane: EMPTY }, t = daemon(now)
     await t.after(POLL_MS)

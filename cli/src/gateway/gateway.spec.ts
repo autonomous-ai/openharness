@@ -85,8 +85,10 @@ it('stops only once its link has, so what the link still sends is waited for', a
   let linkStopped!: () => void
   vi.spyOn((gateway as unknown as { link: { stop(): Promise<void> } }).link, 'stop')
     .mockReturnValue(new Promise<void>((resolve) => { linkStopped = resolve }))
+  const e2eeStopped = vi.spyOn(gateway.e2ee, 'stop')
   let done = false
   const stopping = gateway.stop().then(() => { done = true })
+  expect(e2eeStopped).toHaveBeenCalledOnce() // at once: another gateway may hold the files next
   await new Promise((resolve) => setImmediate(resolve))
   expect(done).toBe(false)
   linkStopped()

@@ -224,10 +224,15 @@ function parseGroup(text: string): Roster {
 }
 const parseBlocked = (text: string): Set<string> => new Set(jsonArray(text).filter(isPub))
 
+const SAVE_AGAIN_MS = 60_000
+
 export class TrustGroupStore {
   /** Set by each `read` that found group.json but could not read it: the empty roster it answered is not the
    *  roster, so a merge must not build on it and write it back. */
   private unreadable: StateFileUnreadable | null = null
+  /** Blocked, while the list could not be written. */
+  private readonly unsaved = new Set<string>()
+  private saveAgainAt = 0
 
   /** The roster; empty when there is none, or when group.json cannot be read (the reader says so once). */
   read(): Roster {
@@ -277,21 +282,38 @@ export class TrustGroupStore {
     if (members.length < roster.members.length) this.write({ ...roster, members })
   }
 
-  /** Throws StateFileUnreadable when the list cannot be read: an empty one would un-block every key on it. */
+  /** Throws StateFileUnreadable when the list cannot be read: an empty one would un-block every key on it. Holds what could
+   *  not be saved too, and tries to save it, once a minute. */
   blocked(): Set<string> {
-    return requireState(BLOCKED_FILE, parseBlocked) ?? new Set()
+    const blocked = this.savedBlocks()
+    const unsaved = [...this.unsaved].filter((pub) => !blocked.has(pub))
+    for (const pub of unsaved) blocked.add(pub)
+    if (unsaved.length && Date.now() >= this.saveAgainAt) try { this.writeBlocked(blocked) } catch { /* a minute later */ }
+    return blocked
+  }
+
+  /** The last try to save what waits, as this account or this process is left: it is not the next one's. */
+  settleBlocks(): void {
+    this.saveAgainAt = 0
+    try { this.blocked() } catch { /* its reader said so */ }
+    this.unsaved.clear()
   }
 
   block(pub: string): void {
-    const blocked = this.blocked()
-    if (blocked.has(pub)) return
-    blocked.add(pub)
-    this.writeBlocked(blocked)
+    this.unsaved.add(pub)
+    const blocked = this.savedBlocks()
+    if (blocked.has(pub)) this.unsaved.delete(pub)
+    else this.writeBlocked(new Set([...blocked, ...this.unsaved]))
   }
 
   unblock(pub: string): void {
+    this.unsaved.delete(pub)
     const blocked = this.blocked()
     if (blocked.delete(pub)) this.writeBlocked(blocked)
+  }
+
+  private savedBlocks(): Set<string> {
+    return requireState(BLOCKED_FILE, parseBlocked) ?? new Set()
   }
 
   list(): Array<GroupMember & { fingerprint: string }> {
@@ -299,7 +321,9 @@ export class TrustGroupStore {
   }
 
   private writeBlocked(blocked: Set<string>): void {
+    this.saveAgainAt = Date.now() + SAVE_AGAIN_MS
     mkdirSync(DIR, { recursive: true, mode: 0o700 })
     atomicWriteFile(BLOCKED_FILE, JSON.stringify([...blocked].slice(-MAX_MEMBERS)), 'trust')
+    this.unsaved.clear()
   }
 }

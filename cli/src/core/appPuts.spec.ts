@@ -645,6 +645,32 @@ describe.each(['phone', 'desktop'] as const)('what the %s puts in the box, then 
       expect(run!.submitted().slice(before)).toEqual([])
     })
 
+    // A terminal attached outside Harness: its keys are never told.
+    describe('puts sent there by an Enter not seen', () => {
+      it('then words typed there: the next message waits', async () => {
+        const terminal = await typed([])
+        await terminal.put('picture')
+        run!.inputs.input.onTurnStarted('a1', '[Image #1]')
+        await vi.advanceTimersByTimeAsync(500)
+        run!.inputs.input.onTurnEnded('a1')
+        await send('a1', claude('fix the'))
+        waits()
+      })
+
+      it('another app\'s: this app\'s own put goes with its message', async () => {
+        await typed([])
+        run!.inputs.input.appPut('a1', KEY[other(app)])
+        await vi.advanceTimersByTimeAsync(1_000)
+        run!.inputs.input.onTurnStarted('a1', `${PATH} look at it`)
+        await vi.advanceTimersByTimeAsync(500)
+        run!.inputs.input.onTurnEnded('a1')
+        run!.inputs.input.appPut('a1', KEY[app])
+        await vi.advanceTimersByTimeAsync(100)
+        await send('a1', claude(`${PATH} `))
+        goes()
+      })
+    })
+
     it('the puts of two apps while the engine unwraps the record of a turn: it waits', async () => {
       await typed([])
       const { input } = run!.inputs

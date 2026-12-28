@@ -267,7 +267,7 @@ export interface MessageReceipt {
   /** What became of it, for the app alone and at once, where its outcome says less or something else: `sent`, a follow-up of
    *  the turn it was typed into, say; `refused`, nothing of it typed as a Stop came; `in_prompt`, still in the agent's prompt;
    *  `unknown`, typed and not seen taken; `stopped`, its words a Stop put back cleared for the next (#6252), with none. The app
-   *  hears the first ending only, and `stopped` after it. Its outcome still comes, for the count. */
+   *  hears the first ending only, a `sent` after `in_prompt` or `unknown`, and `stopped` after it. Its outcome still comes, for the count. */
   became?(state: Became, words?: string): void
   /** The app's own id for it. */
   readonly id?: string
@@ -351,6 +351,8 @@ interface UnderWay {
   putsAt?: number
   /** Its last try read the box empty in the pane's lock, right before the paste ([boxPuts]). */
   alone?: boolean
+  /** [InputState.handTyped] as its last try began, or read the box empty. */
+  keys?: number
   /** The app's own words its last try read in the box, exactly, and went in with ([OwnWords]). */
   joined?: OwnWords
   pictures?: MessagePictures
@@ -546,6 +548,8 @@ interface InputState {
   /** Its box was read empty then, on an engine that takes typing while a turn runs: a turn of other words that begins first is
    *  the person's draft it waited behind, or one queued before it, and the message is in that turn (#6217). */
   awaitingAlone?: boolean
+  /** A key of the person's came while it was typed: it may have emptied the box before the Enter, and only its own turn says it went ([settle]). */
+  awaitingTypedOver?: boolean
   /** The app that sent the person's message typed last, when it marks its own puts: kept for the message cleared and typed
    *  again ([clearRefused]). */
   awaitingFrom?: PutsFrom
@@ -799,12 +803,20 @@ interface BackLook {
   /** The person's message awaiting its turn; null, none. */
   person: string | null
   receipt?: MessageReceipt
+  /** [InputState.awaitingTypedOver], of that message. */
+  typedOver?: boolean
   typedIn?: ProcessIdentity | null
   /** A teammate's words typed into the turn and not seen read. */
   team: readonly string[]
   handTyped?: number
   /** No Stop since the turn ended ([LeftInBox.going]): words kept past one would lose its mark. */
   going: () => boolean
+}
+
+/** The message [back] looked for is in no box: taken, but one the person typed over is not known to be. */
+function taken({ receipt, typedOver }: BackLook): void {
+  if (typedOver) receipt?.became?.('unknown', NOT_CONFIRMED)
+  receipt?.('taken')
 }
 
 /** Whether a delivery is a teammate's message: a program's reply for the person is typed for them, its words theirs. */
@@ -888,13 +900,13 @@ export class SessionInputController {
       if (first) return null
       this.keepId(key, message)
     }
-    let said = false, told = false, inPrompt = false, stopped = false
-    /** The app's one ending, the first: whether this is it. Or a `sent` after an ending in the prompt: its words went in with a
-     *  later message's (#6217), told once, and a copy sent again hears it. */
-    const ends = (sent: boolean, prompt = false): boolean => {
-      if (told && !(sent && inPrompt)) return false
+    let said = false, told = false, open = false, stopped = false
+    /** The app's one ending, the first: whether this is it. Or a `sent` after an [unsettled] one, in the prompt or unknown: its
+     *  words went in with a later message's, or its own turn began after all (#6217), told once, and a copy sent again hears it. */
+    const ends = (sent: boolean, unsettled = false): boolean => {
+      if (told && !(sent && open)) return false
       told = true
-      inPrompt = prompt
+      open = unsettled
       if (sent) {
         message.sent = true
         if (key !== undefined && !this.ids.has(key)) this.keepId(key, message)
@@ -904,7 +916,7 @@ export class SessionInputController {
     return Object.assign((outcome: MessageOutcome, words?: string, asked?: true): void => {
       if (said) return
       said = true
-      ends(outcome === 'started' || outcome === 'taken', outcome === 'withheld')
+      if (!told) ends(outcome === 'started' || outcome === 'taken', outcome === 'withheld')
       say(() => words === undefined ? receipt(outcome) : asked ? receipt(outcome, words, asked) : receipt(outcome, words))
     }, {
       waits: (words: string): void => {
@@ -914,7 +926,7 @@ export class SessionInputController {
       },
       // `stopped` comes after the message's sending, once ([MessageReceipt.became]).
       became: (state: Became, words?: string): void => {
-        if (state !== 'stopped' ? ends(state === 'sent', state === 'in_prompt') : message.sent === true && !stopped && (stopped = true)) became(state, words)
+        if (state !== 'stopped' ? ends(state === 'sent', state === 'in_prompt' || state === 'unknown') : message.sent === true && !stopped && (stopped = true)) became(state, words)
       },
     })
   }
@@ -1166,6 +1178,8 @@ export class SessionInputController {
         // A stop meanwhile is told how it ended, as of a paste, or how far it got: asked for its Enter, the look presses it at once.
         const writing = state.underWay!
         writing.step = 'pasted'
+        // It presses that Enter on a box it reads to hold exactly its words: a key from before took nothing out of it.
+        writing.keys = state.handTyped
         const look = left.look(session.agentId, entersOf(this.typingOf(writing)))
         writing.paste = look.then((answer) => answer.end === 'sent' ? answer.result : answer.end === 'gone' ? null : delivery, () => undefined)
         return look
@@ -1319,6 +1333,8 @@ export class SessionInputController {
           // Said from its first not-ready answer until it is typed or given up, each read of the pane included: the binding
           // pass reads it once a pass, and a read caught between two said it no more.
           state.paneWait = true
+          // The lease's wait begins after this one, as after words left in the box.
+          deadline = now() + LEASE_WAIT_MS
         } else if (!leaseRefused(delivery) || now() >= deadline) break
         const typed = state.handTyped
         await sleep(notReady ? PANE_RETRY_MS : LEASE_RETRY_MS)
@@ -1432,7 +1448,7 @@ export class SessionInputController {
     state.awaitingReceipt = undefined
     state.awaitingOver = undefined
     if (this.commandSent(state, wentIn)) receipt?.became?.('sent')
-    else if (outcome === 'not_submitted' || outcome === 'runtime_gone' || (outcome === 'taken' && state.ambiguousDispatch)) receipt?.became?.('unknown', NOT_CONFIRMED)
+    else if (outcome === 'not_submitted' || outcome === 'runtime_gone' || (outcome === 'taken' && (state.ambiguousDispatch || state.awaitingTypedOver))) receipt?.became?.('unknown', NOT_CONFIRMED)
     receipt?.(outcome, words)
   }
 
@@ -1847,11 +1863,11 @@ export class SessionInputController {
       const content = state.awaitingContent!, pictures = state.awaitingPictures
       const receipt = state.awaitingReceipt
       // With another typed ahead of it whose turn was not seen, that draft may have gone with that one.
-      const over = state.ahead.length ? undefined : state.awaitingOver, alone = state.awaitingAlone
+      const over = state.ahead.length ? undefined : state.awaitingOver, typedOver = state.awaitingTypedOver, alone = state.awaitingAlone && !typedOver
       state.awaitingReceipt = undefined
       state.awaitingOver = undefined
-      // One whose paste only may have gone in, or typed into an engine that takes none while a turn runs, may be nowhere.
-      const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch ? state.ahead : []
+      // One whose paste only may have gone in, or typed over, or into an engine that takes none while a turn runs, may be nowhere.
+      const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch && !typedOver ? state.ahead : []
       const behind = (sent: boolean): void => {
         if (sent) receipt?.became?.('sent')
         receipt?.('prompt_mismatch')
@@ -1958,22 +1974,28 @@ export class SessionInputController {
 
   /** A turn began with [prompt]: the messages typed it is of were read, and so were those before them ([teamRead]). */
   private async unreadRead(state: InputState, prompt: string, unwrapped: () => Promise<string | null>): Promise<void> {
-    if (this.readUnread(state, prompt)) return
-    const typed = await unwrapped()
-    if (typed !== null) this.readUnread(state, typed)
+    let read = this.readUnread(state, prompt)
+    if (!read) {
+      const typed = await unwrapped()
+      read = typed === null ? null : this.readUnread(state, typed)
+    }
+    // Told so already, but for one the person typed over ([settle]).
+    for (const receipt of read ?? []) receipt.became?.('sent')
   }
 
-  /** A turn of [text] began: the messages typed it is of, and those before them, are read; it is begun by them ([begun]). */
-  private readUnread(state: InputState, text: string): boolean {
+  /** A turn of [text] began: the messages typed it is of, and those before them, are read; it is begun by them ([begun]). Kept
+   *  and answered: the receipts of those it is of, one alone or all, joined; one before it may never have gone in. Null, it is
+   *  of none. */
+  private readUnread(state: InputState, text: string): MessageReceipt[] | null {
     const is = turnKey(text)
     const last = state.typedUnread.findIndex(({ text: own }, i) => is === turnKey(own)
       || is === turnKey(state.typedUnread.slice(0, i + 1).map((typed) => typed.text).join('\n')))
-    if (last >= 0) {
-      const taken = state.typedUnread.slice(0, last + 1)
-      state.begun = { text, app: taken.every((typed) => typed.app), receipts: receiptsOf(taken) }
-    }
+    const taken = state.typedUnread.slice(0, last + 1)
     state.typedUnread = state.typedUnread.slice(last + 1)
-    return last >= 0
+    if (!taken.length) return null
+    const receipts = receiptsOf(is === turnKey(taken[last]!.text) ? taken.slice(last) : taken)
+    state.begun = { text, app: taken.every((typed) => typed.app), receipts }
+    return receipts
   }
 
   /** The app's own words that may stand in the box, each alone, from the same process and conversation: what the last Stop put
@@ -2143,7 +2165,7 @@ export class SessionInputController {
     if (!session || !state.turnOpen || state.cancelling || state.pasting || !this.deps.submission.policy(session.engine)?.abortGivesBack) return undefined
     const person = state.awaitingContent !== null && !fromTeammate(state.deliveryId) ? state.awaitingContent : null
     if (person === null && !state.teamUnread.length) return undefined
-    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], handTyped: state.handTyped,
+    return { session, person, receipt: state.awaitingReceipt, typedOver: state.awaitingTypedOver, typedIn: state.awaitingIn, team: [...state.teamUnread], handTyped: state.handTyped,
       going: this.going(session.agentId) }
   }
 
@@ -2153,7 +2175,7 @@ export class SessionInputController {
     const back = state.backLook
     if (!back || state.controlLocked || this.states.get(sessionId) !== state) return
     state.backLook = undefined
-    if (this.stopping) { back.receipt?.('taken'); return }
+    if (this.stopping) { taken(back); return }
     state.controlLocked = true
     void this.lookBack(sessionId, state, back).finally(() => {
       state.controlLocked = false
@@ -2201,7 +2223,7 @@ export class SessionInputController {
         await this.pause(STOP_REDRAW_MS)
       }
     } finally {
-      if (!kept) back.receipt?.('taken')
+      if (!kept) taken(back)
     }
   }
 
@@ -2356,6 +2378,7 @@ export class SessionInputController {
       emptied: () => {
         state.puts = { handTyped: state.handTyped }
         writing.alone = true
+        writing.keys = state.handTyped
         read()
       },
       verdict: async (reads) => {
@@ -3197,6 +3220,7 @@ export class SessionInputController {
           writing.putsAt = undefined
           writing.joined = undefined
           writing.alone = undefined
+          writing.keys = state.handTyped
           return going() ? this.deps.inject(session.agentId, content, holds, this.typingOf(writing), holds && this.boxPuts(sessionId, state, session, writing, replace)) : stoppedFirst()
         }
         // Only a person's app's message takes the place of what a Stop put back: a local tool's has no client (#6252).
@@ -3302,8 +3326,10 @@ export class SessionInputController {
     state.awaitingReceipt = receipt
     state.awaitingOver = receipt && typeof delivery !== 'boolean' && delivery.state === 'succeeded' ? delivery.over : undefined
     state.awaitingAlone = writing.alone === true && (typeof delivery === 'boolean' || delivery.state === 'succeeded') && this.typesWhileBusy(session.engine)
+    // A slash command starts no turn to say so later, and what it opened, or did not, is on the screen.
+    state.awaitingTypedOver = writing.keys !== state.handTyped && !COMMAND.test(content)
     // Sent, whatever becomes of that turn. Its count still comes with its end ([settle]).
-    if ((typeof delivery === 'boolean' || delivery.state === 'succeeded') && this.sentAtOnce(session, state)) receipt?.became?.('sent')
+    if ((typeof delivery === 'boolean' || delivery.state === 'succeeded') && !state.awaitingTypedOver && this.sentAtOnce(session, state)) receipt?.became?.('sent')
     state.awaitingFingerprint = fingerprint(content)
     state.awaitingJoined = joined
     state.awaitingContent = content

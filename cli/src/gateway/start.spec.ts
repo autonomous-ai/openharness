@@ -9,7 +9,7 @@ import { emptyDevLogState } from '../lib/e2ee/deviceLog.js'
 import { DeviceLogStore } from '../lib/e2ee/deviceLogStore.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { E2eeStore } from '../lib/e2ee/store.js'
-import { announceNewDevice, postDeviceAck, reportRemovedDevice, signDropped, startGateway } from './start.js'
+import { accountTrustSwitcher, announceNewDevice, postDeviceAck, reportRemovedDevice, signDropped, startGateway } from './start.js'
 
 describe('postDeviceAck', () => {
   // The backend's refusal is its own text: a code reads as itself, anything else by its length.
@@ -29,6 +29,22 @@ describe('postDeviceAck', () => {
     } finally {
       log.mockRestore()
     }
+  })
+})
+
+describe('accountTrustSwitcher', () => {
+  it.each([[false], [true]])('saves what waits before the files move, and starts over after, the move failing: %s', (fails) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const did: string[] = []
+    const does = (what: string) => () => { did.push(what) }
+    accountTrustSwitcher({
+      e2ee: { finishUnpairing: () => { did.push('unpairings'); return true }, reloadPaired: does('reload') },
+      syncer: { settleBlocks: does('blocks'), reset: does('reset') },
+      relayPool: { close: does('close') },
+    }, (from, to) => { did.push(`${from} to ${to}`); if (fails) throw new Error('fixture') })('a', 'b')
+    expect(did).toEqual(['unpairings', 'blocks', 'a to b', 'reload', 'close', 'reset'])
+    expect(log).toHaveBeenCalledTimes(fails ? 1 : 0)
+    log.mockRestore()
   })
 })
 
