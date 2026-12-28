@@ -476,6 +476,26 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=quiet$/)])
   })
 
+  // The stream had it as it came already: the raised one is a new request, the unraised one only to the fallback (#5340).
+  it.each([false, true])('a quiet voice raised and still with no words, a fallback offered: %s', async (offered) => {
+    const word = spoken('a sentence with pauses', { rms: 700, room: 110 })
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(word)
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    p.say({ type: 'done', text: '', ms: 100 })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.pcm.equals(word)).toBe(false)
+    calls[0]!.resolve('', offered)
+    await expect(finished).resolves.toBe('')
+    expect(stream.level()).toMatchObject({ heard: false, speech: true })
+    expect(stream.again(10_000) !== undefined).toBe(offered)
+    expect(calls.slice(1).map(call => [call.pcm.equals(word), call.fallback])).toEqual(offered ? [[true, true]] : [])
+    stream.abort()
+  })
+
   it.each([
     ['a silent take', hum(2, 0), ''],
     ['a minute of the room', room(64), ''],
