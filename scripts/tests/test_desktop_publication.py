@@ -1,4 +1,5 @@
 """Execute the real publisher/upload commands against a disposable object store."""
+import hashlib
 import importlib.util
 import json
 import re
@@ -17,6 +18,12 @@ ROOT, FixtureSigner, artifact_upload_script, make_parts = (
     fixture.ROOT, fixture.FixtureSigner, fixture.artifact_upload_script, fixture.make_parts)
 
 URI = "gs://fixture-bucket/harness/desktop/metadata.json"
+NAMES = {
+    "tim-macos": "Tim-macos.zip", "tim-macos-dmg": "Tim-macos.dmg", "tim-macos-arm64": "Tim-macos-arm64.zip",
+    "tim-macos-arm64-dmg": "Tim-macos-arm64.dmg", "tim-linux-x64": "Tim-linux-x64.AppImage",
+    "tim-linux-arm64": "Tim-linux-arm64.AppImage", "tim-windows-x64": "Tim-windows-x64.zip",
+    "tim-windows-arm64": "Tim-windows-arm64.zip", "tim-windows-installer": "Tim-install.exe",
+}
 GCLOUD = f"#!{sys.executable} -I\n" + r'''import json, os, sys
 from pathlib import Path
 path = Path(os.environ['FAKE_CLOUD_STATE'])
@@ -98,10 +105,21 @@ class DesktopPublicationTests(unittest.TestCase):
     def state(self):
         return json.loads(self.state_path.read_text())
 
+    def recorded(self, **change):
+        """What the jobs recorded: each part's own sum, a dot after each character, but for change's names."""
+        entries = {}
+        for path in self.parts.glob("*.json"):
+            entries.update(json.loads(path.read_text()))
+        sums = {name: "".join(f"{character}." for character in entries[key]["sha256"])
+                for key, name in NAMES.items() if key in entries}
+        return " ".join(f"{name}={sum}" for name, sum in {**sums, **change}.items() if sum is not None)
+
     def run_publisher(self, version="1.2.2", flags=(), env=None):
+        """The publisher, given the parts' own sums as recorded unless env says otherwise."""
         result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/publish-desktop-manifest.py"),
                                  version, URI, "--parts", str(self.parts), *flags],
-                                env=dict(self.env, **(env or {})), capture_output=True, text=True, timeout=15)
+                                env={**self.env, "FILES_SHA256": self.recorded(), **(env or {})}, capture_output=True,
+                                text=True, timeout=15)
         return result, self.state()
 
     def seed_live(self, live):
@@ -154,7 +172,7 @@ class DesktopPublicationTests(unittest.TestCase):
         written, after = parts[1].split("\n", 1)
         self.assertIn('"desktop-linux-x64"', written)
         case = after.split("PASS:", 1)[0]
-        self.assertIn('must_reject(lambda: publisher.publish(uri, "0.0.4", parts))', case)
+        self.assertIn('must_reject(lambda: publisher.publish(uri, "0.0.4", parts, recorded))', case)
         self.assertIn("assert publisher.read_live(uri) == (live, generation)", case)
 
     def test_the_bridges_flags_are_gone(self):
@@ -189,6 +207,61 @@ class DesktopPublicationTests(unittest.TestCase):
         self.assertEqual(len(writes), 1)
         self.assertIn("--if-generation-match=7", writes[0])
         self.assertEqual(state["objects"][URI]["generation"], 8)
+
+    # The manifest names only files a job recorded (#6365).
+    AGAIN = "nothing was published: start a new run; a release goes out as the next version"
+
+    def assert_not_published(self, recorded, *says):
+        result, state = self.run_publisher(env={"FILES_SHA256": recorded})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        for text in (*says, self.AGAIN):
+            self.assertIn(text, result.stderr)
+        # Before the live manifest is even read.
+        self.assertEqual(state.get("calls", []), [])
+
+    def test_a_part_that_differs_from_what_its_job_recorded_is_not_published(self):
+        recorded = self.recorded()
+        for name, keys in fixture.publisher.PARTS.items():
+            for key in sorted(keys):
+                with self.subTest(part=name, key=key):
+                    make_parts(self.parts, "1.2.2", "https://fixture.invalid/1.2.2", self.signer)
+                    part = json.loads((self.parts / name).read_text())
+                    part[key]["sha256"] = hashlib.sha256(b"another file").hexdigest()
+                    (self.parts / name).write_text(json.dumps(part))
+                    self.assert_not_published(recorded, f"{NAMES[key]} is not the file its job recorded",
+                                              part[key]["sha256"])
+
+    def test_a_missing_sum_names_the_job_that_owed_it_and_what_to_do(self):
+        windows = "sign-windows (build-windows while Windows signing is off)"
+        for name in NAMES.values():
+            job = "build-macos" if "macos" in name else "sign-linux" if "linux" in name else windows
+            for sum in (None, ""):
+                with self.subTest(name=name, sum=sum):
+                    self.assert_not_published(self.recorded(**{name: sum}), f"{job} handed on no sha256 of {name}")
+        self.installer(built="1.2.1")
+        self.assert_not_published(self.recorded(**{"Tim-install.exe": None}),
+                                  "windows-installer handed on no sha256 of Tim-install.exe")
+
+    def test_no_sums_at_all_are_refused_for_a_build_and_for_a_reused_candidate(self):
+        for recorded in ("", " \n "):
+            with self.subTest(recorded=recorded):
+                self.assert_not_published(recorded, "no job handed on a sha256: not the ones that made the files, "
+                                          "nor preflight for a reused candidate")
+
+    def test_recorded_sums_have_one_form_and_name_each_file_once(self):
+        name = "Tim-linux-x64.AppImage"
+        plain = self.entries["tim-linux-x64"]["sha256"]
+        right = "".join(f"{character}." for character in plain)
+        for sum in (plain, right[:-1], right + "0.", right.upper(), plain[:32] + right[64:]):
+            with self.subTest(sum=sum):
+                self.assert_not_published(self.recorded(**{name: sum}), f"{name} is not the file its job recorded")
+        extra = "the recorded sums do not name each file once"
+        self.assert_not_published(f"{self.recorded()} {name}={right}", extra)
+        self.assert_not_published(self.recorded(**{"Tim-other.zip": right}), extra)
+
+    def test_the_order_the_sums_come_in_does_not_matter(self):
+        result, _ = self.run_publisher(env={"FILES_SHA256": "\n".join(reversed(self.recorded().split()))})
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     # Every Tim-install.exe the releases made carries our signature, so the signature cannot say which one is the last:
     # a file an earlier release built goes out again only when it is exactly the live entry's (#6348).

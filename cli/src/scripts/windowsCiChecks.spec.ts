@@ -674,6 +674,10 @@ describe('check-pty-signatures.ps1', () => {
     // read as "BOM + signed_zips", and every promote refused.
     expect(text).toContain('[IO.File]::AppendAllText($env:GITHUB_OUTPUT, "signed_zips=$line`n")')
     expect(text).not.toMatch(/Out-File[^\n]*GITHUB_/)
+    // The one form promote-pty-payload.sh reads, printed for a promote by hand and handed on by the job: a dot after each
+    // character of a sum (#6365).
+    expect(text).toContain("$signed += \"$key=$([string]$entry.sha256 -replace '.', '$0.')\"")
+    expect(text).toContain('Write-Host "PTY_SIGNED_ZIPS=$line"')
     expect(text.split(/\r?\n/).filter((line) => /[^\t\r\x20-\x7e]/.test(line))).toEqual([])
   })
 

@@ -58,14 +58,15 @@ def main():
                    f'gs://{bucket}/{prefix}/', '--if-generation-match=0')
             for name, keys in candidate.publisher.PARTS.items():
                 (root / name).write_text(json.dumps({key: entries[key] for key in keys}))
-            receipt = candidate.seal(version, bucket, prefix, root, identity, public_key=signer.public_key)
+            recorded = candidate.publisher.recorded_line(entries)
+            receipt = candidate.seal(version, bucket, prefix, root, recorded, identity, public_key=signer.public_key)
             candidate.check_sources(receipt)
             candidate.promote(receipt, destination, scratch)
             print(f'PASS: seal {len(candidate.FILES)} source generations and promote their exact bytes', flush=True)
             promoted = root / 'promoted'
             promoted.mkdir()
             gcloud('storage', 'cp', f'gs://{bucket}/{scratch}/*.json', str(promoted) + '/')
-            candidate.publisher.publish(uri, version, promoted, allow_initialize=True)
+            candidate.publisher.publish(uri, version, promoted, recorded, allow_initialize=True)
             checked = candidate.verification.verify(version, uri.replace('gs://', 'https://storage.googleapis.com/'),
                                                     public_key=signer.public_key)
             assert checked['status'] == 'passed', checked
