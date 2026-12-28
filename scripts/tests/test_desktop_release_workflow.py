@@ -672,8 +672,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
     def test_upload_windows_checks_out_every_script_its_upload_runs(self):
         # A file left out of the sparse checkout fails the upload with "can't open file".
         upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
-        ran = {f"desktop/scripts/{name}" for name in re.findall(r'"\$REPO/desktop/scripts/([\w.-]+)"', upload)}
-        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py"})
+        ran = set(re.findall(r'"\$REPO/([\w./-]+)"', upload))
+        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py", "scripts/gcs_put_once.py", "scripts/verify-desktop-release.py"})
         self.assertLessEqual(ran, checkout(self.job("upload-windows")))
 
     def test_build_windows_names_tims_files_and_signing_keeps_them(self):

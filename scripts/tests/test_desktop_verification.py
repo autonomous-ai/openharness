@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -220,7 +222,9 @@ class DesktopVerificationTests(unittest.TestCase):
     def test_the_installer_says_the_release_that_built_it(self):
         # A new one, one kept from an earlier release, and an entry from before `built`, built by its own version.
         for payload, entry in ((fixture.program("1.2.3"), dict(built="1.2.3")), (fixture.program("1.1.9"), dict(built="1.1.9")),
-                               (KEPT_IN_1_5_2, dict(built="1.5.1")), (fixture.program("1.2.3"), {})):
+                               (KEPT_IN_1_5_2, dict(built="1.5.1")),
+                               # Only the block's own texts count.
+                               (fixture.program("1.2.3") + "ProductVersion\0\x009.9.9\0".encode("utf-16-le"), dict(built="1.2.3")), (fixture.program("1.2.3"), {})):
             with self.subTest(entry=entry):
                 self.assertEqual(self.installer(payload, **entry)["status"], "passed")
 
@@ -244,6 +248,21 @@ class DesktopVerificationTests(unittest.TestCase):
                 result = self.installer(payload, **entry)
                 self.assertEqual(result["status"], "failed", result)
                 self.assertIn(why, result["error"])
+
+    def test_an_installer_on_disk_is_read_before_its_upload(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Tim-install.exe"
+            for payload, code, says in ((fixture.program("1.2.3"), 0, "Tim-install.exe: built by 1.2.3"),
+                                        (KEPT_IN_1_5_2, 1, "error: Tim-install.exe: says it is 'harness-install' '1.5.1', not "),
+                                        (b"MZ no block", 1, "error: Tim-install.exe: has 0 version blocks, not one")):
+                with self.subTest(says=says):
+                    path.write_bytes(payload)
+                    done = subprocess.run([sys.executable, "-I", str(SCRIPT), "1.2.3", "--installer", str(path)], cwd=folder,
+                                          capture_output=True, text=True, timeout=15)
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertIn(says, done.stderr if code else done.stdout)
+                    # As --signed: it reads the file alone and writes no receipt.
+                    self.assertEqual([item.name for item in Path(folder).iterdir()], [path.name])
 
     def test_an_installer_whose_download_dropped_halfway_is_read_from_the_next_try(self):
         payload, tries = fixture.program("1.2.3"), []
