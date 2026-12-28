@@ -33,13 +33,12 @@ import 'window_chrome.dart';
 /// Design: `docs/research/2026-10-08-onboarding-redesign/index.html`, 1b.
 
 /// The page's two lines of title.
-const signInStepTitle = 'Sign in to take\nHarness everywhere.';
+const signInStepTitle = 'Sign in to take\nyour agents everywhere.';
 
 /// What an account adds, one line each.
 const signInStepBenefits = [
   (icon: AppIcons.monitor, line: 'All your machines, one window'),
   (icon: AppIcons.smartphone, line: 'Your agents on your phone'),
-  (icon: AppIcons.globe, line: 'Harness in any browser'),
   (icon: AppIcons.panelsTopLeft, line: 'Same tabs on every computer'),
 ];
 
