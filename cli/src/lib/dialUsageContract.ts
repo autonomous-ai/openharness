@@ -169,6 +169,17 @@ export interface AccountUsageDay {
   agents: Partial<Record<DialUsageEngine, Partial<Record<DialUsageHost, number>>>>
 }
 
+/** Written by the devices, read by the gateway: each account's days, under this computer's record id for that account. */
+export const ACCOUNT_USAGE_FILE = 'account-usage.json'
+export const ACCOUNT_USAGE_FILE_VERSION = 1
+export const ACCOUNT_USAGE_FILE_MAX_BYTES = 512 * 1024
+export const ACCOUNT_USAGE_ACCOUNTS_MAX = 3
+/** `{ version, machineId, startDay }`, written by the gateway while the backend takes days by account, and deleted before
+ *  the counts are: without it, for another record or before its day, the devices count nothing by account. */
+export const ACCOUNT_USAGE_CHOICE_FILE = 'account-usage-choice.json'
+/** In the file `turns` is a number, held at the last range's start: the gateway sends its place in the ranges. */
+export const ACCOUNT_TURNS_MAX = 50
+
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
 export const DIAL_USAGE_DAYS = 35
@@ -312,6 +323,8 @@ export const DIAL_DERIVED_METRICS = [
   ...DIAL_WAIT_BUCKETS.map(b => `dial_wait_unused_day_elsewhere_${b}` as const),
   'dial_wait_unused_day_none',
   'dial_file_unreadable_installation_days',
+  // Each send of the days by account (#6375) that failed.
+  'dial_account_send_failed',
   // The active funnel's returns and new dials (docs/plans/2026-12-17-dial-active-funnel-design.md).
   ...RETURN_DAYS.map(d => `dial_active_d${d}_returning_installations` as const),
   'dial_new_installations', 'dial_new_active_installations',

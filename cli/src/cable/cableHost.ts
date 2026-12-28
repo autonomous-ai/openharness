@@ -15,6 +15,7 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { coreAnswer, coreReviewed, dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
@@ -215,8 +216,9 @@ export interface CableHostWiring {
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told once it is handed on, for the same counts: with the fleet
-   *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. */
-  answered?: (agentId: string, requestId: string) => void
+   *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. [rows]: those
+   *  picked, in the words asked. */
+  answered?: (agentId: string, requestId: string, rows: string[]) => void
   notificationRead?: (machineId: string, agentId: string, readToken: string) => void
   /** A fork the dial asked for is open: the window puts it beside its source and focuses it. */
   forked?: (machineId: string, agentId: string, sourceAgentId: string) => void
@@ -815,7 +817,7 @@ export class DaemonCableHost implements CableHost {
    *  no wait, but takes over a tap's, and the wait is then `counted` no more. A Pro's swipe onto another app's agent
    *  is the round dial's focus (CableSession) and ends none, as the round dial's swipe, though it stops a tap still
    *  opening (supersedeTap). In memory only. */
-  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void } | null = null
+  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void; inCall: <T>(run: () => T) => T } | null = null
 
   /** The person's taps, and the Pro's swipes (openAgent, supersedeTap), in turn: a source that waits before it acts asks
    *  whether its tap is still the latest (openAgent). */
@@ -846,7 +848,8 @@ export class DaemonCableHost implements CableHost {
     if (!waiting) return
     waiting.cancel()
     this.waiting = null
-    if (waiting.counted) this.openEnded(waiting.agentId, end)
+    // A window's word or another dial's tap ends it: said in the call of the dial that tapped, for its counts.
+    if (waiting.counted) waiting.inCall(() => this.openEnded(waiting.agentId, end))
   }
 
   /** Every agent on this computer, by source; null when the devices have none. Read for the machine list, and on the
@@ -1517,7 +1520,7 @@ export class DaemonCableHost implements CableHost {
   /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
   private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; line: ToastLine }> {
     const tap = {
-      machineId, agentId, counted: true,
+      machineId, agentId, counted: true, inCall: AsyncLocalStorage.snapshot(),
       // Ended through endWaiting: a swipe may have taken the wait over, and then it counts no end.
       cancel: (this.wiring.appTimer ?? unrefAfter)(HARNESS_OPEN_WAIT_MS, () => {
         this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
@@ -1658,7 +1661,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.answerReviewed(answer, () => {
       if (counted) return
       counted = true
-      this.answered(answer.agentId, answer.requestId)
+      this.answered(answer.agentId, answer.requestId, Object.values(answer.selections ?? {}).flat())
     }))
   }
 
@@ -1667,15 +1670,15 @@ export class DaemonCableHost implements CableHost {
     if (this.outside(agentId)) return true
     const answers = coreAnswer(agentId, requestId, given)
     return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
-      if (sent) this.answered(agentId, requestId)
+      if (sent) this.answered(agentId, requestId, Object.values(answers))
       return sent
     })
   }
 
   /** An answer on the dial, for the dial's usage counts, once it goes: a refused send is not an answer, and with the
    *  dial answering again it would count one answer twice (#5598). A count never changes where the answer goes. */
-  private answered(agentId: string, requestId: string): void {
-    try { this.wiring.answered?.(agentId, requestId) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
+  private answered(agentId: string, requestId: string, rows: string[]): void {
+    try { this.wiring.answered?.(agentId, requestId, rows) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
   }
 
 
@@ -2244,7 +2247,7 @@ export function cableEventFor(
  */
 export function cableQuestionFor(
   frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown; permission?: unknown } },
-): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true; permission?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
@@ -2254,7 +2257,8 @@ export function cableQuestionFor(
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
   if (dialog === undefined) return { agentId: frame.agentId, requestId, questions: dialCommandCard(frame.agentId, requestId, questions, frame.payload?.permission),
-    ...(frame.payload?.queued === true && { queued: true as const }) }
+    ...(frame.payload?.queued === true && { queued: true as const }),
+    ...(frame.payload?.permission !== undefined && { permission: true as const }) }
   return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

@@ -12,11 +12,11 @@ const send = async (value: string | undefined) => {
   return (await import('./accountUsage.js')).acceptAccountDays('account', { revision: 4, machineId: 'computer', days: [] })
 }
 
-it.each([['not set', undefined], ['false', 'false'], ['anything else', '1']])('ACCOUNT_USAGE_ON %s refuses every send before a read', async (_, value) => {
+it.each([['false', 'false'], ['anything else', '0'], ['empty', '']])('ACCOUNT_USAGE_ON %s refuses every send before a read', async (_, value) => {
   expect(await send(value)).toEqual({ accepted: false, reason: 'OFF' })
   expect(db.productUsagePreference.findUnique).not.toHaveBeenCalled()
 })
 
-it('ACCOUNT_USAGE_ON=true leaves it to the person\'s own choice', async () => {
-  expect(await send('true')).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', enabled: false, revision: 4 })
+it.each([['not set', undefined], ['true', 'true']])('ACCOUNT_USAGE_ON %s leaves it to the person\'s own choice', async (_, value) => {
+  expect(await send(value)).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', enabled: false, revision: 4 })
 })

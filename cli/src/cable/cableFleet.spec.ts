@@ -95,6 +95,25 @@ describe('the end-to-end suite\'s dial', () => {
   })
 })
 
+describe('the dial whose input is handled', () => {
+  it('is named through what its host call waits on, each dial apart, and none outside a call', async () => {
+    const f = fixture()
+    const told: Array<[string, string | undefined, string | undefined]> = []
+    f.host.stopTurn = async (agentId) => {
+      const before = f.fleet.dialNow()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      told.push([agentId, before, f.fleet.dialNow()])
+      return true
+    }
+    await f.start()
+    expect(f.fleet.dialNow()).toBeUndefined()
+    f.ports[0].say({ t: 'turn.stop', agentId: 'a' }); f.ports[1].say({ t: 'turn.stop', agentId: 'b' })
+    await vi.waitFor(() => expect(told).toHaveLength(2))
+    expect(told.sort()).toEqual([['a', 'AA:01', 'AA:01'], ['b', 'BB:02', 'BB:02']])
+    await f.fleet.stop()
+  })
+})
+
 describe('one dial failing', () => {
   it('is dropped alone after five faults, its port looked at again after a wait, while the other dial goes on', async () => {
     const f = fixture({ faults: new Set(['dial.AA:01']), dropBackoffMs: 300 })
