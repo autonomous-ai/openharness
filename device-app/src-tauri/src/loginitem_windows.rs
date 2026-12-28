@@ -56,7 +56,7 @@ pub const SYSTEM: Keys = Keys {
 #[cfg(windows)]
 pub fn register_in(keys: &Keys, exe: &Path) -> Result<bool, String> {
     let mut wrote = false;
-    register_from(status_in(keys)?, || {
+    register_from(status_in(keys).map_err(failed)?, || {
         write(keys.run, RUN_VALUE, REG_SZ, &sz(&run_data(exe))).map_err(failed)?;
         wrote = true;
         Ok(())
@@ -66,9 +66,9 @@ pub fn register_in(keys: &Keys, exe: &Path) -> Result<bool, String> {
 
 /// What Windows says now of the login item.
 #[cfg(windows)]
-pub fn status_in(keys: &Keys) -> Result<Status, String> {
-    let run = read(keys.run, RUN_VALUE).map_err(failed)?.map(|data| text(&data));
-    let approved = read(keys.approved, RUN_VALUE).map_err(failed)?;
+pub fn status_in(keys: &Keys) -> Result<Status, u32> {
+    let run = read(keys.run, RUN_VALUE)?.map(|data| text(&data));
+    let approved = read(keys.approved, RUN_VALUE)?;
     Ok(status(run.as_deref(), approved.as_deref()))
 }
 
@@ -79,7 +79,7 @@ pub fn set_in(keys: &Keys, exe: &Path, on: bool) -> Result<(), String> {
     if !on {
         return switch(&OFF);
     }
-    if status_in(keys)? == Status::RequiresApproval {
+    if status_in(keys).map_err(failed)? == Status::RequiresApproval {
         switch(&ON)?;
     }
     register_in(keys, exe).map(|_| ())
@@ -106,7 +106,8 @@ impl LoginItem for SystemLoginItem {
     }
 
     fn is_on(&self) -> Result<bool, String> {
-        status_in(&SYSTEM).map(|status| status == Status::Enabled)
+        let status = status_in(&SYSTEM).map_err(|code| format!("Login item not read (error {code})."))?;
+        Ok(status == Status::Enabled)
     }
 
     fn set(&self, on: bool) -> Result<&'static str, String> {

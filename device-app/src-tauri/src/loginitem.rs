@@ -58,15 +58,18 @@ pub fn turn_on_from(
 #[cfg(target_os = "macos")]
 fn main_app() -> (objc2::rc::Retained<objc2_service_management::SMAppService>, Status) {
     use objc2_service_management::{SMAppService, SMAppServiceStatus};
-    // SAFETY: plain ServiceManagement calls on the main app's own service, with no arguments.
-    let service = unsafe { SMAppService::mainAppService() };
-    let status = match unsafe { service.status() } {
-        SMAppServiceStatus::NotRegistered => Status::NotRegistered,
-        SMAppServiceStatus::Enabled => Status::Enabled,
-        SMAppServiceStatus::RequiresApproval => Status::RequiresApproval,
-        _ => Status::NotFound,
-    };
-    (service, status)
+    // Read at every opening of the menu, on a thread with no pool of its own.
+    objc2::rc::autoreleasepool(|_| {
+        // SAFETY: plain ServiceManagement calls on the main app's own service, with no arguments.
+        let service = unsafe { SMAppService::mainAppService() };
+        let status = match unsafe { service.status() } {
+            SMAppServiceStatus::NotRegistered => Status::NotRegistered,
+            SMAppServiceStatus::Enabled => Status::Enabled,
+            SMAppServiceStatus::RequiresApproval => Status::RequiresApproval,
+            _ => Status::NotFound,
+        };
+        (service, status)
+    })
 }
 
 /// The error code only: macOS's description may name the app's path.

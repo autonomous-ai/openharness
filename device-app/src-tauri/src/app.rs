@@ -132,6 +132,10 @@ impl App {
             login_unread: None,
         };
         let mut effects = Vec::new();
+        if !saved.login_item {
+            effects.push(Effect::RegisterLoginItem);
+        }
+        effects.push(Effect::ReadLoginItem);
         // A CLI seen once and gone now was removed on purpose: it stays Removed, never installed on its own.
         if cli_found {
             app.found(&mut effects);
@@ -139,10 +143,6 @@ impl App {
         } else if !saved.cli_seen {
             app.install(&mut effects);
         }
-        if !saved.login_item {
-            effects.push(Effect::RegisterLoginItem);
-        }
-        effects.push(Effect::ReadLoginItem);
         app.send_menu(&mut effects);
         (app, effects)
     }
@@ -333,6 +333,10 @@ impl App {
             Event::StartsAtLogin(Ok(on)) => {
                 self.login_unread = None;
                 self.state.starts_at_login = on;
+                // On is registered, by whoever: taken away after this, it is not registered again.
+                if on {
+                    self.remember(|saved| saved.login_item = true, effects);
+                }
             }
             // The row keeps what the system last said.
             Event::StartsAtLogin(Err(why)) => {

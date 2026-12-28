@@ -2363,25 +2363,25 @@ namespace E2E {
     $menu = Open-Menu
     if ($menu -eq [IntPtr]::Zero) { Miss 'Export logs: the menu opens again'; return }
     if (Choose $menu 'Export logs') { Export-Shot } else { Miss 'Export logs: the menu item' }
-    Login-Clicks
   }
 
   # The row, clicked: off, on again and off, each against the registry, and what the row shows when the menu opens next.
+  # $opened, never $menu, here or in a caller: names ignore case, and it would hide $MENU.
   function Login-Clicks {
     $value = Run-Value
     $shot = 7
     foreach ($to in @('off', 'on', 'off')) {
-      $menu = Open-Menu
-      if ($menu -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens for $to"; return }
+      $opened = Open-Menu
+      if ($opened -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens for $to"; return }
       $before = Times-Logged "login item: turned $to"
-      if (-not (Choose $menu 'Start at login')) { Miss 'Start at login: the menu item'; return }
+      if (-not (Choose $opened 'Start at login')) { Miss 'Start at login: the menu item'; return }
       if (-not (Wait-For { (Times-Logged "login item: turned $to") -eq $before + 1 })) { Fail "a click logs login item: turned $to" }
       $first = if ($to -eq 'off') { '3,' } else { '2,' }
       if (-not "$(Startup-Switch)".StartsWith($first)) { Fail "turned $to, Startup Apps' switch starts $first not $(Startup-Switch)" }
       if ((Run-Value) -cne $value) { Fail "turned $to, the Run value is as it was: $(Run-Value)" }
-      $menu = Open-Menu
-      if ($menu -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens, $to"; return }
-      Shot "$shot-login-$to" (Union ([E2E.Screens]::Bounds($menu)) (Ui-Box $script:icon)) 8
+      $opened = Open-Menu
+      if ($opened -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens, $to"; return }
+      Shot "$shot-login-$to" (Union ([E2E.Screens]::Bounds($opened)) (Ui-Box $script:icon)) 8
       [E2E.Native]::Press(0x1B)
       if (-not (Wait-For { [E2E.Screens]::Visible('#32768') -eq [IntPtr]::Zero } 10)) { Miss "Start at login: the menu closes, $to" }
       $shot++
@@ -2390,10 +2390,10 @@ namespace E2E {
     # Changed elsewhere, as Startup Apps does: the row that opens next says so.
     $lines = Times-Logged $MENU
     Set-ItemProperty -LiteralPath $approvedKey -Name $RUN_VALUE -Value ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-    $menu = Open-Menu
-    if ($menu -eq [IntPtr]::Zero) { Miss 'Start at login: the menu opens after Startup Apps'; return }
+    $opened = Open-Menu
+    if ($opened -eq [IntPtr]::Zero) { Miss 'Start at login: the menu opens after Startup Apps'; return }
     if (-not (Wait-For { (Times-Logged $MENU) -eq $lines + 1 })) { Fail 'the row follows Startup Apps when the menu opens' }
-    Shot "$shot-login-elsewhere" (Union ([E2E.Screens]::Bounds($menu)) (Ui-Box $script:icon)) 8
+    Shot "$shot-login-elsewhere" (Union ([E2E.Screens]::Bounds($opened)) (Ui-Box $script:icon)) 8
     [E2E.Native]::Press(0x1B)
     Turn-Off-Startup
     Ok "Start at login, clicked: off, on and off in Startup Apps' switch, the Run value kept, and the row follows"
@@ -2443,6 +2443,7 @@ namespace E2E {
       Set-Taskbar 1
       Tray-Shot '3-tray-light' $false
       Menu-Shots
+      Login-Clicks
     } else {
       Whole-Screen '2-tray-missing'
       Miss 'the tray icon, its menu, About and Export logs: the icon is in neither the taskbar nor the hidden icons'

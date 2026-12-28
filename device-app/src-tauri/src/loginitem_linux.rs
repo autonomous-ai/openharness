@@ -194,7 +194,7 @@ pub fn turned_on(existing: Option<&str>, exec: &str) -> String {
 
 /// The person's click on the menu's row. Off with no entry is off already.
 pub fn set(entry: &Path, appimage: Option<&Path>, launcher: &Path, on: bool) -> Result<(), String> {
-    let existing = read(entry).map_err(|error| failed(&error))?;
+    let existing = read(entry).map_err(|error| failed("set", &error))?;
     let text = if on {
         let exec = exec_line(appimage.ok_or(NOT_AN_APPIMAGE)?, launcher).ok_or(PATH_NOT_SUPPORTED)?;
         turned_on(existing.as_deref(), &exec)
@@ -202,7 +202,7 @@ pub fn set(entry: &Path, appimage: Option<&Path>, launcher: &Path, on: bool) -> 
         let Some(existing) = existing else { return Ok(()) };
         turned_off(&existing)
     };
-    write(entry, text.as_bytes()).map_err(|error| failed(&error))
+    write(entry, text.as_bytes()).map_err(|error| failed("set", &error))
 }
 
 /// The entry's text, None when there is no entry.
@@ -214,15 +214,20 @@ fn read(entry: &Path) -> io::Result<Option<String>> {
     }
 }
 
+/// What the menu's row shows.
+pub fn on_at(entry: &Path) -> Result<bool, String> {
+    read(entry).map(|existing| is_on(existing.as_deref())).map_err(|error| failed("read", &error))
+}
+
 /// Brings the entry at `entry` to what `change` says for this run's AppImage file, None outside one. Ok(true): it
 /// wrote the entry.
 pub fn apply(entry: &Path, appimage: Option<&Path>, launcher: &Path, first: bool) -> Result<bool, String> {
     let Some(appimage) = appimage else { return skipped(first, NOT_AN_APPIMAGE) };
     let Some(exec) = exec_line(appimage, launcher) else { return skipped(first, PATH_NOT_SUPPORTED) };
-    let existing = read(entry).map_err(|error| failed(&error))?;
+    let existing = read(entry).map_err(|error| failed("set", &error))?;
     match change(existing.as_deref(), &exec, first) {
         Change::Leave => Ok(false),
-        Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed(&error)),
+        Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed("set", &error)),
     }
 }
 
@@ -232,10 +237,10 @@ fn skipped(first: bool, why: &str) -> Result<bool, String> {
 }
 
 /// The error's code only, as on macOS and Windows.
-fn failed(error: &io::Error) -> String {
+fn failed(to: &str, error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(code) => format!("Login item not set (error {code})."),
-        None => format!("Login item not set ({:?}).", error.kind()),
+        Some(code) => format!("Login item not {to} (error {code})."),
+        None => format!("Login item not {to} ({:?}).", error.kind()),
     }
 }
 
@@ -251,8 +256,7 @@ impl LoginItem for SystemLoginItem {
     }
 
     fn is_on(&self) -> Result<bool, String> {
-        let Some((entry, _)) = paths() else { return Ok(false) };
-        read(&entry).map(|existing| is_on(existing.as_deref())).map_err(|error| failed(&error))
+        paths().map_or(Ok(false), |(entry, _)| on_at(&entry))
     }
 
     fn set(&self, on: bool) -> Result<&'static str, String> {
@@ -598,6 +602,7 @@ mod tests {
         // One that cannot be read is an error with its code, never an entry written over it.
         fs::remove_file(&entry).unwrap();
         fs::create_dir(&entry).unwrap();
+        assert_eq!(on_at(&entry), Err(format!("Login item not read (error {}).", libc::EISDIR)));
         for on in [true, false] {
             assert_eq!(
                 set(&entry, Some(&file), launcher, on),
