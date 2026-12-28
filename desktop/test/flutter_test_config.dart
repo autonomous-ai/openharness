@@ -6,7 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/update_harness.dart';
 
 import 'support/test_home.dart';
-import 'support/windows_test_stack.dart';
+import 'support/windows_test_stack.dart'
+    if (dart.library.js_interop) 'support/windows_test_stack_web.dart';
 
 /// Runs before every test file under `test/`.
 ///

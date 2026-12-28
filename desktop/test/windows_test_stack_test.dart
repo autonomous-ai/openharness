@@ -1,3 +1,6 @@
+@TestOn('vm')
+library;
+
 import 'dart:ffi';
 import 'dart:io';
 
