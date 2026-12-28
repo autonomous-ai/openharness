@@ -121,7 +121,7 @@ class _ChatAttachedState extends State<ChatAttached> {
         (one.key.currentContext!.findRenderObject()! as RenderBox)
             .localToGlobal(Offset.zero)
             .dx,
-        one.state.failed,
+        one.state.crossed,
       ),
   };
 
@@ -292,7 +292,7 @@ class _ChatAttachedState extends State<ChatAttached> {
             Padding(
               padding: EdgeInsets.only(
                 top: _corner,
-                right: state.failed || again
+                right: state.crossed || again
                     ? minTouchTarget - _corner
                     : AppSpace.s,
               ),
@@ -300,7 +300,8 @@ class _ChatAttachedState extends State<ChatAttached> {
                   ? _picture(context, item, state)
                   : _file(item, state),
             ),
-            if (state.failed) Positioned(top: 0, right: 0, child: _cross(item)),
+            if (state.crossed)
+              Positioned(top: 0, right: 0, child: _cross(item)),
           ],
         ),
         // Said by what it stands under too, so it is read aloud there alone.
@@ -336,7 +337,7 @@ class _ChatAttachedState extends State<ChatAttached> {
           fit: StackFit.expand,
           children: [
             Opacity(
-              opacity: state == AttachedState.there ? 1 : 0.4,
+              opacity: state.whole ? 1 : 0.4,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(AppControl.radius),
                 child: ColoredBox(
@@ -398,7 +399,7 @@ class _ChatAttachedState extends State<ChatAttached> {
           ExcludeSemantics(
             child: _FileName(
               item.name,
-              color: state == AttachedState.there
+              color: state.whole
                   ? AppPalette.textPrimary
                   : AppPalette.textSecondary,
             ),
@@ -422,7 +423,7 @@ class _ChatAttachedState extends State<ChatAttached> {
         color: AppPalette.textPrimary,
       ),
     ),
-    AttachedState.there || AttachedState.unknown => null,
+    AttachedState.there || AttachedState.unknown || AttachedState.kept => null,
   };
 
   VoidCallback? _tapOn(BoxAttachment item) => switch (widget.onTap) {
@@ -449,7 +450,7 @@ class _ChatAttachedState extends State<ChatAttached> {
       button: onTap != null && state != AttachedState.notSent,
       label: switch (state) {
         AttachedState.onItsWay => '$name. On its way',
-        AttachedState.there => name,
+        AttachedState.there || AttachedState.kept => name,
         AttachedState.notSent => '$name. Not sent, try again',
         AttachedState.unknown => "$name. May still be in the agent's prompt",
       },

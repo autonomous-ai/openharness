@@ -2464,10 +2464,26 @@ class _TerminalPageState extends State<TerminalPage>
   /// are a draft.
   void _takeSendBack() => _attachments.takeBack(this);
 
+  static const _answerFirst = "Answer the agent's question first.";
+
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
+    // What the agent's last prompt had and its new one lacks goes in again first (#6162), never into a question: its
+    // paste key would land in the dialog, so all of it stays in the box until the question is answered.
+    if (_attachments.kept.isNotEmpty && _asked) {
+      _reports()(_answerFirst);
+      // The keyboard goes, so that the question's card has its room: on the smallest phones it is a strip under it.
+      _messageBox.unfocus();
+      return false;
+    }
+    for (final item in _attachments.kept) {
+      _attachments.again(
+        item,
+        _intoPrompt(item.what, item.path, item.name, _reports()),
+      );
+    }
     // The words never go without a picture that is still on its way (#6162), nor into what came up meanwhile.
     if (_attachments.busy &&
         (!await _attachments.there(this) || _chatBlocked)) {
@@ -2692,17 +2708,23 @@ class _TerminalPageState extends State<TerminalPage>
     );
   }
 
+  bool get _asked =>
+      widget.notifier.questionFor(widget.machineId, widget.agentId) != null;
+
   /// Puts what was picked into the agent's prompt, once it is called. A terminal another app holds is taken back for it
   /// now, by the person's own pick or second try. The turn of one that waited only waits for the terminal, as after a
   /// short break. In a chat that only watches its terminal ([AppNotifier.watchingChat]) nothing is taken at the pick: the
   /// paste takes the terminal for itself alone ([_withTerminal]), and only from the page in front, as the key bar's
   /// picture does (#6210); one whose turn comes with its page away is not sent.
-  Future<UploadEnd> Function() _intoPrompt(
+  /// Null while the agent asks: a picture never goes in then, its paste key would land in the question. It is kept, and
+  /// goes in at the next Send (#6162).
+  Future<UploadEnd> Function()? _intoPrompt(
     Attached what,
     String path,
     String name,
     void Function(String message) report,
   ) {
+    if (_asked) return null;
     final TerminalPage(:notifier, :machineId, :agentId) = widget;
     if (mounted &&
         widget.isActive &&
