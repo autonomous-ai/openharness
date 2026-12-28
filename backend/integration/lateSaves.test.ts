@@ -124,6 +124,31 @@ it('an activity mark that arrives after sharing was turned off is refused', asyn
   expect(await prisma.productUsageActivity.count()).toBe(0)
 }, 60_000)
 
+it('a usage day by account that arrives after sharing was turned off is refused', async () => {
+  const prisma = await process()
+  const { acceptAccountDays } = await import('../src/lib/accountUsage.js')
+  const { setProductUsageChoice } = await import('../src/lib/productUsage.js')
+  const { id } = await prisma.user.create({ data: { externalId: 'late-days', email: 'late-days@example.com', autonomousEnv: 'prod' } })
+  await prisma.machine.create({ data: { machineId: 'late-days', userId: id, apiKey: 'late-days', managerId: 'fixture', autonomousEnv: 'prod', authMode: 'remote' } })
+  const day = new Date().toISOString().slice(0, 10)
+  await prisma.productUsagePreference.create({ data: { userId: id, enabled: true, revision: 1, accountUsageFrom: new Date(day) } })
+  const send = (n: number) => acceptAccountDays(id, { revision: 1, machineId: 'late-days', days: [{ day, system: 'macos', cli: '0.9.0', turns: n, agents: {},
+    dials: { '00aa11bb22cc33dd': { board: 'pro', firmware: '0.1.61', counts: { connected: 1, rings: n } } } }] }, new Date(), true)
+  expect(await send(1)).toMatchObject({ taken: [day] })
+  const rows = async () => [await prisma.accountUsageDay.count(), await prisma.accountUsageDial.count()]
+  expect(await rows()).toEqual([1, 1])
+  const before = [...pairs]
+  cutAt = (message) => message.includes('account_usage_dials') && message.includes('updates')
+  const late = send(2).catch(() => 'failed')
+  await vi.waitFor(() => expect(cutAt).toBeNull())
+  const hung = Promise.allSettled(reads(prisma))
+  expect(await late).toBe('failed'); await hung
+  await setProductUsageChoice(id, false)
+  await pause(5_000) // more than ten seconds after it was sent
+  await arriveLate(before)
+  expect(await rows()).toEqual([0, 0])
+}, 60_000)
+
 it.each([['harness-shares', 'permission', 'write', 'read'], ['harness-links', 'visibility', 'public', 'private']])(
   'the last choice of %s stands', async (path, field, first, last) => {
     vi.doMock('../src/lib/bus.js', () => ({ publishShareChanged: async () => 0, publishDeviceMachineListChanged: async () => 0, getAgentPresenceMany: async () => new Map() }))
