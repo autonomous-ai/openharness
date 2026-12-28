@@ -45,8 +45,10 @@ device tauri-cli-windows, build-windows (x64, arm64) ──> sign-windows (x64 o
   `app/<version>/` by hash in `harness-desktop.cat`, a second pass of the action signs it, and `Test-FileCatalog` must
   say Valid. The updater refuses a version folder without it (`desktop/lib/update/update_signature.dart`).
 - **Desktop zips are opened, signed and written again** with the entries `package-windows.ps1` writes, under the same
-  artifact names (`overwrite: true`). `upload-windows` and `check-windows-zip.py` are unchanged. The manifest's
-  sha256 is the hash of the signed bytes.
+  artifact names (`overwrite: true`), so `check-windows-zip.py` sees the shape it always has. The manifest's sha256 is
+  the hash of the signed bytes.
+- **The upload takes only the files the signing job recorded.** `sign-windows` gives each file's sha256 as its output
+  `signed`, a kept `Tim-install.exe`'s comes from `windows-installer`, and other bytes stop the upload before any file.
 - **`Tim-install.exe` is signed once and kept.** Windows gives each file a reputation of its own, so a release publishes
   the last signed one again until its program or our publisher changes. `windows-installer` first checks its sha256,
   its signature and its timestamp, and a file that does not hold stops the release. A kept file is not signed again.
