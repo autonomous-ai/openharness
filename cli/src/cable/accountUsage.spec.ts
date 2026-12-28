@@ -203,6 +203,41 @@ describe('AccountUsageFile', () => {
     expect(only()).toMatchObject({ firmware: '0.1.63', counts: { connected: 1, disconnects: 2 } })
   })
 
+  it('an update longer than its restart\'s wait is no disconnect', () => {
+    choose()
+    const { usage } = open()
+    usage.dials([PRO]); usage.dials([{ ...PRO, updating: '0.1.63' }])
+    vi.advanceTimersByTime(300_000)
+    usage.dials([PRO]); usage.dials([{ ...PRO, attached: false }]); flush()
+    expect(only().counts).toEqual({ connected: 1 })
+  })
+
+  it('an agent shown again after another account\'s turn is counted once in each', () => {
+    const { usage, who } = open()
+    for (const id of ['m-a', 'm-b', 'm-a']) { who.machineId = id; choose(id); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); flush() }
+    for (const id of ['m-a', 'm-b']) expect(accounts()[id]!.days[TODAY]!.agents).toEqual({ claude: { orca: 1 } })
+  })
+
+  it('a choice that cannot be read once stops the count and loses nothing', () => {
+    choose()
+    const { usage } = open()
+    usage.dials([PRO]); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
+    rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); mkdirSync(path(ACCOUNT_USAGE_CHOICE_FILE)); flush()
+    usage.count(ID, 'rings')
+    expect(existsSync(path())).toBe(false)
+    rmSync(path(ACCOUNT_USAGE_CHOICE_FILE), { recursive: true }); choose()
+    usage.count(ID, 'used'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); flush()
+    expect(only().counts).toEqual({ connected: 1, used: 1 })
+    expect(accounts()['m-a']!.days[TODAY]!.agents).toEqual({ claude: { orca: 1 } })
+  })
+
+  it('says whether any account is counted here', () => {
+    const { usage } = open()
+    expect(usage.chosen()).toBe(false)
+    choose('m-b'); vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
+    expect(usage.chosen()).toBe(true)
+  })
+
   it('names the dials connected now', () => {
     const { usage } = open()
     usage.dials([PRO, { ...PRO, id: 'two', attached: false }])

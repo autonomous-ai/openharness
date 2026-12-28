@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 // How the wheel's rows are composed: the local row, and the fleet's rows around it.
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -1550,6 +1551,17 @@ describe('the dial with no window: this computer\'s agents', () => {
       started(true)
       expect(await tap).toBeUndefined()
       expect(vi.mocked(w.opened!).mock.calls).toEqual([['mine', 'h1']])
+    })
+
+    // The window's word comes from the core, and a later tap from another dial: the end is still that of the tap's own dial.
+    it('a waiting tap\'s end is told in its own dial\'s call', async () => {
+      const dial = new AsyncLocalStorage<string>()
+      const ends: Array<[string | undefined, string]> = []
+      const { host } = await setup({ openEnded: (_agentId, { outcome }) => { ends.push([dial.getStore(), outcome]) } })
+      await dial.run('one', () => host.openAgent('h1'))
+      await dial.run('two', () => host.openAgent('h2'))
+      onTab(host, [])
+      expect(ends).toEqual([['one', 'failed'], ['two', 'ok']])
     })
 
     // `open -b` that fails or runs out its time after the window came: the window has the open, and a later tap's own

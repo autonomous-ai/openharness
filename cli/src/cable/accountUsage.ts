@@ -135,9 +135,9 @@ export class AccountUsageFile implements AccountCounts {
   private onDisk = false
   private readonly seen = new Map<string, SeenDial>()
   private readonly updatedAt = new Map<string, number>()
-  /** The agents counted, for one account and day. */
-  private agentsOf = ''
-  private readonly agents = new Set<string>()
+  /** The agents counted today, for each account counted today. */
+  private agentsOn = ''
+  private readonly agents = new Map<string, Set<string>>()
 
   constructor(private readonly deps: AccountUsageDeps) {}
 
@@ -160,7 +160,8 @@ export class AccountUsageFile implements AccountCounts {
     for (const [id, dial] of listed) {
       if (!dial.attached) continue
       const was = this.seen.get(id)
-      if (dial.updating !== undefined) this.updatedAt.set(id, at)
+      // Its end too: a transfer can outlast the restart's wait.
+      if (dial.updating !== undefined || was?.updating !== undefined) this.updatedAt.set(id, at)
       this.seen.set(id, dial)
       if (!was?.attached || was.fw !== dial.fw) this.count(id, 'connected')
     }
@@ -201,19 +202,20 @@ export class AccountUsageFile implements AccountCounts {
     const account = this.account()
     if (!account) return
     const day = this.today(account)
-    const of = `${this.lookedFor} ${day.day}`
-    if (of !== this.agentsOf) {
-      this.agentsOf = of
+    if (day.day !== this.agentsOn) {
+      this.agentsOn = day.day
       this.agents.clear()
     }
-    if (this.agents.has(agentId)) return
+    const counted = this.agents.get(this.lookedFor) ?? new Set<string>()
+    if (counted.has(agentId)) return
     const shown = describe()
     if (!shown) return
     const { engine, host } = shown
     const was = day.agents[engine]?.[host] ?? 0
     if (was >= DIAL_USAGE_AGENTS_MAX) return
     if (was === 0 && Object.values(day.agents).reduce((pairs, hosts) => pairs + Object.keys(hosts).length, 0) >= ACCOUNT_USAGE_PAIRS_MAX) return
-    this.agents.add(agentId);
+    counted.add(agentId)
+    this.agents.set(this.lookedFor, counted);
     (day.agents[engine] ??= {})[host] = was + 1
     this.changed()
   }
@@ -234,6 +236,13 @@ export class AccountUsageFile implements AccountCounts {
     this.cancel = undefined
     if (this.dirty) this.write()
     this.closed = true
+  }
+
+  /** Whether an account is counted here, whichever is signed in: with none, nothing is asked for a count's sake. */
+  chosen(): boolean {
+    const now = this.deps.now()
+    if (Math.abs(now - this.lookedAt) >= ACCOUNT_CHOICE_READ_MS) this.look(this.deps.machineId(), now)
+    return !this.closed && this.choice !== undefined
   }
 
   private today(account: Account): AccountUsageDay {
@@ -266,7 +275,13 @@ export class AccountUsageFile implements AccountCounts {
   private look(machineId: string, now: number): void {
     this.lookedAt = now
     this.lookedFor = machineId
-    this.choice = this.readChoice()
+    const read = this.readChoice()
+    this.choice = typeof read === 'object' ? read : undefined
+    // Not read this once, as the gateway writes it: nothing is counted, and the next count looks again.
+    if (read === 'unreadable') {
+      this.lookedAt = -Infinity
+      return
+    }
     if (!this.choice) return this.forget()
     if (this.onDisk && !existsSync(this.deps.file)) this.forget()
     this.accounts ??= this.read(now)
@@ -276,12 +291,12 @@ export class AccountUsageFile implements AccountCounts {
     this.accounts = undefined
     this.onDisk = false
     this.dirty = false
-    this.agentsOf = ''
+    this.agents.clear()
   }
 
-  private readChoice(): Choice | undefined {
+  private readChoice(): Choice | 'unreadable' | undefined {
     const text = this.text(this.deps.choiceFile, CHOICE_MAX_BYTES)
-    if (typeof text !== 'object') return undefined
+    if (typeof text !== 'object') return text === 'unreadable' ? text : undefined
     const { value } = text
     return isObject(value) && value.version === 1 && typeof value.machineId === 'string' && value.machineId && isDay(value.startDay)
       ? { machineId: value.machineId, startDay: value.startDay } : undefined
@@ -328,7 +343,7 @@ export class AccountUsageFile implements AccountCounts {
     const now = this.deps.now()
     this.look(this.deps.machineId(), now)
     const { accounts } = this
-    if (!accounts || !this.dirty) return
+    if (!accounts || !this.dirty || !this.choice) return
     for (const account of Object.values(accounts)) {
       for (const day of Object.keys(account.days)) if (!recent(day, now)) delete account.days[day]
     }

@@ -404,7 +404,8 @@ day and 512 KiB. It is kept only while `account-usage-choice.json`, which the ga
 now and its start day has come; without that file nothing is counted, kept in memory or written. The choice is read at
 most once a minute as something is counted, and at each write. To switch it off, the gateway deletes the choice first
 and the counts after it. A dial has an id made up for the account from its address and a secret kept in the file, so
-neither its address nor its serial is there. A guest's agents are not counted. No agent, email, name or hour is kept.
+neither its address nor its serial is there. A guest's agents are not counted. No agent, email, name or hour is kept. Turns are counted with or
+without a dial attached, but for agents known only from a listing that runs while one is (herdr, OpenCode).
 
 Stopping the gateway writes the collector's final, clean state synchronously before it returns
 (a temporary file and a rename, at most the 256 KiB queue), and its process stops the gateway before

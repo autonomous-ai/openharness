@@ -88,7 +88,8 @@ export class DialVerdicts {
     const known = this.foreign.get(keyOf(port))
     if (known?.dial && (!board || known.board === board)) return
     const kept = board ?? known?.board
-    this.foreign.set(keyOf(port), { at: this.now(), dial: true, ...(kept ? { board: kept } : {}) })
+    // Its first greeting stays its time: greetedAt.
+    this.foreign.set(keyOf(port), { at: known?.dial ? known.at : this.now(), dial: true, ...(kept ? { board: kept } : {}) })
     this.save()
   }
 

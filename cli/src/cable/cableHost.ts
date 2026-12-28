@@ -15,6 +15,7 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { coreAnswer, coreReviewed, dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
@@ -813,7 +814,7 @@ export class DaemonCableHost implements CableHost {
    *  no wait, but takes over a tap's, and the wait is then `counted` no more. A Pro's swipe onto another app's agent
    *  is the round dial's focus (CableSession) and ends none, as the round dial's swipe, though it stops a tap still
    *  opening (supersedeTap). In memory only. */
-  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void } | null = null
+  private waiting: { machineId: string; agentId: string; counted: boolean; cancel: () => void; inCall: <T>(run: () => T) => T } | null = null
 
   /** The person's taps, and the Pro's swipes (openAgent, supersedeTap), in turn: a source that waits before it acts asks
    *  whether its tap is still the latest (openAgent). */
@@ -844,7 +845,8 @@ export class DaemonCableHost implements CableHost {
     if (!waiting) return
     waiting.cancel()
     this.waiting = null
-    if (waiting.counted) this.openEnded(waiting.agentId, end)
+    // A window's word or another dial's tap ends it: said in the call of the dial that tapped, for its counts.
+    if (waiting.counted) waiting.inCall(() => this.openEnded(waiting.agentId, end))
   }
 
   /** Every agent on this computer, by source; null when the devices have none. Read for the machine list, and on the
@@ -1511,7 +1513,7 @@ export class DaemonCableHost implements CableHost {
   /** The tap waits from now, before Desktop is asked: a window that connects while it is still being started finds it. */
   private async startDesktop(machineId: string, agentId: string, launch: () => Promise<boolean>): Promise<void | { ok: false; line: ToastLine }> {
     const tap = {
-      machineId, agentId, counted: true,
+      machineId, agentId, counted: true, inCall: AsyncLocalStorage.snapshot(),
       // Ended through endWaiting: a swipe may have taken the wait over, and then it counts no end.
       cancel: (this.wiring.appTimer ?? unrefAfter)(HARNESS_OPEN_WAIT_MS, () => {
         this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })

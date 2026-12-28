@@ -2206,6 +2206,31 @@ describe('by account (#6375)', () => {
     expect(got().filter((n) => n.includes('answered'))).toEqual(['max answered_elsewhere_under_30s', 'pro answered_dial_under_30s'])
   })
 
+  it('a question still open as the dial comes back is no second ring, and has its answer', () => {
+    const { usage, on, got } = desk('pro')
+    usage.waitOpened('w', 'a')
+    usage.attached(false); usage.attached(true)
+    usage.waitOpened('w', 'a')
+    on('pro', () => usage.answeredOnDial('w'))
+    usage.waitEnded('w', 'answered')
+    expect(got()).toEqual(['pro answered_dial_under_30s', 'pro rings'])
+  })
+
+  it('a ring answered while its dial is away was answered elsewhere', () => {
+    const { usage, got } = desk('pro')
+    usage.waitOpened('w', 'a'); usage.waitOpened('x', 'a')
+    usage.attached(false)
+    vi.advanceTimersByTime(60_000)
+    usage.waitEnded('w', 'answered'); usage.waitEnded('x', 'gone')
+    expect(got()).toEqual(['pro answered_elsewhere_30s_to_2m', 'pro answered_none', 'pro rings', 'pro rings'])
+  })
+
+  it('a question told and never rung is no ring', () => {
+    const { usage, got } = desk('pro')
+    usage.waitOpened('w', 'a', false, false, false); usage.waitEnded('w', 'gone')
+    expect(got()).toEqual([])
+  })
+
   it('a card the limits kept quiet is no ring', () => {
     const { usage, got } = desk('pro')
     usage.waitOpened('w', 'a', true, true); usage.waitEnded('w', 'answered')
