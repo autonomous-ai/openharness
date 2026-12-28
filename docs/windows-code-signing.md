@@ -144,8 +144,8 @@ The remaining steps wait for the organisation's permission grant:
    environment loads. Set it only after the first test below passes.
 
    `WINDOWS_SIGNING_PUBLISHER`, the certificate's common name, is optional: `AUTONOMOUS INC.` when unset. It has to be
-   a repository variable too, not the environment's, because `windows-installer` reads it and has no environment. When it changes, the next
-   Desktop release makes a new `Tim-install.exe`.
+   a repository variable too, not the environment's, because `windows-installer` reads it and has no environment. When it
+   changes, the next Desktop release makes a new `Tim-install.exe`.
 
 ## First run and rollout
 

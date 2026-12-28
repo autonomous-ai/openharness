@@ -256,6 +256,19 @@ class ChoiceTests(Release):
                     self.assertKept(self.choose())
                     self.assertIn("https://cdn.autonomous.ai/harness/desktop/1.5.3/Tim-install.exe", self.asked)
 
+    def test_a_rollback_keeps_the_last_file_only_when_the_older_code_has_the_same_program(self):
+        # The older code goes out under a higher version (RELEASE.md, "Rollback"), so it never brings its old file back.
+        self.commit({"desktop/lib/main.dart": "a broken app\n"})
+        self.tag("1.5.2")
+        self.live[installer.KEY] = entry("1.5.2", built="1.5.1")
+        self.commit({"desktop/lib/main.dart": "the app\n"})
+        self.assertKept(self.choose())
+        self.commit({"installer/src/main.rs": "a broken program\n"})
+        self.tag("1.5.3")
+        self.live[installer.KEY] = entry("1.5.3", b"MZ the broken installer", built="1.5.3")
+        self.commit({"installer/src/main.rs": "the program\n"})
+        self.assertNew(self.choose(), "installer/src/main.rs")
+
     def test_an_entry_without_built_was_built_by_its_own_version(self):
         self.commit({"installer/src/main.rs": "the program of 1.5.2\n"})
         self.tag("1.5.2")
