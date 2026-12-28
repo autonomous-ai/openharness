@@ -58,8 +58,8 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     sendKey: async (id, key, allowed) => { if (allowed?.() === false) return false; t.keys.push(key); return t.sendKey(id, key) },
     onError: (_id, words) => { t.errors.push(words) },
     onDelivery: ({ deliveryId, state, reason }) => { t.deliveries.push({ deliveryId, state, ...(reason ? { reason } : {}) }) },
-    left: { look: t.look, touch: () => {}, taken: () => {}, has: (id) => left.has(id), stopped: () => false, entered: () => true, turnStarted: async () => {},
-      keep: (id, text) => { t.leftCalls.push(`keep ${id} ${text}`) }, stop: (id) => { t.leftCalls.push(`stop ${id}`); stops.set(id, {}) },
+    left: { look: t.look, touch: () => {}, has: (id) => left.has(id), stopped: () => false, entered: () => true, turnStarted: async () => {},
+      keep: (id, text, _typedInto, entered) => { t.leftCalls.push(`keep ${id} ${text}${entered === false ? ' · not entered' : ''}`) }, stop: (id) => { t.leftCalls.push(`stop ${id}`); stops.set(id, {}) },
       going: (id) => { const last = stops.get(id); return () => stops.get(id) === last },
       back: (session, texts) => { t.leftCalls.push(`back ${session.agentId} ${texts.join('+')}`) }, holds: async () => null, forget: (id) => { t.leftCalls.push(`forget ${id}`) } },
     ...over,
@@ -906,7 +906,7 @@ describe('what is being pasted when Harness stops', () => {
     if (stop) void t.controller.cancel('a1')
     await pass(100)
     await late(t)
-    expect(t.leftCalls).toContain('keep a1 go on')
+    expect(t.leftCalls).toContain('keep a1 go on · not entered')
     if (!id) expect(receipts.map(([outcome]) => outcome)).toEqual([stop ? 'cancelled' : 'withheld'])
   })
 

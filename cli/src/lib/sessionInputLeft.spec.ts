@@ -31,7 +31,7 @@ function setup(over: Partial<SessionInputDeps> = {}) {
     readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
     moveGate: { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate'],
     inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
-    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, touch: () => {}, taken: () => {}, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, holds: async () => null, going: () => { const before = stopped; return () => stopped === before }, stopped: () => stopped, forget: t.forget },
+    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, touch: () => {}, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, holds: async () => null, going: () => { const before = stopped; return () => stopped === before }, stopped: () => stopped, forget: t.forget },
     ...over,
   })
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }

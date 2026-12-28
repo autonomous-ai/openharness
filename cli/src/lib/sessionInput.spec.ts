@@ -58,7 +58,7 @@ const workingLater = () => {
 /** A box Harness left nothing in, which tells a message sent before a Stop from one sent after, as core/leftInBox.ts does. */
 const nothingLeft = (): NonNullable<SessionInputDeps['left']> => {
   let stops = 0
-  return { look: async () => ({ end: 'gone' }), touch: () => {}, taken: () => {}, has: () => false, keep: () => {}, back: () => {}, holds: async () => null, turnStarted: async () => {},
+  return { look: async () => ({ end: 'gone' }), touch: () => {}, has: () => false, keep: () => {}, back: () => {}, holds: async () => null, turnStarted: async () => {},
     stopped: () => false, entered: () => false, forget: () => {}, stop: () => { stops++ }, going: () => { const before = stops; return () => stops === before } }
 }
 
@@ -6390,7 +6390,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         validateRuntime: async () => true, beforeTeamWrite: async () => null, inject: async (_id, text) => { typed.push(text); return true }, injectTeam: () => t.write(), onError: vi.fn(),
         onDelivery: ({ deliveryId, state, reason }) => { events.push([deliveryId, state, reason].filter(Boolean).join(' ')) },
         sendKey: async (_id, key) => { const done = await t.key(); told.push(key); return done },
-        left: { look: () => t.look(), holds: (_id, texts) => { asked.push(Date.now()); return t.holds(texts) }, touch: () => {}, taken: () => {}, has: () => t.kept, keep: () => {}, stop: (id) => { box.stop(id); told.push('stop') }, going: box.going,
+        left: { look: () => t.look(), holds: (_id, texts) => { asked.push(Date.now()); return t.holds(texts) }, touch: () => {}, has: () => t.kept, keep: () => {}, stop: (id) => { box.stop(id); told.push('stop') }, going: box.going,
           back: (_session, texts) => { told.push(texts) }, turnStarted: async () => {}, stopped: () => t.kept && told.includes('stop'), entered: () => false, forget: () => {} } }))
       controller.setTurnOpen('s1', true)
       const tick = (ms = 300) => vi.advanceTimersByTimeAsync(ms)
@@ -7620,7 +7620,7 @@ describe('a message the app gave an id', () => {
   describe('why a message waits is said once per reason, and never after its ending', () => {
     it('typed, its Enter waiting', async () => {
       const look = vi.fn<() => Promise<LeftEnd>>(async () => ({ end: 'waits', reason: LEFT_IN_BOX }))
-      const t = setup('claude', { left: { look, touch: () => {}, taken: () => {}, has: () => true, keep: vi.fn(), stop: vi.fn(), back: vi.fn(), holds: async () => null, going: () => () => true, turnStarted: async () => {}, stopped: () => false,
+      const t = setup('claude', { left: { look, touch: () => {}, has: () => true, keep: vi.fn(), stop: vi.fn(), back: vi.fn(), holds: async () => null, going: () => () => true, turnStarted: async () => {}, stopped: () => false,
         entered: () => false, forget: vi.fn() } })
       t.inject.mockResolvedValueOnce(terminalEnterWithheld('permission_open'))
       t.send()
@@ -8389,7 +8389,7 @@ describe('a message the app gave an id', () => {
       ['a plugin\'s, with words after it', 'codex', '/my-plugin:check_all the build', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
     ])('whose Enter went in is sent, and counted as before; no other word is said, and it is not kept as left in the box: %s', async (_how, engine, content, over, counted) => {
       const onError = vi.fn(), keep = vi.fn()
-      const left = { look: vi.fn(), touch: () => {}, taken: () => {}, has: () => false, keep, stop: vi.fn(), back: vi.fn(), holds: async () => null, going: () => () => true, turnStarted: async () => {}, stopped: () => false, entered: () => false, forget: vi.fn() }
+      const left = { look: vi.fn(), touch: () => {}, has: () => false, keep, stop: vi.fn(), back: vi.fn(), holds: async () => null, going: () => () => true, turnStarted: async () => {}, stopped: () => false, entered: () => false, forget: vi.fn() }
       expect(await run(engine, content, { ...over, onError, left })).toEqual([['sent'], counted])
       expect(onError).not.toHaveBeenCalled()
       expect(keep).not.toHaveBeenCalled()

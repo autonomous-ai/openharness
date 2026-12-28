@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
-import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNKNOWN, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS, type MessageReceipt, type StopSource } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNKNOWN, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS, STOPPED_FIRST, type MessageReceipt, type StopSource } from '../lib/sessionInput.js'
 import { messageBehindText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, partBehindText, picturesLeftText, wordsBehindText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
@@ -930,10 +930,10 @@ it('keeps nothing for an engine whose box is not read', () => {
 })
 
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
-const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a = agent(engine)) => {
+const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a: ReturnType<typeof agent> = agent(engine), deliveries: object = {}) => {
   const said: string[] = [], events: string[] = [], outcomes: Array<{ messageId: string; state: string; message?: string }> = []
   const { input, deviceInput, messageRequest } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
-    byAgent: () => a.t.session, markWordsInBox: a.deps.mark, drain: (sessionId: string) => a.t.drain(sessionId), deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
+    byAgent: () => a.t.session, markWordsInBox: a.deps.mark, drain: (sessionId: string) => a.t.drain(sessionId), deliveries: { settled: () => {}, canWrite: () => true, ...deliveries }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
     device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
     clients: { send: (f: { type: string; payload: never }) => { f.type === 'message_outcome' ? outcomes.push(f.payload) : said.push((f.payload as { message: string }).message) }, sendCommander: () => {} },
   } as unknown as InputDeps)
@@ -948,6 +948,75 @@ const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a = agent(engine)) 
   return { ...a, input, deviceInput, messageRequest, said, events, outcomes, ask }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+// Real screens, their box holding what is sent again (#6394).
+describe('words an earlier daemon left in the box, on a screen that says more', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const shown = (engine: 'claude' | 'codex', box: string, screen: string) => {
+    const r = build(engine)
+    Object.assign(r.t, { box, dialog: screen })
+    return r
+  }
+  const end = (r: ReturnType<typeof build>) => { r.input.forget('a1'); r.deviceInput.forget('a1') }
+  const claude = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}`, import.meta.url), 'utf8')
+
+  // An Enter there ends the wait and runs on the limited account (#5661).
+  it.each(['a teammate', 'a delivery', 'the dial'])('Claude Code waits for a limit\'s reset: no Enter for %s', async (from) => {
+    const words = 'fix the login page', limit = claude('limit-wait-2.1.354-80x24.txt'), at = limit.lastIndexOf('❯')
+    const r = shown('claude', words, `${limit.slice(0, at)}❯ ${words}${limit.slice(at + 1).replace(/^[^\n]*/, '')}`)
+    if (from === 'the dial') r.deviceInput.submit('a1', words, 'd1')
+    else r.input.submit('a1', words, from === 'a teammate' ? 'team:msg:1:1' : 'd9')
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: words, keys: [], sent: [] })
+    end(r)
+  })
+
+  it.each([true, false])('a message its box is too short to show whole: nothing is typed behind it (an app that marks its puts: %s)', async (marksPuts) => {
+    const unit = 'Please review the retry change in the uploader, then run the tests for the queue and tell me which ones fail; kiểm tra lại giúp em phần thử lại → rồi báo kết quả. '
+    const words = `${unit.repeat(12)}Please review the retry change in`, r = shown('claude', words, claude('capped-draft-2.1.339-100x27.txt'))
+    // A look that fails says no more of it.
+    const { captureSized } = r.deps.terminal
+    let looks = 0
+    r.deps.terminal.captureSized = async () => (looks++ ? captureSized() : null)
+    const told = await build('claude', r).ask(words, marksPuts)
+    await pass(5_000)
+    expect(looks).toBeGreaterThan(1)
+    expect(r.t).toMatchObject({ box: words, sent: [], keys: [] })
+    expect(told.told()).toEqual([['waiting', wordsBehindText('claude')]])
+    end(r)
+  })
+
+  it.each(['draft-permission', 'draft-question', 'draft-plan', 'draft-mcp-form'])('Claude Code\'s %s drawn over the box that holds the message: no Enter, nothing typed', async (name) => {
+    for (const marksPuts of [true, false]) {
+      const words = 'half a made-up sentence', r = shown('claude', words, claude(`${name}-2.1.358-80x24.txt`))
+      await r.ask(words, marksPuts)
+      await pass(10_000)
+      expect(r.t).toMatchObject({ box: words, sent: [], keys: [] })
+      end(r)
+    }
+  })
+
+  // Its pictures are sent as paths, and the box shows marks: which ones, nothing says.
+  it.each(['claude', 'codex'] as const)('%s, a message with a picture, its mark and words in the box: nothing is typed behind them', async (engine) => {
+    const r = agent(engine), pictures = { files: ['/kept/a.png'], words: 'look at it' }
+    r.t.box = '[Image #1]look at it'
+    expect(await r.write('a1', '[Image #]look at it', undefined, undefined, { goes: () => true, at: () => {}, pictures })).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNKNOWN })
+    expect(r.t).toMatchObject({ box: '[Image #1]look at it', keys: [] })
+  })
+
+  // Codex draws a draft that starts with a number as it does a picker's row, and the last message over it as a box.
+  it.each(['a teammate', 'an app', 'an older app'])('Codex, a draft that starts with a number under the same message sent before: no Enter for %s', async (from) => {
+    const shade = '\u001b[38;2;245;245;245m\u001b[48;2;51;51;51m', blank = `${shade}${' '.repeat(40)}`, draft = '1. my own list'
+    const r = shown('codex', draft, ['', blank, `\u001b[1;2m› \u001b[0m${shade}go on`, blank, '\u001b[39m\u001b[49m',
+      blank, `\u001b[1m›\u001b[0m${shade} ${draft}`, blank, '\u001b[39m\u001b[49m  stub-model default · ~/work'].join('\n'))
+    if (from === 'a teammate') r.input.submit('a1', 'go on', 'team:msg:1:1')
+    else await r.ask('go on', from === 'an app')
+    await pass(10_000)
+    expect(r.t).toMatchObject({ box: draft, sent: [], keys: [] })
+    end(r)
+  })
+})
 
 // A daemon that goes between a message's paste and its Enter leaves it in the box: killed, with nothing said of it on the row;
 // stopped, with the row's mark. Sent again, it waited behind its own words for ever, or went in twice in one message.
@@ -1198,7 +1267,7 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
     const r = agent(engine)
     r.t.box = WORDS
     r.t.leased = () => { if (what === 'process') r.t.session.processIdentity = { ...r.t.session.processIdentity!, pid: 2, startMarker: 'two' }; else r.t.session.sessionId = 's2' }
-    expect(await written(r.write('a1', WORDS))).toMatchObject({ dispatch: 'not_started', reason: LEFT_IN_BOX })
+    expect(await written(r.write('a1', WORDS))).toMatchObject({ dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED })
     expect(r.t).toMatchObject({ box: WORDS, keys: [] })
   })
 
@@ -1307,6 +1376,78 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
     r.t.box = WORDS
     r.t.leased = () => { r.left.end() }
     await written(r.write('a1', WORDS))
+    expect(r.t.keys).toEqual([])
+  })
+
+  // As for any message: asked again for three minutes, then answered, and nothing waits behind it for good.
+  it('the pane\'s lease refused for longer than a message waits: it ends, told, and the person\'s next is typed', async () => {
+    const r = left()
+    r.t.enterLease = false
+    r.t.lease = false
+    r.input.submit('a1', WORDS, 'd9')
+    await pass(400_000)
+    expect(r.events).toEqual(['d9 queued', 'd9 rejected'])
+    expect(r.t).toMatchObject({ box: WORDS, keys: [] })
+    expect(r.t.session.wordsInBox).toBeUndefined()
+    Object.assign(r.t, { enterLease: true, lease: true })
+    await r.ask(WORDS, true)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [WORDS], keys: ['Enter'] })
+    end(r)
+  })
+
+  it('the terminal refuses the key: it was not pressed, and the next one sends them', async () => {
+    const a = agent(engine), { keyTerminalAction } = a.deps.terminal
+    a.t.box = WORDS
+    let refused = 0
+    a.deps.terminal.keyTerminalAction = async (...args) => (refused++ ? keyTerminalAction(...args) : { state: 'failed', dispatch: 'rejected', reason: 'no' } as never)
+    expect(await written(a.write('a1', WORDS))).toMatchObject({ dispatch: 'rejected' })
+    expect(a.t.session.wordsInBox).toBeUndefined()
+    await written(a.write('a1', WORDS))
+    expect(a.t).toMatchObject({ sent: [WORDS], keys: ['Enter'] })
+  })
+
+  // The mark says that an Enter was pressed on words that may be there still: another turn says nothing of them, their box does.
+  it('another turn begins as the key waits, and the words stay: the row says so, and the next daemon presses none', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    r.t.leased = () => { r.t.deaf = true; void r.left.turnStarted('a1', 'another, queued before') }
+    await written(r.write('a1', WORDS))
+    expect(r.t.session.wordsInBox).toMatchObject({ entered: true })
+    r.t.leased = undefined
+    await written(messageWriter(r.deps as never, new LeftInBox(r.deps as never))('a1', WORDS))
+    expect(r.t).toMatchObject({ box: WORDS, keys: ['Enter'] })
+  })
+  it('taken into a running turn, with no turn after it: the row says nothing of them, nor the next daemon of a draft', async () => {
+    const r = agent(engine)
+    Object.assign(r.t, { box: WORDS, working: true })
+    await written(r.write('a1', WORDS))
+    expect(r.t).toMatchObject({ box: '', queue: [WORDS] })
+    expect(r.t.session.wordsInBox).toBeUndefined()
+  })
+
+  it('a message its mailbox took back meanwhile: no Enter', async () => {
+    const a = agent(engine)
+    a.t.box = WORDS
+    const r = build(engine, a, { canWrite: () => false })
+    send(r)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: WORDS, keys: [] })
+    end(r)
+  })
+  it('its sender ends it between the look and the key: no Enter, and its step is told as an Enter\'s', async () => {
+    for (const goes of [true, false]) {
+      const r = agent(engine), steps: string[] = []
+      r.t.box = WORDS
+      await written(r.write('a1', WORDS, undefined, undefined, { goes: () => goes, at: (step) => { steps.push(step) } }))
+      expect([r.t.keys, steps]).toEqual(goes ? [['Enter'], ['entering']] : [[], []])
+    }
+  })
+  it('a Stop as the key waits: not started, for that Stop', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    r.t.leased = () => { r.left.stop('a1') }
+    expect(await written(r.write('a1', WORDS))).toMatchObject({ dispatch: 'not_started', reason: STOPPED_FIRST })
     expect(r.t.keys).toEqual([])
   })
 
