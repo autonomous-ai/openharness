@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 
 import { heardClip } from './__fixtures__/heardClip.js'
+import { spoken } from './__fixtures__/voiceClips.js'
 import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost } from './cableHost.js'
 import type { MachineFleet } from './machineFleet.js'
@@ -2943,7 +2944,7 @@ describe('cable session', () => {
     })
   })
 
-  it('logs one line per voice turn: agent, command, language, rate, level, the gate, voice, floor, gain, whether it was sent and transcript length, never the words', async () => {
+  it('logs one line per voice turn: agent, command, language, rate, level, the gate, speech, voice, floor, gain, whether it was sent and transcript length, never the words', async () => {
     const lines: string[] = []
     let answer = 'fix the login screen'
     const host = makeHost({ log: (line) => lines.push(line), transcribe: async () => transcription(answer) })
@@ -2959,7 +2960,7 @@ describe('cable session', () => {
       port.pcm(loud.subarray(0, 6_400)); port.pcm(loud.subarray(6_400))
       port.say({ t: 'voice.end', uploadId: 'loud' })
       await vi.waitFor(() => expect(host.sendTurn).toHaveBeenCalled())
-      expect(lines).toContain('cable: voice turn agent=a2 cmd=goal lang=vi sr=16000 peak=32767 rms=1530 clip=1.25 heard=1 voice=2113 floor=1059 gain=0 sent=1 transcript=20')
+      expect(lines).toContain('cable: voice turn agent=a2 cmd=goal lang=vi sr=16000 peak=32767 rms=1530 clip=1.25 heard=1 speech=1 voice=2113 floor=1059 gain=0 sent=1 transcript=20')
 
       // The failure Diego saw: silence in, nothing out. The line is what tells the two apart on his dial. A second, so it
       // is sent and the transcriber answers it: a shorter one the gate heard nothing in is not sent (sent=0, below).
@@ -2968,13 +2969,13 @@ describe('cable session', () => {
       for (let at = 0; at < 32_000; at += 8_000) port.pcm(Buffer.alloc(8_000))
       port.say({ t: 'voice.end', uploadId: 'quiet' })
       await vi.waitFor(() => expect(port.sent).toContainEqual(expect.objectContaining({ t: 'voice.error', uploadId: 'quiet' })))
-      expect(lines).toContain('cable: voice turn agent=none cmd=none lang=en sr=16000 peak=0 rms=0 clip=0 heard=0 voice=0 floor=0 gain=0 sent=1 transcript=0')
+      expect(lines).toContain('cable: voice turn agent=none cmd=none lang=en sr=16000 peak=0 rms=0 clip=0 heard=0 speech=0 voice=0 floor=0 gain=0 sent=1 transcript=0')
       expect(lines.filter((l) => l.startsWith('cable: voice turn '))).toHaveLength(2)
       expect(lines.join('\n')).not.toContain('login')
     } finally { await session.stop() }
   })
 
-  it('sends no recording under a second the gate heard no speech in, and answers it as an empty transcript', async () => {
+  it('sends no recording under a second with no speech in it, and answers it as an empty transcript', async () => {
     const lines: string[] = []
     const transcribe = vi.fn(async () => transcription('thank you'))
     const voiceEnded = vi.fn()
@@ -3029,7 +3030,7 @@ describe('cable session', () => {
     }
     /** One recording to a1, answered in turn by `answers` (then nothing), each offering a fallback when `offered`: what
      *  the dial was told, what the transcriber was handed, and what it was asked. */
-    async function speak(answers: string[], pcm = quietVoice(), offered = false) {
+    async function speak(answers: string[], pcm: Buffer = quietVoice(), offered = false) {
       const lines: string[] = []
       const handed: Buffer[] = []
       const asked: unknown[] = []
@@ -3037,7 +3038,7 @@ describe('cable session', () => {
         handed.push(Buffer.from(audio)); asked.push(options)
         return transcription(answers.shift() ?? '', offered)
       })
-      const host = makeHost({ log: (line) => lines.push(line), transcribe })
+      const host = makeHost({ log: (line) => lines.push(line), transcribe, voiceEnded: vi.fn() })
       const { session, port } = await connect(host)
       onTestFinished(() => session.stop())
       port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
@@ -3086,6 +3087,36 @@ describe('cable session', () => {
       expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
       expect(transcribe).toHaveBeenCalledOnce()
       expect(lines.filter((l) => l.startsWith('cable: voice retry'))).toEqual([])
+    })
+
+    // #6372: words said with pauses never run 320 ms unbroken, so the gate hears none of them.
+    describe('speech the gate misses', () => {
+      const paused = (rms: number) => spoken('a sentence with pauses', { rms, room: 110 })
+
+      it('with a fallback offered, is transcribed once more, and its words go to the agent once', async () => {
+        const { told, host, transcribe, handed, asked, pcm, lines } = await speak(['', 'xin chào'], paused(1000), true)
+        expect(lines.find((l) => l.startsWith('cable: voice turn'))).toContain(' heard=0 speech=1 ')
+        expect(transcribe).toHaveBeenCalledTimes(2)
+        expect(asked[1]).toEqual({ fallback: true })
+        expect(handed[1]!.equals(pcm)).toBe(true)
+        expect(told).toEqual([expect.objectContaining({ t: 'voice.transcript', text: 'xin chào', agentId: 'a1' })])
+        expect(vi.mocked(host.sendTurn).mock.calls).toEqual([['a1', 'xin chào', undefined, TELL]])
+      })
+
+      it('says "Didn\'t catch that" once when the second has no words either, counted as the gate heard it', async () => {
+        const { told, host, transcribe } = await speak(['', ''], paused(1000), true)
+        expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+        expect(transcribe).toHaveBeenCalledTimes(2)
+        expect(host.sendTurn).not.toHaveBeenCalled()
+        expect(vi.mocked(host.voiceEnded!).mock.calls).toEqual([[{ outcome: 'failed', code: 'no_speech', agentId: 'a1' }]])
+      })
+
+      it('is not sent again when it went up as it came with no fallback offered: it would be the same request', async () => {
+        const { told, transcribe, lines } = await speak(['', 'xin chào'], paused(3300))
+        expect(lines.find((l) => l.startsWith('cable: voice turn'))).toMatch(/ heard=0 speech=1 .* gain=0 /)
+        expect(told).toEqual([{ t: 'voice.error', message: "Didn't catch that", uploadId: 'reply' }])
+        expect(transcribe).toHaveBeenCalledTimes(1)
+      })
     })
 
     it('says "Didn\'t catch that" once when the second has no words either', async () => {
