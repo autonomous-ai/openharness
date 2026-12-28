@@ -1051,6 +1051,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   async function switchAgent({ agentId, stop, action, to, mayEnd = 0, menu = [] }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(agentId) || !isCount(mayEnd)) return INVALID
     if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
+    if (action === 'close') return switcher.closeLeft(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (action === 'now') {
       if (running.get(agentId)?.guest) return { error: 'NOT_YOURS' }
       return await switcher.hurry(agentId, mayEnd) === 'ok' ? { ok: true } : { error: 'NOT_FOUND' }

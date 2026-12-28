@@ -931,7 +931,7 @@ class AccountsController extends ChangeNotifier {
     final stop = state.stop;
     final answer = await _switch(id, {
       ...switch (tap) {
-        SwitchTap.cancel => const {'action': 'cancel'},
+        SwitchTap.cancel || SwitchTap.close => {'action': tap.name},
         // The commands its button named as it was pressed: where more run by then, nothing stops, and it says the new count.
         SwitchTap.now => {'action': 'now', 'mayEnd': mayEnd ?? state.mayEnd},
         SwitchTap.go when stop == null => {'to': to ?? state.to},
@@ -1044,9 +1044,9 @@ class AccountsController extends ChangeNotifier {
           ?..held = _goesOn(error, action)
           ..isOver =
               error == 'STALE_STOP' ||
-              // A line that was only to be read: its Harness is from before #6380 and keeps the row.
-              error == 'NOT_FOUND' &&
-                  agent.state.show == AgentAccountShow.moved;
+              // Gone there already, or its Harness is from before #6380: it was only to be read.
+              action == 'close' &&
+                  (error == 'NOT_FOUND' || error == 'INVALID_REQUEST');
         _changed();
       }
       // Another account is offered by now: the agent's own frame says which.

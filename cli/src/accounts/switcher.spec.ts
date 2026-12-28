@@ -4142,9 +4142,11 @@ describe('Now: a switch that waits for a turn stops it', () => {
     changed = []
     expect([switcher.closeLeft('agent-1'), switcher.state('agent-1')?.why, changed]).toEqual([false, 'lab_refused', []])
     does(WORKING)
-    take(pick({ to: account('default') }))
+    const next = take(pick({ to: account('default') }))
     await waits()
     expect([switcher.closeLeft('agent-1'), switcher.waits('agent-1')]).toEqual([false, 'turn'])
+    expect(switcher.cancel('agent-1')).toBe(true)
+    await next.ended
   })
 
   it('keeps its row through the end of the turn it stopped, and takes it off at the next', async () => {

@@ -196,10 +196,7 @@ class _AccountNoteState extends State<AccountNote> {
       ],
       // A command that didn't stop: it is only to be read.
       AgentAccountShow.moved when state.why == null => [
-        tap(
-          kCloseLine,
-          state.stop == null ? SwitchTap.cancel : SwitchTap.dismiss,
-        ),
+        tap(kCloseLine, SwitchTap.close),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {

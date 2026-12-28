@@ -929,7 +929,10 @@ class AccountsController extends ChangeNotifier {
     notifyListeners();
     final answer = await _ask(machineId, 'accounts_switch', {
       'agentId': agentId,
-      if (stop != null && tap != SwitchTap.cancel && tap != SwitchTap.now)
+      if (stop != null &&
+          tap != SwitchTap.cancel &&
+          tap != SwitchTap.now &&
+          tap != SwitchTap.close)
         'stop': stop,
       // At no limit a switch names its account alone.
       if (stop != null || goesTo == null)
@@ -949,8 +952,9 @@ class AccountsController extends ChangeNotifier {
       ..held = _goesOn(error, tap)
       ..isOver =
           error == 'STALE_STOP' ||
-          // A line that was only to be read: its Harness is from before #6380 and keeps the row.
-          error == 'NOT_FOUND' && state.show == AgentAccountShow.moved;
+          // Gone there already, or its Harness is from before #6380: it was only to be read.
+          tap == SwitchTap.close &&
+              (error == 'NOT_FOUND' || error == 'INVALID_REQUEST');
     // Another account is offered by now: the agent's own frame says which.
     if (!agent.held && error != 'STALE_STOP' && error != 'STALE_OFFER') {
       final refused = error == 'REFUSED'
