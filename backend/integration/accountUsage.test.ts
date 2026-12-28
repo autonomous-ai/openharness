@@ -334,6 +334,31 @@ it('the daily pass removes what a crash left behind, in small steps, and nobody 
   expect(await left()).toEqual([3, 1])
 })
 
+it('trims one account by its own index, however many others there are', async () => {
+  const row = (userId: string, i: number) => ({ userId, dayUtc: date(i % 60), computer: `c${i}`, system: 'macos', cli: '0.9.0', turns: 0, dials: {}, agents: {}, expiresAt: new Date('2099-01-01') })
+  const record = (userId: string, i: number) => ({ userId, dial: i.toString(16).padStart(16, '0'), board: 'pro', firstDay: date(1), lastDay: date(1), earlier: false, expiresAt: new Date('2099-01-01') })
+  // The account's own are the oldest: a sort by _id finds its first ones at once, and then walks everybody's.
+  for (const [who, from, n] of [['mine', 0, 400], ['others', 0, 5_000]] as const) {
+    const user = (i: number) => who === 'mine' ? 'mine' : `other-${i % 500}`
+    await prisma.accountUsageDay.createMany({ data: Array.from({ length: n }, (_, i) => row(user(i), from + i)) })
+    await prisma.accountUsageDial.createMany({ data: Array.from({ length: n }, (_, i) => record(user(i), from + i)) })
+  }
+  const { trimAccountUsage } = await import('../src/lib/accountUsageRows.js')
+  const entries = await profiled(prisma, () => trimAccountUsage('mine', { days: 30, dials: 30 }))
+  for (const collection of ['account_usage_days', 'account_usage_dials']) {
+    const found = plan(reads(entries, collection, ['userId'], ['_id']))
+    expect(found.length, collection).toBeGreaterThan(0)
+    for (const entry of found) {
+      expect(entry.plan, JSON.stringify(entry)).toMatch(/^IXSCAN \{ userId/)
+      expect(entry.docsExamined ?? 0, JSON.stringify(entry)).toBeLessThanOrEqual(400)
+    }
+  }
+  // The first made stay.
+  expect((await prisma.accountUsageDay.findMany({ where: { userId: 'mine' } })).map(({ computer }) => Number(computer.slice(1))).sort((a, b) => a - b)).toEqual(Array.from({ length: 30 }, (_, i) => i))
+  expect((await prisma.accountUsageDial.findMany({ where: { userId: 'mine' } })).map(({ dial }) => parseInt(dial, 16)).sort((a, b) => a - b)).toEqual(Array.from({ length: 30 }, (_, i) => i))
+  expect(await left()).toEqual([5_030, 5_030])
+})
+
 it('uses an index for every read and write', async () => {
   for (let i = 0; i < 30; i++) await send(await account(5), [aDay(0), aDay(1)])
   const who = await account(5)

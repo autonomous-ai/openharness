@@ -78,13 +78,14 @@ const withPair = (engine: string, app: string, n: number) => ({ $set: { agents: 
 /** Holds an account to [most] rows and [most] records after a write that may have passed them: the first made stay, whichever send
  *  asks, so the last of several at once leaves no more. */
 export async function trimAccountUsage(userId: string, most: { days?: number; dials?: number }): Promise<void> {
-  const past = { where: { userId }, orderBy: { id: 'asc' as const }, select: { id: true } }
+  // Read whole by the account's index and sorted here: sorted by _id there, the database may walk every account's.
+  const past = (rows: Array<{ id: string }>, kept: number) => rows.map(({ id }) => id).sort().slice(kept)
   if (most.days !== undefined) {
-    const ids = (await prisma.accountUsageDay.findMany({ ...past, skip: most.days })).map(({ id }) => id)
+    const ids = past(await prisma.accountUsageDay.findMany({ where: { userId }, orderBy: [{ userId: 'asc' }, { dayUtc: 'asc' }], select: { id: true } }), most.days)
     if (ids.length) await prisma.accountUsageDay.deleteMany({ where: { userId, id: { in: ids } } })
   }
   if (most.dials !== undefined) {
-    const ids = (await prisma.accountUsageDial.findMany({ ...past, skip: most.dials })).map(({ id }) => id)
+    const ids = past(await prisma.accountUsageDial.findMany({ where: { userId }, orderBy: [{ userId: 'asc' }, { dial: 'asc' }], select: { id: true } }), most.dials)
     if (ids.length) await prisma.accountUsageDial.deleteMany({ where: { userId, id: { in: ids } } })
   }
 }
