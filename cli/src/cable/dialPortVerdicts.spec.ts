@@ -135,6 +135,15 @@ describe('verdicts on USB boards', () => {
     // A round dial (no board) is a dial, not a P4 board.
     verdicts.markDial(board('1', 'RD:01'))
     expect(verdicts.isP4(board('1', 'RD:01'))).toBeUndefined()
+    expect(verdicts.greetedAt('rd:01')).toEqual(expect.any(Number))
+    expect(verdicts.greetedAt('no:one')).toBeUndefined()
+    // Its first greeting, whatever it says of its board later.
+    let now = 1_000
+    const timed = new DialVerdicts(undefined, () => now)
+    timed.markDial(board('1', 'RD:02'))
+    now = 2_000
+    timed.markDial(board('1', 'RD:02'), 'pro')
+    expect(timed.greetedAt('RD:02')).toBe(1_000)
     // A board some other firmware names is a dial, not a P4 board.
     verdicts.markDial(board('1', 'CC:03'), 'Pro')
     expect(verdicts.isP4(board('1', 'CC:03'))).toBeUndefined()
