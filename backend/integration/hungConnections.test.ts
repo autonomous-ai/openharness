@@ -45,12 +45,16 @@ async function way() {
 const LIMITS: RenewLimits = { queries: 5, hungMs: 4_000, floorMs: 60_000, laterFloorMs: null, checkMs: 250 }
 async function client(limits = LIMITS, pool = 20) {
   const net = await way(), made = vi.fn()
-  const db = renewingClient('test', (send) => { made(); return new PrismaClient({ datasources: { db: { url: `${net.url}&maxPoolSize=${pool}` } } })
-    .$extends({ query: { $allOperations: ({ args, query }) => send(() => query(args)) } }) as unknown as PrismaClient }, limits)
-  // The first query starts the engine and connects, which a busy computer may take long over.
+  let newest!: PrismaClient
+  const db = renewingClient('test', (send) => { made(); newest = new PrismaClient({ datasources: { db: { url: `${net.url}&maxPoolSize=${pool}` } } })
+    return newest.$extends({ query: { $allOperations: ({ args, query }) => send(() => query(args)) } }) as unknown as PrismaClient }, limits)
+  /** The client in use now has started its engine and connected. A busy computer may take longer over that than these short
+   *  limits, so it is asked past `send`: a query that counts would be called hung. */
+  const started = () => newest.$runCommandRaw({ ping: 1 })
+  await started()
   await db.$runCommandRaw({ create: 'users' })
   ends.push(startRenewing())
-  return { net, made, db }
+  return { net, made, db, started }
 }
 /** Reads of `ms` each, enough at once to use every connection of the pool. */
 const reads = (db: PrismaClient, n: number, ms: number) => Array.from({ length: n }, () => db.user.findRaw({ filter: { $where: `sleep(${ms}) || true` } }))
@@ -58,18 +62,19 @@ const person = (db: PrismaClient, name: string) => db.user.create({ data: { exte
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 it.concurrent('requests are answered again after every connection went silent, and the ones that hung fail', async () => {
-  const { net, db, made } = await client()
+  const { net, db, made, started } = await client()
   await person(db, 'all')
   await Promise.all(reads(db, 60, 100))
   net.silence()
   const hung = Promise.allSettled(reads(db, 30, 1))
   await vi.waitFor(() => expect(made).toHaveBeenCalledTimes(2), { timeout: 15_000 })
+  await started()
   expect(await db.user.count()).toBe(1)
   expect((await hung).filter(({ status }) => status === 'rejected').length).toBeGreaterThanOrEqual(LIMITS.queries)
 }, 40_000)
 
 it.concurrent('and when only some of them did, while queries on the others are still answered', async () => {
-  const { net, db, made } = await client()
+  const { net, db, made, started } = await client()
   await person(db, 'some')
   await Promise.all(reads(db, 60, 100))
   net.silence(8)
@@ -81,6 +86,7 @@ it.concurrent('and when only some of them did, while queries on the others are s
   }
   expect(made).toHaveBeenCalledTimes(2)
   expect(answered).toBeGreaterThan(0)
+  await started()
   expect(await db.user.count()).toBe(1)
   await hung
 }, 40_000)
@@ -94,27 +100,28 @@ it.concurrent('a slow pool that still moves keeps its client, however long the l
 }, 40_000)
 
 it.concurrent('a transaction that is well when the client changes still ends as it would have', async () => {
-  const { net, db, made } = await client()
+  const { net, db, made, started } = await client()
   await person(db, 'before')
   await Promise.all(reads(db, 60, 100))
   net.silence(6)
   const hung = Promise.allSettled(reads(db, 20, 100))
-  await pause(300)
-  let changed = 0
-  // One after another until the change comes, so that one is open then.
-  for (let i = 0; !changed && i < 20; i++) {
-    const email = `within-${i}@example.com`
-    await db.$transaction(async (tx) => {
-      await tx.user.create({ data: { externalId: email, email, autonomousEnv: 'prod' } })
-      await pause(1_500)
-      changed = made.mock.calls.length - 1
-      await tx.user.update({ where: { email }, data: { name: 'done' } })
-    }, { timeout: 4_000 })
-    expect((await db.user.findUnique({ where: { email } }))?.name).toBe('done')
-  }
-  expect(changed).toBe(1)
+  // Half the limit: no change can come yet, and the transaction ends well within its own time.
+  await pause(2_000)
+  const email = 'within@example.com'
+  let before = 0
+  await db.$transaction(async (tx) => {
+    before = made.mock.calls.length
+    await tx.user.create({ data: { externalId: email, email, autonomousEnv: 'prod' } })
+    // Its own answers, begun a whole limit after the hung reads, are what brings the change.
+    while (made.mock.calls.length < 2) { await tx.user.count(); await pause(100) }
+    await tx.user.update({ where: { email }, data: { name: 'done' } })
+  }, { timeout: 4_000 })
+  expect(before).toBe(1)
+  expect(made).toHaveBeenCalledTimes(2)
+  await started()
+  expect((await db.user.findUnique({ where: { email } }))?.name).toBe('done')
   await hung
-}, 60_000)
+}, 40_000)
 
 it.concurrent('one query that hangs alone fails for its caller, and the client stays', async () => {
   const { net, db, made } = await client()
