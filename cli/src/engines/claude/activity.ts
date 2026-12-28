@@ -19,39 +19,56 @@ const TASKS = /^\d+ b[a-z]*(?: t[a-z]*)?…?$/
 /** Its footer while a row of the list under it is picked, which has no count. */
 const LIST_PICKED = /^ {2}(?:↑\/↓ to select|enter to view · x to stop)/
 /** The rows of that list that are no work: the agent itself, and a sub-agent that ended its own turn to wait for its command. */
-const AT_REST = /^[ ❯] (?:● main$|◯ .* {2}waiting on \d)/u
+const LEAD = /^[ ❯] ● main$/u
+const WAITING = /^[ ❯] ◯ \S+ +waiting on \d+ (?:(?:s[hel]*|m[onitr]*)…|(?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*(?:…| · .*(?:…| since \d.*))$)/u
+/** How long one at work has run, last in its row: what it is for stands before it and may read as a wait. */
+const RUN_TIME = /\d[smhd](?: · [↓↑].*)?$/u
 /** A row under the footer that starts with a sign and not a word: the list's, its `↓ 2 more`, or one not known here. */
 const LISTED = /^ {0,2}[^\s\p{L}]/u
-/** A count of them anywhere, also where a narrow pane breaks the row right after its number. */
-const COUNTED = /\d (?:shell|monitor)|^(?:\u001b\[[\d;]*m| )*(?:shell|monitor)s?\b/m
 /** What the row that ends a turn says it left running. */
 const LEFT = / · (\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*) still running/
 
-/** The row that ends its last turn, with those a narrow pane wraps it onto. None where something else came after it: a
- *  sub-agent it waits for, an answer, the person's next message. A command of its own begins no turn. */
+/** The row its last turn ended with, with those a narrow pane wraps it onto; none where anything came after it that is no
+ *  end: a sub-agent it waits for, an answer, the person's next message. A command of its own that has said something under it
+ *  began no turn, and leaves the end over it. In a view scrolled up the last row isn't the last one said. */
 function endRow({ lines, raw }: ReturnType<typeof screenLines>): string | undefined {
   const over = lines.slice(0, claudeBox(raw)?.top ?? 0)
-  const last = over.findLastIndex((line) => AT_EDGE.test(line) && !COMMAND.test(line))
-  if (last < 0 || !DONE.test(over[last]!)) return undefined
-  const rows = over.slice(last), blank = rows.indexOf('')
-  return (blank < 0 ? rows : rows.slice(0, blank)).join(' ').replace(/ {2,}/g, ' ')
+  if (over.slice(-3).some((line) => SCROLLED.test(line))) return undefined
+  for (let at = over.length - 1, end = over.length; at >= 0; at--) {
+    if (!AT_EDGE.test(over[at]!)) continue
+    const under = over.slice(at + 1, end), own = under.filter((line, index) => OWN_UNDER.test(raw[at + 1 + index]!))
+    if (!DONE.test(over[at]!) && !STOPPED.test(over[at]!) && !own.some((line) => STOPPED_UNDER.test(line))) {
+      if (!COMMAND.test(over[at]!) || !own.length || own.some((line) => QUEUED.test(line))) return undefined
+      end = at
+      continue
+    }
+    const rows = over.slice(at, end), blank = rows.indexOf('')
+    return (blank < 0 ? rows : rows.slice(0, blank)).join(' ').replace(/ {2,}/g, ' ')
+  }
+  return undefined
+}
+
+/** The parts of its footer when it counts tasks, or has no count as its list is picked; and the rows under it. */
+function tasksFooter(lines: string[], bottom: number): { parts: string[]; list: string[] } | undefined {
+  const under = lines.slice(bottom + 1), at = under.findLastIndex((line) => FOOTER.test(line) || LIST_PICKED.test(line))
+  const parts = under[at]?.trim().split(' · ') ?? []
+  return at >= 0 && (LIST_PICKED.test(under[at]!) || parts.some((part) => TASKS.test(part))) ? { parts, list: under.slice(at + 1) } : undefined
 }
 
 /**
  * What Claude Code's `N background tasks` is (#6397), which alone says neither that it works nor that it has finished: a
- * timer beside a command is counted so, and so is a sub-agent at work. `over`: its last turn's end is the last thing it said,
- * and no sub-agent under its footer is at work. That row alone isn't enough: a sub-agent that waited for its own command goes
- * on when that ends, with the row still there. `work`: anything else, as where it can't be told. Undefined: no such count.
+ * timer beside a command is counted so, and so is a sub-agent at work. `over`: the end of its last turn is the last thing it
+ * said, and no sub-agent in the list under its footer is at work. The end alone isn't enough: a sub-agent that waited for its
+ * own command goes on when that ends, with the row still there. `work`: anything else, as where it can't be told. Undefined:
+ * no such count.
  */
 export function backgroundTasks(capture: string): 'over' | 'work' | undefined {
   // Most screens have neither, and are not taken apart for it.
   if (!/\d b|to select|to view/.test(stripAnsi(capture))) return undefined
-  const drawn = screenLines(capture), { lines } = drawn, bottom = claudeBoxBottom(lines)
-  if (bottom < 0) return undefined
-  const under = lines.slice(bottom + 1)
-  const at = under.findLastIndex((line) => LIST_PICKED.test(line) || (FOOTER.test(line) && line.trim().split(' · ').some((part) => TASKS.test(part))))
-  if (at < 0) return undefined
-  const works = under.slice(at + 1).some((line) => LISTED.test(line) && !AT_REST.test(line))
+  const drawn = screenLines(capture), bottom = claudeBoxBottom(drawn.lines), footer = bottom < 0 ? undefined : tasksFooter(drawn.lines, bottom)
+  if (!footer) return undefined
+  const works = footer.parts.some((part) => INTERRUPT.test(part))
+    || footer.list.some((line) => LISTED.test(line) && !LEAD.test(line) && (!WAITING.test(line) || RUN_TIME.test(line)))
   return !works && endRow(drawn) !== undefined ? 'over' : 'work'
 }
 
@@ -63,20 +80,24 @@ export function backgroundTasks(capture: string): 'over' | 'work' | undefined {
  * wraps, and takes an answer's list for a spinner.
  */
 export function backgroundCommands(capture: string): number {
-  // Most idle screens name neither, and are not taken apart for it.
-  if (!COUNTED.test(capture)) return 0
+  // Most idle screens name neither, and are not taken apart for it. Colours may stand between a count and its word.
+  if (!/\d (?:(?:shell|monitor)s?(?:,| ·| *$)|background)|to select|to view/m.test(stripAnsi(capture))) return 0
   const drawn = screenLines(capture), { lines } = drawn
   const bottom = claudeBoxBottom(lines)
   if (bottom < 0) return 0
+  const sum = (counts: string): number => (counts.match(/\d+/g) ?? []).reduce((all, count) => all + Number(count), 0)
+  const tasks = tasksFooter(lines, bottom)
+  if (tasks) {
+    if (backgroundTasks(capture) !== 'over') return 0
+    // A turn that was stopped ends without that row: then all it counts, a timer too, so that none ends unasked.
+    return sum(LEFT.exec(endRow(drawn)!)?.[1] ?? tasks.parts.find((part) => TASKS.test(part)) ?? '1')
+  }
   const last = lines.slice(0, bottom).findLast((line) => SPINNER.test(line))
   if (last !== undefined && !DONE.test(last)) return 0
   // The last such row: a status line of the person's is drawn over it.
   const parts = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ') ?? []
   if (parts.some((part) => INTERRUPT.test(part))) return 0
-  const said = parts.find((part) => RUNNING.test(part))
-    ?? (parts.some((part) => TASKS.test(part)) ? LEFT.exec(endRow(drawn) ?? '')?.[1] : undefined)
-  const counts = said?.match(/\d+/g) ?? []
-  return counts.reduce((sum, count) => sum + Number(count), 0)
+  return sum(parts.find((part) => RUNNING.test(part)) ?? '')
 }
 
 /** A row Claude Code itself or the person's message starts at the screen's edge, what a Stop ended among them (`∷ Background
@@ -101,8 +122,9 @@ const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
 /** The same said under the last row there, or under the question declined. */
 const STOPPED_UNDER = /^ {2}⎿ {2}Interrupted · /, DECLINED = /^● Declined to answer Claude's questions/u
-/** A row of its own under one at the edge, in its colour from the first column on: an answer's are two plain columns in. */
-const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:\u001b\[[\d;]*m)* {2}⎿ /
+/** A row of its own under one at the edge, in its colour from the first column on, which it may set again for each word
+ *  (2.1.358): an answer's are two plain columns in. */
+const OWN_UNDER = /^(?:\u001b\[[\d;]*m)*?\u001b\[(?:38;[\d;]+|3[0-7]|9[0-7])m(?:(?:\u001b\[[\d;]*m)* ){2}(?:\u001b\[[\d;]*m)*⎿(?:\u001b\[[\d;]*m)* /
 /** Under a message that waits, whose own rows are in that colour too: none of them says a turn ended. */
 const QUEUED = /^ {2}⎿ {2}Queued · /
 /** A command of its own as it was typed: it begins no turn once it has said something under it. */
