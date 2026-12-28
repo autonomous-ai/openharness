@@ -596,8 +596,8 @@ describe('each voice turn reports one end', () => {
     expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_audio', agentId: 'a1' }]])
   })
 
-  // The dial's own voice gate heard nothing in either: a press with nothing said.
-  it('each voice turn reports one end: no_speech, an empty transcript of silence or a short clip', async () => {
+  // No speech in either: a press with nothing said, told apart at a second (#6372).
+  it('each voice turn reports one end: silent from a second on, too_short under it, with no speech', async () => {
     // A second of silence: long enough to be sent, and the transcriber answers it with nothing.
     const silentTranscribe = vi.fn(async () => transcription(''))
     const silent = await talk({ transcribe: silentTranscribe })
@@ -605,7 +605,7 @@ describe('each voice turn reports one end', () => {
     for (let at = 0; at < 32_000; at += 8_000) silent.port.pcm(Buffer.alloc(8_000))
     silent.port.say({ t: 'voice.end' }); await silent.answered()
     expect(silentTranscribe).toHaveBeenCalledOnce()
-    expect(silent.voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_speech', agentId: 'a1' }]])
+    expect(silent.voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'silent', agentId: 'a1' }]])
 
     // 100 ms, loud: a tap, under the gate's 320 ms, and under a second, so it is never sent.
     const shortTranscribe = vi.fn(async () => transcription(''))
@@ -614,16 +614,16 @@ describe('each voice turn reports one end', () => {
     short.port.pcm(Buffer.alloc(3200, 7))
     short.port.say({ t: 'voice.end' }); await short.answered()
     expect(shortTranscribe).not.toHaveBeenCalled()
-    expect(short.voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_speech', agentId: 'a1' }]])
+    expect(short.voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'too_short', agentId: 'a1' }]])
   })
 
   // Speech the transcriber wrote nothing for: seen on a dial as loud clipped speech Deepgram returned empty.
-  it('each voice turn reports one end: no_words, an empty transcript of 400 ms of loud audio', async () => {
+  it('each voice turn reports one end: speech_no_words, an empty transcript of 400 ms of loud audio', async () => {
     const { port, voiceEnded, answered } = await talk({ transcribe: async () => transcription('') })
     port.say({ t: 'voice.begin', uploadId: 'u1', agentId: 'a1' })
     for (const frame of heardClip()) port.pcm(frame)
     port.say({ t: 'voice.end' }); await answered()
-    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'no_words', agentId: 'a1' }]])
+    expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'failed', code: 'speech_no_words', agentId: 'a1' }]])
   })
 
   it('each voice turn reports one end: transcribe_failed', async () => {
