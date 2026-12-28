@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import type { MongoMemoryReplSet } from 'mongodb-memory-server-core'
 import type { PrismaClient } from '@prisma/client'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -10,12 +12,13 @@ const day = (ago: number) => new Date(NOW.getTime() - ago * DAY).toISOString().s
 const date = (ago: number) => new Date(day(ago))
 const LATER = new Date('2099-01-01')
 
-let replica: MongoMemoryReplSet, prisma: PrismaClient
+let uri = '', replica: MongoMemoryReplSet, prisma: PrismaClient
 let review: typeof import('../src/analytics/dailyAccountReview.js')
 
 beforeAll(async () => {
   const made = await planDatabase('daily_account_review')
   replica = made.replica
+  uri = made.uri
   await made.db.$disconnect()
   vi.stubEnv('DATABASE_URL', made.uri)
   prisma = (await import('../src/lib/prisma.js')).prisma as unknown as PrismaClient
@@ -40,6 +43,13 @@ const dial = (userId: string, first: number, last: number, more: object = {}) =>
 const row = (userId: string, ago: number, counts: Record<string, number> = { connected: 1, used: 1 }, more: object = {}) =>
   prisma.accountUsageDay.create({ data: { userId, computer: 'c1', dayUtc: date(ago), system: 'macos', cli: '0.9.0', turns: 0, agents: {}, expiresAt: LATER,
     dials: { '00aa11bb22cc33dd': { board: 'pro', firmware: '0.1.61', ...counts } }, ...more } })
+/** So many accounts at once, all sharing. */
+async function many(n: number) {
+  const ids = Array.from({ length: n }, () => (++made).toString(16).padStart(24, '0'))
+  await prisma.user.createMany({ data: ids.map(id => ({ id, externalId: id, email: `${id}@example.com`, autonomousEnv: 'prod' })) })
+  await prisma.productUsagePreference.createMany({ data: ids.map(userId => ({ userId, enabled: true, revision: 0, accountUsageFrom: date(70) })) })
+  return ids
+}
 const section = async () => await review.dailyAccountReview(prisma, NOW)
 const line = (rows: Array<{ name: string }>, name: string) => rows.find(one => one.name === name)
 
@@ -79,15 +89,57 @@ it('says who stopped, and who of the new came back on exactly the 1st, 7th and 2
     { name: 'used again on day 1', accounts: 6, again: 5 }, { name: 'used again on day 7', accounts: 6, again: '<5' }, { name: 'used again on day 28', accounts: 6, again: 5 }])
 })
 
-it('leaves an account with sharing off out of the report, and answers an empty database', async () => {
+it('holds each column to its whole days, today left out', async () => {
+  for (const who of await many(5)) {
+    await dial(who, 60, 1)
+    for (const [ago, rings] of [[0, 100_000], [1, 1], [7, 10], [8, 100], [28, 1_000], [29, 10_000]] as const) await row(who, ago, { rings })
+  }
+  expect(line((await section()).outsideTeam.counts, 'rings')).toEqual({ name: 'rings', accounts: { day: 5, d7: 5, d28: 5 }, total: { day: 5, d7: 55, d28: 5_555 } })
+})
+
+it('holds who stopped, who is new and who used a dial to their days', async () => {
+  for (const last of [7, 8, 28, 29]) for (const who of await many(last === 8 ? 6 : 5)) await dial(who, 69, last)
+  // How many are new on each day: a window a day off adds up to another number.
+  for (const [first, n] of [[1, 5], [2, 6], [7, 7], [8, 8], [28, 9], [29, 10], [30, 11], [35, 12], [36, 13], [56, 14], [57, 15]] as const) {
+    await prisma.accountUsageDial.createMany({ data: (await many(n)).map(userId => ({ userId, dial: '0'.repeat(16), board: 'pro', firstDay: date(first), lastDay: date(1), earlier: false, expiresAt: LATER })) })
+  }
+  const [now, before] = [await many(5), await many(6)]
+  for (const who of now) { await dial(who, 69, 1); await row(who, 7) }
+  for (const who of before) { await dial(who, 69, 1); await row(who, 8); await row(who, 1, { connected: 1 }) }
+  const { outsideTeam } = await section()
+  expect(outsideTeam.lastConnected).toEqual([{ name: 'in the last 7 days', accounts: 126 }, { name: '8 to 28 days ago', accounts: 11 }, { name: 'before that', accounts: 5 }])
+  expect(outsideTeam.newAccounts.map(({ accounts }) => accounts)).toEqual([40, 50, 60])
+  expect(outsideTeam.turns).toEqual([{ name: 'none', accounts: 11, usedInLast7: 5 }])
+})
+
+it('leaves out an account with sharing off, not started or deleted, also a deleted one of the team', async () => {
   expect((await section()).outsideTeam).toEqual({ counts: [], agents: [], turns: [], lastConnected: [], newAccounts: [] })
-  for (let i = 0; i < 5; i++) { const who = await account(); await dial(who, 9, 1); await row(who, 1); if (!i) await prisma.productUsagePreference.update({ where: { userId: who }, data: { enabled: false } }) }
-  expect(line((await section()).outsideTeam.counts, 'connected')).toMatchObject({ accounts: { day: '<5' } })
+  const [off, idle, gone, staff] = [await account(), await account(), await account(), await account('gone@autonomous.ai')]
+  for (const who of [...await many(5), off, idle, gone, staff]) { await dial(who, 9, 1); await row(who, 1) }
+  await prisma.productUsagePreference.update({ where: { userId: off }, data: { enabled: false } })
+  await prisma.productUsagePreference.update({ where: { userId: idle }, data: { accountUsageFrom: null } })
+  // Their rows and choices wait for the daily pass.
+  await prisma.user.deleteMany({ where: { id: { in: [gone, staff] } } })
+  const { outsideTeam, team } = await section()
+  expect(line(outsideTeam.counts, 'connected')).toMatchObject({ accounts: { day: 5 } })
+  expect(outsideTeam.lastConnected[0]).toMatchObject({ accounts: 5 })
+  expect(team.counts).toEqual([])
+})
+
+it.each([['voice_lang_en', 'voice_lang_fr', 'voice_lang_vi'], ['voice_failed_no_turn', 'voice_failed_refused', 'voice_failed_no_speech'],
+  ['voice_short', 'voice_middle', 'voice_long'], ['answered_none', 'answered_dial_under_30s', 'answered_elsewhere_under_30s']])('lets nobody take %s and %s from their sum to get at %s', async (most, less, few) => {
+  const people = await many(10)
+  for (const who of people) { await dial(who, 9, 1); await row(who, 1, { [most]: 9, [less]: 2 }) }
+  await row(people[0]!, 2, { [few]: 20 })
+  const { counts } = (await section()).outsideTeam
+  expect(line(counts, few)).toMatchObject({ accounts: { d7: '<5' }, total: { d7: '<5' } })
+  expect(line(counts, most)).toMatchObject({ total: { day: 90, d7: 90, d28: 90 } })
+  // The smallest beside it goes too, its accounts stay. On the last day there was nothing to hide.
+  expect(line(counts, less)).toEqual({ name: less, accounts: { day: 10, d7: 10, d28: 10 }, total: { day: 20, d7: 'hidden', d28: 'hidden' } })
 })
 
 it('writes nothing, and reads the days by their index alone', async () => {
-  const ids = Array.from({ length: 400 }, (_, i) => i.toString(16).padStart(24, '0'))
-  await prisma.productUsagePreference.createMany({ data: ids.map(userId => ({ userId, enabled: true, revision: 0, accountUsageFrom: date(70) })) })
+  const ids = await many(400)
   await prisma.accountUsageDial.createMany({ data: ids.map(userId => ({ userId, dial: '0'.repeat(16), board: 'pro', firstDay: date(60), lastDay: date(1), earlier: false, expiresAt: LATER })) })
   await prisma.accountUsageDay.createMany({ data: ids.flatMap(userId => [1, 2, 40, 50, 60].map(ago => ({ userId, computer: 'c', dayUtc: date(ago), system: 'macos', cli: '0.9.0', turns: 0, dials: {}, agents: {}, expiresAt: LATER }))) })
   const entries = await profiled(prisma, section)
@@ -99,3 +151,17 @@ it('writes nothing, and reads the days by their index alone', async () => {
     expect(entry.docsExamined, JSON.stringify(entry)).toBeLessThanOrEqual(800)
   }
 })
+
+it('prints the rest of the daily report when this section can\'t be read, and says so', async () => {
+  const report = () => new Promise<{ status: unknown; stdout: string; stderr: string }>(done => execFile(process.execPath, ['--import', 'tsx', 'src/productUsageReport.ts'],
+    { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, DATABASE_URL: uri }, timeout: 25_000 }, (error, stdout, stderr) => done({ status: error?.code ?? 0, stdout, stderr })))
+  const whole = await report()
+  expect([whole.status, whole.stderr]).toEqual([0, ''])
+  expect(JSON.parse(whole.stdout).accounts).toMatchObject({ outsideTeam: { counts: [] } })
+  // Without the index its reads name, the database refuses them.
+  await prisma.$runCommandRaw({ dropIndexes: 'account_usage_days', index: { dayUtc: 1, userId: 1, computer: 1 } })
+  const part = await report()
+  expect(part.status).toBe(1)
+  expect(JSON.parse(part.stdout)).toMatchObject({ dial: {}, accounts: null })
+  expect(part.stderr.trim()).toBe('Could not read the accounts section: a read was refused or did not end in 15 s. The rest is whole.')
+}, 60_000)
