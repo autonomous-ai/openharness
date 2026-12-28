@@ -310,10 +310,12 @@ class WorkflowTests(unittest.TestCase):
         upload = self.index("desktop-tests", "name: Preserve complete test logs and receipts\n")
         self.assertIn("if: ${{ !cancelled() }}\n", self.steps("desktop-tests")[upload])
 
-    def test_mobile_checks_checks_mobile_after_its_tests(self):
-        self.assert_check("mobile-checks", "mobile", ["run: flutter pub get\n",
-                                                      "run: flutter test --no-pub --concurrency 4",
-                                                      "flutter test --no-pub test/product_measurement_test.dart\n"])
+    def test_mobile_checks_first_shard_checks_mobile_after_its_tests(self):
+        steps = self.assert_check("mobile-checks", "mobile", ["run: flutter pub get\n",
+                                                              "name: Run mobile test shard\n",
+                                                              "flutter test --no-pub test/product_measurement_test.dart\n"])
+        for step in steps:
+            self.assertIn("if: matrix.shard == 1\n", step)
 
 
 if __name__ == "__main__":
