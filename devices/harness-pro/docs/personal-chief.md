@@ -13,6 +13,7 @@ The first coordinator is the machine provisioned for the Pro relay.
 | Decisions | Keep at most 128 short, masked observations and explicit corrections. Show the last 20. | Remove on forget, reset or eviction. Skips and silence contribute no training label. |
 | Authority | One value per category. Only an owner settings request can increase authority. | Missing or invalid state never grants an action. Downgrade takes effect before the next dispatch. |
 | Session evidence | The player library and tabs identify sessions. On demand, read bounded reports and public messages from their own daemon. | Access loss, disconnect or lock cancels live reads. No transcript copy in policy state. |
+| Follow-up in Ask mode | Keep one named session and its computer in memory for the next utterance. | Clear on interrupt, lock, disconnect or after two minutes. Only an explicit “Say, …” makes a preview. Check the same recipient again before Send. |
 | Ranks | One bounded set of outstanding notices, keyed to the actual question revision. | Discard on revision, expiry, cancellation or disconnect. A timeout uses the local order. |
 | Training | Explicit comparisons only, isolated by owner. Keep candidate weights separate until evaluated. | A removed example invalidates derived weights. Do not pool owners or download raw transcripts. |
 | Speaking volume | A percentage in the existing private per-Pro desk record. Apply it to outgoing voice samples only. | Reuse the last saved level when the Pro reconnects. Missing settings or older hosts use the original level. A preference reset leaves the speaker at the chosen level. |
@@ -72,7 +73,7 @@ original permissions and clears recent conversation context.
 | Permission | Ask | Recommend | Act |
 | --- | --- | --- | --- |
 | Alerts | Keep local order. | Rank pending notices within the same 3.5 seconds. | Also group watched completions with the next decision in the same batch. |
-| Follow-ups | Ask what to say. | Prepare a fixed status check for review. | “Follow up with [name]” sends that check to one unambiguous available session. |
+| Follow-ups | Ask what to say, then preview your words for Send. | Prepare a fixed status check for review. | “Follow up with [name]” sends that check to one unambiguous available session. |
 | Replies | Wait for wording or a request for a draft. | Read the opened question with a suggested reply. | Deliver only the explicit, exact dictation described above. |
 
 A priority like “Remember my priority is launch” also influences the offline

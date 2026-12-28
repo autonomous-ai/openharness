@@ -50,7 +50,9 @@ interface Port {
   audio(chunk: Buffer): Promise<void>
   log(event: string): void
 }
+type FollowUp = { person: PlayerSession; until: number }
 interface Proposal {
+  followUp?: true
   id: number
   readBack?: boolean
   until: number
@@ -408,7 +410,8 @@ export class Chief {
   private lastSpace = 0
   private recording = false
   private topic?: Focus
-  private capture?: { item?: Focus; focusId?: number; proposal?: Proposal }
+  private followUp?: FollowUp
+  private capture?: { item?: Focus; focusId?: number; proposal?: Proposal; followUp?: FollowUp }
 
   // The live board is independent of whether the ordinary notification chime rang.
   sync(force = false) {
@@ -962,8 +965,9 @@ export class Chief {
       answer || (this.focus.current && Date.now() - this.lastSound >= 20000)
         ? this.focus.current
         : (this.topic ?? this.focus.current)
+    const followUp = !answer && !proposal ? this.followUp : undefined
     this.interrupt()
-    this.capture = { item, focusId: answer ? this.focus.id : undefined, proposal }
+    this.capture = { item, focusId: answer ? this.focus.id : undefined, proposal, followUp }
     this.recording = true
     return true
   }
@@ -982,6 +986,7 @@ export class Chief {
     this.busy = false
   }
   interrupt() {
+    this.followUp = undefined
     this.capture = undefined
     this.ordering?.abort()
     this.ordering = undefined
@@ -1467,7 +1472,7 @@ export class Chief {
     return this.answer(words, this.capture?.item ?? this.focus.current, false, focusId)
   }
   // Only an exact spoken request can use the follow-up grant. A model supplies neither the target nor the words.
-  private async checkIn(name: string, signal: AbortSignal) {
+  private async checkIn(name: string, signal: AbortSignal, reply?: FollowUp & { message: string }) {
     this.endQueue()
     const list = await this.port.agents()
     if (signal.aborted) return
@@ -1476,15 +1481,20 @@ export class Chief {
     if (matches.length !== 1 || !this.available(agent, list) || clean(agent.name, 52) !== agent.name ||
         roundDrawable(agent.name) !== agent.name || Buffer.byteLength(agent.name) >= 80)
       return this.result('I need one available session with that exact name. Nothing sent.', signal)
+    if (reply && (Date.now() >= reply.until || !this.same(reply.person, list)))
+      return this.result('That follow-up expired or the session changed. Nothing sent.', signal)
     const mode = this.port.policy?.mode('followups')
-    if (!mode || mode === 'ask') return this.result('What should I ask ' + agent.name + '?', signal)
-    const message = 'Please report progress, blockers, and your next step.'
-    const draft = { id: randomInt(1, 0x7fffffff), people: [{ ...agent }], until: Date.now() + 120000, message }
-    if (mode === 'act') {
+    if (!reply && mode === 'ask') {
+      this.followUp = { person: { ...agent }, until: Date.now() + 120000 }
+      return this.result('What should I ask ' + agent.name + '? Start with “Say” to preview.', signal)
+    }
+    const message = reply?.message ?? 'Please report progress, blockers, and your next step.'
+    const draft: Proposal = { id: randomInt(1, 0x7fffffff), people: [{ ...agent }], until: Date.now() + 120000, message, followUp: true }
+    if (!reply && mode === 'act') {
       this.draft = draft
       return this.confirm(draft.id, 'followups')
     }
-    this.port.policy?.proposed(agent.name, message)
+    if (!reply) this.port.policy?.proposed(agent.name, message)
     return this.result(this.readback(agent.name, message), signal, draft, agent.name)
   }
 
@@ -1492,6 +1502,7 @@ export class Chief {
     if (this.locked || !this.connected || this.committing) return
     const answering = focusId !== undefined
     const capturedId = this.capture?.focusId
+    const followUp = this.capture?.followUp ?? this.followUp
     const signal = this.start()
     const suggested = this.suggested
     this.suggested = undefined
@@ -1513,6 +1524,15 @@ export class Chief {
       const inputWords = clean(words, 1600)
       const command = inputWords.replace(/[.!?]+$/, '').trim()
       if (!wantDraft && this.port.policy) {
+        if (followUp && !answering) {
+          if (/^(?:cancel|no|never ?mind)$/i.test(command)) return await this.result('Cancelled. Nothing sent.', signal)
+          const message = /^say[, :]+(.+)$/i.exec(words.trim())?.[1]
+          if (message) {
+            if (message.length > 104 || clean(message, 104) !== message || roundDrawable(message) !== message)
+              return await this.result('I need a short, readable question. Nothing sent.', signal)
+            return await this.checkIn(followUp.person.name, signal, { ...followUp, message })
+          }
+        }
         const follow = /^(?:please )?(?:follow up with (.+)|ask (.+) for an update)$/i.exec(command)
         if (follow && !answering && inputWords === words.trim()) return await this.checkIn(follow[1] ?? follow[2], signal)
         const feedback = this.port.policy.feedback(inputWords)
@@ -2037,7 +2057,7 @@ export class Chief {
       const same = sameQuestion(now, pinned)
       if (
         (automatic && this.port.policy?.mode(automatic) !== 'act') ||
-        (automatic === 'followups' && list.filter(a => a.name.toLowerCase() === p.people[0].name.toLowerCase()).length !== 1) ||
+        (p.followUp && list.filter(a => a.name.toLowerCase() === p.people[0].name.toLowerCase()).length !== 1) ||
         Date.now() >= p.until ||
         (p.failureKey && !this.focus.active.some((f) => f.key === p.failureKey && f.agent === p.people[0].id)) ||
         (p.review && (!this.available(p.review.recipient, list) || !!this.handoff)) ||

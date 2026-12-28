@@ -143,6 +143,51 @@ describe('Chief', () => {
     expect(sent.at(-1)?.text).toMatch(/no saved/i)
     chief.close()
   })
+  it('remembers who a follow-up was for until the next recording and sends only the previewed words once', async () => {
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, language, sent, send } = harness(200, undefined, undefined, undefined, policy)
+    await chief.ask('Follow up with Worker 7.')
+    expect(sent.at(-1)?.text).toMatch(/say/i)
+    expect(chief.listen()).toBe(true)
+    const message = 'When will the rerun finish?'
+    await chief.ask('Say, ' + message)
+    chief.finishRecording()
+    const preview = sent.at(-1)!
+    expect(preview).toMatchObject({ t: 'chief.answer', target: 'Worker 7', text: message })
+    expect(language.ask).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    await Promise.all([chief.confirm(Number(preview.id)), chief.confirm(Number(preview.id))])
+    expect(send).toHaveBeenCalledExactlyOnceWith(agents[7].id, message)
+    chief.close()
+  })
+  it.each(['cancel','expired','ambiguous','replaced','blocked','unsafe','too long','before send'] as const)(
+    'does not delegate an unverified follow-up: %s', async change => {
+      vi.useFakeTimers()
+      const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+      const { chief, language, sent, send, set } = harness(200, undefined, undefined, undefined, policy)
+      const person = agents[2]
+      const duplicate = [{ ...agents[1], name:'worker 2' }, person]
+      await chief.ask('Follow up with Worker 2.')
+      if (change === 'expired') vi.advanceTimersByTime(120001)
+      if (change === 'ambiguous') set(duplicate)
+      if (change === 'replaced') set([{ ...person, machineId: 'different' }])
+      if (change === 'blocked') set(agents, [row('new')])
+      const text = change === 'too long' ? 'x'.repeat(105)
+        : change === 'unsafe' ? 'bad\u0003message' : 'When will it be ready?'
+      chief.listen()
+      await chief.ask(change === 'cancel' ? 'Never mind.' : 'Say, ' + text)
+      chief.finishRecording()
+      if (change === 'before send') {
+        const preview = sent.at(-1)!
+        expect(preview.target).toBe('Worker 2')
+        set(duplicate)
+        await chief.confirm(Number(preview.id))
+      }
+      expect(sent.at(-1)?.text).toMatch(/nothing sent/i)
+      expect(language.ask).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+      chief.close()
+    })
   it('checks in with exactly one named session at the level the person chose', async () => {
     const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
     const { chief, sent, language, send } = harness(200, undefined, undefined, undefined, policy)
