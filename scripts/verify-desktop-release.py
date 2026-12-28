@@ -41,6 +41,9 @@ RETRY_PAUSE_SECONDS = 2
 ROOT = Path(__file__).resolve().parents[1]
 # Fixed per architecture, never taken from a URL: a signature's file: field must name exactly this.
 SIGNED = {"tim-linux-x64": "Tim-linux-x64.AppImage", "tim-linux-arm64": "Tim-linux-arm64.AppImage"}
+INSTALLER = "tim-windows-installer"
+# A Windows program's version block: its length, the 52 bytes of its fixed part, its name and that part's first word.
+VERSION_BLOCK = re.compile(b"(..)\x34\0\0\0" + re.escape("VS_VERSION_INFO\0".encode("utf-16-le")) + b"\0\0\xbd\x04\xef\xfe", re.DOTALL)
 # A real signature is about 450 characters; Desktop refuses a longer text before decoding it, and so does the release.
 SIGNATURE_LIMIT = 4096
 ED25519_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -107,8 +110,8 @@ class ConnectionDropped(ValueError):
     """The network dropped the download. Nothing was said about the file, so it is worth another try."""
 
 
-def download(entry, timeout):
-    """The file's size, SHA-256 and BLAKE2b-512 (what a Tauri signature signs), in one pass.
+def download(entry, timeout, kept=None):
+    """The file's size, SHA-256 and BLAKE2b-512 (what a Tauri signature signs), in one pass; kept takes its bytes too.
 
     A timeout is not retried: it would break the deadline this check promises.
     """
@@ -123,6 +126,8 @@ def download(entry, timeout):
                 size += len(chunk)
                 sha256.update(chunk)
                 blake2b.update(chunk)
+                if kept is not None:
+                    kept.extend(chunk)
             error = process.stderr.read().decode(errors="replace").strip()
             code = process.wait()
             if code in CONNECTION_DROPPED:
@@ -136,6 +141,24 @@ def download(entry, timeout):
     return size, sha256, blake2b
 
 
+def check_installer_version(program, built):
+    """Tim-install.exe says the release that built it: installer/build.rs writes both texts into the program, and the
+    `built` of its entry is only what somebody said. A kept one says an earlier release than the one it goes out in."""
+    blocks = list(VERSION_BLOCK.finditer(program))
+    if len(blocks) != 1:
+        raise ValueError(f"has {len(blocks)} version blocks, not one")
+    block = program[blocks[0].start():][:int.from_bytes(blocks[0][1], "little")]
+    says = []
+    for key in ("InternalName", "ProductVersion"):
+        # The key, up to two bytes that align the value, and the value: UTF-16, each ended by a zero.
+        texts = re.findall(re.escape(f"{key}\0".encode("utf-16-le")) + rb"(?:\0\0)?((?:[\x20-\x7e]\0)+)\0\0", block)
+        if len(texts) != 1:
+            raise ValueError(f"its version block has {len(texts)} {key}, not one")
+        says.append(texts[0].decode("utf-16-le"))
+    if says != ["harness-install", built]:
+        raise ValueError(f"says it is {says[0]!r} {says[1]!r}, not 'harness-install' {built!r}")
+
+
 def verify_artifact(item, timeout, public_key=None):
     key, entry = item
     started = time.monotonic()
@@ -145,8 +168,9 @@ def verify_artifact(item, timeout, public_key=None):
     size = 0
     try:
         for attempt in range(1, DOWNLOAD_TRIES + 1):
+            program = bytearray() if key == INSTALLER else None
             try:
-                size, sha256, blake2b = download(entry, timeout)
+                size, sha256, blake2b = download(entry, timeout, program)
                 break
             except ConnectionDropped:
                 if attempt == DOWNLOAD_TRIES:
@@ -159,6 +183,9 @@ def verify_artifact(item, timeout, public_key=None):
         if key in SIGNED:
             # The check a Linux Desktop makes before it installs, so a release never publishes what it would refuse.
             check_signature(entry.get("signature"), blake2b.digest(), SIGNED[key], entry["version"], public_key)
+        if key == INSTALLER:
+            # An entry from before `built` (1.5.1's and older) was built by its own version.
+            check_installer_version(program, entry.get("built", entry["version"]))
         result["status"] = "passed"
     except (OSError, ValueError) as error:
         result["error"] = str(error)

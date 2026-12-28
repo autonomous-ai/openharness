@@ -494,7 +494,9 @@ immutable tree objects must independently confirm the producer's inputs. Truncat
 or malformed responses cannot authorize reuse. The workflow checks the
 producer run's successful completion, repository, workflow, source, attempt and
 immutable receipt digest. Before the first copy it downloads the nine files and
-compares them with the receipt: size, SHA-256 and the Linux signatures. Promotion
+compares them with the receipt: size, SHA-256 and the Linux signatures. The
+installer's version is read from the installer, and publish takes only the exact
+addresses this release's files were written to. Promotion
 copies only the exact object generations whose sizes and SHA-256 hashes were
 verified, with atomic no-overwrite conditions.
 The normal version check, serialized manifest publication and nine public-download

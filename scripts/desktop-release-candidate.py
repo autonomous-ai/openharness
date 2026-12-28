@@ -181,7 +181,8 @@ def describe(uri):
 
 
 def verified(artifacts, public_key):
-    """Whether each file, at the generation its URL pins, has the size, sha256 and Linux signature its entry names."""
+    """Whether each file, at the generation its URL pins, has the size, sha256 and Linux signature its entry names, and the
+    installer says the release its entry says built it."""
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(lambda item: verification.verify_artifact(item, 90, public_key), artifacts.items()))
     return all(item['status'] == 'passed' for item in results)
@@ -191,12 +192,8 @@ def seal(version, bucket, prefix, parts, recorded, identity, public_key=None):
     """Verify immutable source generations and retain their hashes in GitHub."""
     check_bucket(bucket)
     check_prefix(prefix, identity['run_id'], identity['run_attempt'])
-    entries = publisher.read_parts(parts, version, recorded)
-    sources = {}
-    for key, entry in entries.items():
-        name = f'{prefix}/{FILES[key]}'
-        require(entry['url'] == f'https://storage.googleapis.com/{bucket}/{name}', 'candidate URL differs from its owned object')
-        sources[key] = f'gs://{bucket}/{name}'
+    entries = publisher.read_parts(parts, version, recorded, f'https://storage.googleapis.com/{bucket}/{prefix}')
+    sources = {key: f'gs://{bucket}/{prefix}/{FILES[key]}' for key in entries}
     # Candidate downloads must remain removable; promotion restores immutable
     # release headers on the destination objects only.
     gcloud('storage', 'objects', 'update', *sources.values(), '--cache-control=private, max-age=0, no-store')

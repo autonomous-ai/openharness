@@ -962,8 +962,10 @@ jobs:
 
       # FILES_SHA256: what the job that made each file recorded, which the parts are held to. A reused candidate has no
       # build jobs in this run: its receipt's sums come from preflight.
+      # ADDRESS: where promote and every upload of this run wrote the files.
       - name: Merge every platform's key into the manifest in one write
         env:
+          ADDRESS: ${{ needs.version.outputs.artifact_base_url }}/${{ needs.version.outputs.artifact_prefix }}
           FILES_SHA256: >-
             ${{ needs.preflight.outputs.recorded }}
             ${{ needs.build-macos.outputs.recorded }}
@@ -980,7 +982,7 @@ jobs:
             args+=(--allow-initialize)
           fi
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}"
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts --address "$ADDRESS" "${args[@]}"
           echo "Published to \`${METADATA_PATH}\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Same worker and publication lock: no extra runner startup and no chance
