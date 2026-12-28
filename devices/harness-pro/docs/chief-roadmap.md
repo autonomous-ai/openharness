@@ -1,6 +1,10 @@
 # Chief watches the work
 
-**One feature.** Leave your agents working. Chief notices when one needs help, investigates, takes the action you allowed and checks that it worked. You hear from Chief when the next step needs you.
+**Chief manages the work. Qwen4 decides what to do next.** Every connected session reports its work through Harness. Chief groups related updates, adds what you asked for and what happened earlier, and gives that picture to Qwen4 through Codex. Chief carries out the decision within your permissions and watches the result.
+
+**Owner clarification, 29 December 2026.** Replace the work of sitting in front of many sessions, reading updates, spotting connections and deciding when to step in. Two workers can each be making progress while their plans conflict. Qwen4 needs to see both updates together, even if neither worker reports a problem. The software can schedule a review. It must never require a rule to recognize trouble before the model sees the work.
+
+**Example.** One session plans to use the only prototype from 2 to 4. Another session plans a customer demo with it at 3. Both agents report that they are on track. Chief groups those updates with the inventory record. Qwen4 spots the overlap, checks whether the test can move and recommends reserving the prototype for the demo. Chief coordinates the change if authorized. Otherwise it brings you one choice. It then checks that both sessions accepted a workable schedule.
 
 **Where the build stands.** Harness can forward a worker’s latest paragraph, Chief can answer questions and the Pro can announce pending decisions. The current paragraph handler stores a short update. It does not run the help check below. Finding 1,000 sessions did not test supervision. This feature remains open.
 
@@ -69,12 +73,20 @@ A proposed record for a fictional failed check follows. The source computer assi
 4. If 86 arrives before 85, keep the missing range visible. Request the gap from the source. If the sender restarted, compare the saved position to the owning session’s indexed turns and re-read the overlap. Recaps can drop events under load. A later transcript may restore text without recovering every intermediate test. Report that limit and never guess the missing outcome.
 5. Keep one processing queue per session and bound the total work in flight. Combine repeated edits to a paragraph. Preserve distinct failures, decisions and receipts. On overload, mark the source behind and request catch-up. Never show a delayed worker as fully observed.
 
-### 3. Decide when to run Qwen4
+### 3. Group the work and send it to Qwen4
+
+There are two distinct steps. The first assembles fragments of a single worker’s reply. The second connects work across sessions so Qwen4 can reason about the team.
+
+1. Keep a separate position for each session’s last saved event and last reviewed event. Every new visible instruction, progress report, attempted action, result and handoff is eligible for review. An unassigned worker gets a review even if it belongs to no project or tab.
+2. Group the new observations by the work they concern. Use project membership, explicit assignments, handoffs, shared builds, resources and dependencies. Link across projects where the evidence supports it. Keep the author, machine, time and evidence reference on every item. Identical titles alone cannot join sessions.
+3. Add the goal, owner constraints, relevant earlier decisions, outcomes and open commitments from SQLite. Include relevant facts from workers that have gone quiet. Give Qwen4 an overview of concurrent work and let it request original evidence through Codex if a relationship is unclear. It can discover a connection the initial grouping missed.
+4. Bound each request. If the group is too large, split it into smaller reviews and compare their findings against shared commitments before acting. Preserve uncovered changes for the next review. Never treat a failed or incomplete review as “all clear”.
+5. Qwen4 chooses whether to wait, investigate, help, coordinate or involve the owner. Chief records the evidence and next check for that choice. An outcome or a correction becomes input to the next review.
 
 | Trigger | Proposed response |
 | --- | --- |
 | Question, explicit blocker, failure, changed instruction or conflicting result | Save the event and queue review immediately. Let the existing open-question path work even if inference is down. |
-| Other meaningful work in an active session | Combine changes for 5–10 seconds. Review only sessions with new information. Keep results and context isolated per session even when the GPU processes a batch. |
+| Ordinary progress, including apparent successes | Collect new observations for 5–10 seconds. Send related changes together with their project context. No worker needs to ask for help or fail first. |
 | No meaningful progress for five minutes | Check whether the worker is running a long operation, waiting on an identified dependency, idle by design, disconnected or genuinely repeating work. Quiet alone cannot justify intervention. |
 | Promised check time or deadline | Read the current evidence even if the worker has sent nothing. Check follow-up permission and whether a reminder was already delivered. |
 | Heartbeat, duplicate event, replay of old history | Update liveness or rebuild the local record. Do not send a new message, alert or model request solely for that event. |
@@ -93,7 +105,9 @@ For each review, Codex receives the changed facts, goal, latest constraint, rece
 | Two agents are solving the same problem. | Check whether one is reviewing or reproducing the other’s work. Suggest one owner if the effort is accidental. | A deliberate independent review should continue. |
 | The worker is blocked on a decision reserved to the owner. | Bring one question with the impact, options, recommendation and latest useful decision time. | A resolved or superseded question must disappear before delivery. |
 
-The host checks references, current session revision, app capability, recipient and permission in code. The model proposes. The host decides whether delivery is allowed. If the worker fixes the problem while Qwen4 is thinking, discard the stale recommendation. If an action’s delivery is uncertain, reconcile its receipt before any retry. One check cannot become a loop of agents prompting one another.
+Qwen4 supplies the judgment. Its answer must name the affected work, evidence, chosen action, intended recipient, next check and what will count as resolved. An uncertain answer can request more evidence. A decision to wait must say what event or deadline will bring the issue back.
+
+Chief checks references, current session revision, app capability, recipient and permission in code before acting. If the worker fixes the problem while Qwen4 is thinking, discard the stale recommendation. If an action’s delivery is uncertain, reconcile its receipt before any retry. One check cannot become a loop of agents prompting one another.
 
 ### 5. Prove Chief actually watched
 
@@ -327,6 +341,7 @@ Rank the full queue before clipping it for display. First consider work that onl
 
 | Case | Pass condition |
 | --- | --- |
+| Two ordinary updates reveal a conflict | On separate computers, two workers report the overlapping prototype plans above. Neither asks for help or fails. Show that the same Qwen4 review saw both reports and the single available unit. It must catch the conflict before either session finishes, produce one authorized intervention or owner decision and check both responses. Repeat with two available units and verify no unnecessary interruption. |
 | One turn, three attempts | A fails twice and passes once before the turn finishes. SQLite shows three distinct attempts in order. The second failure requests a review before turn end. An obsolete suggestion is cancelled on success. |
 | Same result delivered twice | Duplicate delivery of one invocation triggers one observation and at most one review. No second intervention. |
 | Two computers, same symptom | B’s successful result is found while A is still working. An incompatible build prevents a suggested fix. A valid match includes the evidence and exact recipient. |
