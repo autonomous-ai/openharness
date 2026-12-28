@@ -62,6 +62,20 @@ class MobileShardTests(unittest.TestCase):
                 self.assertEqual(seen, Counter(names))
                 self.assertLessEqual(max(sizes) - min(sizes), 1)
 
+    def test_a_name_with_a_space_or_a_quote_stays_one_file(self):
+        self.write(0)
+        names = ["test/a --name=zz_test.dart", "test/it's_test.dart"]
+        for name in names:
+            (self.root / "mobile" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / "mobile" / name).touch()
+        seen = []
+        for shard in (1, 2):
+            code, files, words = self.run_shard(shard, 2)
+            self.assertEqual(code, 0)
+            self.assertFalse([word for word in words if word.startswith("--name")])
+            seen += files
+        self.assertEqual(sorted(seen), names)
+
     def test_a_failing_test_fails_the_shard(self):
         self.write(4)
         self.assertNotEqual(self.run_shard(1, 2, exit_code=1)[0], 0)

@@ -990,7 +990,7 @@ jobs:
         run: |
           files="$(find test -name '*_test.dart' | LC_ALL=C sort | awk -v n="$SHARD" -v of="$SHARDS" 'NR % of == n % of')"
           test -n "$files" # flutter test with no file named runs them all
-          xargs flutter test --no-pub --concurrency 4 --reporter expanded <<< "$files"
+          tr '\n' '\0' <<< "$files" | xargs -0 flutter test --no-pub --concurrency 4 --reporter expanded
       # A report's day is a UTC date (#5334): the runner's zone is UTC, where reading it in local time
       # cannot fail, so the measurement specs run again west and east of UTC.
       - if: matrix.shard == 1
