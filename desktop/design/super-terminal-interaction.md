@@ -406,24 +406,17 @@ to machine setup/password prompts, and works in the guides. Refresh preserves th
 joins an existing refresh, and reports recovery without hiding the key guide.
 On a focused guide control, the configured accept key activates that control.
 
-The local password prompt is titled “This computer’s password” and uses
-`password >` and `again >`. Enter advances to confirmation, then sets the
-password. Native Next/Done preserve focus; errors keep the input for retry.
-Changing an existing password can be cancelled with Escape. Accept on a focused
-control activates that control, including after the password fields disappear.
-Configured picker keys and their hints remain live through the nested route.
-
 Only one panel is visible while entering a password; the machine chooser hides
-and returns with its query and selection intact. A pending set/clear belongs to
-the model and can be rejoined after closing the prompt. New concurrent changes
-are rejected, status reads cannot roll back a newer change, and closing clears
-the local input buffer. Status failure stays distinct from an unset password.
+and returns with its query and selection intact.
 
-Outgoing trust has a separate “Links from this computer” view. Refresh retains
-known rows on failure and reports errors; repeated unlink requests join one
-operation. Clear and unlink confirmations start on Cancel. Clearing a password
-prevents new password-based links; existing links and sessions stay connected.
-The fingerprint and date remain available without a separate settings card.
+Tim neither shows nor sets this computer’s own remote password: signing in to
+the same account is what links a person’s computers.
+
+Outgoing trust has its own “Links from this computer” view, opened from
+Connection settings… on this computer’s row in Machines. Refresh retains known
+rows on failure and reports errors; repeated unlink requests join one
+operation. The unlink confirmation starts on Cancel. The fingerprint and date
+remain available without a separate settings card.
 
 ## Managing machines
 
