@@ -238,6 +238,15 @@ class ChoiceTests(Release):
         self.assertNew(self.choose(), "v1.5.1_desktop")
         self.assertIn("::warning", self.said)
 
+    def test_a_release_from_before_the_programs_folders_makes_a_new_one(self):
+        # Both moved since: every path is new, and by hand could not get past a stop here.
+        sources = {name: FILES[name] for name in FILES if name.startswith("installer/") or name == ICON}
+        self.commit(dict.fromkeys(sources))
+        self.tag("1.5.2")
+        self.commit(sources)
+        self.live[installer.KEY] = entry("1.5.2")
+        self.assertNew(self.choose(), "installer/Cargo.toml")
+
     def test_a_file_kept_over_releases_is_compared_with_the_release_that_built_it(self):
         for changed in (False, True):
             with self.subTest(changed=changed):
