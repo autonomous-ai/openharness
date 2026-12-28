@@ -11,8 +11,8 @@ import { TerminalP2pInitiator, TerminalP2pResponderPool, type TerminalP2pSignal 
 const MAGIC = 0x2112a442
 const QUICK_MS = 3_000
 
-/** An Allocate's success: relayed and mapped address 203.0.113.7:4000, ten minutes. */
-function allocated(request: Buffer): Buffer {
+/** The success of a STUN binding or an Allocate: relayed and mapped address 203.0.113.7:4000, ten minutes. */
+function success(request: Buffer): Buffer {
   const address = Buffer.alloc(8)
   address.writeUInt8(1, 1)
   address.writeUInt16BE(4000 ^ (MAGIC >>> 16), 2)
@@ -27,33 +27,42 @@ function allocated(request: Buffer): Buffer {
   lifetime.writeUInt32BE(600)
   const body = Buffer.concat([attribute(0x16, address), attribute(0x20, address), attribute(0x0d, lifetime)])
   const head = Buffer.from(request.subarray(0, 20))
-  head.writeUInt16BE(0x0103, 0)
+  head.writeUInt16BE(request.readUInt16BE(0) | 0x0100, 0)
   head.writeUInt16BE(body.length, 2)
   return Buffer.concat([head, body])
 }
 
 const closing: Array<() => Promise<unknown> | void> = []
 
-/** A TURN server on this computer, UDP and TCP on one port. `udp: false` hears a UDP request and stays silent. */
-async function turnServer(opts: { udp: boolean }): Promise<{ turn: { urls: string[]; username: string; credential: string }; asked: string[] }> {
+interface Server {
+  turn: { urls: string[]; username: string; credential: string }
+  /** The ways TURN was asked. */
+  asked: string[]
+  stun: () => Promise<{ urls: string[]; udpReachable: boolean }>
+}
+
+/** A STUN and TURN server on this computer, UDP and TCP on one port. `udp: false` leaves TURN over UDP unanswered. */
+async function turnServer(opts: { udp: boolean }): Promise<Server> {
   const asked: string[] = []
   const tcp = net.createServer((socket) => {
     socket.on('error', () => {})
-    socket.on('data', (data) => { asked.push('tcp'); socket.write(allocated(data)) })
+    socket.on('data', (data) => { asked.push('tcp'); socket.write(success(data)) })
     closing.push(() => { socket.destroy() })
   })
   await new Promise<void>((resolve) => tcp.listen(0, resolve))
   const { port } = tcp.address() as AddressInfo
   const udp = dgram.createSocket('udp4')
   udp.on('message', (data, from) => {
-    asked.push('udp')
-    if (opts.udp) udp.send(allocated(data), from.port, from.address)
+    const binding = data.readUInt16BE(0) === 1
+    if (!binding) asked.push('udp')
+    if (binding || opts.udp) udp.send(success(data), from.port, from.address)
   })
   await new Promise<void>((resolve) => udp.bind(port, '127.0.0.1', resolve))
   closing.push(() => { udp.close(); tcp.close() })
   return {
     turn: { urls: [`turn:localhost:${port}?transport=udp`, `turn:localhost:${port}?transport=tcp`], username: 'user', credential: 'secret' },
     asked,
+    stun: async () => ({ urls: [`stun:127.0.0.1:${port}`], udpReachable: true }),
   }
 }
 
@@ -64,15 +73,13 @@ function ipv6First(): void {
     host === 'localhost' && !options?.family ? { address: '::1', family: 6 } : real(host, options as never)) as never)
 }
 
-const stunAnswered = async (): Promise<{ urls: string[]; udpReachable: boolean }> => ({ urls: [], udpReachable: true })
-
-async function offer(turn: object, deps: object = {}): Promise<{ sdp: string; ms: number; steps: string[] }> {
+async function offer({ turn, stun }: Pick<Server, 'stun'> & { turn: object }, deps: object = {}): Promise<{ sdp: string; ms: number; steps: string[] }> {
   const steps: string[] = []
   const startedAt = performance.now()
   const signal = await new Promise<TerminalP2pSignal>((resolve) => {
     const initiator = new TerminalP2pInitiator({
       policy: { enabled: true, protocolVersion: 1, stunUrls: [], openWaitMs: 1_500, turn } as never,
-      selectStunUrls: stunAnswered,
+      selectStunUrls: stun,
       sendSignal: (type, payload) => { if (type === 'p2p_offer') resolve(payload) },
       onData: () => {},
       onStep: (step) => { steps.push(step) },
@@ -92,51 +99,51 @@ afterEach(async () => {
 describe('a TURN server whose name resolves to IPv6 first', () => {
   it('gives the offer its relay address over UDP at once, and the log its time', async () => {
     ipv6First()
-    const { turn, asked } = await turnServer({ udp: true })
-    const { sdp, ms, steps } = await offer(turn)
+    const server = await turnServer({ udp: true })
+    const { sdp, ms, steps } = await offer(server)
     expect(sdp).toContain('typ relay')
     expect(ms).toBeLessThan(QUICK_MS)
-    expect(new Set(asked)).toEqual(new Set(['udp']))
-    expect(steps.find((step) => step.startsWith('gathered'))).toMatch(/^gathered \(local \d+ms, STUN none, TURN \d+ms\)$/)
+    expect(new Set(server.asked)).toEqual(new Set(['udp']))
+    expect(steps.find((step) => step.startsWith('gathered'))).toMatch(/^gathered \(local \d+ms, STUN \d+ms, TURN \d+ms\)$/)
   }, 20_000)
 
   it('gives the answer its relay address as fast, and its line names each step', async () => {
     ipv6First()
-    const { turn, asked } = await turnServer({ udp: true })
-    const plain = await offer({ urls: [] })
+    const server = await turnServer({ udp: true })
+    const plain = await offer({ stun: server.stun, turn: { urls: [] } })
     const line = vi.spyOn(console, 'log').mockImplementation(() => {})
     const startedAt = performance.now()
     const sdp = await new Promise<string>((resolve) => {
       const responder = new TerminalP2pResponderPool({
-        selectStunUrls: stunAnswered,
+        selectStunUrls: server.stun,
         sendSignal: (_id, type, payload) => { if (type === 'p2p_answer') resolve(payload.sdp!) },
         onData: () => {},
       })
       closing.push(() => responder.stop())
       void responder.handleSignal('source-1', 'p2p_offer', {
-        sessionId: '11111111-1111-4111-8111-111111111111', protocolVersion: 1, sdp: plain.sdp, stunUrls: [], turn,
+        sessionId: '11111111-1111-4111-8111-111111111111', protocolVersion: 1, sdp: plain.sdp, stunUrls: [], turn: server.turn,
       })
     })
     expect(sdp).toContain('typ relay')
     expect(performance.now() - startedAt).toBeLessThan(QUICK_MS)
-    expect(new Set(asked)).toEqual(new Set(['udp']))
-    await vi.waitFor(() => expect(line.mock.calls.flat().join('\n')).toMatch(/answered \+\d+ms .*local \d+ms, STUN none, TURN \d+ms/))
+    expect(new Set(server.asked)).toEqual(new Set(['udp']))
+    await vi.waitFor(() => expect(line.mock.calls.flat().join('\n')).toMatch(/answered \+\d+ms .*local \d+ms, STUN \d+ms, TURN \d+ms/))
   }, 20_000)
 
   it('is asked over TCP by its name at once on a computer with no IPv4 path', async () => {
     ipv6First()
-    const { turn, asked } = await turnServer({ udp: true })
-    const { sdp, ms } = await offer(turn, { turnIpv4: async () => null })
+    const server = await turnServer({ udp: true })
+    const { sdp, ms } = await offer(server, { turnIpv4: async () => null })
     expect(sdp).toContain('typ relay')
     expect(ms).toBeLessThan(QUICK_MS)
-    expect(new Set(asked)).toEqual(new Set(['tcp']))
+    expect(new Set(server.asked)).toEqual(new Set(['tcp']))
   }, 20_000)
 
   it('is still asked over TCP when an IPv4 network lets no UDP through to it', async () => {
     ipv6First()
-    const { turn, asked } = await turnServer({ udp: false })
-    const { sdp } = await offer(turn)
+    const server = await turnServer({ udp: false })
+    const { sdp } = await offer(server)
     expect(sdp).toContain('typ relay')
-    expect(new Set(asked)).toEqual(new Set(['udp', 'tcp']))
+    expect(new Set(server.asked)).toEqual(new Set(['udp', 'tcp']))
   }, 20_000)
 })
