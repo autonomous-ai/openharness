@@ -227,10 +227,8 @@ A red run names its step.
   to the version's own folder before it writes the manifest. A transient failure (Apple's notary service or stapler, the
   network, the runner) gets **Re-run failed jobs** on the same run: the same commit, and `publish` takes the same
   artifact. The dmg's staple already tries six times over about 8 minutes first.
-- **A fix that needs a new commit:** once a manifest is live, cut a higher version (the bump passes the failed tag).
-  While none is live (the first release), `--allow-no-manifest` refuses once a tag exists: delete the unreleased tag
-  (`git push origin :refs/tags/v0.1.0_device`, then `git tag -d v0.1.0_device`) and cut it again. Never move or delete
-  a tag a manifest has named.
+- **A fix that needs a new commit:** cut a higher version; the bump passes the failed tag. A pushed tag is never moved
+  or deleted.
 - **A failed `Verify`** comes after `Publish` wrote the manifest: it already names the new release. **Re-run failed
   jobs**: `publish` finds this build live under its version, writes nothing and goes on to `Verify` again (other files
   under that version are refused). Still failing: download the dmg it names from the CDN and compare its sha256 with
