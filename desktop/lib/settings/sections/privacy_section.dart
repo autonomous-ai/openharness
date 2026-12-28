@@ -8,6 +8,7 @@ import '../../state/app_state.dart';
 import '../../measurement/setup_usage_choice.dart';
 import '../../measurement/task_feedback.dart';
 import '../../measurement/product_measurement.dart';
+import '../../measurement/usage_shared_fields.dart';
 
 typedef UsagePreferenceRequest = Future<Map<String, dynamic>> Function({
   bool? enabled,
@@ -25,8 +26,8 @@ class PrivacySection extends StatelessWidget {
   );
 }
 
-/// The same saved preference before and after sign-in. Desktop presents one row;
-/// the browser keeps its existing Privacy page.
+/// The same saved preference before and after sign-in. Desktop presents one row, with what is shared a click away
+/// in it; the browser keeps its existing Privacy page.
 class ProductUsageSetting extends StatelessWidget {
   const ProductUsageSetting({
     super.key,
@@ -85,7 +86,7 @@ class ProductUsagePreference extends StatefulWidget {
 
 class _ProductUsagePreferenceState extends State<ProductUsagePreference> {
   bool? _enabled;
-  bool _busy = true, _details = false;
+  bool _busy = true;
   String? _error;
 
   @override
@@ -159,6 +160,7 @@ class _ProductUsagePreferenceState extends State<ProductUsagePreference> {
           detail: productUsageDetail,
           controlSemanticLabel: 'Share product usage data',
           control: _control,
+          footer: const UsageSharedFields(),
         )
       : SingleChildScrollView(
           child: Column(
@@ -186,54 +188,7 @@ class _ProductUsagePreferenceState extends State<ProductUsagePreference> {
                 ),
               ],
               const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => setState(() {
-                    _details = !_details;
-                  }),
-                  child: Text(
-                    _details ? 'Hide shared fields' : 'See what’s shared',
-                  ),
-                ),
-              ),
-              if (_details) ...[
-                const SizedBox(height: 8),
-                const SelectableText(
-                  'Shared fields\n'
-                  '• UTC day and a random report receipt to prevent duplicate counts\n'
-                  '• Active and working computer counts; first and repeat work\n'
-                  '• Desktop and terminal app opens\n'
-                  '• The days you used Harness, which apps you used, whether an agent worked and your sign-up day, under a coded ID instead of your account; kept 10 days, then only as combined totals\n'
-                  '• Daily counts, by account. For each computer that has had a dial: its system and Harness version; how many of each agent ran in each app, such as Claude Code in Terminal; and how many turns your agents took, as a range. For each dial: its model and firmware; whether it was connected and used, and how often it disconnected; how often you spoke to it, whether each message arrived or why not, how long it was, as short, middle or long, and the language set on the dial; how often it rang, whether you answered on it or elsewhere, and how soon; how often you pressed Reply, Clarify, Dismiss, allow or deny; and how often a tap opened an agent or failed to. Kept 10 weeks; the first and last day of each dial, 13 months after its last. A few people at Autonomous can read them, and each reading is logged. Deleted when you turn sharing off.\n'
-                  '• Agent turns started, ended, or interrupted (including automated work)\n'
-                  '• Turn durations: under 10 seconds, 10–60 seconds, 1–5 minutes, or over 5 minutes\n'
-                  '• Launch, resume, restart, model change and history request outcomes, fixed failure categories and wait buckets\n'
-                  '• Dial use: days connected, used and returned to; time to first agent; agents shown by engine, host and app (from a fixed list); voice and tap results; how long agents wait for you; agents\' notices to the dial and whether the dial skill is installed; seconds of voice turned into text\n'
-                  '• First response waits, missing responses and error-event counts; first-launch 24-hour response counts and D1/D7/D28 working-day returns\n'
-                  '• A fixed feedback answer only when you choose to send one\n'
-                  '• Protocol version and the revision of your sharing preference\n\n'
-                  'Desktop and CLI also share separate release and operating-system totals; '
-                  'fixed startup, viewer-load, update-apply, reconnect and resume-to-work outcomes; '
-                  'coarse memory, CPU and frame-time buckets; and counts of errors and interrupted app runs. '
-                  'The Mac app also shares counts of long stalls, by a fixed list of places. '
-                  'These totals carry no error text, stack trace, device specification or browsing address. '
-                  'Local day flags measure explicit composer work and weekly use; they are never uploaded. '
-                  'The last app run keeps only local restart/update control flags, removed when sharing is off. '
-                  'Feedback views, answers and dismissals are counted without linking them to a task.\n\n'
-                  'Older apps contribute connection, remote-session, and turn-start totals. '
-                  'These event counts are separate from active computer counts.\n\n'
-                  'Sign-in checks your preference. Account, computer, and agent identifiers are not stored '
-                  'with the combined totals. The 10-day daily records use a coded ID instead of your account '
-                  'and are deleted when you turn sharing off. Queued local counters older than 35 days are discarded when Tim next runs. '
-                  'Server retry receipts are scheduled to expire 4 to 5 days after the report day; combined totals after 13 months. Background cleanup may lag. '
-                  'Combined totals cannot be removed for one person. Reports keep a history for one person only in those 10-day records and in the daily counts by account. '
-                  'Previously collected activity records expire after 35 days. '
-                  'Fixed setup, sign-in, connection, viewer and update-stage outcomes; first and repeat feature use; weekly and monthly returns. '
-                  'Optional task feedback sends only your selected outcome or reason. '
-                  'A turn ending does not tell us whether your task succeeded.',
-                ),
-              ],
+              const UsageSharedFields(),
               if (_enabled == true && widget.feedback != null) ...[
                 if (!kIsWeb)
                   TextButton(

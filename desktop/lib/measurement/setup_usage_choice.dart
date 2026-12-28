@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../shared/widgets/setting_row.dart';
 import 'product_measurement.dart';
+import 'usage_shared_fields.dart';
 
 /// What sharing product usage data means, said the same wherever its switch is: Settings ▸ Experimental's row, signed
 /// in or not, and the web's Privacy page.
@@ -61,6 +62,7 @@ class _SetupUsageChoiceState extends State<SetupUsageChoice> {
         value: widget.measurement.signedOutSharing,
         onChanged: widget.measurement.choiceLoaded && !_saving ? _set : null,
       ),
+      footer: const UsageSharedFields(),
     ),
   );
 }

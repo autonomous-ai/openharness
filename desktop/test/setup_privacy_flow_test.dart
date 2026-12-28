@@ -337,11 +337,12 @@ void main() {
     },
   );
 
-  // Guest, and signed in, in Tim's smallest window and at the largest text: the page scrolls, nothing is cut.
+  // A guest and a signed-in person, down to Tim's smallest window at twice the text size: the page scrolls, nothing
+  // overflows.
   for (final (signedIn, size, scale) in [
     (false, const Size(880, 560), 1.0),
-    (true, const Size(880, 560), 1.0),
-    (true, const Size(1100, 760), 2.0),
+    (true, const Size(1100, 760), 1.0),
+    (true, const Size(880, 560), 2.0),
   ]) {
     for (final brightness in Brightness.values) {
       final name =

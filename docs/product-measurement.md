@@ -57,8 +57,9 @@ and neither proves that the phone subsequently used a harness.
 | What do people do on the Hub? | Page views by page and signed-out/signed-in reader, the first page of a tab's visit by where it came from (direct, search, social, internal, other; classified in the browser, the referrer is never sent), clicks and submits (search, sort, like, comment, share, fork, follow, report, sign-in prompt, publish), and how long a harness page stayed visible (under 10 s, 10 s–1 min, over 1 min). A shared link (`/s/:id`, the web app) counts the same way: the page drawn by reader, what it showed (live, owner offline, private, no access, failed), how long a live harness stayed visible, and its clicks (comments, comment posted, sign-in, retry, Download app, product page), plus once when its live viewer draws | Unlinked daily totals of views, entries, clicks and dwell buckets: not people, not a funnel. Public counts that can be fabricated; directional only. Browsers sending Global Privacy Control or Do Not Track, and signed-in readers who turned sharing off, are not counted. The website's server strips cookies and auth before forwarding. |
 
 Desktop setup and sign-in counts are enabled by default, with no onboarding checkbox. Desktop has
-one “Share product usage data” switch in Experimental, with no separate Privacy page or feedback
-controls. The browser keeps its existing Privacy page. Users can
+one “Share product usage data” row in Experimental: the switch, and “See what's shared”, which opens the shared
+fields in place, signed in or not. It has no separate Privacy page or feedback controls. The browser keeps its
+existing Privacy page, with the same text. Users can
 turn them off in **Settings → Experimental → Share product usage data**, including before sign-in through
 the app menu. Local booleans remember the preference and a pending opt-out across launches; reporting waits for
 that preference to load and stays off if it cannot be read. The confirmed account preference takes
@@ -138,16 +139,18 @@ Off until the backend's switch for them is on. The combined totals name nobody a
 while an account shares product usage, Harness will keep:
 
 - a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
-- a record of each dial's first and last day, kept until 13 months after its last.
+- a record of each dial, kept until 13 months after its last day: its made-up id, its model, its first and last day,
+  and whether the computer had it before these counts began.
 
 A row holds the computer's system, Harness version, agents by engine and app, and turns as a range; and for each dial
-its model, firmware, whether the computer had it before the account's first day, and its day's counts: connected, used,
-disconnects, voice messages by outcome, length and language, rings and how soon they were answered, button presses, and
-taps that opened an agent or failed to. The voice language is the one set on the dial, not one heard in the words.
+its made-up id, model, firmware and its day's counts: connected, used, disconnects, voice messages by outcome, length
+and language, rings and how soon they were answered, button presses, and taps that opened an agent or failed to. The
+voice language is the one set on the dial, not one heard in the words.
 
 A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, and each
-reading is logged. Turning sharing off deletes both. Deleting an account at Autonomous does not reach Harness today,
-so the apps must not promise that it deletes them. "See what's shared" on the phone and the web lists what a row holds.
+reading is logged. The log covers our reading command; it does not see people with direct database access. Turning
+sharing off deletes both. Deleting an account at Autonomous does not reach Harness today, so the apps must not promise
+that it deletes them. "See what's shared" in Tim, on the phone and on the web lists what both hold.
 
 ## The dial's counts
 
@@ -635,7 +638,8 @@ later. Rotating the key: delete every `product_usage_activity` document first. L
 marks live prevents deleting a person's marks when they turn sharing off.
 
 The daily counts by account roll out words first: release desktop, phone and CLI with their text, then turn the
-backend's switch on.
+backend's switch on. It goes on no sooner than 14 days after the last of the new words is out, and once 95% of a
+week's Desktop and phone reports come from releases that have them. The other conditions are on #6375.
 
 Suggested visible release note:
 

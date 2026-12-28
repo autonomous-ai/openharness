@@ -205,10 +205,12 @@ send no product reports. This control does not disable operational records neede
 
 This section describes the combined totals, which name nobody, and the 10-day people marks. Beside them, once the
 backend's switch for it is on (it is off), Harness keeps a row for each account, computer and UTC day, only for
-computers that have had a dial, for 10 weeks, and a record of each dial's first and last day until 13 months after its
-last. A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, each
-reading is logged, and turning sharing off deletes both. A deletion at Autonomous does not reach Harness today, so the
-apps must not promise it ([daily counts by account](../docs/product-measurement.md#daily-counts-by-account)).
+computers that have had a dial, for 10 weeks, and a record of each dial until 13 months after its last day: its made-up
+id, its model, its first and last day, and whether the computer had it before these counts began. A dial's id is made
+up on the computer, never its serial or MAC address. A few named people can read them and each reading is logged; the
+log covers our reading command and does not see people with direct database access. Turning sharing off deletes both. A
+deletion at Autonomous does not reach Harness today, so the apps must not promise it
+([daily counts by account](../docs/product-measurement.md#daily-counts-by-account)).
 
 For the combined totals, the gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
 days, first measured work and response, repeat work, D1/D7 and consecutive-week returns, app opens,
@@ -254,7 +256,7 @@ The product usage collections have distinct purposes:
 | `product_usage_receipts` | Random report UUID, expiration date and its life in days (required on every write where an earlier release installed the collection rule) | Scheduled expiry at a random moment 4 to 5 days from the report day; receipts stored before the spread are removed by the worker during their last day |
 | `product_usage_activity` | HMAC subject (`PRODUCT_USAGE_SUBJECT_KEY`), UTC day, surfaces, worked flag, sign-up day, staff flag, expiry | 10 days (TTL); deleted on opt-out and `/api/analytics/delete`; written only while sharing is on and the key is set |
 
-No individual report body or arrival timestamp is stored. Receipt insertion and increments share a
+For the combined totals, no individual report body or arrival timestamp is stored. Receipt insertion and increments share a
 Mongo transaction so ambiguous retries cannot count twice. Saving a preference advances its revision;
 an old queued report is refused even after an off/on cycle. The client checks the choice before each
 upload, polls at most once a minute, and stops collecting if it cannot confirm the choice. The server
