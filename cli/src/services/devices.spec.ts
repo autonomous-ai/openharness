@@ -9604,6 +9604,18 @@ describe('herdr\'s agents, over its socket (docs/specs/2026-11-16-device-herdr.m
     expect(calls('turnDone')).toEqual([[id], [other]])
   })
 
+  // A dial back mid-turn lists it anew: the turn may have been counted before the dial went (#6375).
+  it('a herdr agent first listed at work is no turn counted by account, its next one is', async () => {
+    const turns = vi.spyOn(AccountUsageFile.prototype, 'turn')
+    const { live, status } = withHerdr()
+    await live([listing({ agent_status: 'working' })])
+    await listed()
+    expect(turns).not.toHaveBeenCalled()
+    status('done')
+    status('working')
+    expect(turns).toHaveBeenCalledTimes(1)
+  })
+
   it('a herdr agent mid-turn is reminded', async () => {
     const { live, status } = withHerdr()
     await live()
