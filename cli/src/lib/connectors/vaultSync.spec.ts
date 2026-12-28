@@ -111,8 +111,7 @@ describe('two computers and the backend', () => {
   it('hands a connection made on one computer to the other, and its renewal and disconnect too', async () => {
     const backend = new FakeBackend()
     const a = computer('A', backend), b = computer('B', backend)
-    a.vault.save('linear', token('a1', 100))
-    a.vault.saveClient('https://mcp.linear.app', client('c-a'))
+    a.vault.save('linear', token('a1', 100), client('c-a'))
     await a.sync.run()
     expect(backend.revision).toBe(1)
     await b.sync.run()
@@ -367,8 +366,7 @@ describe('two computers and the backend', () => {
   it('waits for a connection that is being saved, and sends it whole (#6396)', async () => {
     const backend = new FakeBackend()
     const a = computer('A', backend)
-    a.vault.save('linear', token('new', 200))
-    a.vault.saveClient('https://mcp.linear.app', client('c-new'))
+    a.vault.save('linear', token('new', 200), client('c-new'))
     saving(a.vault, 'linear')
     await a.sync.run()
     expect(JSON.parse(backend.envelope!.plaintext).connections.linear).toEqual({ token: token('new', 200), client: client('c-new') })

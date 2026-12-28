@@ -400,15 +400,6 @@ export class Store {
     return entry && typeof entry === 'object' ? entry as Client : undefined
   }
 
-  saveClient(issuer: string, client: Client): void { locked(this.root, () => this.putClient(issuer, client)) }
-
-  /** Call inside locked(). */
-  putClient(issuer: string, client: Client): void {
-    const data = this.file('clients.json')
-    data[issuer] = client
-    writePrivate(join(this.root, 'clients.json'), data)
-  }
-
   status(code: string, label: string, token?: Token): Status {
     const base = { connector: code, name: token?.label || label }
     if (!token) return { ...base, state: 'not_connected' }

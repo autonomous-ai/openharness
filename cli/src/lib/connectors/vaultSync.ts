@@ -77,7 +77,7 @@ const WRITE_ATTEMPTS = 4
 
 const issued = (token: Token | undefined): number => token?.obtained_at ?? 0
 
-/** This computer's connections as a snapshot. */
+/** This computer's connections as a snapshot. Call inside locked(): a token goes with its own registration. */
 export function snapshotOf(vault: Store): Snapshot {
   const connections: Snapshot['connections'] = {}
   for (const [code, token] of Object.entries(vault.tokens())) {
@@ -153,8 +153,7 @@ export async function apply(vault: Store, snapshot: Snapshot, env: NodeJS.Proces
     for (const code of Object.keys(now.connections)) if (!(code in snapshot.connections)) vault.drop(code)
     for (const [code, entry] of Object.entries(snapshot.connections)) {
       if (same(entry, now.connections[code])) continue
-      vault.put(code, entry.token)
-      if (entry.client && entry.token.issuer) vault.putClient(entry.token.issuer, entry.client)
+      vault.put(code, entry.token, entry.client)
     }
     vault.putRemoved(snapshot.removed)
   })
@@ -263,7 +262,7 @@ export class VaultSync {
           complete = opened.complete
         }
       }
-      const mine = snapshotOf(vault)
+      const mine = locked(vault.root, () => snapshotOf(vault))
       const merged = merge(mine, theirs)
       if (fingerprint(merged) !== fingerprint(mine)) await apply(vault, merged, this.deps.env)
       this.revision = read.revision

@@ -22,7 +22,7 @@ import { forgetPage, PAGE_BUILD, PageServer, rememberPage, runningPage } from '.
 import { keepAlive, KEEP_ALIVE_S, refresh } from './renew.js'
 import { call, OFFICIAL_HOSTS } from './call.js'
 import { connectionsCommand } from './command.js'
-import { ConnectorError, readPrivate, Store, writePrivate, type Token } from './store.js'
+import { ConnectorError, readPrivate, Store, writePrivate, type Client, type Token } from './store.js'
 import { CONNECTOR_LINES } from './connectorLines.js'
 import { ICONS } from './generated/icons.js'
 
@@ -63,18 +63,18 @@ async function service(): Promise<FakeService> {
 }
 
 /** The browser: the service redirects it to this computer's 127.0.0.1 callback. */
-async function signIn(fake: FakeService, forge = false): Promise<Token> {
+async function signIn(fake: FakeService, forge = false): Promise<[Token, Client | undefined]> {
   const flow = new LocalSignIn(vault, fake.base + '/mcp')
   let url = (await flow.prepare())!
   if (forge) url = url.replace('state=', 'state=forged')
   void fetch(url).then(answer => answer.text()).catch(() => undefined)
-  return flow.wait()
+  return [await flow.wait(), flow.client]
 }
 
 describe('signing in from this computer (MCP OAuth)', () => {
   it('registers this computer once, uses PKCE and saves a renewable token', async () => {
     const fake = await service()
-    await finish(vault, 'linear', await signIn(fake), undefined, env)
+    await finish(vault, 'linear', ...await signIn(fake), undefined, env)
     const saved = vault.token('linear')!
     expect(saved).toMatchObject({ source: 'dcr', refresh_token: 'refresh-1', mcp_entry: { url: fake.base + '/mcp', headers: { Authorization: 'Bearer access-1' } } })
     expect(fake.registered[0]).toMatchObject({ token_endpoint_auth_method: 'none' })
@@ -99,7 +99,7 @@ describe('signing in from this computer (MCP OAuth)', () => {
     const fake = await service()
     fake.openHandshake = true
     expect(await probe(fake.base + '/mcp')).toMatchObject({ kind: 'oauth' })
-    await finish(vault, 'fo', await signIn(fake), undefined, env)
+    await finish(vault, 'fo', ...await signIn(fake), undefined, env)
     expect(vault.token('fo')).toMatchObject({ source: 'dcr', mcp_entry: { headers: { Authorization: 'Bearer access-1' } } })
   })
 
@@ -342,7 +342,7 @@ describe('the bridge', () => {
 
   beforeEach(async () => {
     fake = await service()
-    await finish(vault, 'linear', await signIn(fake), undefined, env)
+    await finish(vault, 'linear', ...await signIn(fake), undefined, env)
     key = bridgeKey(vault)
     const bridge = createBridge(vault, { key: () => String(vault.file('bridge.json').key) })
     await new Promise<void>(resolve => bridge.listen(0, '127.0.0.1', resolve))
@@ -451,7 +451,7 @@ describe('the bridge', () => {
     fake.revoked = true
     const fetched = vi.spyOn(globalThis, 'fetch')
     try {
-      const refused = await oauthRefresh(vault, vault.token('linear')!).catch((error: unknown) => error)
+      const refused = await oauthRefresh(vault.token('linear')!, vault.client(fake.base)).catch((error: unknown) => error)
       expect(refused).toBeInstanceOf(SignInError)
       expect(refused).toMatchObject({ kind: 'grant_gone', code: 'HTTP_400', message: GRANT_GONE })
       expect(fetched.mock.calls.filter(([url]) => String(url).endsWith('/token'))).toHaveLength(1)
@@ -478,7 +478,7 @@ describe('the bridge', () => {
     vault.save('linear', { ...vault.token('linear')!, expires_at: Math.floor(Date.now() / 1000) + 60 })
     const asked = fake.tokenForms.length
     fake.refusals = ['invalid_target', 'invalid_target']
-    await expect(oauthRefresh(vault, vault.token('linear')!)).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400' })
+    await expect(oauthRefresh(vault.token('linear')!, vault.client(fake.base))).rejects.toMatchObject({ kind: 'no_token', code: 'HTTP_400' })
     expect(fake.tokenForms.slice(asked).map((form) => form.resource)).toEqual([fake.base + '/mcp', undefined])
     // Refused once, then answered: the bridge's request goes through on the renewed token.
     fake.refusals = ['invalid_target']
@@ -500,7 +500,7 @@ describe('the bridge', () => {
   })
 
   it('a refresh this computer cannot ask for is grant_gone, by its own code (#5378)', async () => {
-    await expect(oauthRefresh(vault, { ...vault.token('linear')!, issuer: 'https://unregistered.example' }))
+    await expect(oauthRefresh({ ...vault.token('linear')!, issuer: 'https://unregistered.example' }, undefined))
       .rejects.toMatchObject({ kind: 'grant_gone', code: 'NO_CLIENT_OR_REFRESH_TOKEN' })
   })
 
@@ -583,7 +583,7 @@ describe('key-only connections for the cloud agents', () => {
 
   it('calls the API with the key, pinned to its origin, and lists connections without a secret', async () => {
     await addApiKey(vault, { name: 'Devin', url: api, key: 'cog_secret' }, env)
-    await finish(vault, 'fo', { mcp_entry: { url: 'https://mcp.example.com/fo?key=hidden', headers: { 'X-API-Key': 'wak_secret' } } }, 'Fo', env)
+    await finish(vault, 'fo', { mcp_entry: { url: 'https://mcp.example.com/fo?key=hidden', headers: { 'X-API-Key': 'wak_secret' } } }, undefined, 'Fo', env)
     const answer = await send('POST', `/${key}/devin/api/v3/self?x=1`, '{"a":1}')
     expect(answer.status).toBe(200)
     expect(await answer.json()).toEqual({ ok: true })
@@ -829,7 +829,7 @@ describe('the connector gateway', () => {
     expect(Object.keys(await gateway.available())).toContain('github')
     const flow = signInFor(vault, 'github', services(await gateway.available()))
     expect(await flow.prepare()).toMatch(/^https:\/\/github\.com\//)
-    await finish(vault, 'github', await flow.wait(), undefined, env)
+    await finish(vault, 'github', await flow.wait(), undefined, undefined, env)
     expect(vault.token('github')).toMatchObject({ source: 'gateway', account_name: 'octo', access_token: 'gho-fixture', transport: 'mcp' })
     expect((await refresh(vault, 'github', true)).access_token).toBe('gho-renewed')
     await disconnect(vault, 'github', env)
