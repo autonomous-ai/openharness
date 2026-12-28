@@ -182,3 +182,25 @@ it('retains a completed control record when its installed parser is later absent
   expect(pending.handle.turnOpen).toBe(false)
   expect(pending.plan().closes).toHaveLength(1)
 })
+const opened = (openedAt?: number, turnOpen = true): LiveState => ({ engine: 'claude', turnOpen,
+  snapshot: () => ({ identity: 'turn', turnOpen, continued: false, ...(openedAt === undefined ? {} : { openedAt }) }), closeTurn: vi.fn() })
+it('an Interrupt that names its turn closes it with no Stop to match; a turn it cannot name keeps one', () => {
+  for (const [at, kept] of [[100, false], [undefined, true]] as const) {
+    const { session, normalizers, replacements } = setup()
+    normalizers.liveParsers.set(session.sessionId, opened(at))
+    const pending = replacements.stage(session)
+    replacements.stop(session, 100); pending.handle.closeTurn('hook')
+    expect(pending.handle.turnOpen).toBe(false)
+    const plan = pending.plan()
+    if (kept) expect(() => pending.check(plan)).toThrow(expect.objectContaining({ code: 'STOP_UNMATCHED' }))
+    else expect(pending.commit(plan, opened(200))).toBe(true)
+  }
+})
+it('a reading installed with no hold ends the turn an Interrupt named while it read, and no other', () => {
+  const { session, replacements } = setup()
+  replacements.stop(session, 100)
+  const named = opened(100), later = opened(200), unnamed = opened(), closed = opened(100, false), another = opened(50)
+  for (const next of [named, later, unnamed, closed]) replacements.settle(session, next)
+  replacements.settle({ ...session, engine: 'codex' }, another)
+  expect([named, later, unnamed, closed, another].map(next => vi.mocked(next.closeTurn).mock.calls)).toEqual([[['hook']], [], [], [], []])
+})

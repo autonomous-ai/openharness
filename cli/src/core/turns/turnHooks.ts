@@ -263,9 +263,10 @@ export function createTurnHooks({
   const closeTurn = (sessionId: string, identity: string, interrupted?: number): boolean => {
     const parser = liveParsers.get(sessionId)
     if (!parser || parser.engine !== resolve(sessionId)?.engine || parser.snapshot().identity !== identity) return false
+    // First: an Interrupt's mark tells the replacement's own handle that the close is that Interrupt's (turnReplacement.ts).
+    afterStop?.(resolve(sessionId)!, interrupted)
     parser.closeTurn('hook')
     waitOver(sessionId)
-    afterStop?.(resolve(sessionId)!, interrupted)
     return true
   }
   const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'awaitEnd' | 'deliverHeldEnd' | 'announceTurnAborted'> = {
@@ -344,8 +345,10 @@ export function createTurnHooks({
         // parser, closed, ends nothing at that turn_aborted. One run before the latest prompt hook, or before the open
         // turn opened, is about an earlier turn (kit/stopHook.ts). It names the turn it closed by its opening, so a
         // later reading of the transcript ends that turn and no later one.
-        const open = hookTurns.turnState(sessionId)
-        if (current() && open?.turnOpen && !(firedAt !== undefined && Math.max(turn.promptAt ?? 0, open.openedAt ?? 0) > firedAt)
+        // Under a reading's hold it is still that turn's: the reading needs its mark, not a Stop to match.
+        const open = hookTurns.turnState(sessionId), latest = resolve(sessionId)
+        const marks = !!open?.turnOpen && open.openedAt !== undefined && !!latest?.interpretationHold && !latest.identityHold
+        if ((marks || current()) && open?.turnOpen && !(firedAt !== undefined && Math.max(turn.promptAt ?? 0, open.openedAt ?? 0) > firedAt)
           && closeTurn(sessionId, open.identity, open.openedAt)) emit(sessionId, [abortedEnd()])
         return
       }

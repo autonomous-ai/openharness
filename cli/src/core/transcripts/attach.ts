@@ -564,7 +564,10 @@ export function createAttach({
         return keepLiveNormalizer('was superseded while reading')
       }
       if (!session.interpretationHold && !profileHydration?.commitWith) profileHydration?.commit()
-      const publish = () => { liveParsers.set(session.sessionId, prepared!.state.handle); return true }
+      const publish = () => {
+        turnReplacements.settle(session, prepared!.state.handle)
+        liveParsers.set(session.sessionId, prepared!.state.handle); return true
+      }
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, prepared!.state.handle)
       else publish()
     } else if (parser) {
@@ -572,7 +575,7 @@ export function createAttach({
         historyTurnOpen = fold((line) => parser.ingest(line).events, () => parser.turnOpen)
         historyTurn = parser.snapshot().identity
       }
-      const install = () => { liveParsers.set(session.sessionId, parser); return true }
+      const install = () => { turnReplacements.settle(session, parser); liveParsers.set(session.sessionId, parser); return true }
       if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, parser)
       else if (profileHydration?.commitWith) {
         if (!profileHydration.commitWith(install)) return keepLiveNormalizer('was superseded while reading')
