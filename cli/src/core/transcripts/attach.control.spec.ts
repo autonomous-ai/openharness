@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as nativeReads from 'node:fs/promises'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { OTHER_ENGINE_STATES } from '../../engines/otherEngines.js'
 import { TRANSCRIPT_REPLACED } from '../../engines/kit/identityScan.js'
 import { liveFor } from '../../engines/live.js'
+import type { RelaunchMark } from './relaunch.js'
 import { CopilotNormalizer } from '../../engines/copilot/normalizer.js'
 import { LIVE_PREPARE, LIVE_READ, LIVE_VERSION } from '../../engines/worker/liveProtocol.js'
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
@@ -93,7 +94,10 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     reattach: session => attach.attachSession(session, true), hold: (session, reason) => attach.holdInterpretation(session, reason),
     refused: session => ingest.holdTranscript(session) }, others.streams)
   const profile = { ingest: vi.fn(), commit: vi.fn(), config: vi.fn(async () => {}) }
-  const attach = createAttach({ liveFor, normalizers, others: others.streams, remoteLive: live, watcher, resolve: () => row,
+  // Where Harness started its engine again (core/transcripts/relaunch.ts), once `relaunched` says so.
+  let relaunch: RelaunchMark | undefined
+  const relaunchMarks = { read: () => relaunch, complete: (_id: string, mark: RelaunchMark) => { if (relaunch === mark) relaunch = undefined } }
+  const attach = createAttach({ liveFor, normalizers, relaunchMarks, others: others.streams, remoteLive: live, watcher, resolve: () => row,
     setInterpretationHold: (_id, revision, reason, create) => {
       if (row.identityHold || row.evidenceRevision !== revision || (!row.interpretationHold && !(create && reason))) return false
       if (!row.interpretationHold) row.evidenceRevision = (row.evidenceRevision ?? 0) + 1
@@ -131,6 +135,8 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     /** The oldest request to its worker still waiting on its answer, under a deadline on whatever clock is faked. */
     asking: () => asking.values().next().value,
     restartWorker: () => { worker = engineLiveRequests(engine) },
+    /** Harness started its engine again here: its next attach reads what came before as the old engine's. */
+    relaunched: () => { relaunch = { offset: statSync(file).size, engineStarted: true } },
     failReads: (error: string) => {
       const reply = async () => ({ version: LIVE_VERSION, error })
       worker = { ...worker, [LIVE_PREPARE]: reply, [LIVE_READ]: reply }
@@ -1443,6 +1449,16 @@ it.each(['inline', 'worker'] as const)('%s: codex: five resets after an Interrup
     await reading; await settled(t)
   }
   expect([t.held(), t.open()]).toEqual([undefined, false])
+})
+// Harness starts Codex again, and turn_aborted was never written: the held reading after it ends the interrupted turn as
+// abandoned, which is no record of its end, so the resets after it still end it, and none shows it Working again.
+it.each(['inline', 'worker'] as const)('%s: codex: a restart Harness made leaves the interrupted turn ended at the resets after it', async mode => {
+  const t = await codexInterrupted(mode, false)
+  t.relaunched()
+  for (let reading = 0; reading < 3; reading++) {
+    await t.restarts()
+    expect([reading, t.held(), t.open(), userTurns(t)]).toEqual([reading, undefined, false, ['T1']])
+  }
 })
 /** A Codex row with a Stop kept that fit no turn, and then an Interrupt that closed its open turn. */
 async function codexStoppedThenInterrupted(mode: 'inline' | 'worker') {
