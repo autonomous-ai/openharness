@@ -109,6 +109,7 @@ import { noticeSummary } from '../cable/dialText.js'
 import { dialogRowId, Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type ChoicePick, type MenuPick, type NeedRow } from '../cable/needs.js'
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { DIAL_RANG_FILE, DialRangFile } from '../cable/dialRangFile.js'
+import { VOICE_OPEN_FILE, VoiceOpenFile } from '../lib/voiceOpen.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -1763,6 +1764,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // back with no ring (#6157).
   const rangFile = new DialRangFile({ file: join(core.dataDir, DIAL_RANG_FILE), after: timerIn('rang'), clock: Date.now, log })
   rangFile.load()
+  // Whether a dial's voice message is open, which an update waits for (#6367).
+  const voiceOpen = new VoiceOpenFile({ file: join(core.dataDir, VOICE_OPEN_FILE), pid: process.pid, clock: Date.now, log })
   const cableHost = new DaemonCableHost({
     rang: rangFile,
     // The cloud harnesses too, where the core offers them: tiles on the desk the dial walks like any other.
@@ -2032,6 +2035,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (end.outcome === 'sent' || end.outcome === 'draft_sent') rung((rings) => rings.acted(end.agentId))
       count((usage) => usage.voiceEnded(end))
     },
+    voiceOpen: (dial, forMs) => voiceOpen.set(dial, forMs),
     // The dial's words that reached an agent outside a pane are the person's prompt to it as they arrive (Ken, 2026-12-07):
     // words held behind its turn or steered into it start none for its hook to tell. Found by its session's keys, as its
     // notice found it. Never a Harness agent's here: its words that went by the core's delivery were told as they reached it
