@@ -8,7 +8,7 @@
  * Seen on CTerm 1.4.6 (2026-12-28): it renames a whole new file into place about 70 ms before it ends the process, which
  * the observed source then lists as ended for 10 s more. Waking, the session leaves the file before its process starts. So
  * a row that left the file stays until its agent has had time to run: the dial keeps an agent's place only while its id
- * is listed (select.ts DialRing). A file that cannot be read is one that names nobody, and moves no row either.
+ * is listed (select.ts DialRing). A file that cannot be read is one that names nobody: its rows stay that long too.
  *
  * The file is outside text: bounded, each session held to its form here and again right before its link opens (appLink.ts),
  * each name cleaned as every outside agent's is. A log line says only fixed words and counts.
@@ -50,6 +50,8 @@ export interface CtermSleepingDeps {
 interface Row {
   session: string
   agent: HostAgent
+  /** Its running copy, as last seen. */
+  ran?: HostAgent
   /** It left the file: its timer's cancel. */
   leaving?: () => void
 }
@@ -70,7 +72,10 @@ function sleepersOf(path: string): Map<string, string> | string {
   const sleepers = new Map<string, string>()
   for (const [name, session] of Object.entries(value)) {
     if (sleepers.size === SLEEPING_MAX) break
-    if (typeof session === 'string' && CTERM_ID.test(session) && !sleepers.has(session)) sleepers.set(session, name)
+    if (typeof session !== 'string' || !CTERM_ID.test(session)) continue
+    // As Claude Code writes its own, which its running copy's row goes by.
+    const id = session.toLowerCase()
+    if (!sleepers.has(id)) sleepers.set(id, name)
   }
   return sleepers
 }
@@ -150,10 +155,11 @@ export class CtermSleepingSource implements HostSource {
       named.add(id)
       const was = this.rows.get(id)
       was?.leaving?.()
-      const agent = this.agentOf(id, session, name, was?.agent)
+      const ran = this.deps.awake(id) ?? was?.ran
+      const agent = this.agentOf(id, session, name, ran)
       if (agent.name !== was?.agent.name || agent.cwd !== was.agent.cwd) changed = true
-      if (was) Object.assign(was, { agent, leaving: undefined })
-      else this.rows.set(id, { session, agent })
+      if (was) Object.assign(was, { agent, ran, leaving: undefined })
+      else this.rows.set(id, { session, agent, ran })
     }
     for (const [id, row] of this.rows) {
       if (named.has(id)) continue
@@ -171,23 +177,22 @@ export class CtermSleepingSource implements HostSource {
     if (changed) this.emit()
   }
 
-  /** Named as the agent was while it ran, else as the row was, else as CTerm names it: one agent keeps one name asleep and
-   *  awake, but for one asleep since before the dial came. */
-  private agentOf(id: string, session: string, name: string, was: HostAgent | undefined): HostAgent {
-    const known = this.deps.awake(id) ?? was
+  /** Named as the agent was while it ran, so it keeps one name asleep and awake; one asleep since before this dial came is
+   *  named as CTerm names it. */
+  private agentOf(id: string, session: string, name: string, ran: HostAgent | undefined): HostAgent {
     return {
       id,
       engine: 'claude',
       sessionId: session,
-      name: known?.name ?? observedTitle(name) ?? 'claude',
-      ...(known?.cwd !== undefined && { cwd: known.cwd }),
+      name: ran?.name ?? observedTitle(name) ?? 'claude',
+      ...(ran?.cwd !== undefined && { cwd: ran.cwd }),
       host: 'cterm',
       app: 'cterm',
       state: 'idle',
       unseenDone: false,
       resting: true,
       // 0: not known, which the ring counts from when the row came.
-      lastActivityAt: known?.lastActivityAt ?? 0,
+      lastActivityAt: ran?.lastActivityAt ?? 0,
     }
   }
 

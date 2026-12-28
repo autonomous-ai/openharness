@@ -22630,7 +22630,7 @@ describe("CTerm's sleeping agents (#6331)", () => {
     port.observed(hook('turn-start'))
     await wait(0)
     port.observed(hook('turn-stop'))
-    await wait(0)
+    await wait(STOP_HOOK_GRACE_MS)
     expect(calls('turnDone')).toHaveLength(1)
     const told = cards().length
     await asleep({ alpha: SESSION })
