@@ -14,6 +14,8 @@ MANIFEST_URL = "https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/d
 SETTINGS = {"user.name": "Fixture", "user.email": "fixture@example.test", "maintenance.auto": "false"}
 GIT = ["git", *(arg for key, value in SETTINGS.items() for arg in ("-c", f"{key}={value}"))]
 DISPATCH = ["workflow", "run", "release-device.yml"]
+# What a release's notes file holds unless a test writes its own.
+NOTES = "Harness Device\n\n- Dial: the end of a voice message is no longer lost.\n"
 
 # The live manifest: prints the file FAKE_MANIFEST names when asked for the manifest's URL, else exits 22 as curl -f
 # does on an HTTP error.
@@ -80,6 +82,9 @@ class ReleaseDeviceTests(unittest.TestCase):
         self.git("remote", "add", "origin", str(self.origin))
         self.git("push", "-q", "origin", "main", "--tags")
         self.live("0.1.0")
+        # Outside the repository, so the tree stays clean.
+        self.notes = self.root / "notes.md"
+        self.notes.write_text(NOTES)
 
     def git(self, *args):
         return subprocess.check_output([*GIT, *args], cwd=self.repo, env=self.env, stderr=subprocess.PIPE, text=True,
@@ -95,7 +100,10 @@ class ReleaseDeviceTests(unittest.TestCase):
     def live(self, version):
         self.manifest.write_text(json.dumps({"version": version}))
 
-    def run_script(self, *args, fail_gh=False):
+    def run_script(self, *args, fail_gh=False, notes=True):
+        """The script, with the notes file a release needs unless notes is False."""
+        if notes and not {"--dry-run", "--prepare", "--notes-file"} & set(args):
+            args = ("--notes-file", str(self.notes), *args)
         env = dict(self.env, FAKE_GH_FAIL="1") if fail_gh else self.env
         return subprocess.run(["bash", str(self.repo / "device-app" / "scripts" / "release-device.sh"), *args],
                               cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
@@ -115,10 +123,7 @@ class ReleaseDeviceTests(unittest.TestCase):
         self.assertEqual(self.git("-C", str(self.origin), "cat-file", "-t", "v0.1.1_device"), "tag")
         self.assertEqual(self.git("-C", str(self.origin), "rev-parse", "v0.1.1_device^{commit}"),
                          self.git("rev-parse", "HEAD"))
-        message = self.message("v0.1.1_device")
-        self.assertTrue(message.startswith("Harness Device 0.1.1\n\n"), message)
-        self.assertIn("- newer change", message)
-        self.assertNotIn("first change", message)
+        self.assertEqual(self.message("v0.1.1_device"), NOTES.strip())
         self.assertEqual(self.gh_calls(), [[*DISPATCH, "--ref", "v0.1.1_device", "-f", "version=0.1.1",
                                             "-f", "publish=true", "-f", "platforms=macos"]])
 
@@ -139,13 +144,104 @@ class ReleaseDeviceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("PGP SIGNATURE", self.message("v0.1.1_device"))
 
-    def test_the_notes_list_only_the_device_apps_commits(self):
+    def assert_nothing_released(self):
+        self.assertEqual(self.tags(self.repo), ["v0.1.0_device"])
+        self.assertEqual(self.tags(self.origin), ["v0.1.0_device"])
+        self.assertFalse(self.gh_log.exists())
+
+    def assert_refused(self, why, *lines):
+        """Each line, alone among good ones, is refused for why, and nothing is released."""
+        self.notes.write_text("\n".join(["Harness Device 0.1.1", "", *lines, "- Mac: Esc works."]) + "\n")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stderr.splitlines()[1:],
+                         [f"  line {number}: {why}: {line.strip()}" for number, line in enumerate(lines, 3)])
+        self.assertTrue(result.stderr.startswith("ERROR "), result.stderr)
+        self.assert_nothing_released()
+
+    def test_a_release_without_a_notes_file_stops(self):
+        for args in ([], ["--minor"], ["--wait"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args, notes=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertRegex(result.stderr, r"\AERROR .*--notes-file.*\n\Z")
+                self.assert_nothing_released()
+
+    def test_refuses_an_issue_or_pull_request_number(self):
+        self.assert_refused(
+            "an issue or pull request number",
+            "- An installed Harness becomes Tim in place: the bridge release and the move (#5407, PR 2) (#5499)",
+            "* The menu opens again, see #5342.",
+            "- Faster: https://github.com/autonomous-ai/openharness/issues/5444",
+            "- Faster: https://github.com/autonomous-ai/openharness/pull/5566/files")
+
+    def test_refuses_a_conventional_commit_title(self):
+        self.assert_refused("a commit title's form", "- feat(dial): follow the thread opened in the ChatGPT app",
+                            "* fix: the menu opens", "- chore!: new keys", "Docs: the release steps",
+                            "- REFACTOR(ui)!: one window")
+
+    def test_refuses_a_revert_or_merge_title(self):
+        self.assert_refused("a commit title's form",
+                            '- Revert "Device app: the menu has no Open Harness; its opener and install check go"',
+                            "- Merge pull request from autonomous-ai/fix", "* Merge branch 'main' into fix")
+
+    def test_refuses_the_apps_own_name_as_the_area(self):
+        self.assert_refused("the app's own name as the area",
+                            "- Device app: the menu has no Open Harness; its opener and install check go",
+                            "- Device app on Windows: an update never hangs on a held harness-device.exe",
+                            "- Harness Device on Windows and Linux: the first release",
+                            "- Device app Linux e2e: a raise waits for openbox to adopt the window",
+                            "- Device app tests: a slow sink's test no longer needs a big pipe or a FIFO's end",
+                            "* harness device: Sound on/off in the menu")
+
+    def test_refuses_the_title_of_a_commit_it_ships(self):
+        # Every commit since the last tag counts, not only those that touch device-app.
+        self.commit("another-app/change.txt", "Inbox mode leaves every board (#5339) (#5379)")
+        self.git("push", "-q", "origin", "main")
+        self.assert_refused("the title of a commit in this release", "- newer change",
+                            "*   inbox mode leaves every BOARD  ")
+
+    def test_one_run_names_every_refused_line_and_every_reason(self):
+        # CRLF line ends, and the byte order mark a Windows editor adds.
+        self.notes.write_bytes(b"\xef\xbb\xbffix: the menu opens\r\n\r\n- Mac: Esc works.\r\n"
+                               b"- Device app: quieter (#12)\r\n- newer change\r\n")
+        expected = ["  line 1: a commit title's form: fix: the menu opens",
+                    "  line 4: an issue or pull request number, the app's own name as the area: "
+                    "- Device app: quieter (#12)",
+                    "  line 5: the title of a commit in this release: - newer change"]
+        for args in ([], ["--dry-run"], ["--prepare"]):
+            with self.subTest(args=args):
+                result = self.run_script(*args, "--notes-file", str(self.notes))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(result.stderr.splitlines()[1:], expected)
+                self.assert_nothing_released()
+
+    def test_lines_written_for_people_pass(self):
+        # Titles are data: neither is read as a pattern or an option.
+        self.commit("device-app/change.txt", "- Mac: .*")
+        self.commit("device-app/change.txt", "--help [")
+        self.git("push", "-q", "origin", "main")
+        notes = ("Harness Device 0.1.1\n\n# Highlights\n"
+                 "- Dial: the end of a voice message is no longer lost.\n"
+                 "- Mac: when Esc drops a paste, the pane says so.\n"
+                 "* Fixed: the app starts again after an update.\n"
+                 "- Harness Device starts faster on Windows.\n"
+                 "- Merge two tabs from the menu.\n")
+        self.notes.write_text(notes)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.message("v0.1.1_device"), notes.strip())
+
+    def test_the_dry_run_lists_only_the_device_apps_commits(self):
         self.commit("another-app/change.txt", "another app's change")
         self.git("push", "-q", "origin", "main")
         result = self.run_script("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("- newer change", result.stdout)
         self.assertNotIn("another app's change", result.stdout)
+        # As commits, never as the notes.
+        self.assertIn("  commits to write the notes from", result.stdout)
+        self.assertNotIn("  notes\n", result.stdout)
         # The first release, with no tag to start from.
         self.git("tag", "-d", "v0.1.0_device")
         self.git("push", "-q", "origin", ":refs/tags/v0.1.0_device")
@@ -174,6 +270,8 @@ class ReleaseDeviceTests(unittest.TestCase):
                                             "-f", "platforms=macos"]])
         self.assertEqual(self.tags(self.repo), ["v0.1.0_device"])
         self.assertEqual(self.tags(self.origin), ["v0.1.0_device"])
+        # It publishes nothing, so it needs no notes and shows no commit list as if it were them.
+        self.assertNotIn("newer change", result.stdout)
 
     def test_prepare_runs_only_at_origin_mains_tip(self):
         self.git("checkout", "-q", "--detach", "HEAD~1")
