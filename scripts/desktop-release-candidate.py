@@ -47,11 +47,7 @@ def gcloud(*args):
 Client = sibling('record-ci-validation').Client
 verification = publisher.verification
 WORKFLOW = '.github/workflows/release-desktop.yml'
-FILES = dict(zip(verification.KEYS, (
-    'Tim-macos.zip', 'Tim-macos.dmg', 'Tim-macos-arm64.zip',
-    'Tim-macos-arm64.dmg', 'Tim-linux-x64.AppImage', 'Tim-linux-arm64.AppImage',
-    'Tim-windows-x64.zip', 'Tim-windows-arm64.zip', 'Tim-install.exe',
-)))
+FILES = publisher.FILES
 PREFIX = r'harness/desktop-candidates/([1-9][0-9]*)-([1-9][0-9]*)-[0-9a-f]{32}'
 RETENTION = timedelta(days=7)
 MAX_AGE_SECONDS = 1200
@@ -184,11 +180,11 @@ def describe(uri):
     return json.loads(gcloud('storage', 'objects', 'describe', uri, '--format=json'))
 
 
-def seal(version, bucket, prefix, parts, identity, public_key=None):
+def seal(version, bucket, prefix, parts, recorded, identity, public_key=None):
     """Verify immutable source generations and retain their hashes in GitHub."""
     check_bucket(bucket)
     check_prefix(prefix, identity['run_id'], identity['run_attempt'])
-    entries = publisher.read_parts(parts, version)
+    entries = publisher.read_parts(parts, version, recorded)
     sources = {}
     for key, entry in entries.items():
         name = f'{prefix}/{FILES[key]}'
@@ -451,7 +447,7 @@ def main(argv=None):
     identity = context()
     if args.operation == 'seal':
         require(args.parts is not None, 'sealing requires platform manifests')
-        receipt = seal(args.version, args.bucket, args.prefix, args.parts, identity)
+        receipt = seal(args.version, args.bucket, args.prefix, args.parts, os.environ.get('FILES_SHA256', ''), identity)
         Path('desktop-release-candidate.json').write_text(json.dumps(receipt, indent=2) + '\n')
         print(f'All {len(receipt["artifacts"])} candidate downloads passed; no product manifest was published')
         return 0
@@ -477,6 +473,8 @@ def main(argv=None):
     promote(receipt, args.destination, args.scratch)
     output('reused', 'true')
     output('candidate_prefix', receipt['prefix'])
+    # publish holds the parts promoted above to these: no build job records a file in this run.
+    output('recorded', publisher.recorded_line(receipt['artifacts']))
     result = dict(status='passed', version=args.version, source_sha=identity['source_sha'], source_tree=identity['source_tree'],
                   candidate_source_sha=receipt['source_sha'], candidate_source_tree=receipt['source_tree'],
                   build_inputs_sha256=input_fingerprint(identity['build_inputs']),

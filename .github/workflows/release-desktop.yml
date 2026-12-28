@@ -218,6 +218,7 @@ jobs:
     outputs:
       reused: ${{ steps.candidate.outputs.reused }}
       candidate_prefix: ${{ steps.candidate.outputs.candidate_prefix }}
+      recorded: ${{ steps.candidate.outputs.recorded }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -297,6 +298,9 @@ jobs:
     if: needs.preflight.outputs.reused != 'true'
     runs-on: macos-26
     timeout-minutes: 60   # two notarization submissions per build (zip, then dmg) — see RELEASE.md
+    # publish and candidate take only the files recorded here, in sign-windows's form.
+    outputs:
+      recorded: ${{ steps.record.outputs.recorded }}
     env:
       MACOS_METADATA_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
       ARTIFACT_PREFIX: ${{ needs.version.outputs.artifact_prefix }}
@@ -386,6 +390,23 @@ jobs:
           path: desktop/build/macos/Build/Products/Release/App.framework.dSYM
           if-no-files-found: warn
 
+      # The sums upload-desktop.sh wrote when it packaged the four files, and held them to when it uploaded them.
+      - name: Record the four files
+        id: record
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          recorded=
+          for pair in intel:macos apple-silicon:macos-arm64; do
+            packaged="build/macos-variants/${pair%%:*}/tim/Tim-macos-$VERSION.packaged"
+            for kind in zip dmg; do
+              sum="$(awk -v name="Tim-macos-$VERSION.$kind" '$2 == name { print $1 }' "$packaged" | sed 's/./&./g')"
+              recorded+=" Tim-${pair#*:}.$kind=$sum"
+            done
+          done
+          echo "recorded=${recorded# }" >>"$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -406,6 +427,10 @@ jobs:
     # Build code runs here (pub packages, CMake, appimagetool): it must not mint the token the GCP federation accepts.
     permissions:
       contents: read
+    # sign-linux takes only the file recorded here. One name per architecture: the legs share the job's outputs.
+    outputs:
+      x64: ${{ steps.record.outputs.x64 }}
+      arm64: ${{ steps.record.outputs.arm64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -468,6 +493,16 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: bash scripts/package-desktop-linux.sh "$VERSION"
 
+      - name: Record the AppImage
+        id: record
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          name="Tim-linux-$ARCH.AppImage"
+          sum="$(sha256sum <"build/linux-release/$name" | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "$ARCH=$name=$sum" >>"$GITHUB_OUTPUT"
+
       # The AppImage and its .sha256, which sign-linux and upload-linux check before they use it.
       - uses: actions/upload-artifact@v4
         with:
@@ -484,6 +519,8 @@ jobs:
     # It holds the signing key: no bucket write, and no token to mint one.
     permissions:
       contents: read
+    outputs:
+      signed: ${{ steps.compare.outputs.signed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -502,6 +539,27 @@ jobs:
           pattern: desktop-linux-*
           path: linux-release
           merge-multiple: true
+      # Before the key: the AppImages are the ones build-linux recorded. What it compared goes on as this job's output,
+      # which publish and candidate hold the parts to.
+      - name: Check the AppImages are the ones build-linux recorded
+        id: compare
+        env:
+          RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}
+        run: |
+          set -euo pipefail
+          taken=
+          for name in Tim-linux-x64.AppImage Tim-linux-arm64.AppImage; do
+            if [[ " $RECORDED" != *" $name="[!\ ]* ]]; then
+              echo "::error::build-linux handed on no sha256 of $name; nothing was signed: start a new run; a release goes out as the next version"
+              exit 1
+            fi
+            taken+=" $name=$(sha256sum <"linux-release/$name" | cut -d' ' -f1 | sed 's/./&./g')"
+          done
+          if [[ "${taken# }" != "$RECORDED" ]]; then
+            echo "::error::The AppImages are not the ones build-linux recorded; nothing was signed"
+            exit 1
+          fi
+          echo "signed=$RECORDED" >>"$GITHUB_OUTPUT"
       # The key's only step.
       - name: Sign the AppImages
         env:
@@ -573,6 +631,10 @@ jobs:
     # Its build code must not mint the token the GCP federation accepts.
     permissions:
       contents: read
+    # sign-windows takes only the files recorded here. One name per architecture: the legs share the job's outputs.
+    outputs:
+      x64: ${{ steps.record.outputs.x64 }}
+      arm64: ${{ steps.record.outputs.arm64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -642,6 +704,17 @@ jobs:
           cargo build --locked --release --target ${{ matrix.target }}
           if ($LASTEXITCODE -ne 0) { throw "harness-install build failed ($LASTEXITCODE)" }
           Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' -Destination '../windows-release/Tim-install.exe'
+      - name: Record the files
+        id: record
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $names = @('Tim-windows-${{ matrix.arch }}.zip')
+          if (Test-Path -LiteralPath 'windows-release/Tim-install.exe') { $names += 'Tim-install.exe' }
+          $recorded = foreach ($name in $names) {
+            $sha = (Get-FileHash -LiteralPath "windows-release/$name" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
+            "$name=$sha"
+          }
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "${{ matrix.arch }}=$($recorded -join ' ')" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-${{ matrix.arch }}
@@ -679,6 +752,25 @@ jobs:
         with:
           pattern: desktop-windows-*
           path: windows-release
+      # Before any file is opened: they are the ones build-windows recorded, with nothing beside them.
+      - name: Check the files are the ones build-windows recorded
+        env:
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
+          RECORDED: ${{ needs.build-windows.outputs.x64 }} ${{ needs.build-windows.outputs.arm64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @('desktop-windows-x64/Tim-windows-x64.zip')
+          if ($env:INSTALLER_KEPT -ne 'true') { $files += 'desktop-windows-x64/Tim-install.exe' }
+          $files += 'desktop-windows-arm64/Tim-windows-arm64.zip'
+          foreach ($name in $files | Split-Path -Leaf) {
+            if (" $env:RECORDED" -cnotlike "* $name=[0-9a-f]*") { throw "build-windows handed on no sha256 of $name; nothing was signed: start a new run; a release goes out as the next version" }
+          }
+          $taken = foreach ($file in $files) {
+            $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
+            "$(Split-Path -Leaf $file)=$sha"
+          }
+          $there = @(Get-ChildItem -LiteralPath windows-release -Recurse -File -Force)
+          if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { throw 'The artifacts are not the files build-windows recorded; nothing was signed' }
       - name: Open the zips
         env:
           INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
@@ -832,7 +924,7 @@ jobs:
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
   # one that runs after every build has finished.
   publish:
-    needs: [version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows]
+    needs: [version, preflight, build-macos, build-linux, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
     if: ${{ always() && !inputs.prepare_only && needs.version.result == 'success' && needs.preflight.result == 'success' && (needs.preflight.outputs.reused == 'true' || (needs.build-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
@@ -867,7 +959,17 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
 
+      # FILES_SHA256: what the job that made each file recorded, which the parts are held to. A reused candidate has no
+      # build jobs in this run: its receipt's sums come from preflight.
       - name: Merge every platform's key into the manifest in one write
+        env:
+          FILES_SHA256: >-
+            ${{ needs.preflight.outputs.recorded }}
+            ${{ needs.build-macos.outputs.recorded }}
+            ${{ needs.sign-linux.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.x64 || needs.sign-windows.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.arm64 || '' }}
+            ${{ needs.preflight.outputs.reused != 'true' && needs.windows-installer.outputs.keep == 'true' && format('Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
         run: |
           set -euo pipefail
           mkdir -p parts
@@ -1044,7 +1146,7 @@ jobs:
   # destination differs. A successful receipt binds nine verified generations to
   # its full producer source tree, Desktop build inputs, version, run and attempt.
   candidate:
-    needs: [version, build-macos, upload-linux, upload-windows]
+    needs: [version, build-macos, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
     # Explicit results: an implicit success() also inspects skipped ancestors, and sign-windows is skipped while
     # WINDOWS_SIGNING is off.
     if: ${{ !cancelled() && inputs.prepare_only && needs.version.result == 'success' && needs.build-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success' }}
@@ -1074,6 +1176,13 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           PREFIX: ${{ needs.version.outputs.candidate_prefix }}
           SCRATCH_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
+          # As publish's.
+          FILES_SHA256: >-
+            ${{ needs.build-macos.outputs.recorded }}
+            ${{ needs.sign-linux.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.x64 || needs.sign-windows.outputs.signed }}
+            ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.arm64 || '' }}
+            ${{ needs.windows-installer.outputs.keep == 'true' && format('Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
         run: |
           mkdir -p parts
           gcloud storage cp "gs://${GCS_BUCKET}/${SCRATCH_PREFIX}/*.json" parts/
