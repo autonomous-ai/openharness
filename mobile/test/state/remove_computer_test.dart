@@ -39,6 +39,9 @@ class _Backend {
   /// Every append goes unanswered while set (the network dropped it).
   bool appendsLost = false;
 
+  /// Every append is taken and its answer lost while set.
+  bool answersLost = false;
+
   /// Held: an append of a removal waits on it.
   Completer<void>? removeGate;
 
@@ -110,6 +113,7 @@ class _Backend {
     }
     await _push(entry);
     if (entry.op == 'remove') events.add('remove ${entry.pub}');
+    if (answersLost) return null;
     return (head: state.head, error: null);
   }
 }
@@ -237,8 +241,9 @@ void main() {
       ..appendsLost = true;
     expect(
       await app.deleteMachine(_mid),
-      'Couldn’t sign Studio out (UNAVAILABLE). Try again.',
+      'Asked to remove Studio. Not confirmed yet.',
     );
+    expect(app.machineRemovalAsked(_mid), isTrue);
 
     expect(backend.events, isEmpty, reason: 'no record is deleted');
     expect(api.deleted, isEmpty);
@@ -251,6 +256,57 @@ void main() {
     expect(await app.deleteMachine(_mid), isNull);
     expect(backend.events, ['remove $boxPub', 'delete $_mid']);
     expect(app.stateOf(_mid), isNull);
+    expect(app.machineRemovalAsked(_mid), isFalse);
+  });
+
+  test('signed out while it waited: no word of it is kept', () async {
+    await backend.add(box, 'machine', _mid, 'Studio');
+    final app = await launch();
+    final gate = backend.removeGate = Completer<void>();
+    backend.appendsLost = true;
+    final removing = app.deleteMachine(_mid);
+    await settle();
+    backend.removeGate = null;
+    await app.logout();
+    gate.complete();
+    expect(await removing, isNull);
+    expect(app.machineRemovalAsked(_mid), isFalse);
+    expect(api.deleted, isEmpty);
+  });
+
+  test('a sign-out taken without an answer goes on to the record', () async {
+    await backend.add(box, 'machine', _mid, 'Studio');
+    final app = await launch();
+    backend.answersLost = true;
+    expect(await app.deleteMachine(_mid), isNull);
+    expect(backend.events, ['remove $boxPub', 'delete $_mid']);
+    expect(app.stateOf(_mid), isNull);
+  });
+
+  test('taken while the list was frozen: no word of it, and the record stays, on a second press too', () async {
+    await backend.add(box, 'machine', _mid, 'Studio');
+    final app = await launch();
+    final said = <String>[];
+    app.onMachineRemoved = said.add;
+    final keys = app.viewer.keys;
+    final file = Map<String, Object?>.from(await keys.deviceLog() as Map);
+    await keys.writeDeviceLog({
+      ...file,
+      'frozen': {
+        'reason': 'invalid',
+        'at': 1,
+        'lastGoodHead': backend.state.head.toJson(),
+      },
+    });
+    backend.answersLost = true;
+    const asked = 'Asked to remove Studio. Not confirmed yet.';
+    expect(await app.deleteMachine(_mid), asked);
+    expect(await listed(app), isNot(contains(boxPub)));
+    expect(said, isEmpty);
+    expect(app.machineRemovalAsked(_mid), isTrue);
+    expect(await app.deleteMachine(_mid), asked);
+    expect(api.deleted, isEmpty);
+    expect(app.stateOf(_mid), isNotNull);
   });
 
   test('a record that fails after the sign-out says it is signed out, and the next press deletes only the record', () async {

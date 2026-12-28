@@ -661,6 +661,110 @@ void main() {
     );
   });
 
+  group('unused apps, one with no answer:', () {
+    final olds = [
+      for (final n in [9, 10, 11]) pubOf(n),
+    ];
+
+    Future<void> removeUnused(WidgetTester tester) async {
+      app
+        ..rows = [
+          ...app.rows,
+          for (final (i, pub) in olds.indexed)
+            row(
+              member(
+                pub,
+                label: 'Old browser $i',
+                addedAt: ago(const Duration(days: 300)),
+              ),
+            ),
+        ]
+        ..seen = {for (final pub in olds) pub: ago(const Duration(days: 120))};
+      await pump(tester);
+      await tester.tap(find.byKey(const Key('account-devices-unused')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'stops there and names it, in amber, until the list settles it',
+      (tester) async {
+        app.removeErrors[olds[1]] = 'UNCONFIRMED';
+        await removeUnused(tester);
+        expect(app.removed, olds.sublist(0, 2));
+        final line = find.text(
+          'Asked to remove Old browser 1. Not confirmed yet.',
+        );
+        expect(line, findsOneWidget);
+        expect(
+          tester.widget<Text>(line).style!.color,
+          Tty.of(tester.element(line)).yellow,
+        );
+        app
+          ..rows = [
+            for (final r in app.rows)
+              if (r.member.pub != olds[1]) r,
+          ]
+          ..off = {...olds}
+          ..devicesRevision += 1
+          ..poke();
+        await tester.pumpAndSettle();
+        expect(line, findsNothing);
+      },
+    );
+
+    testWidgets('a Review that failed since keeps its own word', (
+      tester,
+    ) async {
+      app
+        ..log = ScriptedDeviceLog()
+        ..frozen = const DeviceLogFreeze('fork', 1, DevLogHead(1, 'h'))
+        ..removeErrors[olds[0]] = 'UNCONFIRMED';
+      await removeUnused(tester);
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      const failed = 'Couldn’t read a valid device list. Try again later.';
+      expect(find.text(failed), findsOneWidget);
+      app
+        ..frozen = null
+        ..rows = [
+          for (final r in app.rows)
+            if (r.member.pub != olds[0]) r,
+        ]
+        ..off = {...olds}
+        ..devicesRevision += 1
+        ..poke();
+      await tester.pumpAndSettle();
+      expect(find.text(failed), findsOneWidget);
+    });
+
+    testWidgets(
+      'one refused before it: the refusal is said, the row says the other',
+      (tester) async {
+        app.removeErrors.addAll({olds[0]: 'FORBIDDEN', olds[1]: 'UNCONFIRMED'});
+        await removeUnused(tester);
+        expect(
+          find.text('Couldn’t remove 1 of them. Try again.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Asked to remove'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.byKey(ValueKey('account-device-${olds[1]}')),
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('account-device-${olds[1]}')),
+            matching: find.text('App · Removal not confirmed yet'),
+          ),
+          findsOneWidget,
+        );
+      },
+    );
+  });
+
   testWidgets('Trust again that succeeds clears an earlier error', (
     tester,
   ) async {

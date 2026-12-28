@@ -208,10 +208,16 @@ class ViewerKeyStore {
     return run;
   }
 
-  /// The person linked [machineId] with this phone: its key from here on, whatever it was before.
-  /// Anything else that names a key goes through [adopt].
+  /// The person linked [machineId] with this phone: its key from here on, whatever it was before. One
+  /// they linked earlier is kept as the key it had. Anything else that names a key goes through [adopt].
   Future<void> pin(String machineId, List<int> pub, {String label = ''}) =>
-      _change(() => _pin(machineId, pub, label, byPerson: true));
+      _change(() async {
+        final had = await peer(machineId);
+        if (had != null && had.byPerson && b64e(had.pub) != b64e(pub)) {
+          await _remember(machineId, b64e(had.pub), letGo: false);
+        }
+        await _pin(machineId, pub, label, byPerson: true);
+      });
 
   Future<void> _pin(
     String machineId,
@@ -277,6 +283,21 @@ class ViewerKeyStore {
     String pub, {
     required bool letGo,
   }) async {
+    await _remember(machineId, pub, letGo: letGo);
+    final current = await peers();
+    if (current.any((peer) => peer.machineId == machineId)) {
+      await _write([
+        for (final peer in current)
+          if (peer.machineId != machineId) peer,
+      ]);
+    }
+  }
+
+  Future<void> _remember(
+    String machineId,
+    String pub, {
+    required bool letGo,
+  }) async {
     final former = {...await _former()}..remove(machineId);
     final all = [
       ...former.entries,
@@ -293,13 +314,6 @@ class ViewerKeyStore {
           e.key: {'pub': e.value.pub, 'letGo': e.value.letGo},
       }),
     );
-    final current = await peers();
-    if (current.any((peer) => peer.machineId == machineId)) {
-      await _write([
-        for (final peer in current)
-          if (peer.machineId != machineId) peer,
-      ]);
-    }
   }
 
   Future<Map<String, ({String pub, bool letGo})>> _former() async {

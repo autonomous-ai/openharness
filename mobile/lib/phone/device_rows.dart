@@ -53,11 +53,13 @@ String deviceDetailLine(
   required bool sameName,
 }) {
   final what = row.member.kind == 'machine' ? 'Computer' : 'App';
-  final when = activityPhrase(
-    lastSeen: seenMs == null ? null : signedTime(seenMs),
-    addedAt: signedTime(row.member.addedAt),
-    now: now,
-  );
+  final when = row.unconfirmed
+      ? 'Removal not confirmed yet'
+      : activityPhrase(
+          lastSeen: seenMs == null ? null : signedTime(seenMs),
+          addedAt: signedTime(row.member.addedAt),
+          now: now,
+        );
   final tail = sameName && row.fingerprint.isNotEmpty
       ? ' · ${row.fingerprint.split('·').first}…'
       : '';
