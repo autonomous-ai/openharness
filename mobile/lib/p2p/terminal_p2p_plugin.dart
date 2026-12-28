@@ -569,7 +569,6 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       },
     );
     _link = link;
-    _sent.clear();
     _linkTurn = policy.turn;
     link.start();
   }
@@ -678,10 +677,14 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     }
   }
 
-  /// [sealed] went out on the live link. Kept only where a probe can say that it arrived: for an older machine
-  /// everything of the last seconds would go again, in the way of the next key.
-  void _noteSent(Object sealed) {
-    if (_link?.answersProbe ?? false) _sent.add(sealed);
+  /// [sealed] went out on the live link for [streamId]. Kept only where a probe can say that it arrived: for an
+  /// older machine everything of the last seconds would go again, in the way of the next key.
+  void _noteSent(String streamId, Object sealed) {
+    if (!(_link?.answersProbe ?? false)) return;
+    // It left the channel while this waited for room: see [SentFrames.forget].
+    if (streamId.isNotEmpty && !_p2pStreams.contains(streamId)) return;
+    _sent.add(streamId, sealed);
+    if (_sent.probeDue) _askWhatArrived();
   }
 
   void _sendSignal(String type, Map<String, dynamic> payload) {
@@ -974,6 +977,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
         streamId.isNotEmpty &&
         !_migrating.containsKey(streamId) &&
         _p2pStreams.remove(streamId)) {
+      _sent.forget(streamId);
       _forgetFloor(streamId);
       _watchLink();
       await _dispatchLinkMode(streamId, 'relay');
@@ -1041,11 +1045,11 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       // never the whole connection — and the frame must not fall back to the relay.
       final link = _link;
       if (link != null && link.isReady && link.send(sealedJson)) {
-        _noteSent(sealedJson);
         if (streamId.isNotEmpty && _migrating.containsKey(streamId)) {
           _p2pStreams.add(streamId);
           _watchLink();
         }
+        _noteSent(streamId, sealedJson);
         _probe.asked();
       } else if (streamId.isNotEmpty) {
         _migrating.remove(streamId);
@@ -1057,7 +1061,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
         (_p2pStreams.contains(streamId) ||
             (type == 'terminal_open' && openViaPlugin));
     if (useP2p && _link?.send(sealedJson) == true) {
-      _noteSent(sealedJson);
+      _noteSent(streamId, sealedJson);
       // The terminal's own heartbeat has no answer to wait for.
       if (type != 'terminal_alive' && type != 'terminal_ack') _probe.asked();
       if (closing != null) {
@@ -1114,7 +1118,7 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
       );
     }
     if (sent) {
-      _noteSent(sealedFrame);
+      _noteSent(header.streamId, sealedFrame);
       _probe.asked();
       return true;
     }
@@ -1500,12 +1504,15 @@ class TerminalP2pPlugin implements TerminalTransportPlugin {
     _upgradeShadow = null;
     // First what the old link may not have brought over, sealed as it was: the machine drops by its number what
     // did arrive.
-    for (final sealed in again) {
-      if (!shadow.send(sealed)) break;
-      _noteSent(sealed);
+    var sentAgain = 0;
+    for (final (:streamId, :data) in again) {
+      if (!shadow.send(data)) break;
+      sentAgain++;
+      _noteSent(streamId, data);
     }
-    if (again.isNotEmpty || leftOut > 0) {
-      _log('moved · sent again ${again.length}, left out $leftOut');
+    final lost = leftOut + again.length - sentAgain;
+    if (again.isNotEmpty || lost > 0) {
+      _log('moved · sent again $sentAgain, left out $lost');
     }
     _probe.stop();
     _watchLink();
