@@ -156,6 +156,57 @@ describe('a live link moved onto a second one', () => {
     await soon(() => expect(machine.numbers).toEqual([1]))
   }, 30_000)
 
+  /** The old link takes no more, as one does with 2 MiB waiting on it. */
+  const fill = (link: TerminalP2pInitiator) => { (link as unknown as { channel: { bufferedAmount: number } }).channel.bufferedAmount = 3 * 1024 * 1024 }
+
+  it('waiting for room on the old link as it is moved: goes on the new one at once, before what is typed after', async () => {
+    const { machine, old, next, move } = await twoLinks()
+    fill(old.link)
+    const waiting = old.link.sendWithBackpressureRetry(sealed(1))
+    const moved = move()
+    await Promise.resolve()
+    next.link.send(sealed(2))
+    const from = Date.now()
+    expect(await waiting).toBe(true)
+    expect(Date.now() - from).toBeLessThan(1_000)
+    await moved
+    await soon(() => expect(machine.numbers).toEqual([1, 2]))
+  }, 30_000)
+
+  it('an agent browser\'s bytes waiting there go nowhere: its stream ended with the old link', async () => {
+    const { machine, old, next, move } = await twoLinks()
+    fill(old.link)
+    const waiting = old.link.sendWithBackpressureRetry(sealed(1), false)
+    await move()
+    expect(await waiting).toBe(false)
+    next.link.send(sealed(2))
+    await soon(() => expect(machine.numbers).toEqual([2]))
+  }, 30_000)
+
+  it('the machine\'s new link has room left after a move from a full one', async () => {
+    const { responder, viewer, old, move } = await twoLinks()
+    turn.hold(old.credential.username)
+    const screen = Buffer.alloc(16_384, 1) // opened by nobody here: only its room counts
+    while (responder.send('viewer', screen)) { /* until the old link is full */ }
+    await move()
+    for (let n = 0; n < 20; n++) expect(responder.send('viewer', screen), `screen ${n} after the move`).toBe(true)
+    responder.send('viewer', sealed(1))
+    await soon(() => expect(viewer.numbers).toEqual([1]))
+  }, 30_000)
+
+  it('an upload that filled the old link is sent again whole', async () => {
+    const { machine, old, move } = await twoLinks()
+    turn.hold(old.credential.username)
+    const chunk = (number: number) => Buffer.from(sealTerminalBinary(KEY, number,
+      { kind: TerminalBinaryKind.input, streamId: STREAM, seq: number, compressed: false, bytes: Buffer.from(String(number).padStart(256 * 1024 - 64, '0')) })!)
+    let count = 0
+    while (old.link.send(chunk(count))) count++
+    expect(count).toBeGreaterThanOrEqual(8)
+    await move()
+    await vi.waitFor(() => expect(machine.numbers).toHaveLength(count), { timeout: 10_000, interval: 50 })
+    expect(machine.numbers).toEqual(Array.from({ length: count }, (_, number) => number))
+  }, 30_000)
+
   it('an agent browser\'s bytes are not sent again: its stream ended with the old link', async () => {
     const { responder, viewer, machine, old, next, move } = await twoLinks()
     turn.hold(old.credential.username)

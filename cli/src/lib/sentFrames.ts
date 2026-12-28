@@ -8,7 +8,9 @@
 /** Held per link. A move finds a round trip's worth; only a link that stopped carrying comes near these. Well below
  *  the replay window (4,096), so whatever is sent again is still known there if it had arrived. */
 export const SENT_FRAMES_MAX = 1_024
-export const SENT_FRAMES_MAX_BYTES = 2 * 1024 * 1024
+/** By what goes first ([SentFrames]'s `first`). All of it goes on the new link at once, which takes 2 MiB: the machine's
+ *  leaves room for the screens that follow, the viewer's is a full link and its last message, so an upload stays whole. */
+export const SENT_FRAMES_MAX_BYTES = { binary: 1024 * 1024, words: 2.5 * 1024 * 1024 }
 
 export class SentFrames {
   /** One place for every message of the channel, oldest first: its frame, null where nothing is to be sent again, or
@@ -28,7 +30,7 @@ export class SentFrames {
     this.messages.push(again ? data : null)
     if (again) { this.held++; this.bytes += data.length }
     this.trim(unconfirmed)
-    while (this.held > SENT_FRAMES_MAX || this.bytes > SENT_FRAMES_MAX_BYTES) this.leaveOneOut()
+    while (this.held > SENT_FRAMES_MAX || this.bytes > SENT_FRAMES_MAX_BYTES[this.first]) this.leaveOneOut()
   }
 
   /** The frames still not confirmed, handed over once, and how many had to be left out for room. */

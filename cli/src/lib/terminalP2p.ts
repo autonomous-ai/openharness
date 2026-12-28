@@ -342,6 +342,8 @@ export class TerminalP2pInitiator {
   private readonly sent = new SentFrames('words')
   /** The link this one was moved onto: what is still handed to this one goes there. */
   private movedTo: TerminalP2pInitiator | null = null
+  /** The frames waiting here for room, in their order: a move sends them at once (`sendWithBackpressureRetry`). */
+  private readonly waitingForRoom = new Set<() => void>()
   private readonly probe: LinkProbe
 
   constructor(private readonly deps: TerminalP2pInitiatorDeps) {
@@ -517,7 +519,7 @@ export class TerminalP2pInitiator {
   /** [again]: whether a move of the link sends it once more if it is not confirmed by then. Not an agent browser's: its
    *  stream ends with the link it opened on. */
   send(data: TerminalP2pData, again = true): boolean {
-    if (this.movedTo) return this.movedTo.send(data, again)
+    if (this.movedTo) return again && this.movedTo.send(data)
     const channel = this.channel
     if (!this.isReady || !channelCanSend(channel)) return false
     try {
@@ -533,10 +535,12 @@ export class TerminalP2pInitiator {
   }
 
   /** This link's traffic goes to [next] from here on: first what this one has not had confirmed, sealed as it was and
-   *  in its order (sentFrames.ts). Says how many went again and how many could not. */
+   *  in its order (sentFrames.ts), then what waits here for room. Says how many went again and how many could not. */
   moveTo(next: TerminalP2pInitiator): { again: number; leftOut: number } {
     this.movedTo = next
-    return sendAgain(this.sent.take(unconfirmedMessages(this.pc, this.channel?.id)), (data) => next.send(data))
+    const sent = sendAgain(this.sent.take(unconfirmedMessages(this.pc, this.channel?.id)), (data) => next.send(data))
+    for (const sendNow of [...this.waitingForRoom]) sendNow()
+    return sent
   }
 
   /**
@@ -552,8 +556,16 @@ export class TerminalP2pInitiator {
     if (this.send(data, again)) return true
     const channel = this.channel
     if (!channel || channel.readyState !== 'open') return false
-    if (!(await waitForBufferedAmountLow(channel, drainTimeoutMs)) && !this.movedTo) return false
-    return this.send(data, again)
+    return new Promise<boolean>((resolve) => {
+      const sendNow = (): void => { this.waitingForRoom.delete(sendNow); resolve(this.send(data, again)) }
+      this.waitingForRoom.add(sendNow)
+      void waitForBufferedAmountLow(channel, drainTimeoutMs).then((room) => {
+        if (!this.waitingForRoom.has(sendNow)) return // sent by the move
+        if (room) { sendNow(); return }
+        this.waitingForRoom.delete(sendNow)
+        resolve(false)
+      })
+    })
   }
 
   waitUntilReady(timeoutMs: number): Promise<boolean> {
