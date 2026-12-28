@@ -1,11 +1,17 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
+
+import 'swarm_screen_test.dart' show terminal;
 
 /// The account's machine list, as `/api/machines` answers it now.
 class _Api extends ApiClient {
@@ -142,6 +148,68 @@ void main() {
       ConnectionStatus.disconnected,
     );
   });
+
+  // Removing a computer takes it off the account's list a moment later: its tiles still say why.
+  for (final open in [true, false]) {
+    testWidgets(
+      'a machine removed from the account: ${open ? 'the last screen' : 'an empty tile'} says so once it has left the list, until it is back',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1100, 760);
+        addTearDown(tester.view.reset);
+        const office = Machine(
+          machineId: 'office',
+          authMode: MachineAuthMode.remote,
+          name: 'Office Mac mini',
+        );
+        const line = 'Office Mac mini was removed from your account.';
+        final api = _Api();
+        app = _App(api)
+          ..status = AppStatus.authenticated
+          ..hasNavigationRail = false
+          ..machines = [office];
+        app.machineStates['office'] = MachineState(office)
+          ..nodeOnline = true
+          ..agents = [
+            const Agent(id: 'a0', name: 'A0', terminalAvailable: true),
+          ];
+        if (open) {
+          app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
+          app.panes.single.machineId = 'office';
+        } else {
+          app.activeSwarm.panes.add(
+            TerminalPane(id: 1, machineId: 'office', agentId: 'a0'),
+          );
+        }
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ListenableBuilder(
+                listenable: app,
+                builder: (_, _) => PaneGrid(notifier: app, swarmMode: false),
+              ),
+            ),
+          ),
+        );
+        app.localFailureForTest('office', 4404, 'MACHINE_REMOVED');
+        await tester.pump();
+        expect(find.text(line), findsOneWidget);
+
+        await tester.runAsync(app.refreshMachines);
+        await tester.pump();
+        expect(app.stateOf('office'), isNull);
+        expect(find.text(line), findsOneWidget);
+        // Nothing to link: it is not on the account.
+        expect(find.text('Link…'), findsNothing);
+
+        api.listed = const [office];
+        await tester.runAsync(app.refreshMachines);
+        await tester.pump();
+        expect(find.text(line), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   // Seen 2026-10-16: "Tuan at Autonomous stopped sharing Mac Auto with you." stayed up after Tuan
   // shared it again and the app was using it.

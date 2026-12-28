@@ -2772,6 +2772,9 @@ class _PaneContent extends StatelessWidget {
       final sharingEnded = machine == null
           ? notifier.sharingEnded(pane.machineId)
           : null;
+      final removed = machine == null
+          ? notifier.machineRemovedLine(pane.machineId)
+          : null;
       if (sharedWaiting != null) {
         // Another account's harness, restored before this window knows its
         // machine: who it waits for, never "isn't available" (seam 3).
@@ -2795,6 +2798,13 @@ class _PaneContent extends StatelessWidget {
               notifier.closePane(pane.id, swarmId: tab?.id).ignore(),
           banner: true,
         );
+      } else if (removed != null) {
+        notice = terminalNotice(
+          label: 'Removed',
+          icon: AppIcons.unlink,
+          detail: removed,
+          banner: true,
+        );
       } else if (machine == null) {
         notice = terminalNotice(
           label: 'Unavailable',
@@ -2808,31 +2818,39 @@ class _PaneContent extends StatelessWidget {
         // may be why it asks: the band says so, beside the password.
         final review =
             notifier.deviceListNeedsReview || notifier.deviceListTooMany;
+        final full = machine.noRoom;
+        final ask = full
+            ? 'Remove ones you no longer use.'
+            : machine.linkAskLine;
         notice = terminalNotice(
-          label: 'Link required',
+          label: full ? 'Too many devices' : 'Link required',
           icon: AppIcons.unlink,
           detail: review
               ? [
-                  '${machine.machine.displayName} needs linking.',
+                  ask ?? '${machine.machine.displayName} needs linking.',
                   if (notifier.deviceListNeedsReview)
                     'Your device list needs a review.',
-                  if (notifier.deviceListTooMany)
+                  if (notifier.deviceListTooMany && !full)
                     registerRefusalSentence('TOO_MANY'),
                 ].join(' ')
-              : '${machine.machine.displayName} needs linking. Retained output is read only.',
+              : ask ??
+                    '${machine.machine.displayName} needs linking. Retained output is read only.',
           // A tile still showing its last screen gets the same way out as an
           // empty one — the band's button asks for the remote password.
-          actionLabel: 'Link…',
-          onAction: () => showLinkMachineScreenDialog(
-            context,
-            notifier,
-            pane.machineId,
-          ).ignore(),
-          secondaryLabel: review ? 'Machines' : null,
-          onSecondary: review
+          // Where the account has no room for the machine, a password makes none.
+          actionLabel: full ? 'Machines' : 'Link…',
+          onAction: () => full
+              ? showDeviceListReview(context, notifier)
+              : showLinkMachineScreenDialog(
+                  context,
+                  notifier,
+                  pane.machineId,
+                ).ignore(),
+          secondaryLabel: review && !full ? 'Machines' : null,
+          onSecondary: review && !full
               ? () => showDeviceListReview(context, notifier)
               : null,
-          banner: review,
+          banner: review || ask != null,
         );
       } else if (reach != null) {
         notice = terminalNotice(
@@ -3054,7 +3072,7 @@ class _PaneContent extends StatelessWidget {
             ? 'Waiting for this machine to answer…'
             : stale
             ? 'Could not confirm this machine’s status. Retry to reconnect.'
-            : 'This machine isn’t available. Check that it’s still linked to your account.',
+            : notifier.machineRemovedLine(pane.machineId) ?? 'This machine isn’t available. Check that it’s still linked to your account.',
         onClose: single && !swarmMode ? null : close,
         busy: waiting || retrying,
         actionLabel: waiting ? null : 'Retry',
@@ -3062,25 +3080,31 @@ class _PaneContent extends StatelessWidget {
       );
     }
     if (needsLink) {
+      final full = machine.noRoom;
       return _PaneStatus(
         activity: activityMark,
         title: title,
         icon: AppIcons.unlink,
         message:
+            machine.linkAskLine ??
             '${machine.machine.displayName} is not linked to this computer yet. '
-            'Link it with the remote password set on that machine.',
+                'Link it with the remote password set on that machine.',
         onClose: single && !swarmMode ? null : close,
         // The way out, where the dead end was: the same card the Machines
         // panel's Connect row opens, asking for that machine's remote
         // password. It closes itself the moment the link lands, and this tile
         // goes back to attaching.
-        actionLabel: 'Link…',
-        onAction: () => showLinkMachineScreenDialog(
-          context,
-          notifier,
-          pane.machineId,
-        ).ignore(),
-        footer: DeviceListReviewLine(notifier: notifier, center: true),
+        actionLabel: full ? 'Machines' : 'Link…',
+        onAction: () => full
+            ? showDeviceListReview(context, notifier)
+            : showLinkMachineScreenDialog(
+                context,
+                notifier,
+                pane.machineId,
+              ).ignore(),
+        footer: full
+            ? null
+            : DeviceListReviewLine(notifier: notifier, center: true),
       );
     }
     if (reach != null) {

@@ -2336,6 +2336,9 @@ class _TerminalPanelState extends State<TerminalPanel>
         target.acceptsInput &&
         target.streamId == streamId;
     if (!stillOwnsPaste()) return;
+    // A paste waits for nothing typed (#6292), and what is typed after it waits for it (#6256):
+    // keys held for a letter on its way go before it.
+    _terminalViewKey.currentState?.sendHeld();
 
     // Whoever pasted looks at this pane yet, also while it catches up.
     bool stillShown() =>
@@ -2514,7 +2517,11 @@ class _TerminalPanelState extends State<TerminalPanel>
     if (widget.readOnly || !widget.session.acceptsInput) {
       return KeyEventResult.ignored;
     }
-    widget.session.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+    // Behind the letters typed before it, as the pane's own keys are (#6292).
+    final session = widget.session;
+    void kill() => session.terminal.keyInput(TerminalKey.keyU, ctrl: true);
+    final view = _terminalViewKey.currentState;
+    view == null ? kill() : view.sendInOrder(kill);
     return KeyEventResult.handled;
   }
 
@@ -3055,6 +3062,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                                 child: TerminalView(
                                   session.terminal,
                                   key: _terminalViewKey,
+                                  inputOwner: session,
                                   controller: _controller,
                                   autoResize:
                                       widget.visible && !session.readOnly,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/update_harness.dart';
 
@@ -30,7 +31,8 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // Never the developer's daemon (18473) or the real `harness update`.
   daemonVersionReader = (_, _) async => null;
   harnessUpdateRunner = (_) async => false;
-  useTestHome();
+  // A browser has no home folder.
+  if (!kIsWeb) useTestHome();
   await testMain();
 }
 
