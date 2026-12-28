@@ -1025,14 +1025,16 @@ describe('words an earlier daemon left in the box, on a screen that says more', 
 
   // Words typed, though a row in sight is coloured or dim as a suggestion's is: a command's name in agy, and over a box cut
   // above its marker the last message's own rows.
-  it.each(['agy, a command alone', 'Claude Code, a box cut short under an interrupted turn'])('%s: the message waits, and is told of the words', async (what) => {
+  it.each(['agy, a command alone', 'Claude Code, a box cut short under an interrupted turn', 'Claude Code, a box cut short under a message drawn dim'])('%s: the message waits, and is told of the words', async (what) => {
     const rows = (engine: string, name: string) => readFileSync(new URL(`../engines/${engine}/__fixtures__/${name}`, import.meta.url), 'utf8').split('\n')
     const engine = what.startsWith('agy') ? 'agy' as const : 'claude' as const, r = build(engine)
     let words = '/btw'
     if (engine === 'agy') r.t.dialog = rows('agy', 'draft-slash-two-rows-1.6.3-110x40.txt').filter((row) => !row.includes('second row')).join('\n')
     else {
       const screen = rows('claude', 'capped-draft-renamed-2.1.339-100x27.txt'), plain = screen.map((row) => row.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd())
-      screen[plain.findLastIndex((row) => row.includes('❯')) + 2] = '\u001b[2m∷ Interrupted · What should Claude do instead?\u001b[22m'
+      const last = plain.findLastIndex((row) => row.includes('❯'))
+      if (what.endsWith('dim')) screen[last] = '❯ \u001b[2mMessage from @sender: the build is red\u001b[22m'
+      else screen[last + 2] = '\u001b[2m∷ Interrupted · What should Claude do instead?\u001b[22m'
       const top = plain.findIndex((row) => /↑ \d+ more/.test(row)), bottom = plain.findIndex((row, i) => i > top && /^─{3,}/.test(row))
       words = `so ${plain.slice(top + 1, bottom).map((row) => row.trim()).join(' ')}`
       r.t.dialog = screen.join('\n')
