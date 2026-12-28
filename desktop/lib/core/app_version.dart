@@ -28,30 +28,21 @@ Future<String> runningAppVersion({
     if (released != null) return released;
   }
   if (RuntimePlatform.isLinux) {
-    final stamped = stampedLinuxVersion(
-      executablePath ?? RuntimePlatform.resolvedExecutable,
-    );
-    if (stamped != null) return stamped;
+    final exe = File(executablePath ?? RuntimePlatform.resolvedExecutable);
+    final versionFile = File('${exe.parent.path}/version.txt');
+    try {
+      // Read synchronously. It is a dozen bytes sitting next to the executable,
+      // and an async read of it never completes inside flutter_test's
+      // fake-async zone: every widget test on a Linux host would sit forever on
+      // this line and paint the em dash the FutureBuilder falls back to, while
+      // the same widget showed a version on macOS (which skips this branch).
+      final raw = versionFile.readAsStringSync().trim();
+      if (raw.isNotEmpty) return raw;
+    } catch (_) {
+      // Not a packaged build (no version.txt) — fall through below.
+    }
   }
   return packageInfoVersion != null
       ? packageInfoVersion()
       : (await PackageInfo.fromPlatform()).version;
-}
-
-/// The release version packaged beside the Linux [executable], such as
-/// `1.5.3`; null in a development build, which has no `version.txt`.
-String? stampedLinuxVersion(String executable) {
-  try {
-    // Read synchronously. It is a dozen bytes sitting next to the executable,
-    // and an async read of it never completes inside flutter_test's
-    // fake-async zone: every widget test on a Linux host would sit forever on
-    // this line and paint the em dash the FutureBuilder falls back to, while
-    // the same widget showed a version on macOS (which never reads it).
-    final raw = File('${File(executable).parent.path}/version.txt')
-        .readAsStringSync()
-        .trim();
-    return raw.isEmpty ? null : raw;
-  } catch (_) {
-    return null;
-  }
 }
