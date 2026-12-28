@@ -303,9 +303,18 @@ bool pro_rec_mic_tried(void) { return g_rec.mic_tried; }
 bool pro_rec_speaking(void) { return g_rec.speaking; }
 unsigned pro_rec_level(void) { return g_rec.level; }
 bool audio_capture_init(void) { return true; }
-bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
-void audio_silence(void) {}
-bool audio_speaking(void) { return false; }
+// Only the simulated clock advances the speaker. No PCM leaves the simulator.
+static int64_t g_speech_end;
+static bool g_speaker = true;
+bool audio_speaking(void) { return g_now_ms < g_speech_end; }
+bool audio_played(void) { return g_speech_end && !audio_speaking(); }
+bool audio_speak(const int16_t *samples, uint32_t count)
+{
+    if (!g_speaker || !samples || !count || audio_speaking()) return false;
+    g_speech_end = g_now_ms + (count * 1000LL + AUDIO_SAMPLE_RATE - 1) / AUDIO_SAMPLE_RATE;
+    return true;
+}
+void audio_silence(void) { if (audio_speaking()) g_speech_end = 0; }
 unsigned audio_speech_level(void) { return 0; }
 void audio_beep(void) {}
 
@@ -779,6 +788,12 @@ static void timed(const cJSON *c, const cJSON *at_item)
     if (touch && !cJSON_IsArray(touch)) fail("touch is a list of points");
     cJSON_ArrayForEach(p, touch) touch_point(p, at);
     move_to(at);
+    const cJSON *speaker = item(c, "speaker");
+    if (speaker) {
+        if (!cJSON_IsBool(speaker)) fail("speaker is a bool");
+        g_speaker = cJSON_IsTrue(speaker);
+        if (!g_speaker) audio_silence();
+    }
     if (host) {
         if (!cJSON_IsBool(host)) fail("host is a bool");
         g_host = cJSON_IsTrue(host);

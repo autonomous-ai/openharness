@@ -5,7 +5,7 @@ checks the real builder. The capability keys (swarms, recap, activity, stats, pl
 appCards, needs, needsPick, needsRows, needsAge, clock) are what make the daemon send the Pro extra fields; the round dial's carry, draft, form, visit, workspace, selection and metrics, and speech, must not appear.
 
 A Harness Max compiles the same file with CABLE_BOARD="max" and CABLE_HELLO_OTA=1: its hello names its board, offers the
-update path, and is otherwise the Pro's, the clock included (#5339). Neither says voiceStream: the daemon streams a Pro's
+update path, and omits the Pro's chief and played keys. Neither says voiceStream: the daemon streams a Pro's
 and a Max's Talk turn by its board (#5916)."""
 from pathlib import Path
 import re
@@ -108,15 +108,16 @@ assert pairs == [
     ("clock", "v1"),
     ("wake", "v1"),
     ("chief", "v2"),
+    ("played", "1"),
     ("glass", "v1"),
 ], pairs
 # A Harness Max build: its own board and the update offer (the daemon offers it the harness-max manifest key); the rest,
 # the clock, the wake and the glass included, as the Pro's (the Max takes `wake` and `sleep` and ignores them, as `clock`).
 max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DHT_WIDTH=1920", "-DHT_HEIGHT=480"], 1920)
-assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs if p[0] != "chief"], max_pairs
+assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs if p[0] not in ("chief", "played")], max_pairs
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
 # The real hello is not conditional on a board define: nothing in it may be compiled out.
 assert "#if" not in body and "DEVICE_" not in body
-print("Pro hello: fw product proto hw board swarms recap activity stats player ota appFilter questionTier appCards mac settings needs needsPick needsAge clock wake glass, and no round-dial keys; Max hello: the same with board=max")
+print("Pro and Max hello keys passed. Only Pro advertises Chief v2 and played.")

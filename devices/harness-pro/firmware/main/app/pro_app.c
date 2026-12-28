@@ -290,6 +290,10 @@ static void copy_cut(char *dst, size_t cap, const char *src)
 // One whole reply fits in PSRAM. Only the cable task writes, and it waits for the speaker to release the buffer.
 static EXT_RAM_BSS_ATTR int16_t s_reply_pcm[16 * AUDIO_SAMPLE_RATE];
 static uint32_t s_received, s_reply_len;
+// Cable reader only. The screen can forget its audio ID on a touch or lock before
+// the speaker finishes. Keep the receipt until the reader takes it on this link.
+static uint32_t s_reply_cue;
+static struct { uint32_t id; bool started; } s_playback;
 static bool s_greeted;
 
 static bool chief_visible(void)
@@ -365,8 +369,10 @@ void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
     if (!chief_visible() || c->recording || pro_voice_open()) { pro_app_unlock(); return; }
-    if (!strcmp(kind, "chief.cue")) {
-        if (c->decisions || c->reading || c->thinking || c->quiet || c->proposal || c->chat || c->speaking || s_pod.down || s_pod.talk_after) {
+    const bool cue = !strcmp(kind, "chief.cue");
+    if (cue) {
+        if (id == s_reply_cue || s_playback.id || c->decisions || c->reading || c->thinking ||
+            c->quiet || c->proposal || c->chat || c->speaking || s_pod.down || s_pod.talk_after) {
             pro_app_unlock();
             return;
         }
@@ -409,9 +415,17 @@ void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *
     }
     c->voiced = false;
     c->audio = c->quiet ? 0 : id;
+    s_reply_cue = cue ? id : 0;
     s_received = s_reply_len = 0;
     change();
     pro_app_unlock();
+}
+
+static void speech_failed(struct pod_chief *c)
+{
+    // Leave a failed answer readable. A failed readback cannot invite a voice confirmation.
+    c->audio = c->cue_focus = c->again_at = 0;
+    c->voiced = c->voice_reply = c->chat = false;
 }
 
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
@@ -424,21 +438,49 @@ int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint
     if (chief_visible() && !c->quiet && !c->recording && !pro_voice_open() && id == c->audio &&
         (!s_received || s_reply_len == total)) {
         if (offset < s_received && offset + bytes == s_received) accepted = (int)s_received;
-        else if (offset == s_received && !audio_speaking()) {
+        else if (offset == s_received && !s_playback.id && !audio_speaking()) {
             s_reply_len = total;
             memcpy((uint8_t *)s_reply_pcm + offset, pcm, bytes);
             s_received += bytes;
             accepted = (int)s_received;
             if (s_received == total) {
                 c->speaking = audio_speak(s_reply_pcm, total / 2);
-                if (!c->speaking) accepted = -1;
-                else c->voiced = true;
+                if (id == s_reply_cue) {
+                    s_playback.id = id;
+                    s_playback.started = c->speaking;
+                }
+                if (c->speaking) c->voiced = true;
+                else {
+                    accepted = -1;
+                    speech_failed(c);
+                }
                 change();
             }
         }
     }
     pro_app_unlock();
     return accepted;
+}
+
+uint32_t pro_app_chief_take_played(bool *ok)
+{
+    if (!s_playback.id || audio_speaking()) return 0;
+    const uint32_t id = s_playback.id;
+    s_playback.id = 0;
+    *ok = s_playback.started && audio_played();
+    return id;
+}
+
+void pro_app_chief_disconnect(void)
+{
+    // The screen survives a short unplug. Speech and its receipt belong to the old host.
+    pro_app_lock();
+    struct pod_chief *c = &s_pod.model.chief;
+    audio_silence();
+    s_reply_cue = s_playback.id = 0;
+    if (c->audio || c->again_at) c->chat = false;   // a cancelled mic invitation cannot block the next cue
+    c->audio = c->cue_focus = c->again_at = 0;
+    pro_app_unlock();
 }
 
 static void show_updated(void);
@@ -1553,6 +1595,7 @@ void pro_app_tick(void)
     // Speaker playback has to finish first. A touch retires the audio id, including during playback.
     if (chief->speaking && !audio_speaking()) {
         chief->speaking = false;
+        if (chief->audio && !audio_played()) speech_failed(chief);
         const bool alert = chief->cue_focus && chief->cue_focus == chief->focus.id && chief->focus.kind[0];
         if (chief->audio && (!chief->proposal || chief->voice_reply) && !s_pod.down && !chief->quiet && !chief->decisions && chief_visible() &&
             (alert || (chief->chat && chief->text[0]))) {

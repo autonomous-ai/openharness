@@ -301,7 +301,10 @@ static void send_hello(void)
     msg_string(&root, "needsAge", "v1");    // a row's ageS may pass a day, to 99: the card and Notices show it (#5735)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
-    if (!strcmp(CABLE_BOARD, "pro")) msg_string(&root, "chief", "v2");
+    if (!strcmp(CABLE_BOARD, "pro")) {
+        msg_string(&root, "chief", "v2");
+        msg_number(&root, "played", 1);
+    }
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
     send_json(root);
 }
@@ -1208,6 +1211,9 @@ static void session_up(const cJSON *p)
     const bool was = atomic_load(&s_session);
     // Against what the screen shows, so the same computer's welcome after an unplug is not another host.
     const bool moved = s_shown && strcmp(previous, s_machine_id) != 0;
+#ifdef PRO_CHIEF
+    if (moved) pro_app_chief_disconnect();
+#endif
     atomic_store(&s_session, true);
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged, the port stays an ordinary
@@ -1250,6 +1256,9 @@ static void link_down(const char *why)
 {
     if (!atomic_load(&s_session)) return;
     atomic_store(&s_session, false);
+#ifdef PRO_CHIEF
+    pro_app_chief_disconnect();
+#endif
     atomic_store(&s_lib_requested, false);
     s_agents_building = false;
     s_agents_torn = false;
@@ -1580,6 +1589,19 @@ void pro_cable_tick(void *ctx)
     }
     if ((atomic_load(&s_session) || s_shown) && now - s_last_rx_us > (int64_t)SILENCE_MS * 1000)
         session_down("silence");
+#ifdef PRO_CHIEF
+    // The same reader queues the final byte ack first, even for an immediate speaker failure.
+    if (host && atomic_load(&s_session)) {
+        bool ok;
+        const uint32_t id = pro_app_chief_take_played(&ok);
+        if (id) {
+            cJSON *result = msg("chief.played");
+            msg_number(&result, "id", id);
+            if (result) msg_check(&result, cJSON_AddBoolToObject(result, "ok", ok) != NULL);
+            if (!send_json(result)) ESP_LOGW(TAG, "chief playback receipt lost");
+        }
+    }
+#endif
     // No host is the link's own rule (HOST_GONE_MS): the self re-plug and a misread of the bus take the host away for less,
     // and the line on the glass stays through them rather than flash "Check the USB cable.".
     const pod_link_hint_t hint = atomic_load(&s_session) ? POD_HINT_NONE

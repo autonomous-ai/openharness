@@ -158,6 +158,7 @@ bool pro_settings_muted(void) { return MUTED; }
 bool audio_speak(const int16_t *samples, uint32_t count) { return samples && count; }
 void audio_silence(void) {}
 bool audio_speaking(void) { return false; }
+bool audio_played(void) { return true; }
 unsigned audio_speech_level(void) { return 0; }
 bool pro_cable_chief(const char *op, uint32_t id) { (void)op; (void)id; return true; }
 bool pro_cable_chief_question(const char *row) { (void)row; return true; }

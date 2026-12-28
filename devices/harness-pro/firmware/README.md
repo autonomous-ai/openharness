@@ -1,5 +1,22 @@
 # Harness Pro firmware
 
+## Design for Chief playback receipts
+
+Only Pro adds numeric `"played":1` beside `"chief":"v2"` in `hello`. Each `chief.ack`
+still reports a PCM byte offset or `-1`. For a complete `chief.cue`, the cable reader
+sends one `{"t":"chief.played","id":42,"ok":true}` with the original numeric cue ID
+after the speaker finishes and the I2S output drains. An interrupted or failed
+playback gives `"ok":false`. Answers and chimes have no playback receipt.
+
+The reader owns one cue on the existing connection. It keeps the ID in RAM across
+chunk retries and drops it on disconnect or host change. The speaker publishes its
+result before releasing the single 16-second buffer. The same result gates the
+follow-up mic. No words, audio or new identity leave Pro. Only the connected host
+gets the receipt, at most one small frame per cue even under repeated transfers.
+Older hosts ignore it. No storage or migration is needed. On rejection, timeout
+or a lost receipt the host has no confirmation. A successful receipt confirms
+device playback only.
+
 ## Release runbook (OTA)
 
 Maintainer only; needs ESP-IDF 5.5.4 at `~/esp/esp-idf-5.5.4` (`IDF_DIR`; a build refuses any other version, read

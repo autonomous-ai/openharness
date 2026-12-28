@@ -19,7 +19,8 @@ static char s_log[1024];
 static int s_writes;          // blocks written since the log was cleared
 static int s_fail_write_at;   // the block whose write fails (1-based; 0: none)
 static int s_record_at;       // the block during whose write a recording opens (1-based; 0: none)
-static bool s_fail_open;
+static int s_silence_at, s_speech_bytes;
+static bool s_fail_open, s_fail_close;
 // The codec calls that put the ES8311 on the I2C bus, and how many of them saw audio_beep_active() false (#5474).
 static int s_codec_calls, s_codec_calls_idle;
 
@@ -47,7 +48,8 @@ static void clear(void)
 {
     s_log[0] = '\0';
     s_writes = s_fail_write_at = s_record_at = 0;
-    s_fail_open = false;
+    s_silence_at = s_speech_bytes = 0;
+    s_fail_open = s_fail_close = false;
     s_open = false;
     s_codec_calls = s_codec_calls_idle = 0;
 }
@@ -137,8 +139,17 @@ int esp_codec_dev_write(esp_codec_dev_handle_t dev, void *data, int len)
     if (!log_ends_with("write")) note("write");
     s_writes++;
     if (audio_speaking() && s_writes==1) {
+        CHECK(!audio_played());
         CHECK(audio_speech_level()>0);
         CHECK(s_tone[0]==-4500 && s_tone[1]==4500);
+    }
+    if (audio_speaking()) {
+        if (s_speech_bytes >= 700 * 2) {
+            static const int16_t silence[TONE_BLOCK_SAMPLES];
+            CHECK(!memcmp(data, silence, (size_t)len));
+        }
+        s_speech_bytes += len;
+        if (s_writes == s_silence_at) audio_silence();
     }
     codec_call();
     if (s_writes == s_record_at) s_open = true;   // audio_capture_start, on the recorder's task
@@ -148,9 +159,10 @@ int esp_codec_dev_read(esp_codec_dev_handle_t dev, void *data, int len) { (void)
 int esp_codec_dev_close(esp_codec_dev_handle_t dev)
 {
     CHECK(dev == &s_spk_tok);
+    if (audio_speaking()) CHECK(!audio_played());
     note("close");
     codec_call();
-    return ESP_CODEC_DEV_OK;
+    return s_fail_close ? -1 : ESP_CODEC_DEV_OK;
 }
 void esp_codec_dev_delete(esp_codec_dev_handle_t dev) { (void)dev; }
 
@@ -223,7 +235,7 @@ int main(void)
     CHECK(!strcmp(s_log, BEEP) && s_writes == 2);
     CHECK(s_codec_calls_idle == 0 && !audio_beep_active());
 
-    // A recording already open: nothing at all, not even a crumb.
+    // PCM accepted by the codec can still be in the 120 ms DMA ring when the amp turns off.
     clear();
     static int16_t spoken[700];
     for (int i=0;i<320;i++) spoken[i]=i%2 ? 4500 : -4500;
@@ -231,13 +243,46 @@ int main(void)
     CHECK(audio_speak(spoken, 700) && audio_speaking());
     CHECK(!audio_speak(spoken, 700));
     play_beep();
-    CHECK(!audio_speaking() && !strcmp(s_log, BEEP) && s_writes == 3);
+    CHECK(!audio_speaking() && audio_played() && !strcmp(s_log, BEEP));
+    CHECK(s_speech_bytes >= (700 + 12 * 160) * 2);
     CHECK(audio_speech_level()==0);
+    const int last = s_writes;
+    clear();
+    play_beep();
+    CHECK(!audio_speaking() && audio_played());   // a chime cannot overwrite the speech outcome
+    clear();
+    CHECK(audio_speak(spoken, 700) && !audio_played());
+    s_fail_open = true;
+    play_beep();
+    CHECK(!audio_speaking() && !audio_played() && !s_writes);
+    for (int i = 1; i <= last; i++) {
+        clear();
+        CHECK(audio_speak(spoken, 700));
+        s_fail_write_at = i;
+        play_beep();
+        CHECK(!audio_speaking() && !audio_played() && s_writes == i);
+        clear();
+        CHECK(audio_speak(spoken, 700));
+        s_silence_at = i;
+        play_beep();
+        CHECK(!audio_speaking() && !audio_played() && s_writes == i);
+    }
+    clear();
+    CHECK(audio_speak(spoken, 700));
+    s_record_at = last;
+    play_beep();
+    CHECK(!audio_speaking() && !audio_played());
+    clear();
+    CHECK(audio_speak(spoken, 700));
+    s_fail_close = true;
+    play_beep();
+    CHECK(!audio_speaking() && !audio_played());
     clear();
     CHECK(audio_speak(spoken, 700));
     audio_silence();
     play_beep();
-    CHECK(!audio_speaking() && s_writes == 0);
+    CHECK(!audio_speaking() && !audio_played() && s_writes == 0);
+    // A recording already open: nothing at all, not even a crumb.
     clear();
     s_open = true;
     play_beep();

@@ -1136,11 +1136,11 @@ export class CableSession {
   private get liveKeys() { return this.pairedV2 ? this.chief?.keys : undefined }
   private chiefWindow?: ChiefWindow
 
-  private connectChief(mac: string, fullWalk: boolean) {
+  private connectChief(mac: string, fullWalk: boolean, played: boolean) {
     let policy
     try { policy = this.host.chiefPolicy?.() } catch { this.log('chief policy unavailable') }
     return configuredChief(mac, {
-      policy,
+      policy, played,
       observe: this.host.chiefRead,
       projects: {
         read: projectEvidence,
@@ -2121,7 +2121,7 @@ export class CableSession {
           this.chiefWindow?.close()
           this.chiefWindow = undefined
           this.chief?.close()
-          this.chief = chiefCapable ? this.connectChief(mac, fullWalk) : undefined
+          this.chief = chiefCapable ? this.connectChief(mac, fullWalk, fullWalk && msg.played === 1) : undefined
           this.darkChief = false
           this.pairedV2 = fullWalk && !!this.chief
           this.liveKeys?.listen(accountHome(),line => this.log(line))
@@ -2727,6 +2727,9 @@ export class CableSession {
         return
       case 'ask':
         await this.ask(msg)
+        return
+      case 'chief.played':
+        this.chief?.played(msg.id, msg.ok)
         return
       case 'chief.ack':
         this.chief?.ack(msg.id, msg.offset)

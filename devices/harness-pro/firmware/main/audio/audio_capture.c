@@ -5,6 +5,7 @@
 #include "audio/beep_tone.h"
 
 #include <stdatomic.h>
+#include <string.h>
 
 #include "board/board_i2c.h"
 #include "board_pins.h"
@@ -21,6 +22,8 @@
 #include "freertos/task.h"
 
 static const char *TAG = "audio_cap";
+
+enum { DMA_FRAMES = 160, DMA_DESCRIPTORS = 12 };   // 120 ms at 16 kHz
 
 static i2s_chan_handle_t s_rx, s_tx;
 static const audio_codec_data_if_t *s_data_if;
@@ -62,8 +65,8 @@ bool audio_capture_init(void)
     // Full-duplex I2S (BSP-exact): both channels are created and enabled.
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.auto_clear = true;   // an idle TX channel plays silence, not stale DMA contents
-    chan_cfg.dma_frame_num = 160; // 10 ms of mono PCM at 16 kHz
-    chan_cfg.dma_desc_num = 12;   // 120 ms of DMA headroom, independent of the USB sender
+    chan_cfg.dma_frame_num = DMA_FRAMES;
+    chan_cfg.dma_desc_num = DMA_DESCRIPTORS;
     if (i2s_new_channel(&chan_cfg, &s_tx, &s_rx) != ESP_OK) return capture_init_failed("I2S allocation");
 
     i2s_std_config_t std = {
@@ -132,9 +135,10 @@ static int16_t s_tone[TONE_BLOCK_SAMPLES];
 static const int16_t *s_clip;
 static atomic_uint s_samples, s_speech_level;
 unsigned audio_speech_level(void) { return atomic_load(&s_speech_level); }
-static atomic_bool s_silenced;
+static atomic_bool s_silenced, s_played;
 
 bool audio_speaking(void) { return atomic_load(&s_samples) != 0; }
+bool audio_played(void) { return !audio_speaking() && atomic_load(&s_played); }
 void audio_silence(void) { atomic_store(&s_silenced, true); }
 
 // Only the cable reader offers a clip. The last write releases the shared PSRAM buffer.
@@ -142,33 +146,41 @@ bool audio_speak(const int16_t *samples, uint32_t count)
 {
     if (!s_beep_task || s_open || !samples || !count || audio_speaking() || audio_beep_active()) return false;
     s_clip = samples;
+    atomic_store(&s_played, false);
     atomic_store(&s_silenced, false);
     atomic_store(&s_samples, count);
     xTaskNotifyGive(s_beep_task);
     return true;
 }
 
-static void play_tone(unsigned speech)
+static bool play_tone(unsigned speech)
 {
     esp_codec_dev_sample_info_t fs = { .sample_rate = AUDIO_SAMPLE_RATE, .channel = 1, .bits_per_sample = 16 };
     last_words_phase(LW_VOICE, "beep.open");   // the I2S and ES8311 bring-up, and the volume
     if (esp_codec_dev_open(s_spk, &fs) != ESP_OK) {
         ESP_LOGW(TAG, "spk open failed");
         last_words_phase(LW_VOICE, "beep.done");
-        return;
+        return false;
     }
-    esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME);
+    bool ok = esp_codec_dev_set_out_vol(s_spk, BEEP_VOLUME) == ESP_CODEC_DEV_OK;
     last_words_phase(LW_VOICE, "beep.pa_on");
-    gpio_set_level(BSP_PA_IO, 1);
+    if (ok) ok = gpio_set_level(BSP_PA_IO, 1) == ESP_OK;
+    if (!ok) ESP_LOGW(TAG, "spk enable failed");
     last_words_phase(LW_VOICE, "beep.write");   // once for the whole tone, not per 20 ms block
     const size_t total = speech ? speech : beep_tone_samples();
+    // A successful write only queues PCM. Keep the amp on through one DMA ring of
+    // silence plus a block for the final partial descriptor and the I2S FIFO.
+    const size_t end = total + (speech ? DMA_FRAMES * DMA_DESCRIPTORS + TONE_BLOCK_SAMPLES : 0);
     size_t offset = 0;
-    while (offset < total) {
+    while (ok && offset < end) {
         if (speech && atomic_load(&s_silenced)) break;
         if (s_open) break;   // a recording started: stop within one 20 ms write
-        size_t count = total - offset;
+        size_t count = (offset < total ? total : end) - offset;
         if (count > TONE_BLOCK_SAMPLES) count = TONE_BLOCK_SAMPLES;
-        if (speech) {
+        if (offset >= total) {
+            memset(s_tone, 0, sizeof s_tone);
+            atomic_store(&s_speech_level, 0);
+        } else if (speech) {
             // Use the full signed PCM range at the same hardware level as the shipped chime.
             unsigned energy = 0;
             for (size_t i = 0; i < count; i++) {
@@ -185,12 +197,14 @@ static void play_tone(unsigned speech)
         offset += count;
     }
     last_words_phase(LW_VOICE, "beep.pa_off");
-    gpio_set_level(BSP_PA_IO, 0);
+    if (gpio_set_level(BSP_PA_IO, 0) != ESP_OK) ok = false;
     last_words_phase(LW_VOICE, "beep.close");
-    esp_codec_dev_close(s_spk);
+    if (esp_codec_dev_close(s_spk) != ESP_CODEC_DEV_OK) ok = false;
     last_words_phase(LW_VOICE, "beep.done");
-    if (speech) ESP_LOGI(TAG, "chief played=%u total=%u", (unsigned)offset, speech);
+    ok = ok && offset == end && !s_open && (!speech || !atomic_load(&s_silenced));
+    if (speech) ESP_LOGI(TAG, "chief played=%u total=%u ok=%d", (unsigned)(offset < total ? offset : total), speech, ok);
     else ESP_LOGI(TAG, "beep");
+    return ok;
 }
 
 // Set from before the speaker opens until after it closes, on every path (#5474).
@@ -202,9 +216,11 @@ static void play_beep(void)
 {
     atomic_store(&s_beep_active, true);
     const unsigned speech = atomic_load(&s_samples);
-    if (!s_open && (!speech || !atomic_load(&s_silenced))) play_tone(speech);
+    const bool played = !s_open && (!speech || !atomic_load(&s_silenced)) && play_tone(speech);
     if (speech) {
         atomic_store(&s_speech_level, 0);
+        // Publish the result before releasing the clip to the cable reader.
+        atomic_store(&s_played, played);
         atomic_store(&s_samples, 0);
     }
     atomic_store(&s_beep_active, false);

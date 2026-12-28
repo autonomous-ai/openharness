@@ -36,8 +36,9 @@ The first coordinator is the machine provisioned for the Pro relay.
 8. Scope the file to the signed-in account. Use the existing session owner checks.
    A disconnected or shared host cannot take over. A model has no approval or shell tool.
 9. Report storage failures and unavailable hosts. Keep the local notification order during model
-   failures. Advance delivery only for covered items after successful transfer. Transfer does
-   not prove the human heard the sound.
+   failures. On Pro with `played: 1`, count only the items mentioned by the cue and only
+   after a matching successful speaker receipt. Retry a failed cue once. Previous versions
+   can only confirm transfer. A receipt cannot prove the human heard the sound.
 10. The host and Flutter client target macOS, Linux and Windows. A paired USB Pro handles
     voice. The isolated TRL job runs on Linux with CUDA. No change to the phone or web.
 
@@ -61,7 +62,18 @@ Changing a draft supplies a preference pair only after the edited reply was
 accepted. An unedited approval adds history without inventing a rejected option.
 On Desktop, a change in Settings → Chief applies at the coordinator. Only an
 explicit “Reply, …” to a pinned question with Replies set to Act can bypass
-the second readback. Generated replies always wait for review.
+the second readback. Generated replies always wait for review. “Forget everything” also restores the
+original permissions and clears recent conversation context.
+
+| Permission | Ask | Recommend | Act |
+| --- | --- | --- | --- |
+| Alerts | Keep local order. | Rank pending notices within the same 3.5 seconds. | Also group watched completions with the next decision in the same batch. |
+| Follow-ups | Ask what to say. | Prepare a fixed status check for review. | “Follow up with [name]” sends that check to one unambiguous available session. |
+| Replies | Wait for wording or a request for a draft. | Read the opened question with a suggested reply. | Deliver only the explicit, exact dictation described above. |
+
+A priority like “Remember my priority is launch” also influences the offline
+order. “What do you remember about me?” recalls both local priorities and
+spoken preferences. A change while ranking discards that ranking.
 
 ## Personal training
 

@@ -186,6 +186,8 @@ void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *
   (void)remaining; (void)asker; (void)question; (void)voice_reply; }
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
 { (void)id; (void)offset; (void)total; (void)pcm; (void)bytes; return -1; }
+uint32_t pro_app_chief_take_played(bool *ok) { (void)ok; return 0; }
+void pro_app_chief_disconnect(void) {}
 void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }
 void pro_app_wall(uint32_t epoch_s, int offset_min)
 {

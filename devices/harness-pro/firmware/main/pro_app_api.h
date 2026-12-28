@@ -146,6 +146,9 @@ void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *
                    const char *first, const char *reviewer, const char *next,
                    int remaining, const char *asker, const char *question, bool voice_reply);
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
+// Cable reader only. Take a finished cue once (0 while idle or still playing).
+uint32_t pro_app_chief_take_played(bool *ok);
+void pro_app_chief_disconnect(void);
 
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.

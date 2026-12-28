@@ -110,6 +110,8 @@ sim = Sim("pro")
 answers = [sim.cmd({"at": 0, "host": True}), sim.cmd({"at": 0})]
 hello = next((m for m in sim.sent if m.get("t") == "hello"), {})
 check(hello.get("board") == "pro", f"the hello names board pro: {hello}")
+check(hello.get("chief")=="v2" and type(hello.get("played")) is int and hello["played"]==1,
+      "Chief v2 advertises numeric playback receipts")
 caps = {"swarms": "members-v1", "recap": "long-v1", "activity": "steps-v1", "stats": "turn-v1", "player": "library-v1",
         "ota": "v1", "appFilter": "v1", "questionTier": "v1", "appCards": "v1", "needs": "v1"}
 check(all(hello.get(k) == v for k, v in caps.items()), f"the hello names its capabilities: {hello}")
@@ -561,7 +563,78 @@ check(not any(m["t"]=="agent.open" for m in sim.sent),"briefings never open rand
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5)==0,"Chief exits cleanly")
 
-# A person can bring the paired display back from the Pro. Only the Mac restores the session.
+def played():
+    return [m for m in sim.sent if m["t"]=="chief.played"]
+
+# The speaker still owns the buffer when the last byte is acknowledged.
+sim=Sim("playback")
+sim.cmd({"at":0,"host":True})
+sim.rx(300,FIXTURE[:1])
+cue=dict(t="chief.cue",id=2147483647)
+sim.rx(400,[dict(t="chief.ready"),cue])
+check(clip(500,cue["id"],0,6400,3200)==3200,"first half accepted")
+sim.rx(510,[cue])
+check(clip(520,cue["id"],3200,6400,3200)==6400,"a repeated cue preserves its transfer")
+check(clip(530,cue["id"],3200,6400,3200)==6400,"a repeated last chunk is acknowledged")
+sim.cmd({"at":710})
+check(not played(),"no receipt before the full 200 ms clip plays")
+sim.cmd({"at":850})
+success=dict(t="chief.played",id=cue["id"],ok=True)
+check(played()==[success] and played()[0]["ok"] is True,"one boolean receipt echoes the cue ID")
+sim.rx(900,[cue])
+check(clip(910,cue["id"],3200,6400,3200)==6400,"the final ack survives a late retry")
+sim.cmd({"at":1250})
+check(played()==[success] and voice_count()==0,"a greeting never replays or opens a mic")
+sim.cmd({"at":1260,"speaker":False})
+sim.rx(1270,[dict(t="chief.cue",id=69)])
+check(clip(1280,69,0,320)==-1 and clip(1290,69,0,320)==-1,"a refused start stays refused on retry")
+check(played()==[success,dict(t="chief.played",id=69,ok=False)],"a refusal cannot reuse the last success")
+sim.cmd({"at":1300,"speaker":True})
+for i,reason in enumerate(("failure","touch","sleep")):
+    t=1500+i*1000
+    sim.rx(t,[focus(91),dict(t="chief.cue",id=70+i)])
+    check(clip(t+10,70+i,0,4096,4096)==4096,"cue queued before "+reason)
+    if reason=="failure": sim.cmd({"at":t+50,"speaker":False})
+    if reason=="touch": slide(t+50,True)
+    if reason=="sleep": sim.rx(t+50,[dict(t="sleep")])
+    sim.cmd({"at":t+500})
+    check(len(played())==3+i and played()[-1]==dict(t="chief.played",id=70+i,ok=False)
+          and played()[-1]["ok"] is False and not voice_count(),reason+" reports failure once and keeps the mic shut")
+    if reason=="failure": sim.cmd({"at":t+550,"speaker":True})
+    if reason=="touch": slide(t+550,False)
+    if reason=="sleep": sim.rx(t+550,[dict(t="wake")])
+sim.p.stdin.close()
+check(sim.p.wait(timeout=5)==0,"playback replay exits cleanly")
+
+# One cue straddles a session change. Its old receipt must never reach a new host.
+for moved in (False,True):
+    sim=Sim("cue-move" if moved else "cue-replug")
+    sim.cmd({"at":0,"host":True})
+    sim.rx(300,FIXTURE[:1])
+    sim.rx(400,[dict(t="chief.ready"),focus(92),dict(t="chief.cue",id=73)])
+    for offset in range(0,20480,4096):
+        check(clip(410,73,offset,20480,4096)==offset+4096,"buffer a cue longer than the unplug grace period")
+    if moved:
+        sim.rx(470,[dict(FIXTURE[0],machine=dict(id="another",name="Other"))])
+    else:
+        sim.cmd({"at":470,"host":False})
+        sim.cmd({"at":930,"host":True})
+        sim.rx(950,FIXTURE[:1])
+    sim.cmd({"at":1400})
+    check(not played() and not voice_count(),"a new session drops the old cue and its mic window")
+    sim.rx(1500,[dict(t="chief.ready"),dict(t="chief.cue",id=73)])
+    check(clip(1510,73,0,4096,4096)==4096,"a new session can reuse a cue ID")
+    if not moved: sim.rx(1560,FIXTURE[:1])   # same host's keepalive
+    sim.cmd({"at":1720})
+    check(played()==[dict(t="chief.played",id=73,ok=True)],"one receipt on the new link")
+    if moved:
+        sim.rx(1730,FIXTURE[:1])   # host changes between the receipt and the mic
+        sim.rx(2000,[dict(t="chief.ready"),dict(t="chief.cue",id=74)])
+        check(not voice_count() and clip(2010,74,0,320)==320,"cancel the old mic invitation without blocking the next cue")
+    sim.p.stdin.close()
+    check(sim.p.wait(timeout=5)==0,"cue session replay exits cleanly")
+
+# Spoken notifications invite a reply only after successful playback.
 sim=Sim("cue")
 sim.cmd({"at":0,"host":True})
 sim.cmd({"at":0})
@@ -575,12 +648,15 @@ check(clip(1800,961,0,640)==320,"partial speech waits")
 sim.cmd({"at":2200})
 check(on_light() and not texts(sim.screen()),"an alert never flashes while its audio arrives")
 check(voice_count()==0,"neither a greeting nor an incomplete notification opens the mic")
+check(played()==[dict(t="chief.played",id=960,ok=True)],"partial speech produces no receipt")
 check(clip(2300,961,320,640)==640,"the notification finishes")
 sim.cmd({"at":2350})
 check(on_light() and not texts(sim.screen()),"an alert speaks with just the light")
 sim.cmd({"at":2800})
 sim.cmd({"at":3100})
 check(voice_count()==1,"spoken notification invites a reply")
+check([m["t"] for m in sim.sent if m.get("id")==961 or m["t"]=="voice.begin"]==
+      ["chief.ack","chief.ack","chief.played","voice.begin"],"playback follows both chunk acks and precedes the mic")
 for t in range(3210,4210,10): sample(t,4000)
 for t in range(4210,5410,10): sample(t,0)
 check(sum(m["t"]=="voice.end" for m in sim.sent)==1,"speech after an alert ends without touch")
@@ -623,8 +699,24 @@ sim.rx(33200,[dict(t="chief.answer",id=965,text="Atlas asks, Hold?",asker="Atlas
 hear(33400,965)
 check(voice_count()==5 and sim.screen()["mic"] and on_light() and not texts(sim.screen()),
       "hearing the news opens a fresh conversation with only the light")
+check(played()==[dict(t="chief.played",id=i,ok=True) for i in (960,961,964)],
+      "answers and rejected muted cues never get playback receipts")
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5)==0,"the voice notification replay exits cleanly")
+
+sim=Sim("readback-failure")
+sim.cmd({"at":0,"host":True})
+sim.rx(300,FIXTURE[:1])
+sim.rx(600,[dict(t="chief.ready")])
+press(1000,360,356)
+finish(2000,dict(t="chief.answer",id=973,text="Wait for review.",target="Delta",voiceReply=True))
+check(clip(2500,973,0,4096,4096)==4096,"start the voice confirmation readback")
+sim.cmd({"at":2550,"speaker":False})
+sim.cmd({"at":3200})
+check(not played() and voice_count()==1 and not sim.screen()["mic"] and "Send" in texts(sim.screen()),
+      "a failed readback leaves the draft for a tap and cannot open a voice confirmation")
+sim.p.stdin.close()
+check(sim.p.wait(timeout=5)==0,"readback replay exits cleanly")
 
 sim=Sim("fallback")
 sim.cmd({"at":0,"host":True})
@@ -1329,5 +1421,5 @@ for probe, why in (("delay", "vTaskDelay outside the hello task"), ("task", "a s
 
 if failures:
     sys.exit(f"test_pro_sim: {len(failures)} failed")
-print("test_pro_sim: hello, idle tick, pick, screen, png, talk, desk, library and faults ok")
+print("test_pro_sim: hello, idle tick, pick, screen, png, talk, playback, desk, library and faults ok")
 PY

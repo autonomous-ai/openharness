@@ -1,5 +1,4 @@
-// Microphone capture: I2S RX + ES7210 ADC (esp_codec_dev) -> mono 16-bit PCM. Ported from the round firmware's
-// audio_capture.c with the notification beep and the speech output left out: the Pro only records (Task 7).
+// Mono PCM capture and playback share the I2S clocks on the Pro.
 #pragma once
 
 #include <stdbool.h>
@@ -33,6 +32,8 @@ void audio_beep(void);
 // Caller retains this mono 16 kHz clip until audio_speaking() clears. A touch cuts it short.
 bool audio_speak(const int16_t *samples, uint32_t count);
 bool audio_speaking(void);
+// After audio_speaking() clears, true only if the last accepted clip finished. Chimes leave it alone.
+bool audio_played(void);
 unsigned audio_speech_level(void);   // 0..100, from the latest speaker block, no audio retained
 void audio_silence(void);
 

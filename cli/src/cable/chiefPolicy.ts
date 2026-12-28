@@ -29,6 +29,7 @@ const request = z.discriminatedUnion('op', [
   z.object({ op: z.literal('forget'), id: z.string().uuid(), revision }).strict(),
 ])
 type State = z.infer<typeof saved>
+const defaults: State['modes'] = { alerts: 'recommend', followups: 'ask', replies: 'ask' }
 export type Comparison = z.infer<typeof comparison>
 export const chiefFile = (root: string, owner: string) =>
   join(root, 'chief-' + createHash('sha256').update(owner).digest('hex').slice(0, 32) + '.json')
@@ -44,7 +45,7 @@ export class ChiefPolicy {
     this.data = requireState(file, text => {
       if (Buffer.byteLength(text) > 512 * 1024) throw Error('Oversize policy')
       return saved.parse(JSON.parse(text))
-    }) ?? { version: 1, revision: 0, modes: { alerts: 'recommend', followups: 'ask', replies: 'ask' }, history: [], preferences: [] }
+    }) ?? { version: 1, revision: 0, modes: { ...defaults }, history: [], preferences: [] }
     learning?.restore(this.data.training ?? {}, training => this.write({ ...this.data, training }))
     learning?.changed(this.examples())
   }
@@ -86,7 +87,7 @@ export class ChiefPolicy {
     return { ok: true, chief: this.view() }
   }
   clear() {
-    this.write({ ...this.data, preferences: [], history: [] })
+    this.write({ ...this.data, modes: { ...defaults }, preferences: [], history: [] })
     this.last = undefined
   }
   proposed(prompt: string, action: string) {
@@ -117,6 +118,8 @@ export class ChiefPolicy {
       this.end()
       return 'Just this time. No preference saved.'
     }
+    // Explicit priorities have a dedicated local rank even while inference is offline.
+    if (/^remember (?:that )?(?:my (?:top )?priority is |(?:to )?prioritize )/i.test(text)) return
     const remember = text.match(/^(?:please )?(?:remember (?:that )?(.+)|((?:always|never) .+))$/i)
     const instead = text.match(/^(?:no[, ]+)?instead[, ]+(.+)$/i)
     if (remember || instead) {
