@@ -16,10 +16,14 @@ export const DIAL_RECOGNITION = ['placed', 'held', 'other', 'not_shown'] as cons
 /** queued: sent to an agent at work or waiting on the person, whose turn did not start within 10 s; it holds or steers
  * the words in. */
 export const DIAL_VOICE_OUTCOMES = ['delivered', 'queued', 'failed', 'held', 'cancelled'] as const
-/** The empty voice by cause: no_audio (none came), too_long (past the cap), no_speech (the dial's voice gate heard none),
- * no_words (it heard speech the transcript has no word of). */
-export const DIAL_VOICE_FAILURES = ['no_speech', 'no_audio', 'too_long', 'no_words', 'transcribe_failed', 'route_failed',
-  'no_agent', 'window_busy', 'refused', 'send_failed', 'no_turn', 'unlisted'] as const
+/** The empty voice by cause: no_audio (none came), too_long (past the cap), too_short (under a second, with no speech in
+ * it), silent (a second or longer, with no speech in it), speech_no_words (it held speech, and there were still no words
+ * after the second try, where one is made). A CLI that does not send those three (#6372) sends the older check's two, by
+ * the dial's own voice gate: no_speech (it heard none) and no_words (it heard speech the transcript has no word of). The
+ * checks differ, so old and new are never added up as one cause. */
+export const DIAL_VOICE_FAILURES = ['no_speech', 'no_audio', 'too_long', 'no_words', 'too_short', 'silent',
+  'speech_no_words', 'transcribe_failed', 'route_failed', 'no_agent', 'window_busy', 'refused', 'send_failed', 'no_turn',
+  'unlisted'] as const
 export const DIAL_OPEN_FAILURES = ['not_opened', 'desktop_not_started', 'desktop_no_window', 'unknown_agent',
   'unlisted'] as const
 export const DIAL_FIRST_AGENT_BUCKETS = ['under_1m', '1m_to_3m', '3m_to_10m', 'over_10m', 'none_1h'] as const
