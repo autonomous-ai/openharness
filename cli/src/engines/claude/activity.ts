@@ -4,7 +4,7 @@ import { claudeBox, claudeBoxBottom, stripAnsi, typedToken } from '../kit/pane.j
 
 /** Claude Code's own row under its box: its permission mode, or its shortcut hint. */
 const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
-/** What it says still runs, one part of that row. With a sub-agent at work among them it is `2 background tasks`: no count. */
+/** What it says still runs, one part of that row. With a timer or a sub-agent among them it is `2 background tasks`. */
 const RUNNING = /^\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*$/
 /** Its hint in that row while a turn is at work, also cut at the pane's edge. */
 const INTERRUPT = /^(?:es?|esc(?: to?(?: i[a-z]*)?)?) ?…?$/
@@ -14,16 +14,58 @@ const SPINNER = /^[✢✳✶✻✽·*] /u
 /** The one that says a turn is over: `✻ Brewed for 1m 9s · done 8:41 AM`. */
 const DONE = /^\S \p{L}+ for \d+[dhms](?: \d+[dhms])*(?: ·|$)/u
 
+/** Its count once a timer or a sub-agent is among what runs, also cut at the pane's edge. */
+const TASKS = /^\d+ b[a-z]*(?: t[a-z]*)?…?$/
+/** Its footer while a row of the list under it is picked, which has no count. */
+const LIST_PICKED = /^ {2}(?:↑\/↓ to select|enter to view · x to stop)/
+/** The rows of that list that are no work: the agent itself, and a sub-agent that ended its own turn to wait for its command. */
+const AT_REST = /^[ ❯] (?:● main$|◯ .* {2}waiting on \d)/u
+/** A row under the footer that starts with a sign and not a word: the list's, its `↓ 2 more`, or one not known here. */
+const LISTED = /^ {0,2}[^\s\p{L}]/u
+/** A count of them anywhere, also where a narrow pane breaks the row right after its number. */
+const COUNTED = /\d (?:shell|monitor)|^(?:\u001b\[[\d;]*m| )*(?:shell|monitor)s?\b/m
+/** What the row that ends a turn says it left running. */
+const LEFT = / · (\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*) still running/
+
+/** The row that ends its last turn, with those a narrow pane wraps it onto. None where something else came after it: a
+ *  sub-agent it waits for, an answer, the person's next message. A command of its own begins no turn. */
+function endRow({ lines, raw }: ReturnType<typeof screenLines>): string | undefined {
+  const over = lines.slice(0, claudeBox(raw)?.top ?? 0)
+  const last = over.findLastIndex((line) => AT_EDGE.test(line) && !COMMAND.test(line))
+  if (last < 0 || !DONE.test(over[last]!)) return undefined
+  const rows = over.slice(last), blank = rows.indexOf('')
+  return (blank < 0 ? rows : rows.slice(0, blank)).join(' ').replace(/ {2,}/g, ' ')
+}
+
+/**
+ * What Claude Code's `N background tasks` is (#6397), which alone says neither that it works nor that it has finished: a
+ * timer beside a command is counted so, and so is a sub-agent at work. `over`: its last turn's end is the last thing it said,
+ * and no sub-agent under its footer is at work. That row alone isn't enough: a sub-agent that waited for its own command goes
+ * on when that ends, with the row still there. `work`: anything else, as where it can't be told. Undefined: no such count.
+ */
+export function backgroundTasks(capture: string): 'over' | 'work' | undefined {
+  // Most screens have neither, and are not taken apart for it.
+  if (!/\d b|to select|to view/.test(stripAnsi(capture))) return undefined
+  const drawn = screenLines(capture), { lines } = drawn, bottom = claudeBoxBottom(lines)
+  if (bottom < 0) return undefined
+  const under = lines.slice(bottom + 1)
+  const at = under.findLastIndex((line) => LIST_PICKED.test(line) || (FOOTER.test(line) && line.trim().split(' · ').some((part) => TASKS.test(part))))
+  if (at < 0) return undefined
+  const works = under.slice(at + 1).some((line) => LISTED.test(line) && !AT_REST.test(line))
+  return !works && endRow(drawn) !== undefined ? 'over' : 'work'
+}
+
 /**
  * How many commands Claude Code's footer says run on after its turn (`⏵⏵ auto mode on · 1 shell, 1 monitor · ↓ to manage`,
- * 2.1.357), read on Windows, where the process table can't tell (#6127). 0 while a turn or a sub-agent is at work: the last
- * row over the box with the spinner's glyph says so, unless it is one that ends a turn. Not by [activity], which misses a
- * name with a path in it and a row that wraps, and takes an answer's list for a spinner.
+ * 2.1.357), or, where a timer is counted there too, the row that ended the turn (#6397). Read on Windows, where the process
+ * table can't tell (#6127). 0 while a turn or a sub-agent is at work: the last row over the box with the spinner's glyph
+ * says so, unless it is one that ends a turn. Not by [activity], which misses a name with a path in it and a row that
+ * wraps, and takes an answer's list for a spinner.
  */
 export function backgroundCommands(capture: string): number {
   // Most idle screens name neither, and are not taken apart for it.
-  if (!/\d (?:shell|monitor)/.test(capture)) return 0
-  const { lines } = screenLines(capture)
+  if (!COUNTED.test(capture)) return 0
+  const drawn = screenLines(capture), { lines } = drawn
   const bottom = claudeBoxBottom(lines)
   if (bottom < 0) return 0
   const last = lines.slice(0, bottom).findLast((line) => SPINNER.test(line))
@@ -31,7 +73,9 @@ export function backgroundCommands(capture: string): number {
   // The last such row: a status line of the person's is drawn over it.
   const parts = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ') ?? []
   if (parts.some((part) => INTERRUPT.test(part))) return 0
-  const counts = parts.find((part) => RUNNING.test(part))?.match(/\d+/g) ?? []
+  const said = parts.find((part) => RUNNING.test(part))
+    ?? (parts.some((part) => TASKS.test(part)) ? LEFT.exec(endRow(drawn) ?? '')?.[1] : undefined)
+  const counts = said?.match(/\d+/g) ?? []
   return counts.reduce((sum, count) => sum + Number(count), 0)
 }
 
