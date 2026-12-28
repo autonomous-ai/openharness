@@ -51,10 +51,16 @@ The first coordinator is the machine provisioned for the Pro relay.
 
 On a named request, Codex starts with a private temporary home and the existing
 Qwen4 relay. Its only optional tool searches Harness. It can ask twice. A lookup
-considers up to 1,000 registered sessions, searches up to three relevant machines
-and returns up to six masked results in 8 KiB. Offline sources and partial
-coverage stay explicit. A message receipt supplies evidence of coordination.
-A title does not establish authority.
+considers up to 1,000 registered sessions and searches relevant computers three
+at a time. All computers share 750 ms for discovery and 2.2 s for the full
+lookup. The reply contains at most six masked results in 8 KiB and counts
+completed, partial and unavailable searches separately. A message receipt supplies evidence of coordination.
+A title does not establish authority. A shared project prefix can group
+workers without a PM. The briefing keeps decisions, failures and blockers
+from ungrouped sessions. With no groups it uses the sessions directly.
+A named session can supply both the earliest human request still in view
+and a newer constraint alongside recent reported attempts. Never turn a
+teammate’s request into an owner instruction or claim a complete history.
 
 A direct “I’m going to bed” or “Good night” ends Talk silently. A request like
 “Turn it down, I’m going to sleep” saves both settings together. “Good morning”

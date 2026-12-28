@@ -7,42 +7,93 @@ type Open = (machine: string) => Promise<Pick<Daemon, 'request' | 'close'>>
 type Clean = (s: string, n: number) => string
 type Read = (agent: PlayerSession, signal: AbortSignal) => Promise<Passage[]>
 
-export async function openProject(machine: string) {
-  const { openDaemon, whereFor } = await import('../agentClient/daemon.js')
+// The player uses 48-byte fields including the terminator. An empty machine would open this
+// computer instead, even for an agent whose owner just signed out.
+function validId(value: string) {
+  return typeof value === 'string' && value.length > 0 && value.length < 48 &&
+    !/[\s\x00-\x1f\x7f]/.test(value) && Buffer.byteLength(value) < 48
+}
+
+function eligible(agent: PlayerSession) {
+  return validId(agent.id) && agent.id !== '@chief' && validId(agent.machineId) && agent.status !== 'offline' &&
+    typeof agent.engine === 'string' && !/^(terminal|shell|cmd|powershell|pwsh|bash|zsh|sh|fish|system)$/i.test(agent.engine.trim())
+}
+
+function visible(part: Record<string, unknown>, role: 'user' | 'assistant') {
+  return part && !part.hidden && !part.isMeta && part.visible !== false &&
+    (part.visibility === undefined || part.visibility === 'public') &&
+    (part.role === undefined || part.role === role)
+}
+
+async function projectDaemon(machine: string, signal?: AbortSignal) {
+  const { connectSocket, openDaemon, whereFor } = await import('../agentClient/daemon.js')
+  signal?.throwIfAborted()
   const local = whereFor(undefined)
-  return openDaemon(local, machine || local.machineId)
+  if (!signal) return openDaemon(local, machine || local.machineId)
+  // The client becomes available only after machine selection. Close the socket during
+  // that wait too, or a series of timeouts can leave many connections open.
+  let close: (() => void) | undefined
+  try {
+    return await openDaemon(local, machine, async where => {
+      const socket = await connectSocket(where)
+      close = () => socket.close()
+      if (signal.aborted) {
+        // Closing a connecting WebSocket emits an error before openDaemon owns it.
+        socket.once('error', () => {})
+        close()
+        signal.throwIfAborted()
+      }
+      signal.addEventListener('abort', close, { once: true })
+      return socket
+    })
+  } finally {
+    if (close) signal.removeEventListener('abort', close)
+  }
+}
+
+export function openProject(machine: string) {
+  return projectDaemon(machine)
 }
 
 // session_get resolves a registered agent on its own machine. Read only visible messages, never
 // the tool or reasoning stream. Keep short mid-turn answers even after a later tool call.
-export async function readThread(agent: PlayerSession, signal: AbortSignal, clean: Clean, open: Open = openProject) {
+export async function readThread(agent: PlayerSession, signal: AbortSignal, clean: Clean,
+  open: Open = machine => projectDaemon(machine, signal)) {
   const rows: Passage[] = []
-  if (signal.aborted) return rows
-  const client = await open(agent.machineId)
-  const close = () => client.close()
+  if (signal.aborted || !eligible(agent)) return rows
+  const { id: sessionId, engine } = agent
+  let close: (() => void) | undefined
   try {
-    if (signal.aborted) return rows
+    const client = await open(agent.machineId)
+    if (signal.aborted) { client.close(); return rows }
+    close = () => client.close()
     signal.addEventListener('abort', close, { once: true })
-    const read = (limit: number) => client.request('session_get', { sessionId: agent.id, limit }, 4000)
+    const read = (limit: number) => client.request('session_get', { sessionId, limit }, 4000)
     let page = await read(12)
     if (page.error && page.retryable === true && !signal.aborted) page = await read(3)
     if (signal.aborted) return rows
-    if (page.error || !Array.isArray(page.events)) throw Error('conversation unavailable')
+    if (page.error || !Array.isArray(page.events) || (page.id !== undefined && page.id !== sessionId) ||
+        (page.engine !== undefined && page.engine !== engine)) throw Error('conversation unavailable')
     let reply = ''
     const append = (role: Passage['role'], value: string) => {
       const text = clean(value.slice(0, 8192), 4096)
-      // Split after masking so a key can never straddle a boundary.
-      for (let i = 0; i < text.length; i += 512) rows.push({ role, text: text.slice(i, i + 512) })
+      // Split after masking and keep both halves of a character in the same passage.
+      for (let i = 0; i < text.length;) {
+        const width = (text.codePointAt(i + 511) ?? 0) > 0xffff ? 511 : 512
+        rows.push({ role, text: text.slice(i, i + width) })
+        i += width
+      }
     }
     for (const event of page.events.slice(-1500)) {
-      const value = event?.payload?.content
-      if (event?.type === 'text_delta' && typeof value === 'string') {
-        if (reply.length < 8192) reply += value.slice(0, 8192)
+      const role = event?.type === 'text_delta' ? 'assistant' : event?.type === 'user_message' ? 'user' : undefined
+      const value = role && visible(event, role) && visible(event.payload, role) ? event.payload.content : undefined
+      if (role === 'assistant' && typeof value === 'string') {
+        if (reply.length < 8192) reply += value.slice(0, 8192 - reply.length)
         continue
       }
       if (reply) append('agent', reply)
       reply = ''
-      if (event?.type !== 'user_message' || typeof value !== 'string') continue
+      if (role !== 'user' || typeof value !== 'string') continue
       // A manager gets many routed reports. Neither the sender details nor the injected
       // routing instructions are part of the report, and a teammate cannot speak for the user.
       const peer = /(?:^|\n)\[m[0-9a-z]{7} from [^\n]{1,640} · [^\n]{1,128} · [^\n]{1,640}\]\s*\n([\s\S]+)/i.exec(value.slice(0, 16384))
@@ -51,21 +102,64 @@ export async function readThread(agent: PlayerSession, signal: AbortSignal, clea
     }
     if (reply) append('agent', reply)
     return rows
+  } catch (error) {
+    if (signal.aborted) return []
+    throw error
   } finally {
-    signal.removeEventListener('abort', close)
-    close()
+    if (close) {
+      signal.removeEventListener('abort', close)
+      if (!signal.aborted) close()
+    }
   }
 }
 
-type Thread = { agent: PlayerSession; rows: Passage[]; at: number; reading?: AbortController }
+type Thread = { agent: PlayerSession; rows: Passage[]; at?: number }
 
-// Journal per session, not a single stream where one busy manager displaces everyone else.
-// Fresh turns take precedence over filling a cold roster. Only activity pushes trigger refreshes.
+const PASSAGES = 48
+const BYTES = 24 * 1024
+
+function journal(fresh: Passage[], previous: Passage[]) {
+  const all = fresh.toReversed()
+  all.push(...previous)
+  // Eight 512-character requests can take more than 4 KiB in UTF-8. Leave room for their
+  // actual sizes while keeping the newest answer first for a lookup.
+  const goals = new Set<string>()
+  let reserved = 0
+  for (const { role, text } of all) {
+    if (role !== 'request' || goals.has(text)) continue
+    goals.add(text)
+    reserved += Buffer.byteLength(text)
+    if (goals.size === 8) break
+  }
+  const seen = new Set<string>()
+  const keep: Passage[] = []
+  let bytes = 0
+  for (const { role, text } of all) {
+    if (keep.length === PASSAGES) break
+    if (role !== 'request' && role !== 'agent' && role !== 'teammate') continue
+    const size = Buffer.byteLength(text)
+    if (role === 'request') {
+      if (goals.delete(text)) reserved -= size
+    } else if (keep.length + goals.size >= PASSAGES || bytes + size > 20 * 1024) continue
+    if (bytes + size + reserved > BYTES) continue
+    const key = role + text
+    if (seen.has(key)) continue
+    seen.add(key)
+    bytes += size
+    // A slice of a masked message can otherwise keep its whole source string alive.
+    keep.push({ role, text: Buffer.from(text).toString() })
+  }
+  return keep
+}
+
+// A busy manager cannot displace anyone else's context. After the first read, only activity
+// pushes trigger a refresh.
 export class ChiefThreads {
   private readonly threads = new Map<string, Thread>()
   private readonly waiting = new Set<Thread>()
   private readonly urgent = new Set<Thread>()
-  private active = 0
+  private readonly active = new Map<Thread, AbortController>()
+  private waitingNext = false
   private completed = 0
   private missed = 0
   private since = 0
@@ -75,21 +169,20 @@ export class ChiefThreads {
     const all = new Map<string, PlayerSession>()
     const seen = new Set<string>()
     for (const a of agents.slice(0, 1000)) {
-      if (!a.id || a.id === '@chief' || /^(terminal|shell|cmd)$/i.test(a.engine) || a.status === 'offline') continue
+      if (!a?.id) continue
+      // Activity names only an id. Even an offline or terminal copy makes that id ambiguous.
       if (seen.has(a.id)) all.delete(a.id)
-      else if (all.size < 256) all.set(a.id, a)
+      else if (eligible(a)) all.set(a.id, a)
       seen.add(a.id)
     }
+    if (!all.size) return this.clear()
     for (const [id, t] of this.threads) {
-      if (all.get(id)?.machineId === t.agent.machineId) continue
-      this.threads.delete(id)
-      this.waiting.delete(t)
-      this.urgent.delete(t)
-      t.reading?.abort()
+      const current = all.get(id)
+      if (current?.machineId !== t.agent.machineId || current.engine !== t.agent.engine) this.remove(t)
     }
     for (const [id, agent] of all) {
       if (this.threads.has(id)) continue
-      const t: Thread = { agent, at: 0, rows: [] }
+      const t: Thread = { agent: { ...agent }, rows: [] }
       this.threads.set(id, t)
       this.waiting.add(t)
     }
@@ -98,7 +191,7 @@ export class ChiefThreads {
 
   changed(id: string, event: 'start' | 'activity' | 'end') {
     const t = this.threads.get(id)
-    if (!t || (event === 'activity' && (t.reading || Date.now() - t.at < 90000))) return
+    if (!t || (event === 'activity' && t.at !== undefined && (this.active.has(t) || Date.now() - t.at < 90_000))) return
     this.waiting.delete(t)
     this.urgent.add(t)
     this.run()
@@ -106,54 +199,82 @@ export class ChiefThreads {
 
   forWorker(agent: PlayerSession) {
     const thread = this.threads.get(agent.id)
-    return thread?.agent.machineId === agent.machineId ? thread.rows : []
+    return thread && thread.agent.machineId === agent.machineId && thread.agent.engine === agent.engine &&
+      agent.status !== 'offline' ? thread.rows : []
   }
 
   clear() {
+    this.threads.clear()
     this.waiting.clear()
     this.urgent.clear()
-    for (const thread of this.threads.values()) thread.reading?.abort()
-    this.threads.clear()
+    this.completed = this.missed = 0
+    this.since = Date.now()
+    this.waitingNext = false
+    for (const [t, ctrl] of this.active) {
+      t.rows = []
+      ctrl.abort()
+    }
+  }
+
+  private remove(t: Thread) {
+    this.threads.delete(t.agent.id)
+    this.waiting.delete(t)
+    this.urgent.delete(t)
+    t.rows = []
+    this.active.get(t)?.abort()
+  }
+
+  // Take the first fresh turn, then alternate while both queues have work. At most two
+  // entries can be reading, so finding a ready turn never copies the full queue.
+  private next() {
+    const waiting = this.waiting.values().next().value
+    if (!waiting || !this.waitingNext) {
+      for (const t of this.urgent) {
+        if (this.active.has(t)) continue
+        this.urgent.delete(t)
+        this.waitingNext = !!waiting
+        return t
+      }
+    }
+    this.waitingNext = false
+    if (waiting) this.waiting.delete(waiting)
+    return waiting
+  }
+
+  private async refresh(t: Thread) {
+    const ctrl = new AbortController()
+    this.active.set(t, ctrl)
+    const timer = setTimeout(() => ctrl.abort(), 5500)
+    timer.unref()
+    // A machine may stall before it gives readThread a client to close.
+    let cancel!: () => void
+    const cancelled = new Promise<void>(resolve => { cancel = resolve })
+    ctrl.signal.addEventListener('abort', cancel)
+    try {
+      const rows = await Promise.race([this.read(t.agent, ctrl.signal), cancelled])
+      if (this.threads.get(t.agent.id) !== t) return
+      if (!rows || ctrl.signal.aborted) { this.missed++; return }
+      t.rows = journal(rows, t.rows)
+      this.completed++
+    } catch (error) {
+      if (this.threads.get(t.agent.id) !== t) return
+      if ((error as NodeJS.ErrnoException)?.code === 'NOT_SIGNED_IN') this.clear()
+      else this.missed++
+    } finally {
+      clearTimeout(timer)
+      ctrl.signal.removeEventListener('abort', cancel)
+    }
   }
 
   private run() {
-    while (this.active < 2 && (this.waiting.size || this.urgent.size)) {
-      const t = [...this.urgent].find(t => !t.reading) ?? this.waiting.values().next().value
+    while (this.active.size < 2 && (this.waiting.size || this.urgent.size)) {
+      const t = this.next()
       if (!t) return
-      this.urgent.delete(t)
-      this.waiting.delete(t)
-      if (!this.active) this.since = Date.now()
-      this.active++
-      const ctrl = t.reading = new AbortController()
-      const signal = AbortSignal.any([ctrl.signal, AbortSignal.timeout(5500)])
+      if (!this.active.size) this.since = Date.now()
       t.at = Date.now()
-      void this.read(t.agent, signal).then(rows => {
-        if (ctrl.signal.aborted || this.threads.get(t.agent.id) !== t) return
-        if (signal.aborted) { this.missed++; return }
-        const seen = new Set<string>()
-        const all = [...rows.reverse(), ...t.rows]
-        const reserve = Math.min(8, new Set(all.filter(p => p.role === 'request').map(p => p.text)).size)
-        let replies = 0
-        let bytes = 0
-        const keep: Passage[] = []
-        for (const entry of all) {
-          if (keep.length >= 48) break
-          if (entry.role !== 'request' && replies >= 48 - reserve) continue
-          const key = entry.role + entry.text
-          if (seen.has(key)) continue
-          seen.add(key)
-          const size = Buffer.byteLength(entry.text)
-          if (bytes + size > 24576 || (entry.role !== 'request' && bytes + size > 20480)) continue
-          if (entry.role !== 'request') replies++
-          bytes += size
-          keep.push(entry)
-        }
-        t.rows = keep
-        this.completed++
-      }).catch(() => { if (!ctrl.signal.aborted) this.missed++ }).finally(() => {
-        t.reading = undefined
-        this.active--
-        if ((!this.active && !this.waiting.size && !this.urgent.size) || this.completed + this.missed >= 64) {
+      void this.refresh(t).finally(() => {
+        this.active.delete(t)
+        if ((!this.active.size && !this.waiting.size && !this.urgent.size) || this.completed + this.missed >= 64) {
           if (this.completed || this.missed)
             this.log(`chief conversations read=${this.completed} unavailable=${this.missed} ms=${Date.now() - this.since}`)
           this.completed = this.missed = 0

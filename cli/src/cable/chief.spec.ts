@@ -1083,6 +1083,77 @@ describe('Chief', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+  it('starts a briefing with the decision from a session outside every team', async () => {
+    const { chief, set, tabs, language, send } = harness()
+    set(agents.slice(0, 5), [row('solo')])
+    tabs.push({ id: 'paint', name: 'Painting', agentIds: [agents[0].id] })
+    chief.progress(agents[0].id, 'Choosing pigments')
+    chief.progress(agents[4].id, 'Blocked on a supply order')
+    await chief.ask('How are my projects doing?')
+    const { overview } = JSON.parse(language.ask.mock.calls.at(-1)![0])
+    expect(overview.projects[0]).toMatchObject({ name: 'Worker 2', question: 'Should I wait?' })
+    expect(overview.projects).toContainEqual(expect.objectContaining({ name: 'Worker 4', current: 'Blocked on a supply order' }))
+    expect(overview.projects).toContainEqual(expect.objectContaining({ name: 'Painting' }))
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+
+  it('briefs a desk with no lead names or team tabs and leaves unrelated sessions out of the follow-up', async () => {
+    const { chief, set, language, reports, send } = harness()
+    set([{ ...agents[0], name: 'Alpine // Glass' }, { ...agents[1], name: 'Alpine // Frame' },
+      { ...agents[2], name: 'Shipping' }], [row('question')])
+    reports.mockImplementation(async id => id === agents[2].id ? ['Crates ready'] : ['Glass sample arrived'])
+    await chief.ask('How are my projects doing?')
+    const { overview } = JSON.parse(language.ask.mock.calls.at(-1)![0])
+    expect(overview.projects[0]).toMatchObject({ name: 'Shipping', question: 'Should I wait?' })
+    expect(overview.projects).toContainEqual(expect.objectContaining({ name: 'Alpine', workers: 2 }))
+    chief.listen()
+    await chief.ask('And Alpine?')
+    const input = language.ask.mock.calls.at(-1)![0]
+    expect(JSON.parse(input).project.total).toBe(2)
+    expect(input).not.toContain('Crates ready')
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+
+  it('summarizes standalone sessions without guessing a manager or assuming all work fits in the briefing', async () => {
+    const { chief, set, language, reports } = harness()
+    set(agents)
+    reports.mockResolvedValue(['Reviewed the prototype'])
+    await chief.ask('How are my projects doing?')
+    const { overview } = JSON.parse(language.ask.mock.calls.at(-1)![0])
+    expect(overview.total).toBe(100)
+    expect(overview.projects).toHaveLength(24)
+    expect(overview.projects[0]).toMatchObject({ workers: 1, reported: 'Reviewed the prototype' })
+    expect(reports).toHaveBeenCalledTimes(8)
+    chief.close()
+  })
+
+  it('uses the actual human request and recent observation even without keywords in common', async () => {
+    const threads = new ChiefThreads(async () => [
+      { role: 'request', text: 'Build a freestanding desk lamp.' },
+      { role: 'agent', text: 'Tested the aluminum stand.' },
+      { role: 'teammate', text: 'Please switch to plastic.' },
+      { role: 'request', text: 'Keep it under a kilogram.' },
+      { role: 'agent', text: 'The base tips on carpet.' },
+    ], () => {})
+    const { chief, set, tabs, language } = harness(200, undefined, undefined, threads)
+    set(agents.slice(0, 1))
+    tabs.push({ id: 'studio', name: 'Studio', agentIds: [agents[0].id] })
+    chief.library(agents.slice(0, 1))
+    await vi.waitFor(() => expect(threads.forWorker(agents[0])).toHaveLength(5))
+    await chief.ask('What is Studio trying to do?')
+    const conv = JSON.parse(language.ask.mock.calls.at(-1)![0]).project.work[0].conversation
+    expect(conv).toEqual(expect.arrayContaining([
+      { role: 'request', text: 'Build a freestanding desk lamp.' },
+      { role: 'request', text: 'Keep it under a kilogram.' },
+      { role: 'agent', text: 'The base tips on carpet.' },
+      { role: 'agent', text: 'Tested the aluminum stand.' },
+    ]))
+    expect(conv).not.toContainEqual({ role: 'request', text: 'Please switch to plastic.' })
+    chief.close()
+  })
+
   it('recognizes a spoken project from its named lead if no tab is visible and can switch projects in one follow-up', async () => {
     const { chief, set, reports, language, send } = harness()
     set([{ ...agents[0], name: 'DeskOS // PM' }, { ...agents[1], name: 'DeskOS // UI' },

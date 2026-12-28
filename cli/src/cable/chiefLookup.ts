@@ -9,14 +9,35 @@ import { openProject, readThread, type ChiefThreads, type Passage } from './chie
 import { observedAgentId } from './hosts/observed.js'
 import type { PlayerSession } from './playerLibrary.js'
 
-const MACHINES = 3
+const LANES = 3
 const HITS = 24
 const READS = 6
 const BYTES = 8192
 const words = (s: string) => s.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 const label = (s: string) => words(s.slice(0, 256)).join('')
+const filler = /^(i|my|me|a|an|the|is|was|did|to|in|on|for|of|about|and|or|this|s|tab|here)$/
+const purpose = /^(what|which|who|where|why|how|sessions?|project|team|owner|ask|asked|request|goal|latest|attempts?|tried|blocked|blockers?|recent|status|reports?|handoffs?)$/
+
+// The index requires every word. In a question about a known name, search the name alone.
+// Take words from the masked question, never a title or a folder supplied by another computer.
+function subject(input: string[], names: Set<string>) {
+  if (names.has(input.join(''))) return input
+  // A word shared with an ordinary topic search is not enough to narrow its scope.
+  if (!input.some(word => purpose.test(word))) return
+  for (let size = input.length - 1; size > 0; size--) {
+    for (let start = 0; start + size <= input.length; start++) {
+      const part = input.slice(start, start + size)
+      if (!names.has(part.join(''))) continue
+      if (part.every(word => filler.test(word) || purpose.test(word))) continue
+      return part
+    }
+  }
+}
+
 type Candidate = {
   agent: PlayerSession
+  title: string
+  project: string
   tabs: string[]
   score: number
   conversation: Passage[]
@@ -25,6 +46,27 @@ type Candidate = {
   external?: boolean
   sentTo: Set<string>
   receivedFrom: Set<string>
+}
+type Excerpt = Passage & { earlier?: true }
+
+// A name in an old plan must not displace a newer attempt. For a named session,
+// keep the latest words of each role, the earliest request in view and a recent
+// attempt if a short follow-up has displaced it. Never infer a result from a title.
+function passages(rows: Passage[], scoped: boolean, relevance: (s: string) => number) {
+  const selected = new Map<Passage['role'], Passage>()
+  let request: Passage | undefined, attempt: Passage | undefined
+  for (const p of rows) {
+    const prior = selected.get(p.role)
+    if (!prior || (!scoped && relevance(p.text) > relevance(prior.text))) selected.set(p.role, p)
+    if (!scoped) continue
+    if (p.role === 'request') request = p
+    if (p.role === 'agent' && !attempt && /\b(tried|attempted|tested|blocked|waiting|stuck|failed|failing)\b/i.test(p.text)) attempt = p
+  }
+  const result: Excerpt[] = [...selected.values()]
+  for (const p of [request, attempt]) {
+    if (p && selected.get(p.role)?.text !== p.text) result.push({ ...p, earlier: true })
+  }
+  return result
 }
 
 // Search also finds old conversations, unregistered apps, commands and folder names.
@@ -41,7 +83,7 @@ function addHit(hit: SearchHit, machine: string, online: Map<string, Candidate>,
   if (hit.field === 'name' || typeof hit.snippet !== 'string' || row.indexed) return
   const excerpt = hit.snippet.slice(0, 1024).replace(/[\x02\x03]/g, '')
   if (hit.field === 'ask' && !personalPrompt(excerpt)) return
-  const text = maskCut(excerpt, { head: excerpt.startsWith('…'), tail: excerpt.endsWith('…') }).text
+  const text = maskCut(excerpt, { head: excerpt.startsWith('…'), tail: hit.snippet.length > 1024 || excerpt.endsWith('…') }).text
   row.indexed = { role: hit.field === 'ask' ? 'request' : 'agent', text }
   row.score += 12 + (Number.isFinite(hit.score) ? Math.max(0, Math.min(1, hit.score)) : 0)
 }
@@ -63,18 +105,24 @@ function contacts(message: Message & { statuses: DeliveryStatus[] }, machine: st
 }
 
 // Opening a relay can itself stall. Stop waiting even for a reader which ignores cancellation.
-async function gather<T>(items: T[], signal: AbortSignal, read: (item: T) => Promise<void>) {
-  if (!items.length || signal.aborted) return signal.aborted
-  let next = 0, failed = false
+async function gather<T>(signal: AbortSignal, next: () => T | undefined, read: (item: T) => Promise<void>) {
+  if (signal.aborted) return true
+  let failed = false
   async function lane() {
-    while (next < items.length && !signal.aborted) {
-      try { await read(items[next++]) } catch { failed = true }
+    while (!signal.aborted) {
+      const item = next()
+      if (item === undefined) return
+      try { await read(item) } catch { failed = true }
     }
   }
-  await Promise.race([
-    new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true })),
-    Promise.all(Array.from({ length: Math.min(3, items.length) }, lane)),
-  ])
+  let stop!: () => void
+  const stopped = new Promise<void>(resolve => { stop = resolve })
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    await Promise.race([stopped, Promise.all(Array.from({ length: LANES }, lane))])
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
   return failed || signal.aborted
 }
 
@@ -100,7 +148,9 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
     seen.add(agent.id)
     if (!agent.id || agent.id === '@chief' || /^(terminal|shell|cmd|powershell|pwsh|bash|zsh)$/i.test(agent.engine)) continue
     if (!computers.has(agent.machineId)) computers.set(agent.machineId, computers.size + 1)
-    roster.set(agent.id, { agent, tabs: [], score: 0, conversation: [], sentTo: new Set(), receivedFrom: new Set() })
+    const name = agent.name.slice(0, 256)
+    const project = name.includes('//') ? label(name.split('//', 1)[0]) : ''
+    roster.set(agent.id, { agent, title: label(name), project, tabs: [], score: 0, conversation: [], sentTo: new Set(), receivedFrom: new Set() })
   }
   // Mask before clipping or splitting passages. Even a title can be a folder or a fallback session id.
   function safe(value: string, n: number) {
@@ -120,14 +170,21 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
   if (tabs.length > 128) partial = true
   tabs = tabs.slice(0, 128)
   for (const tab of tabs) ids.add(tab.id)
-  const input = words(safe(query, 256).replace(/\[(?:secret|private|masked)\]/gi, '')).slice(0, 12)
+  // The name can come at the end of a question. Bound the words sent to the index separately.
+  const input = words(safe(query, 256).replace(/\[(?:secret|private|masked)\]/gi, '')).slice(0, 32)
   if (!input.length) return empty
-  const terms = [...new Set(input.filter(w => !/^(what|which|who|where|the|is|in|on|for|about|status|latest|this|tab|session|sessions)$/.test(w)))]
-  const search = here ? '' : (terms.length ? terms : input).join(' ')
+  const all = [...roster.values()]
+  const titles = new Set(tabs.map(tab => label(tab.name)))
+  for (const row of all) {
+    titles.add(row.title)
+    if (row.project) titles.add(row.project)
+  }
+  const target = here ? undefined : subject(input, titles)
+  const terms = [...new Set(input.filter(w => !filler.test(w) && !purpose.test(w)))].slice(0, 12)
+  const search = (target ?? (terms.length || here ? terms : input)).slice(0, 12).join(' ')
   const phrase = input.join('')
-  const phrases = new Set([phrase, terms.join('')].filter(Boolean))
-  const exact = (s: string) => phrases.has(label(s))
-  const named = new Set(tabs.filter(tab => here ? tab.id === selected : exact(tab.name)))
+  const key = target?.join('') ?? terms.join('')
+  const named = new Set(tabs.filter(tab => here ? tab.id === selected : key && label(tab.name) === key))
   if (here && !named.size) return empty
   if (named.size > 1) ambiguous = true
   const scope = new Set<string>()
@@ -147,8 +204,9 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
       } else if (row.tabs.length < 4) row.tabs.push(name)
     }
   }
-  const all = [...roster.values()]
-  const direct = named.size ? [] : all.filter(row => exact(row.agent.name))
+  let direct = named.size || !key ? [] : all.filter(row => row.title === key)
+  if (!named.size && !direct.length && key) direct = all.filter(row => row.project === key)
+  const scoped = named.size > 0 || direct.length > 0
   const candidates = named.size ? all.filter(row => scope.has(row.agent.id)) : direct.length ? direct : all
   const relevance = (text: string) => {
     const lower = text.toLowerCase()
@@ -158,7 +216,7 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
   if (offline) partial = true
   for (const row of candidates) {
     const { agent } = row
-    row.score = named.size || direct.length ? 1 : label(agent.name).includes(phrase) ? 40 :
+    row.score = scoped ? 1 : row.title.includes(phrase) ? 40 :
       4 * relevance([agent.name.slice(0, 256), agent.engine, ...row.tabs].join(' '))
     if (agent.status === 'offline') continue
     row.conversation = threads?.forWorker(agent).slice(0, 48) ?? []
@@ -167,84 +225,106 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
   const rank = (a: Candidate, b: Candidate) => b.score - a.score || (b.agent.lastActivityAt ?? 0) - (a.agent.lastActivityAt ?? 0)
   const online = new Map(candidates.filter(row => row.agent.status !== 'offline').sort(rank).map(row => [row.agent.id, row]))
   const machines = [...new Set([...online.values()].map(row => row.agent.machineId))]
-  if (machines.length > MACHINES) partial = true
+  const ranked = () => candidates.filter(row => row.score > 0).sort(rank)
+  // Keep all three lanes searching while any computer still needs a turn. Once the last
+  // search starts, a free lane can check delivery for a match without waiting on a slow peer.
+  const searches = search ? machines : []
+  const historyDue = new Set(search ? [] : machines)
+  let nextSearch = 0, searched = 0, partialSearches = 0
+  function nextDiscovery() {
+    if (nextSearch < searches.length) return { machine: searches[nextSearch++], index: true }
+    if (roster.size < 2 || !historyDue.size) return
+    const row = ranked().slice(0, READS).find(r => historyDue.has(r.agent.machineId))
+    if (!row) return
+    const machine = row.agent.machineId
+    historyDue.delete(machine)
+    return { machine, index: false }
+  }
   const discovery = AbortSignal.any([until, AbortSignal.timeout(750)])
-  const failed = await gather(machines.slice(0, MACHINES), discovery, async machine => {
+  const failed = await gather(discovery, nextDiscovery, async ({ machine, index }) => {
     const client = await openProject(machine)
     const close = () => client.close()
     if (discovery.aborted) return close()
     try {
       discovery.addEventListener('abort', close, { once: true })
-      if (search) {
+      if (index) {
         const page = await client.request('session_search', { query: search, limit: HITS }, 600)
         if (discovery.aborted) return
-        if (page.error || !Array.isArray(page.hits)) partial = true
-        else {
-          if (!page.ready || page.discoveryError || page.hits.length >= HITS) partial = true
+        if (!page.error && Array.isArray(page.hits)) {
+          searched++
+          if (page.ready !== true || page.discoveryError || page.hits.length >= HITS) partialSearches++
           for (const hit of page.hits.slice(0, HITS)) addHit(hit, machine, online, ids)
         }
+        if (nextSearch < searches.length) { historyDue.add(machine); return }
+        if (!ranked().slice(0, READS).some(r => r.agent.machineId === machine)) return
       }
       if (roster.size < 2 || discovery.aborted) return
       const tabId = named.size === 1 ? [...named][0].id : undefined
       const history = await client.request('agent_messages', { action: 'history', limit: 8, tabId }, 350)
       if (discovery.aborted) return
       if (history.error || !Array.isArray(history.messages)) { partial = true; return }
-      for (const message of history.messages.slice(-8)) contacts(message, machine, roster)
+      for (const message of history.messages.slice(-8).reverse()) contacts(message, machine, roster)
     } finally {
       discovery.removeEventListener('abort', close)
       if (!discovery.aborted) close()
     }
   })
   if (signal.aborted) return empty
-  const matches = candidates.filter(row => row.score > 0).sort(rank)
+  // Offline is a session count. Unavailable counts distinct computers, including searches
+  // the deadline kept from starting. A selected tab without a topic needs no text search.
+  const unavailable = new Set(candidates.map(row => row.agent.machineId)).size - (search ? searched : machines.length)
+  const matches = ranked()
   const visible = matches.slice(0, READS)
-  const readsFailed = await gather(visible.filter(row => row.agent.status !== 'offline'), until, async row => {
+  const reads = visible.filter(row => row.agent.status !== 'offline')
+  const readsFailed = await gather(until, () => reads.shift(), async row => {
     const { agent } = row
     if (!row.external) {
       try {
         const evidence = await (access ? access.read(agent, 'reports', until) : projectEvidence(agent, 'reports', until))
+        if (until.aborted) return
         if (!evidence.reports) partial = true
         row.reports = evidence.reports?.slice(0, 2)
       } catch { partial = true }
       if (until.aborted) return
       try {
         const fresh = await readThread(agent, until, safe)
-        row.conversation = [...fresh.slice(-48).reverse(), ...row.conversation]
+        if (until.aborted) return
+        // Preserve the earliest visible request even when a long reply fills the page.
+        const request = fresh.find(p => p.role === 'request')
+        const recent = fresh.slice(-48).reverse()
+        if (request && !recent.includes(request)) recent.push(request)
+        row.conversation = [...recent, ...row.conversation]
         return
       } catch { partial = true }
     }
     // Other apps may have only a card, even when the search index has no entry for their title.
     if (!until.aborted && !row.reports?.length) {
       const recent = await access?.reports(agent.id)
+      if (until.aborted) return
       row.reports = recent?.slice(0, 2).map(r => r.text || r.recap)
       if (!recent?.length) partial = true
     }
   })
   if (signal.aborted) return empty
-  if (failed || readsFailed || matches.length > READS) partial = true
+  if (failed || readsFailed || unavailable || partialSearches || matches.length > READS) partial = true
   if (!named.size && matches.length > 1 && matches[0].score === matches[1].score) ambiguous = true
-  const names = matches.map(row => label(row.agent.name))
+  const names = matches.map(row => row.title)
   if (new Set(names).size < names.length) ambiguous = true
   const sessions = []
   let remaining = BYTES - 256
   for (const row of visible) {
     const { agent } = row
-    const conversation = new Map<string, Passage>()
-    for (const p of row.conversation) {
-      const previous = conversation.get(p.role)
-      if (!previous || relevance(p.text) > relevance(previous.text)) conversation.set(p.role, p)
-    }
-    const excerpt = (p: Passage) => ({ role: p.role, text: safe(p.text, 220) })
+    const excerpt = (p: Excerpt) => ({ role: p.role, text: safe(p.text, 220), earlier: p.earlier })
     const people = (names: Set<string>) => names.size ? [...names].slice(0, 3).map(n => safe(n, 64)) : undefined
     const session = {
       name: safe(agent.name, 64), engine: safe(agent.engine, 20), computer: computers.get(agent.machineId), status: agent.status,
-      tabs: row.tabs.slice(0, 4), sentTo: people(row.sentTo), receivedFrom: people(row.receivedFrom),
+      tabs: row.tabs.slice(0, 4).map(name => safe(name, 64)), sentTo: people(row.sentTo), receivedFrom: people(row.receivedFrom),
       reports: row.reports?.map(s => safe(s, 320)), indexed: row.indexed && excerpt(row.indexed),
-      conversation: [...conversation.values()].map(excerpt),
+      conversation: passages(row.conversation, scoped, relevance).map(excerpt),
     }
     remaining -= Buffer.byteLength(JSON.stringify(session)) + 1
     if (remaining < 0) { partial = true; break }
     sessions.push(session)
   }
-  return JSON.stringify({ partial, offline, ambiguous, matched: matches.length, sessions })
+  return JSON.stringify({ partial, searched, unavailable, partialSearches, offline, ambiguous, matched: matches.length, sessions })
 }

@@ -194,7 +194,7 @@ export async function checkout(access: ProjectAccess, project: Project, clean: C
     : 'I couldn’t verify the current branch for ' + name + '.'
 }
 
-// The tab is authoritative. While the desktop has no window, a lead can also name its project with “Project // PM”.
+// Use explicit tabs first. A shared “Project // task” prefix needs no particular job title.
 function groups(access: ProjectAccess, agents: PlayerSession[]) {
   const roster = new Map(agents.map(a => [a.id, a]))
   const projects: Project[] = []
@@ -216,8 +216,7 @@ function groups(access: ProjectAccess, agents: PlayerSession[]) {
     project.members.push(a)
     families.set(key, project)
   }
-  for (const project of families.values()) if (project.members.some(lead)) projects.push(project)
-  return projects
+  return [...projects, ...families.values()]
 }
 
 function observed(notes: Notes, id: string, headline: string) {
@@ -248,21 +247,28 @@ function latest(notes: Notes, members: PlayerSession[]) {
       (b.agent.lastActivityAt ?? 0) - (a.agent.lastActivityAt ?? 0))
 }
 
+const blocker = /\b(?:blocked (?:on|by|until)|waiting (?:on|for)|needs? (?:your |an? )?(?:answer|decision|approval)|tests? failed)\b/i
+
 export async function portfolio(access: ProjectAccess, agents: PlayerSession[], needs: NeedRow[], notes: Notes,
   clean: Clean, signal: AbortSignal) {
   const start = Date.now()
   const pending = new Map(needs.filter(n => n.takes).map(n => [n.agentId, n.text]))
-  const projects = groups(access, agents).map(({ name, members }) => {
+  const progress = new Map([...notes.progress].map(([id, text], order) => [id, { text, order, waiting: blocker.test(text) }]))
+  const grouped = groups(access, agents)
+  const assigned = new Set(grouped.flatMap(p => p.members.map(a => a.id)))
+  const standalone = agents.filter(a => !assigned.has(a.id) && a.status !== 'offline' &&
+    (!grouped.length || pending.has(a.id) || a.status === 'failed' || progress.get(a.id)?.waiting))
+  const projects = [...grouped, ...standalone.map(a => ({ name: a.name, members: [a] }))].map(({ name, members }) => {
     const ranked = latest(notes, members.filter(a => a.status !== 'offline'))
-    const ids = new Set(members.map(a => a.id))
     let current: string | undefined
     let blocked = false
-    for (const [id, text] of notes.progress) {
-      if (!ids.has(id)) continue
-      const waiting = /\b(?:blocked (?:on|by|until)|waiting (?:on|for)|needs? (?:your |an? )?(?:answer|decision|approval)|tests? failed)\b/i.test(text)
-      if (blocked && !waiting) continue
-      blocked = waiting
-      current = clean(text, 160)
+    let order = -1
+    for (const member of members) {
+      const update = progress.get(member.id)
+      if (!update || (blocked && !update.waiting) || (blocked === update.waiting && order > update.order)) continue
+      blocked = update.waiting
+      order = update.order
+      current = clean(update.text, 160)
     }
     const question = members.map(a => pending.get(a.id)).find(Boolean)
     const failed = members.filter(a => a.status === 'failed').length
@@ -385,7 +391,16 @@ export async function readProject(access: ProjectAccess, project: Project, needs
     const hits = rows.map(entry => ({ entry, weight: score(entry.text) }))
       .filter(hit => hit.weight > 0)
       .sort((a, b) => b.weight - a.weight)
-    const conversation = hits.slice(0, 2).map(h => h.entry)
+    // Keyword-only retrieval misses the goal in “How is this project doing?”.
+    // Rows are newest first. Keep the user's directions separate from reports.
+    const evidence = new Set(hits.slice(0, 2).map(h => h.entry))
+    const first = rows.findLast(p => p.role === 'request')
+    const recent = rows.find(p => p.role === 'request')
+    const observation = rows.find(p => p.role === 'agent')
+    if (first) evidence.add(first)
+    if (recent) evidence.add(recent)
+    if (observation) evidence.add(observation)
+    const conversation = rows.filter(p => evidence.has(p))
     const weight = Math.max(score([w.worker, w.current, ...w.reported, w.detail].join(' ')), match?.weight ?? 0, hits[0]?.weight ?? 0)
     const relevant = match?.text && match.text !== w.reported[0] ? clean(match.text, 480) : undefined
     const item = { ...w, ...(conversation.length ? { conversation } : {}), ...(relevant ? match.index ? { earlierReport: relevant } : { detail: relevant } : {}) }

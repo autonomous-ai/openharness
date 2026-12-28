@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as engineBin from '../lib/engineBin.js'
 import * as engineProcess from '../lib/engineProcess.js'
+import { SessionSearchStore } from '../lib/sessionSearch/store.js'
 import { askChiefQuestion } from './chief.js'
 import { lookupSessions } from './chiefLookup.js'
 import { ChiefPolicy } from './chiefPolicy.js'
@@ -21,6 +22,14 @@ vi.mock('./chiefThreads.js', async importOriginal => {
 const worker = (i: number, name = 'Worker ' + i, machineId = 'local-id'): PlayerSession => ({
   id: 'agent-' + i, machineId, name, engine: 'codex', status: 'working', lastActivityAt: i,
 })
+const fleet = (n: number): PlayerSession[] => Array.from({ length: n }, (_, i) => ({
+  ...worker(i + 1, 'Worker ' + (i + 1), 'station-' + (i + 1)), lastActivityAt: n - i,
+}))
+function gate() {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  return { pending, release }
+}
 const clean = (s: string, n: number) => s.replace(/private-word/g, '[masked]').slice(0, n)
 const signal = new AbortController().signal
 const tabs = vi.fn<ProjectAccess['tabs']>()
@@ -160,6 +169,100 @@ describe('Chief session lookup', () => {
     ] })
   })
 
+  it('finds hits on computers 4 and 11 while the first two are still searching', async () => {
+    const agents = [...fleet(11), { ...worker(12, 'Also here', 'station-11'), lastActivityAt: 0 }]
+    const first = gate(), last = gate()
+    let outstanding = 0, most = 0
+    request.mockImplementation(async (machine, op) => {
+      most = Math.max(most, ++outstanding)
+      try {
+        if (op !== 'session_search') return { events: [], messages: [] }
+        if (machine === 'station-1' || machine === 'station-2') await first.pending
+        if (machine === 'station-11') last.release()
+        const id = machine === 'station-4' ? 4 : machine === 'station-11' ? 11 : 0
+        return { ready: true, hits: id ? [
+          { agentId: 'agent-' + id, field: 'answer', snippet: 'Gasket trial ' + id, score: id / 12 },
+        ] : [] }
+      } finally { outstanding-- }
+    })
+    const pending = lookupSessions('gasket', agents, access, undefined, clean, signal)
+    await Promise.race([last.pending, pending])
+    first.release()
+    const out = await pending
+    const searches = request.mock.calls.filter(([, op]) => op === 'session_search')
+    expect(searches.map(([machine]) => machine)).toEqual(agents.slice(0, 11).map(a => a.machineId))
+    expect(request.mock.calls.slice(0, 11)).toEqual(searches)
+    expect(peak).toBe(3)
+    expect(most).toBe(3)
+    expect(JSON.parse(out)).toMatchObject({
+      searched: 11, unavailable: 0, partialSearches: 0, partial: false, matched: 2,
+      sessions: [{ name: 'Worker 11', indexed: { role: 'agent', text: 'Gasket trial 11' } }, { name: 'Worker 4' }],
+    })
+  })
+
+  it('searches a topic on every computer in the selected tab and nowhere else', async () => {
+    const agents = fleet(12)
+    tabs.mockReturnValue([{ id: 'selected-tab', name: 'North', agentIds: agents.slice(0, 11).map(a => a.id) }])
+    request.mockImplementation(async (machine, op) => op === 'session_search' ? {
+      ready: true, hits: machine === 'station-11' ? [
+        { agentId: 'agent-11', field: 'answer', snippet: 'Gasket ready' },
+      ] : [],
+    } : { messages: [], events: [] })
+    const out = await lookupSessions('gasket in this tab', agents, access, undefined, clean, signal)
+    const data = JSON.parse(out)
+    expect(data).toMatchObject({ searched: 11, unavailable: 0, partial: true })
+    expect(data.sessions).toHaveLength(6)
+    expect(data.sessions[0]).toMatchObject({ name: 'Worker 11', indexed: { role: 'agent', text: 'Gasket ready' } })
+    expect(request).toHaveBeenCalledWith('station-11', 'session_search', { query: 'gasket', limit: 24 })
+    expect(open).not.toHaveBeenCalledWith('station-12')
+  })
+
+  it('counts offline computers, rejected searches and incomplete indexes separately', async () => {
+    const agents = fleet(9)
+    agents[8].status = 'offline'
+    agents.push({ ...worker(10, 'Second', 'station-9'), status: 'offline' },
+      { ...worker(11, 'Paused', 'station-8'), status: 'offline' })
+    open.mockRejectedValueOnce(Error('hidden link'))
+    request.mockImplementation(async (machine, op) => {
+      if (op !== 'session_search') return { messages: [], events: [] }
+      if (machine === 'station-2') throw Error('hidden failure')
+      if (machine === 'station-3') return { error: 'hidden error', hits: [] }
+      if (machine === 'station-4') return { hits: 'hidden malformed page' }
+      if (machine === 'station-5') return { ready: false, hits: [] }
+      if (machine === 'station-6') return { ready: true, discoveryError: true, hits: [] }
+      if (machine === 'station-7') return { ready: true, hits: Array(24).fill({ agentId: 'stranger' }) }
+      return { ready: true, hits: [{ agentId: 'agent-8', field: 'ask', snippet: 'Try the new gasket' }] }
+    })
+    const out = await lookupSessions('gasket', agents, access, undefined, clean, signal)
+    expect(JSON.parse(out)).toMatchObject({
+      searched: 4, unavailable: 5, partialSearches: 3, offline: 3, partial: true, matched: 1,
+      sessions: [{ name: 'Worker 8', indexed: { role: 'request', text: 'Try the new gasket' } }],
+    })
+    expect(open).not.toHaveBeenCalledWith('station-9')
+    expect(out).not.toMatch(/hidden|stranger|station-/)
+  })
+
+  it('ranks all 11 responses before reading at most six sessions, even with long multibyte reports', async () => {
+    const agents = fleet(11)
+    request.mockImplementation(async (machine, op) => {
+      const agent = agents.find(a => a.machineId === machine)!
+      if (op === 'session_search') return { ready: true, hits: [{
+        agentId: agent.id, field: 'answer', snippet: 'Gasket trial', score: agents.indexOf(agent) / 11,
+      }] }
+      if (op === 'agent_recent') return { events: [{ fullText: '界'.repeat(4000) }, { fullText: '😀'.repeat(1000) }] }
+      return { messages: [], events: [] }
+    })
+    const out = await lookupSessions('gasket', agents, access, undefined, clean, signal)
+    const data = JSON.parse(out)
+    expect(data).toMatchObject({ searched: 11, partial: true, matched: 11 })
+    expect(data.sessions[0].computer).toBe(11)
+    expect(data.sessions.length).toBeLessThanOrEqual(6)
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(8192)
+    expect(request.mock.calls.filter(([, op]) => op === 'session_get').map(([machine]) => machine).sort())
+      .toEqual(agents.slice(-6).map(a => a.machineId).sort())
+    expect(peak).toBeLessThanOrEqual(3)
+  })
+
   it('finds the last tab member of 1,000 on its own machine without treating a title as authority', async () => {
     const all = Array.from({ length: 1001 }, (_, i) => worker(i))
     all[0].name = 'Orbit // PM'
@@ -254,6 +357,149 @@ describe('Chief session lookup', () => {
       { name: 'Maker', sentTo: ['Reviewer'], conversation: [{ role: 'request', text: 'Try brass' }] },
     ] })
     expect(out).not.toMatch(/hidden|receivedFrom/)
+  })
+
+  it.each(['What did I ask Paper Kite to do?', 'Paper Kite latest attempt and blocker', 'Paper Kite handoffs',
+    'What was the original goal and the latest attempt or blocker for Paper Kite?'])(
+    'answers a named session question without a manager title or a matching index entry — %s', async question => {
+      const [a, b, c] = [worker(1, 'Paper Kite', 'other-id'), worker(2, 'Reviewer'), worker(3, 'Kite // PM')]
+      const peer = (agent: PlayerSession) => ({ agentId: agent.id, machineId: agent.machineId })
+      const sent = (from: PlayerSession, to: PlayerSession, state: string) => ({
+        id: 'm1234567', from: peer(from), to: [peer(to)], text: 'hidden message body',
+        statuses: [{ ...peer(to), messageId: 'm1234567', state }],
+      })
+      request.mockImplementation(async (_, op) => {
+        if (op === 'session_search') return { ready: true, hits: [] }
+        if (op === 'agent_messages') return { messages: [sent(a, b, 'delivered'), sent(c, a, 'failed')] }
+        if (op === 'agent_recent') return { events: [{ fullText: 'Prototype cut private-word', ask: 'hidden ask' }] }
+        return { events: [
+          { type: 'user_message', payload: { content: 'Keep the vane under 40 grams. /hidden/notes' } },
+          { type: 'text_delta', payload: { content: 'I will try Paper Kite with wood.' } },
+          { type: 'user_message', payload: { content: 'Any update?' } },
+          { type: 'user_message', payload: { content: '[m782r8mr from Tester · Claude · Mac]\nChecking the frame' } },
+          { type: 'user_message', payload: { content: '[Harness] hidden instruction' } },
+          { type: 'text_delta', payload: { content: 'Tried silk. Blocked on glue. token=hiddenvalue' } },
+          { type: 'tool_end', payload: { content: 'hidden terminal' } },
+        ] }
+      })
+      const out = await lookupSessions(question, [a, b, c], access, undefined, clean, signal)
+      expect(request).toHaveBeenCalledWith(a.machineId, 'session_search', { query: 'paper kite', limit: 24 })
+      expect(open.mock.calls.every(([machine]) => machine === a.machineId)).toBe(true)
+      const data = JSON.parse(out)
+      expect(data).toMatchObject({ searched: 1, unavailable: 0, partial: false, matched: 1, sessions: [{
+        name: 'Paper Kite', reports: ['Prototype cut [masked]'], sentTo: ['Reviewer'],
+        conversation: expect.arrayContaining([
+          { role: 'request', text: 'Keep the vane under 40 grams. [private]', earlier: true },
+          { role: 'teammate', text: 'Checking the frame' },
+          { role: 'agent', text: expect.stringContaining('Tried silk. Blocked on glue.') },
+        ]),
+      }] })
+      expect(out).not.toMatch(/hidden|private-word|other-id|PM|m782r8mr|receivedFrom/)
+    })
+
+  it('keeps a recent attempt ahead of an older title match and a request beyond 48 newer passages', async () => {
+    request.mockImplementation(async (_, op) => op === 'session_get' ? { events: [
+      { type: 'user_message', payload: { content: 'Trim the fin to ten mm' } },
+      ...Array.from({ length: 51 }, () => [
+        { type: 'text_delta', payload: { content: 'I will test the Drift rig.' } }, { type: 'tool_end' },
+      ]).flat(),
+      { type: 'text_delta', payload: { content: 'Tried two cuts. Waiting on calipers.' } },
+    ] } : { ready: true, hits: [], events: [] })
+    const data = JSON.parse(await lookupSessions('Drift', [worker(1, 'Drift')], access, undefined, clean, signal))
+    const rows = data.sessions[0].conversation
+    expect(rows.find((p: { role: string }) => p.role === 'agent').text).toBe('Tried two cuts. Waiting on calipers.')
+    expect(rows).toContainEqual({ role: 'request', text: 'Trim the fin to ten mm' })
+  })
+
+  it('scopes a project prefix to its sessions without appointing a lead', async () => {
+    const agents = [worker(1, 'Dune // Artist'), worker(2, 'Dune // Proofs', 'north-id'), worker(3, 'Report // PM', 'else-id')]
+    const out = await lookupSessions('Dune recent report', agents, access, undefined, clean, signal)
+    expect(JSON.parse(out)).toMatchObject({ searched: 2, matched: 2, partial: false })
+    expect(request.mock.calls.filter(([, op]) => op === 'session_search').map(([, , data]) => data.query)).toEqual(['dune', 'dune'])
+    expect(out).not.toMatch(/PM|manager|lead/i)
+  })
+
+  it('does not narrow a topic search to a session named after one of its words', async () => {
+    const agents = fleet(12)
+    agents[0].name = 'Release'
+    request.mockImplementation(async (machine, op) => op === 'session_search'
+      ? { ready: true, hits: machine === 'station-12' ? [
+        { agentId: 'agent-12', field: 'answer', snippet: 'The release gasket is ready' },
+      ] : [] }
+      : { events: [], messages: [] })
+    const data = JSON.parse(await lookupSessions('release gasket', agents, access, undefined, clean, signal))
+    expect(request).toHaveBeenCalledWith('station-12', 'session_search', { query: 'release gasket', limit: 24 })
+    expect(data).toMatchObject({ searched: 12, unavailable: 0, sessions: [
+      { name: 'Worker 12', indexed: { role: 'agent', text: 'The release gasket is ready' } }, { name: 'Release' },
+    ] })
+  })
+
+  it('finds a goal in the actual search index when the session has a generic title', async () => {
+    const index = SessionSearchStore.open(':memory:')!
+    try {
+      index.writeSession({
+        agentId: 'agent-11', sessionId: 'thread-id', engine: 'codex', header: 'Worker 11', path: '',
+        size: 1, mtime: 1, resumeOffset: 0, resumeTurn: 0, lastAt: 1, turns: 1,
+      }, 0, [{ turn: 0, offset: 0, at: 1, ask: 'Build a lighter gasket. private-word', answer: '', tools: '' }])
+      request.mockImplementation(async (machine, op, data) => {
+        if (op !== 'session_search') return { events: [], messages: [] }
+        const hits = machine === 'station-11' ? index.search(String(data.query), { limit: Number(data.limit) }) : []
+        return { ready: true, hits }
+      })
+      const out = await lookupSessions('What was my goal for the gasket?', fleet(11), access, undefined, clean, signal)
+      expect(JSON.parse(out)).toMatchObject({ searched: 11, matched: 1, sessions: [
+        { name: 'Worker 11', indexed: { role: 'request', text: 'Build a lighter gasket. [masked]' } },
+      ] })
+      expect(out).not.toMatch(/private-word|thread-id|station-|agent-/)
+    } finally { index.close() }
+  })
+
+  it('keeps the latest concrete attempt in context when the newest reply only says it is looking', async () => {
+    request.mockImplementation(async (_, op) => op === 'session_get' ? { events: [
+      { type: 'text_delta', payload: { content: 'I will start a Drift build.' } },
+      { type: 'tool_end' },
+      { type: 'text_delta', payload: { content: 'Tried resin. Blocked by missing molds.' } },
+      { type: 'user_message', payload: { content: 'Any news?' } },
+      { type: 'text_delta', payload: { content: 'Checking now.' } },
+    ] } : { ready: true, hits: [], events: [] })
+    const out = await lookupSessions('Drift latest attempt', [worker(1, 'Drift')], access, undefined, clean, signal)
+    expect(JSON.parse(out).sessions[0].conversation).toContainEqual({
+      role: 'agent', text: 'Tried resin. Blocked by missing molds.', earlier: true,
+    })
+    expect(out).not.toContain('I will start')
+  })
+
+  it('lists the most recent delivered contacts first without showing the contents', async () => {
+    const [author, ...peers] = fleet(5)
+    const from = { agentId: author.id, machineId: author.machineId }
+    request.mockImplementation(async (_, op) => op === 'agent_messages' ? {
+      messages: peers.map(({ id: agentId, machineId }, i) => ({
+        id: 'm123456' + i, from, to: [{ agentId, machineId }], text: 'hidden message',
+        statuses: [{ agentId, machineId, messageId: 'm123456' + i, state: 'delivered' }],
+      })),
+    } : { ready: true, hits: [], events: [] })
+    const out = await lookupSessions('Worker 1', [author, ...peers], access, undefined, clean, signal)
+    expect(JSON.parse(out).sessions[0].sentTo).toEqual(['Worker 5', 'Worker 4', 'Worker 3'])
+    expect(out).not.toContain('hidden')
+  })
+
+  it('masks highlighted secrets, clipped words and late session ids everywhere in the result', async () => {
+    const agents = fleet(4)
+    tabs.mockReturnValue([{ id: 'tab-id', name: 'Run late-thread', agentIds: ['agent-1'] }])
+    request.mockImplementation(async (machine, op) => {
+      if (op !== 'session_search') return { messages: [], events: [] }
+      if (machine === 'station-1') return { ready: true, hits: [
+        { agentId: 'agent-1', field: 'answer', snippet: '…hidden gasket late-thread private-\x02word\x03 hidden…' },
+      ] }
+      if (machine === 'station-4') return { ready: true, hits: [
+        { agentId: 'agent-4', sessionId: 'late-thread', field: 'ask', snippet: 'Gasket token=hid\x02denvalue\x03' },
+      ] }
+      return { ready: true, hits: [] }
+    })
+    const out = await lookupSessions('gasket private-word /hidden', agents, access, undefined, clean, signal)
+    expect(out).not.toMatch(/hidden|late-thread|private-word|station-|agent-|tab-id/)
+    expect(out).toContain('…gasket [private] [masked]…')
+    expect(request).toHaveBeenCalledWith('station-4', 'session_search', { query: 'gasket', limit: 24 })
   })
 
   it('requires delivery of this message to its actual recipient before naming a contact', async () => {
@@ -357,6 +603,95 @@ describe('Chief session lookup', () => {
     expect(request).toHaveBeenCalledTimes(1)
   })
 
+  it('stops all three lanes on shutdown and drops both late responses and queued computers', async () => {
+    const cancel = new AbortController(), waiting = gate(), release = gate()
+    request.mockImplementation(async () => {
+      if (request.mock.calls.length === 3) waiting.release()
+      await release.pending
+      return { ready: true, hits: [{ agentId: 'agent-1', field: 'answer', snippet: 'late gasket' }] }
+    })
+    const pending = lookupSessions('gasket', fleet(11), access, undefined, clean, cancel.signal)
+    await waiting.pending
+    cancel.abort()
+    expect(JSON.parse(await pending)).toEqual({ partial: true, sessions: [] })
+    expect(active).toBe(0)
+    release.release()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(open).toHaveBeenCalledTimes(3)
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it('counts only in-time pages at the shared deadline and keeps the fourth computer’s result', async () => {
+    const timeout = new AbortController(), release = gate()
+    const timeouts = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(signal).mockReturnValueOnce(timeout.signal)
+    request.mockImplementation(async (machine, op) => {
+      if (op !== 'session_search') return { messages: [], events: [] }
+      if (machine === 'station-4') return { ready: true, hits: [
+        { agentId: 'agent-4', field: 'answer', snippet: 'Gasket ready' },
+      ] }
+      if (machine === 'station-1' || machine === 'station-2' || machine === 'station-5') {
+        await release.pending
+        return { ready: true, hits: [{ agentId: 'agent-1', field: 'answer', snippet: 'late result' }] }
+      }
+      return { ready: true, hits: [] }
+    })
+    const pending = lookupSessions('gasket', fleet(11), access, undefined, clean, signal)
+    // A late machine cannot set the deadline for the other lanes.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    timeout.abort()
+    const out = await pending
+    release.release()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(timeouts.mock.calls).toEqual([[2200], [750]])
+    expect(JSON.parse(out)).toMatchObject({ partial: true, searched: 2, unavailable: 9, matched: 1,
+      sessions: [{ name: 'Worker 4', indexed: { role: 'agent', text: 'Gasket ready' } }] })
+    expect(request.mock.calls.filter(([, op]) => op === 'session_search')).toHaveLength(5)
+    expect(out).not.toContain('late')
+  })
+
+  it('does not mistake a question word for a project and picks a relevant observation over a newer aside', async () => {
+    const agents = [worker(1, 'Status'), worker(2, 'Hinge drawings')]
+    request.mockImplementation(async (_, op) => op === 'session_get' ? { events: [
+      { type: 'text_delta', payload: { content: 'Hinge test passed' } },
+      { type: 'turn_end' },
+      { type: 'text_delta', payload: { content: 'Thanks' } },
+    ] } : { hits: [], messages: [], ready: true })
+    const out = await lookupSessions('What is the status of hinge?', agents, access, undefined, clean, signal)
+    expect(JSON.parse(out)).toMatchObject({ matched: 1, sessions: [{ name: 'Hinge drawings',
+      conversation: [{ role: 'agent', text: 'Hinge test passed' }] }] })
+  })
+
+  it.each(['search', 'report', 'conversation', 'card'])(
+    'retains no late evidence if the overall deadline expires in the %s', async stage => {
+      const deadline = new AbortController()
+      vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+      const read = vi.fn(async () => {
+        if (stage === 'report') {
+          deadline.abort()
+          throw Error('late report')
+        }
+        return {}
+      })
+      const reports = vi.fn(async () => {
+        deadline.abort()
+        return [{ recap: 'late card', text: 'late card' }]
+      })
+      request.mockImplementation(async (_, op) => {
+        if (op === 'session_search' && stage === 'search') deadline.abort()
+        if (op === 'session_get') {
+          if (stage === 'card') throw Error('missing')
+          deadline.abort()
+          return { events: [{ type: 'text_delta', payload: { content: 'late words' } }] }
+        }
+        return { hits: [], messages: [], ready: true }
+      })
+      const out = await lookupSessions('Worker 1', [worker(1)], { ...access, read, reports }, undefined, clean, signal)
+      expect(JSON.parse(out)).toMatchObject({ partial: true, matched: 1 })
+      expect(out).not.toContain('late')
+      expect(read).toHaveBeenCalledTimes(stage === 'search' ? 0 : 1)
+      expect(reports).toHaveBeenCalledTimes(stage === 'card' ? 1 : 0)
+    })
+
   it('ignores a search reply at the discovery deadline and skips message history', async () => {
     const timeout = new AbortController()
     vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(signal).mockReturnValueOnce(timeout.signal)
@@ -379,6 +714,25 @@ describe('Chief session lookup', () => {
     expect(JSON.parse(out)).toEqual({ partial: true, sessions: [] })
     expect(read).toHaveBeenCalledOnce()
     expect(request).not.toHaveBeenCalledWith('local-id', 'session_get', expect.anything())
+  })
+
+  it('keeps the in-time search hit but ignores a report arriving at the total deadline', async () => {
+    const deadline = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal).mockReturnValueOnce(signal)
+    request.mockResolvedValueOnce({ ready: true, hits: [
+      { agentId: 'agent-1', field: 'answer', snippet: 'The vane fits' },
+    ] })
+    const read = vi.fn(async () => {
+      deadline.abort()
+      return { reports: ['late report'] }
+    })
+    const out = await lookupSessions('vane', [worker(1)], { ...access, read }, undefined, clean, signal)
+    expect(JSON.parse(out)).toMatchObject({ searched: 1, unavailable: 0, partial: true, sessions: [
+      { indexed: { role: 'agent', text: 'The vane fits' } },
+    ] })
+    expect(read).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledOnce()
+    expect(out).not.toContain('late report')
   })
 
   it('closes a late connection without reading and preserves results from responsive machines', async () => {
