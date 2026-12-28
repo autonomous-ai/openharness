@@ -214,7 +214,7 @@ jobs:
   preflight:
     needs: [version, windows-installer]
     runs-on: ubuntu-latest
-    timeout-minutes: 24  # follows an existing candidate for at most its 20-minute budget
+    timeout-minutes: 30  # follows an existing candidate for at most its 20-minute budget, then checks its nine files
     outputs:
       reused: ${{ steps.candidate.outputs.reused }}
       candidate_prefix: ${{ steps.candidate.outputs.candidate_prefix }}

@@ -182,6 +182,14 @@ def pinned_public_key():
     return json.loads((ROOT / "device-app" / "src-tauri" / "tauri.conf.json").read_text())["plugins"]["updater"]["pubkey"]
 
 
+def _base64(text):
+    """Decoded as Desktop does: the one spelling an encoder gives, where Python takes any bits before the padding."""
+    data = base64.b64decode(text, validate=True)
+    if base64.b64encode(data).decode() != text:
+        raise ValueError("not canonical base64")
+    return data
+
+
 def parse_signature(text):
     """Tauri's form, the .minisig text base64-encoded: its key id, file signature, trusted comment and global signature."""
     if text is None or text == "":
@@ -189,12 +197,12 @@ def parse_signature(text):
     try:
         if not isinstance(text, str) or len(text) > SIGNATURE_LIMIT:
             raise ValueError
-        lines = base64.b64decode(text, validate=True).decode().split("\n")
+        lines = _base64(text).decode().split("\n")
         if lines[-1] == "":
             lines.pop()
         untrusted, signature, trusted, global_signature = lines
-        signature = base64.b64decode(signature, validate=True)
-        global_signature = base64.b64decode(global_signature, validate=True)
+        signature = _base64(signature)
+        global_signature = _base64(global_signature)
         # ED alone: the legacy Ed signs the whole file, not its BLAKE2b-512.
         if (not untrusted.startswith("untrusted comment: ") or not trusted.startswith("trusted comment: ")
                 or len(signature) != 74 or signature[:2] != b"ED" or len(global_signature) != 64):

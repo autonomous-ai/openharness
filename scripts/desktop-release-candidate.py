@@ -344,7 +344,8 @@ def source_uri(receipt, key):
 
 def check_sources(receipt, public_key=None):
     """Before the first copy: the release's manifest takes its sums and signatures from the receipt."""
-    require(verified(receipt['artifacts'], public_key), "the candidate's files are not the ones its receipt names")
+    require(verified(receipt['artifacts'], public_key),
+            "the candidate's files could not be matched with its receipt, see each file above")
 
 
 def check_installer(receipt):
@@ -462,8 +463,8 @@ def main(argv=None):
             check_installer(receipt)
     except CandidatePendingError:
         raise
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
-        print(f'Candidate unavailable; use a fresh build: {error}', flush=True)
+    except Exception as error:  # Whatever is wrong with it: nothing is written yet, and a fresh build needs none of it.
+        print(f"::warning::Candidate unavailable; use a fresh build: {' '.join(str(error).split())}", flush=True)
         receipt = None
     if receipt is None:
         output('reused', 'false')

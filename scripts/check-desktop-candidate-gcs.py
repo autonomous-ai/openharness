@@ -66,7 +66,7 @@ def main():
             try:
                 candidate.check_sources(other, public_key=signer.public_key)
             except ValueError as error:
-                assert 'not the ones its receipt names' in str(error), error
+                assert 'could not be matched with its receipt' in str(error), error
             else:
                 raise AssertionError('a receipt that names another file went through')
             print('PASS: a receipt that names another file is refused', flush=True)
