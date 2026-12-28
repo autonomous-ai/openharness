@@ -431,9 +431,9 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             f'throw "build-windows handed on no sha256 of $name; nothing was signed: {self.AGAIN}"',
             # A file that isn't there is left out of the line, so the line differs.
             "Test-Path -LiteralPath", "Get-FileHash ",
-            "Get-ChildItem -LiteralPath windows-release -Recurse -File -Force", ".Count -ne $files.Count",
-            "($taken -join ' ') -cne $env:RECORDED",
-            f"throw 'The artifacts are not the files build-windows recorded; nothing was signed: {self.AGAIN}'")]
+            "Get-ChildItem -LiteralPath windows-release -Recurse -File -Force",
+            "if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { "
+            f"throw 'The artifacts are not the files build-windows recorded; nothing was signed: {self.AGAIN}' }}\n")]
         self.assertEqual(order, sorted(order))
         self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", step)
 
