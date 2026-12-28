@@ -182,3 +182,35 @@ it('keeps a successful rerun separate from an unresolved error and a deadline', 
   expect(result.issues).toHaveLength(0)
   expect(JSON.parse(input).rows[0].history.at(-1).tags).toEqual(expect.arrayContaining(['deadline','failure']))
 })
+
+it('keeps past overlaps out of later reviews and never links a stale dependency on model loss', async () => {
+  const need = item('Waiting for the saffron adapter.')
+  const source = item('Making the saffron adapter.')
+  const other = item('Packing the lantern.')
+  const waiting = {...work(need),changed:0}
+  const choice = {row:1,kind:'dependency',related:2,options:['owner','check']}
+  const fresh = {...work(source,other),changed:1}
+  const down = async()=>{throw Error('offline')}
+  for (const batch of [[waiting,fresh],[{...work(need,other),changed:1},{...work(source),changed:0}]]) {
+    const {input,result} = await decide(batch,[choice])
+    expect(JSON.parse(input).rows).toHaveLength(1)
+    expect(result.issues).toHaveLength(0)
+    expect(result.stats).toEqual({changes:1,sessions:1,context:0})
+    expect((await manage(batch,down,new AbortController().signal)).issues).toEqual([])
+  }
+  const linked = {...work(other,source),changed:1}
+  const {input,result} = await decide([waiting,linked],[choice])
+  const {rows}=JSON.parse(input)
+  expect(rows).toHaveLength(2)
+  expect(rows[0].history).toBeUndefined()
+  expect(rows[1].history).toHaveLength(1)
+  expect(result.issues).toEqual([choice])
+  expect((await manage([waiting,linked],down,new AbortController().signal)).issues).toEqual([choice])
+})
+
+it('sends a quiet booking only for a newly observed relevant booking', async()=>{
+  const previous = work(item('Testing the only prototype from 2 to 4 pm.'))
+  const update = work(item('Prototype demo at 3 pm.'),item('Writing a description.'))
+  const {input}=await decide([{...previous,changed:0},{...update,changed:1}])
+  expect(JSON.parse(input).rows).toHaveLength(1)
+})

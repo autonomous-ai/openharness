@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { errorKind } from '../lib/log.js'
 import type { FleetEvent } from './machineFleet.js'
 import { chiefPassage } from './chiefPassage.js'
 import { chiefSignal, type ChiefSignal } from './chiefSignal.js'
@@ -283,8 +284,9 @@ export class ChiefPeers {
           cards.seen.set(agent,item)
         }
       }
-    } catch { if (cards === peer.cards) this.log('chief summary unavailable') }
-    finally {
+    } catch (error) {
+      if (cards === peer.cards) this.log('chief summary unavailable · ' + errorKind(error))
+    } finally {
       connection?.close()
       if (cards === peer.cards && cards.queue.length) {
         this.log('chief summaries missed=' + cards.queue.length)

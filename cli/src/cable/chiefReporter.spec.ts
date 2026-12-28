@@ -148,6 +148,19 @@ describe('Chief observations from one computer', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('can signal a real token limit without forwarding token fields or a partial credential', async () => {
+    const { live, received } = setup()
+    live([text('I hit my token '), text('limit.'), done])
+    live([text('Token limit reached.'), done])
+    live([text('token limit = private-value'), done])
+    live([text('I hit my token limit. Token: private-value'), done])
+    live([text('The docs describe the token limit.'), done])
+    await tick()
+    expect(received.filter(e => e.kind === 'progress').map(e => e.text))
+      .toEqual(['Usage limit reached.', 'Usage limit reached.'])
+    expect(JSON.stringify(send.mock.calls)).not.toContain('private-value')
+  })
+
   it('takes a visible change of direction once, suppresses sensitive prompts and never forwards tools, routing or reasoning', async () => {
     const { live, received } = setup()
     for (const prompt of [

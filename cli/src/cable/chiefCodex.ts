@@ -1,5 +1,6 @@
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { errorKind } from '../lib/log.js'
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathEntries, plainPath, refusedPath } from '../config/localPath.js'
@@ -170,7 +171,7 @@ export class ChiefCodex {
     if (server) {
       this.server = undefined
       this.stopping = server.close()
-      void this.stopping.catch(() => console.warn('[chief] Codex cleanup failed'))
+      void this.stopping.catch(error => console.warn('[chief] Codex cleanup failed · ' + errorKind(error)))
     }
     return this.stopping
   }

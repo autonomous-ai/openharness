@@ -39,6 +39,7 @@ const instructions = [
 ].join('\n')
 
 const plan = /\b(?:demo|presentation|test(?:ing)?|book(?:ed|ing)?|reserv(?:ed|ing)|using)\b/i
+const bookingChange = /\b(?:cancell?ed|rescheduled|moved|spare|free|another|different)\b/i
 function windowOf(text: string) {
   const resource = /\b(prototype|fixture|test rig|device|lab)\b/i.exec(text)?.[1]?.toLowerCase()
   if (!resource || !plan.test(text) || /\b(?:other|different|another|cancel(?:led|ed)|free|spare|two available)\b/i.test(text)) return
@@ -55,12 +56,14 @@ function windowOf(text: string) {
     demo: /\b(?:demo|presentation)\b/i.test(text), tomorrow: /\btomorrow\b/i.test(text) }
 }
 
+export const usageStop = /\b(?:hit (?:my |the )?(?:usage |rate |token |context )?limit|(?:usage|rate|token|context) limit (?:reached|exceeded|exhausted)|out of (?:tokens|credits|quota)|quota (?:exhausted|exceeded)|too many requests|rate limited)\b/i
+
 function hints(text: string) {
   const tags = factFields(text, []).tags.filter(t => !t.startsWith('topic:'))
   if (/\b(?:unblocked|resolved|no longer (?:blocked|waiting|rate limited)|no blockers?|fixed the issue)\b/i.test(text)) {
     tags.push('resolved')
   } else {
-    if (/\b(?:hit (?:my |the )?(?:usage |rate |token |context )?limit|(?:usage|rate|token|context) limit (?:reached|exceeded|exhausted)|out of (?:tokens|credits|quota)|quota (?:exhausted|exceeded)|too many requests|rate limited)\b/i.test(text)) tags.push('limit')
+    if (usageStop.test(text)) tags.push('limit')
     if (/\b(?:waiting (?:on|for)|blocked (?:on|by|until)|depends? on)\b/i.test(text)) tags.push('waiting')
     if (/\b(?:i(?:'m| am) (?:blocked|stuck)|(?:cannot|can't|unable to) (?:continue|proceed)|(?:need|requires?) (?:your |a |an )?(?:decision|approval|answer)|blocked (?:on|by|until))\b/i.test(text)) tags.push('blocked')
   }
@@ -108,7 +111,11 @@ function describe(batch: Work[]) {
         if (tags.includes('waiting')) waiting = true
         if (tags.includes('blocked')) state = 'blocked'
         if (tags.includes('limit')) state = 'limit'
-        if (plan.test(text) || /\bcancell?ed\b/i.test(text)) window = windowOf(text)
+        const booking = windowOf(text)
+        if (booking) {
+          window = booking
+          tags.push('booking')
+        } else if (bookingChange.test(text)) window = undefined
       }
       if (kind === 'result' && check && event.check) {
         if (event.error || event.failed) failures.set(check, {
@@ -127,7 +134,38 @@ function describe(batch: Work[]) {
   })
 }
 
-function supported(proposal: Issue, rows: ReturnType<typeof describe>) {
+type Row = ReturnType<typeof describe>[number]
+
+// One side must supply new evidence for this particular wait. A word shared
+// last week does not make today's unrelated progress relevant.
+function dependency(worker: Row, peer: Row, required = 1) {
+  if (!worker.waiting) return false
+  const wait = worker.history.findLast(h => h.tags.includes('waiting'))
+  if (!wait) return false
+  const livePeer = peer.history.some(h => h.fresh)
+  return peer.history.some(h => (livePeer ? h.fresh : wait.fresh) &&
+    h.topics.filter(t => wait.topics.includes(t)).length >= required)
+}
+
+// A review of unrelated progress can omit a quiet worker. An omitted
+// relationship is not evidence that the two workers settled it.
+export function changedRelation(kind: Issue['kind'], work: Work) {
+  if (!work.changed) return false
+  return work.events.slice(-work.changed).some(e => {
+    if (e.kind === 'cancel' || e.kind === 'request') return true
+    if (e.kind !== 'progress') return false
+    if (kind === 'conflict') return !!windowOf(e.text) || bookingChange.test(e.text)
+    return hints(e.text).some(tag => ['waiting','resolved','success'].includes(tag))
+  })
+}
+
+export function confirmsResolution(work: Work) {
+  return work.changed && work.events.slice(-work.changed).some(e => e.kind === 'progress' && hints(e.text).includes('resolved'))
+}
+
+const newBooking = (row: Row) => row.history.some(h => h.fresh && h.tags.includes('booking'))
+
+function supported(proposal: Issue, rows: Row[], required = 1) {
   const { kind, related, row, options } = proposal
   const current = rows[row - 1]
   if (!current) return false
@@ -135,16 +173,12 @@ function supported(proposal: Issue, rows: ReturnType<typeof describe>) {
   if (related && (!peer || peer === current || !current.projects.some(p => peer.projects.includes(p)))) return false
   if (kind === 'conflict') {
     const a = current.window, b = peer?.window
-    return a && b && current.row < peer.row && a.resource === b.resource && a.demo !== b.demo &&
+    return a && b && (newBooking(current) || newBooking(peer)) && current.row < peer.row && a.resource === b.resource && a.demo !== b.demo &&
       a.tomorrow === b.tomorrow && (a.exclusive || b.exclusive) && a.start < b.end && b.start < a.end &&
       options.includes('protectDemo') && options.includes('protectTest')
   }
   if (!options.includes('owner') || !options.includes('check')) return false
-  if (kind === 'dependency') {
-    if (!peer || !current.waiting) return false
-    const other = new Set(peer.history.flatMap(h => h.topics))
-    return current.history.findLast(h => h.tags.includes('waiting'))?.topics.some(t => other.has(t))
-  }
+  if (kind === 'dependency') return peer && dependency(current, peer, required)
   return !peer && current.state === kind
 }
 
@@ -167,10 +201,8 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
         if (!history.length) {
           const linked = changes.some(other => {
             if (!other.projects.some(p => r.projects.includes(p))) return false
-            if (other.window && other.window.resource === r.window?.resource) return true
-            if (!r.waiting && !other.waiting) return false
-            const topics = new Set(other.history.flatMap(h => h.topics))
-            return r.history.some(h => h.topics.some(t => topics.has(t)))
+            if (other.window && newBooking(other) && other.window.resource === r.window?.resource) return true
+            return dependency(r, other) || dependency(other, r)
           })
           if (!linked) return []
           stats.context++
@@ -186,8 +218,8 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
       const { issues } = answer.parse(JSON.parse(raw))
       if (issues.some(p => p.options[0] === p.options[1])) throw Error('duplicate option')
       for (const p of issues) {
-        if (show.some(r => r.row === p.row) && (!p.related || show.some(r => r.row === p.related)) &&
-            !results.has(p.row) && supported(p, rows)) {
+        if (!results.has(p.row) && supported(p, rows) && show.some(r => r.row === p.row) &&
+            (!p.related || show.some(r => r.row === p.related))) {
           results.set(p.row, p)
           proposed.add(p.row)
         }
@@ -198,17 +230,15 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
   if (signal.aborted) return { model: false, issues: [], proposed: new Set(), stats }
   for (const row of rows) {
     const kind = row.state
-    if (kind && !results.has(row.row)) results.set(row.row, { row: row.row, kind, options: ['owner', 'check'] })
+    if (kind && row.history.some(h => h.fresh) && !results.has(row.row)) results.set(row.row, { row: row.row, kind, options: ['owner', 'check'] })
   }
   if (!model) for (const row of rows) {
     if (results.has(row.row)) continue
     if (row.waiting) {
       // During an outage one shared noun is too weak. Require two facts from the latest wait.
-      const topics = row.history.findLast(h => h.tags.includes('waiting'))?.topics ?? []
       for (const peer of rows) {
         const proposal: Issue = { row: row.row, related: peer.row, kind: 'dependency', options: ['owner','check'] }
-        if (!supported(proposal, rows)) continue
-        if (peer.history.some(h => h.topics.filter(t => topics.includes(t)).length >= 2)) {
+        if (supported(proposal, rows, 2)) {
           results.set(row.row, proposal)
           break
         }

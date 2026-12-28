@@ -2959,3 +2959,28 @@ it('attributes a spoken correction to the delivered recommendation instead of le
   expect(reply).not.toHaveBeenCalled()
   chief.close()
 })
+
+it('answers a spoken overnight action question from receipts even while an unrelated decision is pending', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chief-'))
+  const policy = new ChiefPolicy(join(dir, 'personal.json'))
+  const { chief, set, language, read, send, reply } = harness(200, undefined, undefined, undefined, policy)
+  try {
+    const id = 'c_0123456789ab'
+    policy.predicted(id, 'The same check failed twice.', ['Compare settings and rerun', 'Ask the owner'], 0)
+    policy.delivered(id, agents[0], false)
+    policy.outcome(id, 'Rerun passed 20 of 20.')
+    set(agents, [row('another-decision')])
+    chief.sync()
+    chief.listen()
+    await chief.ask('What did you do while I slept?')
+    expect(language.speak.mock.calls[0][0]).toContain('I asked Worker 0 to compare settings and rerun. Rerun passed 20 of 20.')
+    expect(language.ask).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
+    expect(policy.examples()).toEqual([])
+  } finally {
+    chief.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

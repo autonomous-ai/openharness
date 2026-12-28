@@ -782,3 +782,14 @@ it('grounds a named project question in its own workers, excluding unrelated wor
   expect(input).toContain('approval')
   expect(input).not.toMatch(/side project|Garden|Unrelated/)
 })
+
+it('answers the overnight actions question from the owner record alone', async () => {
+  provision()
+  const { host, account, wiring } = setup()
+  expect(await host.askChief('What did you do while I slept?')).toBe('No automatic test help recorded in the last 12 hours.')
+  account.signedIn = false
+  expect(await host.askChief('Who did you help overnight?')).toBeUndefined()
+  expect(askCodex).not.toHaveBeenCalled()
+  expect(readThread).not.toHaveBeenCalled()
+  expect(wiring.sendTurn).not.toHaveBeenCalled()
+})

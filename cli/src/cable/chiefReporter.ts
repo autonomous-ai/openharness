@@ -214,9 +214,13 @@ export class ChiefReporter {
   private flush(w: Worker, continues = false) {
     clearTimeout(w.timer)
     w.timer = undefined
-    const text = chiefPassage(w.text)
+    const passage = chiefPassage(w.text)
+    // Never relax the credential filter for "token". A complete stop can be
+    // reported as a fixed status without carrying any of the original text.
+    const limit = /^(?:I (?:hit|reached|exceeded) (?:my |the )?token limit|token limit (?:reached|exceeded|exhausted))[.!]?$/i
+    const text = !passage && limit.test(w.text.trim()) ? 'Usage limit reached.' : passage
     // A subsequent delta may be the value after a credential label in the preceding fragment.
-    w.withheld = continues && !text && !!w.text.trim()
+    w.withheld = continues && !passage && !!w.text.trim()
     if (w.text.length > 512) w.gap = true
     w.text = ''
     if (text) this.emit(w, { kind: 'progress', text })

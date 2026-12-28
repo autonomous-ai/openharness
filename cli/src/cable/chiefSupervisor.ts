@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { errorKind } from '../lib/log.js'
 import { type SendOutcome } from './cableSession.js'
-import { actions, manage, type Issue, type Work } from './chiefManager.js'
+import { actions, changedRelation, confirmsResolution, manage, usageStop, type Issue, type Work } from './chiefManager.js'
 import { factFields, sessionFacts } from './chiefFacts.js'
 import type { ChiefPolicy } from './chiefPolicy.js'
+import { freshRepeat, suiteOf } from './chiefTestRuns.js'
 import type { ChiefSignal } from './chiefSignal.js'
 import { dialText, noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
@@ -16,8 +17,8 @@ interface Port {
   current(): boolean
   ask: Parameters<typeof manage>[1]
   roster(): Promise<PlayerSession[]>
-  request?(agent: PlayerSession, session: string, signal: AbortSignal): Promise<string | undefined>
-  verify?(agent: PlayerSession, session: string, signal: AbortSignal): Promise<boolean>
+  request(agent: PlayerSession, session: string, signal: AbortSignal): Promise<string | undefined>
+  verify(agent: PlayerSession, session: string, signal: AbortSignal): Promise<boolean>
   bound(agent: PlayerSession, session: string): boolean
   related(agent: PlayerSession, events?: ChiefSignal[]): string[]
   existing(): NeedRow[]
@@ -26,7 +27,7 @@ interface Port {
   policy: ChiefPolicy
   log(line: string): void
 }
-type Card = { row: NeedRow; stale?: boolean; delivered?: boolean; pin?: ReplyPin; sending?: boolean; gone?: boolean; peer?: Slot; issue: Issue['kind'] }
+type Card = { row: NeedRow; stale?: boolean; delivered?: boolean; pin?: ReplyPin; sending?: boolean; gone?: boolean; peer?: Slot; issue: Issue['kind']; escalated?: boolean; followup?: { suite: string; message: string } }
 type Slot = {
   machine: string; session: string; agent: string; engine: string; seen: Set<string>; events: ChiefSignal[]
   updated: number; version: number; reviewed: number; retried?: boolean; links?: string[]; name?: PlayerSession; card?: Card; due?: number; gap: boolean; looked?: boolean
@@ -43,23 +44,20 @@ const historyLimit = 32
 
 // Corrections should generalize to the same kind of choice, without copying
 // project names or a transcript into the training set.
-function context(kind: Issue['kind'], { events, memory }: Work) {
+function context(kind: Issue['kind'], { events, memory }: Work, repeat?: ChiefSignal) {
   const details: string[] = []
   const evidence = [...events, ...memory.filter(f => f.kind === 'instruction')]
   const tags = new Set(evidence.filter(e => e.text).flatMap(e => factFields(e.text, []).tags))
   if (tags.has('delivery')) details.push('Release work.')
   if (tags.has('approval')) details.push('Approval needed.')
   if (tags.has('schedule')) details.push('Scheduled work.')
-  if (kind === 'repeated') {
-    const result = events.findLast(e => e.kind === 'result' && e.failed)
-    if (result) details.push(result.failed + ' failed' + (result.passed !== undefined ? ', ' + result.passed + ' passed.' : '.'))
-  }
+  if (repeat?.failed) details.push(repeat.failed + ' failed' + (repeat.passed !== undefined ? ', ' + repeat.passed + ' passed.' : '.'))
   return { prompt: [reason[kind], ...details].join(' '), approval: tags.has('approval') }
 }
 
 function urgent(e: ChiefSignal) {
   return !!e.failed || !!e.error || ['question', 'answered', 'cancel', 'end'].includes(e.kind) ||
-    /\b(?:blocked|stuck|out of (?:tokens|quota)|limit|rate limited|need (?:your |a )?(?:decision|approval|answer)|cannot proceed)\b/i.test(e.text)
+    usageStop.test(e.text) || /\b(?:blocked|stuck|need (?:your |an? )?(?:decision|approval|answer)|cannot proceed)\b/i.test(e.text)
 }
 
 function revise(slot: Slot, e: ChiefSignal) {
@@ -86,7 +84,8 @@ function revise(slot: Slot, e: ChiefSignal) {
   slot.updated = Date.now()
   slot.version++
   const full = slot.version - slot.reviewed >= historyLimit
-  slot.due = Math.min(slot.due ?? Infinity, slot.updated + (urgent(e) || slot.card || full ? 0 : 30_000))
+  const decision = slot.card && (!slot.card.gone || e.kind === 'result' || e.kind === 'request')
+  slot.due = Math.min(slot.due ?? Infinity, slot.updated + (urgent(e) || decision || full ? 0 : 30_000))
   return true
 }
 
@@ -155,6 +154,9 @@ export class ChiefSupervisor {
           updated: 0, version: 0, reviewed: 0, gap: false }
         this.slots.set(id, slot)
       }
+      // A worker's next turn may echo our own exact request. It is not a
+      // new instruction, evidence of success or a reason to spend a model turn.
+      if (e.kind === 'request' && slot.card?.followup?.message === e.text) continue
       if (!revise(slot, e)) continue
       if (slot.card) {
         slot.card.pin = undefined
@@ -192,8 +194,6 @@ export class ChiefSupervisor {
   // An interrupted stream can miss the owner's instruction. Ask the original
   // daemon once, only alongside real work. History cannot prove a missing tool outcome.
   private async recover(rows: Review[]) {
-    const lookup = this.port.request
-    if (!lookup) return
     const missing = rows.filter(({ slot, work }) => work.changed && slot.gap && !slot.looked &&
       !work.events.some(event => event.kind === 'request')).slice(0, 4)
     if (!missing.length) return
@@ -207,7 +207,7 @@ export class ChiefSupervisor {
       await Promise.all(missing.map(async row => {
         row.slot.looked = true
         try {
-          const text = await Promise.race([lookup(row.agent, row.slot.session, signal), stopped])
+          const text = await Promise.race([this.port.request(row.agent, row.slot.session, signal), stopped])
           if (!this.fresh(row)) return
           if (!signal.aborted && text) row.work.memory.push({ kind:'instruction', text })
           else this.port.log('chief review instruction unavailable')
@@ -288,9 +288,34 @@ export class ChiefSupervisor {
       if (!this.fresh(row) || related && !this.fresh(related)) continue
       const before = slot.card
       if (!affected.has(slot) && !(before?.peer && affected.has(before.peer)) && !(related && affected.has(related.slot))) continue
+      if (before?.delivered && before.followup) {
+        const { suite } = before.followup
+        const result = row.work.changed && row.work.events.slice(-row.work.changed)
+          .findLast(e => e.kind === 'result' && e.check && suiteOf(e.check) === suite)
+        if (result && (result.failed || result.error)) {
+          this.finish(slot, 'Rerun still failing')
+          await this.offer(row, {row:i+1,kind:'repeated',options:['owner','check']}, undefined, false, true)
+          continue
+        }
+        if (result && result.failed === 0 && result.passed) {
+          this.finish(slot, 'Rerun passed ' + result.passed + ' of ' + result.passed + '.')
+        }
+        if (!problem || problem.kind === 'repeated') continue
+      }
       if (!problem) {
-        if (result.model || before?.issue === 'repeated' && slot.events.at(-1)?.failed === 0)
+        if (before?.peer && (before.issue === 'conflict' || before.issue === 'dependency')) {
+          const peer = rows.find(r => r.slot === before.peer)
+          if (peer && this.fresh(peer) && !changedRelation(before.issue, row.work) && !changedRelation(before.issue, peer.work)) {
+            before.stale = false
+            continue
+          }
+        }
+        if (result.model || (before?.issue === 'repeated' ? slot.events.at(-1)?.failed === 0 : confirmsResolution(row.work)))
           this.finish(slot, 'No longer waiting')
+        continue
+      }
+      if (before?.escalated && problem.kind === 'repeated') {
+        before.stale = false
         continue
       }
       if (before?.issue === 'repeated' && problem.kind === 'repeated' && before.delivered) {
@@ -339,7 +364,8 @@ export class ChiefSupervisor {
     const pass = kind === 'repeated' && !rerun && related
       ? related.work.events.findLast(e => e.kind === 'result' && e.check)?.passed : undefined
     const options = problem.options.map(o => pass && o === 'check' ? 'Compare settings and rerun' : actions[o])
-    const facts = context(kind, review.work)
+    const repeat = kind === 'repeated' && !rerun ? freshRepeat(review.work, Date.now()) : undefined
+    const facts = context(kind, review.work, repeat)
     const prompt = rerun ? 'The check is still failing after a follow-up.'
       : facts.prompt + (pass ? ' A matching run passed with different settings.' : '')
     const pick = rerun ? problem.options.indexOf('owner') : await policy.choose(prompt, options)
@@ -357,18 +383,20 @@ export class ChiefSupervisor {
     const row: NeedRow = { id, agentId: agent.id, engine: agent.engine, kind: 'card', at: Date.now(),
       text, full: text, where: 'Chief', takes: true, act: ['codex','claude'].includes(agent.engine) ? 'v' : '' }
     policy.predicted(id, prompt, options, pick)
-    const card: Card = { row, issue: kind, peer: related?.slot }
+    const card: Card = { row, issue: kind, peer: related?.slot, escalated: rerun }
     this.cards.set(id, slot)
     slot.card = card
     if (this.covered(agent.id)) return
     // Only fixed messages are eligible. No generated text or raw test output
     // crosses from one session into another.
-    if (problem.options[pick] === 'check' && kind === 'repeated' && !slot.gap && !facts.approval && model &&
+    if (row.act && problem.options[pick] === 'check' && repeat?.check && !slot.gap && !facts.approval && model &&
         policy.mode('testHelp') === 'act' && agent.status !== 'question') {
       const message = pass
         ? 'A related worker reported ' + pass + ' of ' + pass + ' passing on the same build and hardware with different settings. Compare settings without changing them. If authorized, rerun the same check and report the result.'
         : progressRequest
+      card.followup = { suite: suiteOf(repeat.check), message }
       const result = await this.dispatch(slot, card, message)
+      if (!result.ok) card.followup = undefined
       if (result.ok || !this.fresh(review)) return
     }
     this.port.changed()
@@ -416,8 +444,8 @@ export class ChiefSupervisor {
     card.sending = true
     try {
       const peer = card.peer
-      if (this.port.verify && !await this.port.verify(agent, slot.session, this.controller.signal)) return { ok: false }
-      if (peer && (!peer.name || !this.port.verify || !await this.port.verify(peer.name, peer.session, this.controller.signal) ||
+      if (!await this.port.verify(agent, slot.session, this.controller.signal)) return { ok: false }
+      if (peer && (!peer.name || !await this.port.verify(peer.name, peer.session, this.controller.signal) ||
           !this.port.bound(peer.name, peer.session))) return { ok:false }
       if (!this.current() || slot.card !== card || card.stale || slot.due !== undefined || card.gone || this.covered(slot.agent) ||
           !this.port.bound(agent, slot.session) || card.peer?.due !== undefined ||
@@ -425,7 +453,10 @@ export class ChiefSupervisor {
       const sent = await this.port.send(agent, words)
       if (slot.card === card && this.current() && sent.ok) {
         card.gone = card.delivered = true
-        this.port.policy.outcome(card.row.id, sent.queued ? 'Queued' : 'Delivered, awaiting result')
+        if (card.followup) {
+          card.peer = undefined
+          this.port.policy.delivered(card.row.id, agent, !!sent.queued)
+        } else this.port.policy.outcome(card.row.id, sent.queued ? 'Queued' : 'Delivered, awaiting result')
         this.port.changed()
       }
       return sent

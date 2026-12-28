@@ -291,6 +291,8 @@ function comparisonSummary(projects: NonNullable<Awaited<ReturnType<typeof compa
 // Text clients have a read-only turn. Model output never crosses a delivery boundary.
 export async function askChiefQuestion(key: string, text: string, policy: ChiefPolicy, agents: PlayerSession[],
   access: ProjectAccess, needs: NeedRow[], signal: AbortSignal, current = () => !signal.aborted, session?: ChiefCodex) {
+  const actions = policy.activities(text, agents)
+  if (actions) return actions
   if (asksForCoverage.test(text.trim())) return rosterAnswer(agents, access)
   if (access.delivery && asksForDelivery(text)) {
     const project = projectFor(access, agents, text)
@@ -1763,6 +1765,12 @@ export class Chief {
       const access = this.port.projects
       // A project’s shipping status must not inherit unrelated team-wide merges.
       if (access && fact !== 'quota' && !wantDraft && !answering && !intent && !direct && !catchUp && words !== brief && words !== explain) {
+        const actions = this.port.policy?.activities(command, agents)
+        if (actions) {
+          this.project = undefined
+          await this.result(actions, signal)
+          return
+        }
         if (asksForCoverage.test(command)) {
           this.project = undefined
           await this.result(await rosterAnswer(agents, access), signal)

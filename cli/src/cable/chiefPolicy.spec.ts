@@ -369,3 +369,35 @@ it('does not inherit a manual follow-up grant for proactive test help', async ()
   expect(after.edit({...allow,mode:'ask',revision:5})).toMatchObject({ok:true,chief:{modes:{testHelp:'ask',followups:'act'}}})
   expect(await policyRequest(async()=>after,allow)).toEqual({error:'CHIEF_CHANGED'})
 })
+
+it('answers a read-only question about verified help across restarts and never trains on the receipt',()=>{
+  const {file,policy}=setup()
+  const agent={id:'a',machineId:'m',name:'Display'}
+  const actions=['Request a progress check','Ask the owner']
+  const question='What did you do while I slept?'
+  vi.useFakeTimers()
+  try{
+    policy.predicted('one','The same check failed twice.',actions,0)
+    expect(policy.activities(question,[agent])).toMatch(/no .*recorded/i)
+    policy.delivered('none',agent,false)
+    policy.delivered('one',agent,false)
+    policy.delivered('one',agent,false)
+    expect(policy.view().history).toHaveLength(1)
+    expect(policy.activities('What did the team ship overnight?',[agent])).toBeUndefined()
+    expect(policy.activities(question,[agent])).toMatch(/Display.*awaiting/i)
+    expect(policy.activities(question,[{...agent,machineId:'other'}])).not.toMatch(/Display/)
+    expect(policy.activities(question,[agent,agent])).not.toMatch(/Display/)
+    expect(policy.activities(question,[{...agent,name:'New owner'}])).not.toMatch(/New owner/)
+    expect(policy.examples()).toEqual([])
+    policy.outcome('one','Rerun passed 20 of 20.')
+    const after=new ChiefPolicy(file)
+    expect(after.activities('What did you handle overnight?',[agent])).toMatch(/Display.*20 of 20/)
+    expect(after.examples()).toEqual([])
+    expect(readFileSync(file,'utf8')).not.toContain('Display')
+    vi.advanceTimersByTime(12*3600_000+1)
+    expect(after.activities(question,[agent])).toMatch(/no .*recorded/i)
+    expect(after.activities('Who did you help?',[agent])).toContain('20 of 20')
+    after.edit({op:'forget',id:after.view().history[0].id,revision:after.view().revision})
+    expect(after.activities('Who did you help?',[agent])).toMatch(/no .*recorded/i)
+  }finally{vi.useRealTimers()}
+})

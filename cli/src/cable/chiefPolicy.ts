@@ -14,6 +14,7 @@ const comparison = z.object({ prompt: line, chosen: line, rejected: line }).stri
 const prediction = z.object({
   key: z.string().regex(/^[0-9a-f]{64}$/), prompt: line, options: line.array().min(2).max(5),
   chosen: z.number().int().nonnegative(), outcome: line.optional(),
+  receipt: z.object({ at: revision, worker: z.string().regex(/^[0-9a-f]{64}$/), queued: z.boolean() }).strict().optional(),
 }).strict().refine(p => p.chosen < p.options.length && safeOptions(p.prompt, p.options))
 const saved = z.object({
   version: z.literal(1), revision,
@@ -46,6 +47,9 @@ const privateText = (s: string) => /\[(?:secret|private|redacted|masked)/i.test(
 const once = /\b(?:this (?:time|once)|(?:only |just )(?:for )?(?:today|once)|today only|one[- ]off)\b/i
 const decisionKey = (id: string) => typeof id === 'string' && id.length <= 512 && id.trim()
   ? createHash('sha256').update(id).digest('hex') : ''
+type Worker = { id:string; machineId:string; name:string }
+const workerKey = (worker: Worker) => createHash('sha256')
+  .update(JSON.stringify([worker.machineId, worker.id, worker.name])).digest('hex')
 const lower = (s: string) => s.toLowerCase()
 
 // Never let two scopes or actions collapse into one through clipping or masking.
@@ -205,7 +209,42 @@ export class ChiefPolicy {
       this.write({ ...this.data, history: history.map(h => h.prediction === original ? { ...h, prediction } : h) })
     }
   }
-  // Only a shown prediction belongs in the owner's history or feedback window.
+  // A real delivery belongs in history even if the owner slept through it.
+  // Seeing a receipt is neither feedback nor an invitation to rate it.
+  delivered(id: string, worker: Worker, queued: boolean) {
+    const { pending, history } = this.data
+    const original = pending?.find(p => p.key === decisionKey(id))
+    if (!original) return
+    const receipt = { at: Date.now(), worker: workerKey(worker), queued }
+    const prediction = { ...original, receipt, outcome: queued ? 'Queued, awaiting result' : 'Delivered, awaiting result' }
+    const action = prediction.options[prediction.chosen]
+    const entry = { id: randomUUID(), text: short('Test help · ' + action + ' — ' + prediction.prompt), prediction }
+    this.write({ ...this.data, pending: pending!.filter(p => p !== original), history: [entry,...history] })
+  }
+
+  activities(words: string, agents: Worker[]) {
+    const request = /^(?:chief[, ]+)?(?:what (?:did you (?:do|handle|send)|actions did you take)|who did you help)(?: (overnight|last night|while i (?:slept|was asleep)))?[?.!]*$/i.exec(words.trim())
+    if (!request) return
+    const now = Date.now()
+    const recent = this.data.history.flatMap(({prediction}) => {
+      const receipt = prediction?.receipt
+      if (!prediction || !receipt || receipt.at > now || (request[1] && now - receipt.at > 12*3600000)) return []
+      return [{receipt, prediction}]
+    }).sort((a,b) => b.receipt.at - a.receipt.at)
+    if (!recent.length) return request[1] ? 'No automatic test help recorded in the last 12 hours.' : 'No automatic test help recorded.'
+    const { receipt, prediction } = recent[0]
+    const matches = agents.slice(0,1000).filter(a => workerKey(a) === receipt.worker)
+    const name = matches.length === 1 ? short(matches[0].name) : ''
+    const label = name && !privateText(name) && /^[\p{L}\d ._-]{1,40}$/u.test(name) ? name : 'the worker'
+    const comparison = prediction.options[prediction.chosen] === 'Compare settings and rerun'
+    const result = prediction.outcome ?? 'Result unverified.'
+    const count = recent.length > 1 ? 'I recorded ' + recent.length + ' follow-ups. Most recently, ' : ''
+    const what = comparison ? 'compare settings and rerun' : 'report progress'
+    const action = receipt.queued ? 'I queued a request for ' : 'I asked '
+    return short(count + action + label + ' to ' + what + '. ' + result)
+  }
+
+  // Only a shown prediction opens a feedback window.
   review(id: string): boolean {
     this.end()
     const key = decisionKey(id)
