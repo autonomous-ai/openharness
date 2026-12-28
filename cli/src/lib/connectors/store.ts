@@ -6,20 +6,28 @@
  * Kept at the product root (`~/.harness/connections`), beside the computer id and outside cli/data:
  * `harness reset` must not sign a person out of their services. No zod: the edge host loads this.
  */
-import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, constants, existsSync, chmodSync } from 'node:fs'
+import { closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, constants, existsSync, chmodSync } from 'node:fs'
 import { join, type PlatformPath } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { homePath } from '../../config/envFields.js'
 import { harnessPath } from '../../config/harnessHome.js'
 import { envHome } from '../accountHome.js'
 import { KnownLine } from '../knownLine.js'
+import { errorKind } from '../log.js'
 import { removeQuietly } from '../removePath.js'
+import { pauseSync, RENAME_TRIES, RENAME_WAIT_MS } from '../secureState.js'
 import { cleanRestEntry, transport, type RestEntry, type Transport } from './rest.js'
 import { CONNECTOR_LINES, type ConnectorLineKind } from './connectorLines.js'
 
 export const MAX_BYTES = 1024 * 1024
 /** A token is renewed this long before it expires, as Grid does. */
 export const REFRESH_MARGIN = 300
+/** A lock, or a file on its way to its place, this old was left by a program that died. */
+const LEFT_MS = 60_000
+const INCOMING = /^\.incoming-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+/** What Windows answers, for a moment, to a rename over a file another program holds open. */
+const RENAME_BUSY = ['EPERM', 'EACCES', 'EBUSY']
 export const CODE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 /** Codes saved before the catalog followed Grid's, and Grid's code for them now. */
 export const RENAMED: Record<string, string> = { apollo: 'apollo_io', supermetrics_marketing: 'supermetrics' }
@@ -118,27 +126,59 @@ export function readPrivate(path: string): Record<string, unknown> | null {
   } finally { closeSync(fd) }
 }
 
-export function writePrivate(path: string, data: unknown): void {
-  const dir = join(path, '..')
+/** The private folder, without the files a kill left beside their places: removing those never fails a save. */
+function readyFolder(dir: string): void {
   privateDirectory(dir)
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!INCOMING.test(name)) continue
+      const path = join(dir, name)
+      const info = lstatSync(path, { throwIfNoEntry: false })
+      // A younger one may be another program's, being written now.
+      if (info?.isFile() && Date.now() - info.mtimeMs > LEFT_MS) removeQuietly(path)
+    }
+  } catch { /* The next save looks again. */ }
+}
+
+/** [data] written and flushed beside [path], ready to be renamed there. */
+function prepare(path: string, data: unknown): string {
   const raw = JSON.stringify(data, null, 2) + '\n'
   if (Buffer.byteLength(raw) > MAX_BYTES) throw new ConnectorError('settings_too_large')
-  const temporary = join(dir, `.incoming-${randomUUID()}`)
+  const temporary = join(path, '..', `.incoming-${randomUUID()}`)
   let fd: number | undefined
   try {
     fd = openSync(temporary, 'wx', 0o600)
     writeFileSync(fd, raw)
     fsyncSync(fd)
     closeSync(fd)
-    fd = undefined
-    renameSync(temporary, path)
-  } finally {
-    if (fd !== undefined) closeSync(fd)
+    return temporary
+  } catch (error) {
+    try { if (fd !== undefined) closeSync(fd) } catch { /* Closed already. */ }
     removeQuietly(temporary)
+    throw error
   }
 }
 
-/** One writer at a time across agents, the bridge and the page: an exclusive lock file, waited for (`waitMs`, then it throws). */
+function rename(temporary: string, path: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try { return renameSync(temporary, path) } catch (error) {
+      const busy = process.platform === 'win32' && RENAME_BUSY.includes((error as NodeJS.ErrnoException).code ?? '')
+      if (!busy || attempt >= RENAME_TRIES) throw error
+    }
+    pauseSync(RENAME_WAIT_MS)
+  }
+}
+
+export function writePrivate(path: string, data: unknown): void {
+  readyFolder(join(path, '..'))
+  const temporary = prepare(path, data)
+  try { rename(temporary, path) } finally { removeQuietly(temporary) }
+}
+
+/**
+ * One writer at a time across agents, the bridge and the page: an exclusive lock file, waited for (`waitMs`, then it throws).
+ * Also for reading a token with its registration, so neither is read between the two renames of `put`. Not re-entrant.
+ */
 export function locked<T>(dir: string, work: () => T, waitMs = 35_000): T {
   privateDirectory(dir)
   const lock = join(dir, '.lock')
@@ -147,7 +187,7 @@ export function locked<T>(dir: string, work: () => T, waitMs = 35_000): T {
     try { closeSync(openSync(lock, 'wx', 0o600)); break } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new ConnectorError('invalid_lock')
       // A holder that died leaves its lock: one older than a minute is stale.
-      try { if (Date.now() - lstatSync(lock).mtimeMs > 60_000) { rmSync(lock, { force: true }); continue } } catch { continue }
+      try { if (Date.now() - lstatSync(lock).mtimeMs > LEFT_MS) { rmSync(lock, { force: true }); continue } } catch { continue }
       if (Date.now() > deadline) throw new ConnectorError('lock_busy')
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
     }
@@ -283,16 +323,39 @@ export class Store {
     return this.tokens()[RENAMED[code] ?? code]
   }
 
-  /** Save one connection, replacing it. Call inside locked(). */
-  put(code: string, entry: Token): void {
+  /**
+   * Save one connection, replacing it, with the registration ([client]) it was issued to. Call inside locked().
+   * The registration goes in place first: a kill between the two leaves an old token here, which the other computers
+   * do not take, and not a new one that goes to them all and cannot be renewed.
+   */
+  put(code: string, entry: Token, client?: Client): void {
     validateCode(code)
+    const tokensPath = join(this.root, 'tokens.json'), clientsPath = join(this.root, 'clients.json')
     const data = this.file('tokens.json')
     for (const [old, now] of Object.entries(RENAMED)) if (now === code) delete data[old]
-    data[code] = cleanToken(entry)
-    writePrivate(join(this.root, 'tokens.json'), data)
+    const token = data[code] = cleanToken(entry)
+    const issuer = token.issuer
+    const clients = client && issuer ? this.file('clients.json') : {}
+    if (!client || !issuer || isDeepStrictEqual(clients[issuer], client)) { writePrivate(tokensPath, data); return }
+    readyFolder(this.root)
+    const prepared: string[] = []
+    const ready = (path: string, content: unknown) => { const file = prepare(path, content); prepared.push(file); return file }
+    try {
+      const registration = ready(clientsPath, { ...clients, [issuer]: client })
+      // Prepared before anything moves, so a full disk cannot keep it from being put back.
+      const before = ready(clientsPath, clients)
+      const tokens = ready(tokensPath, data)
+      rename(registration, clientsPath)
+      try { rename(tokens, tokensPath) } catch (error) {
+        try { rename(before, clientsPath) } catch (left) {
+          console.warn(`[connections] a registration could not be put back: ${errorKind(left)}`)
+        }
+        throw error
+      }
+    } finally { for (const file of prepared) removeQuietly(file) }
   }
 
-  save(code: string, entry: Token): void { locked(this.root, () => this.put(code, entry)) }
+  save(code: string, entry: Token, client?: Client): void { locked(this.root, () => this.put(code, entry, client)) }
 
   /** Remove one connection another computer disconnected: no disconnect of this computer's is recorded.
    *  Call inside locked(). */
