@@ -52,8 +52,8 @@ device tauri-cli-windows, build-windows (x64, arm64) ──> sign-windows (x64 o
   compares before it opens or signs a file. Desktop's `sign-windows` then gives each signed file's as its output
   `signed`, a kept `Tim-install.exe`'s comes from `windows-installer`, and other bytes stop the upload before any file,
   and `publish` before the manifest. In a job output of the three releases a dot follows each character of a sum: GitHub
-  may drop an output that contains a masked value. A sum that is missing or differs stops the job that reads it. Then
-  Harness Device re-runs jobs in the same run; Desktop starts a new run, a release as the next version.
+  may drop an output. A sum that is missing or differs stops the job that reads it. Then Harness Device re-runs jobs in
+  the same run; Desktop starts a new run, a release as the next version.
 - **`Tim-install.exe` is signed once and kept.** Windows gives each file a reputation of its own, so a release publishes
   the last signed one again until its program or our publisher changes. `windows-installer` first checks its sha256,
   its signature and its timestamp, and a file that does not hold stops the release. A kept file is not signed again.

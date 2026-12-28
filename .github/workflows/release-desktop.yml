@@ -732,7 +732,7 @@ jobs:
     timeout-minutes: 20
     environment: release
     # The upload takes only the files the signing job recorded: `<name>=<sha256>` of each, on one line. A dot follows
-    # each character of a sum: GitHub may drop an output that contains a masked value.
+    # each character of a sum: GitHub may drop an output.
     outputs:
       signed: ${{ steps.write.outputs.signed }}
     env:
@@ -763,7 +763,8 @@ jobs:
           foreach ($name in $files | Split-Path -Leaf) {
             if (" $env:RECORDED" -cnotlike "* $name=[0-9a-f]*") { throw "build-windows handed on no sha256 of $name; nothing was signed: start a new run; a release goes out as the next version" }
           }
-          $taken = foreach ($file in $files) {
+          # A file that isn't there is left out, so the line differs.
+          $taken = foreach ($file in $files | Where-Object { Test-Path -LiteralPath "windows-release/$_" -PathType Leaf }) {
             $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
             "$(Split-Path -Leaf $file)=$sha"
           }

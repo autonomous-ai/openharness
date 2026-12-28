@@ -237,7 +237,7 @@ jobs:
         run: bash device-app/scripts/release-setup.sh tauri-cli
 
       # Its sha256 goes on as this job's output: sign-windows runs the CLI only if the artifact still holds this one. A dot
-      # follows each character of a sum in an output: GitHub may drop an output that contains a masked value.
+      # follows each character of a sum in an output: GitHub may drop an output.
       - id: take
         name: Take the Tauri CLI
         shell: pwsh
@@ -378,9 +378,8 @@ jobs:
             exit 1
           fi
           # Only the hash: Git Bash's sha256sum marks its input binary, "<hash> *-".
-          sum="$(sha256sum <tauri/cargo-tauri.exe)"
           if [[ "$(ls -A tauri)" != cargo-tauri.exe || ! "$TAURI_CLI_SHA256" =~ ^([0-9a-f]\.){64}$ ||
-            "${sum%% *}" != "${TAURI_CLI_SHA256//./}" ]]; then
+            "$(sha256sum <tauri/cargo-tauri.exe | cut -d' ' -f1)" != "${TAURI_CLI_SHA256//./}" ]]; then
             echo "::error::The tauri-cli-windows artifact is not the Tauri CLI that job made: Re-run all jobs"
             exit 1
           fi
@@ -391,9 +390,8 @@ jobs:
               echo "::error::build-windows handed on no sha256 of the $arch exe; nothing was signed: Re-run all jobs"
               exit 1
             fi
-            sum="$(sha256sum <"$folder/harness-device.exe")"
             if [[ "$(ls -A "$folder")" != harness-device.exe || ! "$recorded" =~ ^([0-9a-f]\.){64}$ ||
-              "${sum%% *}" != "${recorded//./}" ]]; then
+              "$(sha256sum <"$folder/harness-device.exe" | cut -d' ' -f1)" != "${recorded//./}" ]]; then
               echo "::error::The $arch artifact is not the exe build-windows recorded; nothing was signed: Re-run all jobs"
               exit 1
             fi
@@ -654,7 +652,10 @@ jobs:
               echo "::error::The $part artifact's sums are not the ones $job recorded: Re-run all jobs"
               exit 1
             fi
-            python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"
+            if ! python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"; then
+              echo "::error::The $part artifact's files are not the ones $job recorded: Re-run all jobs"
+              exit 1
+            fi
             folders+=("$folder")
           done
           # Each part brings only its own files: all are checked before the first move, and rmdir stops the release when
