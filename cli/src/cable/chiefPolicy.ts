@@ -69,7 +69,8 @@ export class ChiefPolicy {
     const ids = changed ? new Set(next.history.map(h => h.id)) : undefined
     const erase = !!ids && this.data.history.some(h => h.pair && !ids.has(h.id))
     const state = { ...next, revision: this.data.revision + 1, training: erase ? { erase: true } : next.training }
-    if (!atomicWriteJson(this.file, state, 'trust')) throw Error('Chief save failed')
+    // A replacement throws on any failed write or flush, so publish the revision only after it returns.
+    atomicWriteJson(this.file, state, 'trust')
     this.data = state
     if (changed) this.learning?.changed(this.examples(), erase)
   }
@@ -120,6 +121,7 @@ export class ChiefPolicy {
     }
     // Explicit priorities have a dedicated local rank even while inference is offline.
     if (/^remember (?:that )?(?:my (?:top )?priority is |(?:to )?prioritize )/i.test(text)) return
+    if (/^(?:please )?remember(?: that)?$/i.test(text)) return 'What should I remember?'
     const remember = text.match(/^(?:please )?(?:remember (?:that )?(.+)|((?:always|never) .+))$/i)
     const instead = text.match(/^(?:no[, ]+)?instead[, ]+(.+)$/i)
     if (remember || instead) {
@@ -129,7 +131,6 @@ export class ChiefPolicy {
     }
     if (remember) {
       const value = (remember[1] ?? remember[2]).trim()
-      if (!value) return 'What should I remember?'
       const other = this.data.preferences.filter(p => p.text.toLowerCase() !== value.toLowerCase())
       if (other.length === 32) return 'Memory is full. Remove a preference on Desktop first.'
       this.write({ ...this.data, preferences: [{ id: randomUUID(), text: value }, ...other] })
