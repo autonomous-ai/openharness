@@ -151,7 +151,7 @@ A dial's id is made up on the computer, never its serial or MAC address. A few n
 reading is logged. The log covers our reading command; it does not see people with direct database access. Turning
 sharing off deletes both, usually at once, within a day at the latest. Deleting an account at Autonomous does not reach
 Harness today, so the apps must not promise that it deletes them. "See what's shared" in Tim, on the phone and on the
-web lists what both hold.
+web says what both hold; it does not show a person's own numbers.
 
 ## The dial's counts
 
