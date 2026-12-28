@@ -28,11 +28,13 @@ import type { PersonDialog } from '../engines/facets/screen.js'
 import { TERMINAL_ENGINE } from '../engines/types.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { newestWrite } from '../engines/kit/runningSubagents.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type Asker, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
 import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
+import { ChiefFeed } from '../cable/chiefFeed.js'
+import { chiefSignalHandler } from '../cable/chiefSignal.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
 import { coreWords, dialCommandCard } from '../cable/dialCommand.js'
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
@@ -116,7 +118,7 @@ import { quotaLine, quotaStop, timesSaid, type QuotaStop } from '../cable/quotaS
 import { limitMenu, menuCard, type LimitMenu, type MenuKey } from '../cable/limitMenu.js'
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
-import { parseNoticeAnswerOutcome, ROW_CARD_ID, type NoticePostCard, type RowKind } from '../cable/noticeFrames.js'
+import { noticeSender, parseNoticeAnswerOutcome, ROW_CARD_ID, type NoticePostCard, type RowKind } from '../cable/noticeFrames.js'
 import { NOTICE_POST_WAIT_MS, NoticePosts, rowKindOf, RowsOut, type DialHostsDeps } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import { REMOTE_ROW_ID, RemoteNotices, type RemoteCard, type RemoteChange, type RemoteRow, type RemoteRowChange } from '../cable/remoteNotices.js'
@@ -1890,6 +1892,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         ...remoteDrawer()]
     },
     needRows: (scope) => needRows(scope),
+    chiefChanged: () => needsChanged(),
     // ✕ on a dial (docs/plans/2026-12-11-pro-needs-ignore-design.md): the desk and the rows alone, nothing to the agent.
     // No reminder.closed: that is the agent's own `--done`, its look at its list (the leader, 2026-12-11). Counted only
     // when this press cleared it, so a second press, or another dial's, counts nothing.
@@ -3265,7 +3268,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
   }))
   // Every list read whole, and a sign-out's none.
-  machines.listen(() => part.call('dial', () => remote.keep((machineId) => machines.find(machineId) !== undefined)))
+  const chiefFeed = new ChiefFeed(() => core.account.signedIn() ? self() : undefined, log)
+  const watchChief = () => cableHost.chiefMachines(
+    linkedMachines(machines.list().machines.filter(m => m.state === 'ready'), linked).map(m => m.machineId))
+  machines.listen(() => part.call('dial', () => {
+    remote.keep((machineId) => machines.find(machineId) !== undefined)
+    watchChief()
+  }))
   machines.onOnline((machineId) => part.call('dial', () => {
     cameBack(machineId)
     syncs.online(machineId)
@@ -4986,6 +4995,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The core's calls failed to none when its link dropped: a transcript for a poll nobody holds would wait for nothing.
   deps.onCoreGone?.(() => {
     endHookCalls()
+    cableHost.closeChief()
     paneDelivery.coreLinked(false)
   })
 
@@ -5192,6 +5202,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // any of them. Another message type is another key here. A rejection's text is not logged: it can hold the socket's
   // path, and a path the account's name.
   const listening = deps.listen?.({
+    chiefSignal: chiefSignalHandler(events => {
+      if (!core.account.signedIn()) return
+      // Use this machine's registry, never a route or owner supplied in a worker event.
+      const local = new Map(core.agents.advertised().map(s => [s.agentId, s]))
+      const verified = events.filter(e => {
+        const s = local.get(e.agent)
+        return e.kind === 'purge' || s?.active && s.engine === e.engine && s.sessionId === e.session
+      })
+      chiefFeed.publish(verified)
+      cableHost.chiefEvents(verified)
+    }),
     front: frontHandler((app) => part.call('dial', () => cableHost.front(app))),
     attach: attachHandler((sessionId) => part.call('dial', () => claudeAttached(sessionId))),
     tab: tabHandler((tab) => part.call('dial', () => tabReported(tab))),
@@ -5236,10 +5257,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // their link to the core is up, and the lane's token is the core's: that first hold failed with TOKEN_UNAVAILABLE on the
   // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
+  part.call('dial', watchChief)
   deps.onCoreConnected?.(() => {
     // The core's agents are read as it connects: through the one read, which moves the cards filed before.
     void refresh()
     paneDelivery.coreLinked(true)
+    part.call('dial', watchChief)
     part.call('dial', () => { if (!stopped) followHosts() })
   })
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
@@ -5963,6 +5986,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
       stopped = true
+      chiefFeed.close()
+      cableHost.closeChief()
       // The dial's words the core has not answered yet, while what tells the dial is still open (#6058).
       await paneDelivery.settle()
       // A stop is not an ending: from here a listing source's emptied list ends no card (its
@@ -6008,6 +6033,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The Devices tab: physical devices belong to this machine, and only its owner may manage them.
   const tab = {
     chief: cableHost.chiefPolicy,
+    observeChief: (input:unknown) => chiefFeed.observe(input),
     askChief: cableHost.askChief,
     status: () => cableHost.currentDialStatus(),
     revision: () => revision,
@@ -6017,8 +6043,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     petDial: () => cable.petDial(),
     petsChanged: () => { void cable.petsChanged() },
   }
-  const answer = (type: string) => (payload: Record<string, unknown>, asker: { local?: boolean; owner: boolean }) =>
-    asker.owner ? harnessDevicesRequest(tab, type, payload) : { error: 'OWNER_REQUIRED' }
+  const answer = (type: string) => (payload: Record<string, unknown>, asker: Asker) => {
+    if (!asker.owner || (payload.id === 'chief' && !asker.local &&
+        'refused' in noticeSender(asker, { self:self(), linked, listed:id => machines.find(id) !== undefined }))) {
+      return { error:'OWNER_REQUIRED' }
+    }
+    return harnessDevicesRequest(tab, type, payload)
+  }
   /**
    * A window's frames (core/api.ts `SERVICE_WS_FRAMES`), checked as the local WebSocket checked them before they left the
    * core: ⌘K's pick (an empty task picks no agent), its send (nothing to send without both), and its answer to a spoken

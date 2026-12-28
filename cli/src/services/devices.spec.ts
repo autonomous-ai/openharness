@@ -161,6 +161,8 @@ vi.mock('../cable/ringCounts.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
+// A service started with a fictional owner must never open the developer's live Chief.
+vi.mock('../cable/chief.js', async real => ({ ...await real<typeof import('../cable/chief.js')>(), chiefProvision: () => undefined }))
 vi.mock('../cable/cableHost.js', async (real) => {
   const actual = await real<typeof import('../cable/cableHost.js')>()
   return {
@@ -1357,7 +1359,7 @@ describe('the devices\' own listener (services/devicesListener.ts)', () => {
     start({ listen: listener.listen })
     expect(listener.listen).toHaveBeenCalledTimes(1)
     const [{ handlers, log }] = listener.given
-    expect(Object.keys(handlers)).toEqual(['front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
+    expect(Object.keys(handlers)).toEqual(['chiefSignal', 'front', 'attach', 'tab', 'thread', 'tabs', 'wrote', 'dial', 'orcaFront', 'notify', 'noticeList', 'noticeDone', 'notice', 'nudge', 'limits', 'quota', 'unlock', 'lock', 'eyeAsk', 'eyeShow', 'vscode', 'vscode-state'])
     // The eye module's own (cable/eye/eye.ts): one stream more than its line holds, so the module refuses the 6th itself.
     expect(handlers.eyeAsk).toMatchObject({ maxBytes: 1024, perSecond: 2, keyed: { limit: EYE_ASK_STREAMS } })
     expect(EYE_ASK_STREAMS).toBe(6)
@@ -33288,6 +33290,30 @@ describe('the cards between computers of one account', () => {
     seen.fleet!.answers.machineOf = ((agentId: string) => agentId === 'h1' ? 'machine-1' : B) as never
     return { ...started, sessions }
   }
+
+  it('shares Chief changes only with a linked account computer and only for a matching session', async () => {
+    const listener = fakeListener()
+    const { requests, core, sessions } = await linked({listen:listener.listen})
+    const watch = '165e6ca7-508b-49b0-8622-b5ad88b62cb1'
+    const observe = (who:Asker, after?:number) => requests.harness_device_settings(
+      { id:'chief', patch:{chief:{op:'observe',watch,after}} }, who, never)
+    for (const who of [from(C), {...from(B),accountOwner:false}, {...from(B),owner:false}])
+      expect(await observe(who)).toMatchObject({error:'OWNER_REQUIRED'})
+    expect(await observe(from(B))).toEqual({ok:true, after:0, events:[]})
+    const handler = listener.given[0].handlers.chiefSignal as ListenerHandler
+    const row = {agent:'h1',engine:'claude',session:'s-h1',kind:'progress',text:'Reviewing the frames.',at:99,id:'note'}
+    const send = () => handler.handle({type:'chiefSignal',events:[
+      row, {...row, session:'gone', id:'old'}, {...row, engine:'codex', id:'other'}, {...row, agent:'gone', id:'unknown'},
+      {...row, kind:'purge', id:'removed', session:'gone'},
+    ]}, new AbortController().signal)
+    sessions[0].active = true
+    send()
+    expect(await observe(from(B),0)).toEqual({ok:true, after:2, events:[row,{...row,kind:'purge',id:'removed',session:'gone'}]})
+    seen.host!.chiefChanged!()
+    vi.mocked(core.account.signedIn).mockReturnValue(false)
+    send()
+    expect(await observe(from(B),2)).toEqual({error:'CHIEF_UNAVAILABLE'})
+  })
 
   it('refuses notice frames from this computer, a guest, a device, another account and an unlinked machine', async () => {
     const { requests } = await linked()

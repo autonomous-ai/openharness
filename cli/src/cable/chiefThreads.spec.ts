@@ -465,3 +465,23 @@ describe('visible session context', () => {
     book.clear()
   })
 })
+
+it('looks up the opening request for a history question and falls back to the live stream when unindexed', async () => {
+  const worker = roster[0]
+  const request = vi.fn(async (type:string) => {
+    if (type === 'sessions_list') return { sessions:[{id:'thread'}] }
+    if (type === 'session_search') return {catalog:true, hits:[{sessionId:'thread',agentId:worker.id,engine:worker.engine}]}
+    if (type === 'session_tail') return {sessionId:'thread',hasMore:false,rows:[
+      {turn:0,ask:'Build a blue lamp.',answer:'A private-word sketch.'},
+      {turn:20,ask:'',answer:'Checking the light.'},
+    ]}
+    return {events:[said('Live only.')]}
+  })
+  const open = async () => ({request, close:vi.fn()})
+  const read = () => readThread(worker,new AbortController().signal,clean,open,undefined,true)
+  expect(await read()).toEqual([
+    {role:'request',text:'Build a blue lamp.'},{role:'agent',text:'A [masked] sketch.'},{role:'agent',text:'Checking the light.'},
+  ])
+  request.mockResolvedValueOnce({sessions:[]})
+  expect(await read()).toEqual([{role:'agent',text:'Live only.'}])
+})

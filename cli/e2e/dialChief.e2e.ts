@@ -47,6 +47,7 @@ it('offers Chief on the paired Pro without changing older firmware', async () =>
 // reached the isolated app server, without a microphone, real login or model service.
 const chiefEngine = String.raw`#!/usr/bin/env node
 const { createInterface } = require('node:readline')
+let counter = 0
 const send = (value) => console.log(JSON.stringify(value))
 createInterface({ input: process.stdin }).on('line', line => {
   const { id, method, params } = JSON.parse(line)
@@ -56,13 +57,15 @@ createInterface({ input: process.stdin }).on('line', line => {
       sandbox: { type: params.sandbox === 'read-only' ? 'readOnly' : 'unknown', networkAccess: false } } })
   }
   if (method === 'turn/start') {
-    const { user } = JSON.parse(params.input[0].text)
+    const { data } = JSON.parse(params.input[0].text)
+    const { user } = JSON.parse(data)
+    const turnId = String(++counter)
     const answer = user === 'Violet check?' ? { answer: 'Violet is waiting.' } :
       { answer: 'Draft', to: [1], message: 'No permission.' }
-    send({ id, result: { turn: { id: 'one', status: 'inProgress' } } })
-    send({ method: 'item/completed', params: { threadId: 'desk', turnId: 'one',
+    send({ id, result: { turn: { id: turnId, status: 'inProgress' } } })
+    send({ method: 'item/completed', params: { threadId: 'desk', turnId,
       item: { type:'agentMessage', text: JSON.stringify(answer) } } })
-    send({ method: 'turn/completed', params: { threadId: 'desk', turn: { id: 'one', status: 'completed' } } })
+    send({ method: 'turn/completed', params: { threadId: 'desk', turn: { id: turnId, status: 'completed' } } })
   }
 })
 `

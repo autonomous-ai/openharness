@@ -56,6 +56,7 @@ cable/cableHost.spec.ts
 cable/cableVoice.spec.ts
 cable/cableVoiceStream.spec.ts
 cable/chiefCodex.spec.ts
+cable/chiefDelivery.spec.ts
 cable/chiefLookup.spec.ts
 cable/chiefWorker.spec.ts
 cable/devWatch.spec.ts

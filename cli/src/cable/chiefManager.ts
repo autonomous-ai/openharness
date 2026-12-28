@@ -1,0 +1,209 @@
+import { z } from 'zod'
+import { factFields } from './chiefFacts.js'
+import type { ChiefSignal } from './chiefSignal.js'
+
+export interface Work {
+  groups: string[]
+  events: ChiefSignal[]
+  /** Earlier events only support local evidence checks. Never present them as new work. */
+  changed?: number
+  memory: { kind: 'goal' | 'decision' | 'instruction' | 'attempt' | 'result' | 'deadline' | 'dependency' | 'next' | 'blocker' | 'update'; text: string }[]
+}
+
+export const actions = {
+  owner: 'Ask the owner', check: 'Request a progress check',
+  protectDemo: 'Keep the demo slot', protectTest: 'Keep the test slot',
+} as const
+export type Option = keyof typeof actions
+const number = z.int().min(1).max(16)
+const issue = z.strictObject({
+  row: number, kind: z.enum(['question', 'blocked', 'limit', 'repeated', 'conflict', 'dependency']),
+  related: number.optional(), options: z.enum(Object.keys(actions) as [Option, ...Option[]]).array().length(2),
+})
+const answer = z.strictObject({ issues: issue.array().max(16) })
+export type Issue = z.infer<typeof issue>
+type Ask = (system: string, input: string, signal: AbortSignal) => Promise<string>
+
+const instructions = [
+  'Review related agents for a human manager. Return only {"issues":[{"row":1,"kind":"blocked","options":["owner","check"]}]} or {"issues":[]}.',
+  'Each row is a worker. History and memory describe only new changes, oldest first. Rows without history are linked context. Report only active issues. Do not flag ordinary work.',
+  'An open question is question, a current usage stop limit, explicit inability to proceed blocked, two failures on the same check repeated.',
+  'If a worker is waiting on work in another row with the same topic and project, report dependency and include related, its row number.',
+  'For these issues propose owner and check in recommended order. Owner means ask the person, check asks the worker for a progress check.',
+  'Compare resource windows. Within one project an exclusive resource cannot be used by two workers at once. If windows overlap report conflict once on the smaller row, with the other row in related. Options are protectDemo and protectTest in recommended order.',
+  'Example overlap response: {"issues":[{"row":1,"kind":"conflict","related":2,"options":["protectDemo","protectTest"]}]}. Never generate free text or extra keys. Use only rows from the current batch.',
+].join('\n')
+
+const plan = /\b(?:demo|presentation|test(?:ing)?|book(?:ed|ing)?|reserv(?:ed|ing)|using)\b/i
+function windowOf(text: string) {
+  const resource = /\b(prototype|fixture|test rig|device|lab)\b/i.exec(text)?.[1]?.toLowerCase()
+  if (!resource || !plan.test(text) || /\b(?:other|different|another|cancel(?:led|ed)|free|spare|two available)\b/i.test(text)) return
+  const m = /\b(?:from|at|between)\s+([0-2]?\d)(?::([0-5]\d))?\s*(am|pm)?(?:\s*(?:to|and|until|[-–])\s*([0-2]?\d)(?::([0-5]\d))?\s*(am|pm)?)?\b/i.exec(text)
+  if (!m) return
+  function minute(hour: string, minutes: string, period?: string) {
+    if (+hour > 23 || (period && (+hour > 12 || +hour === 0))) return -1
+    return (period ? +hour % 12 + (/pm/i.test(period) ? 12 : 0) : +hour) * 60 + (+minutes || 0)
+  }
+  const start = minute(m[1], m[2], m[3] || m[6])
+  const end = m[4] ? minute(m[4], m[5], m[6] || m[3]) : start + 1
+  if (start < 0 || end <= start) return
+  return { resource, start, end, exclusive: /\b(?:only|sole|one|single|exclusive)\b/i.test(text),
+    demo: /\b(?:demo|presentation)\b/i.test(text), tomorrow: /\btomorrow\b/i.test(text) }
+}
+
+function hints(text: string) {
+  const tags = factFields(text, []).tags.filter(t => !t.startsWith('topic:'))
+  if (/\b(?:unblocked|resolved|no longer (?:blocked|waiting|rate limited)|no blockers?|fixed the issue)\b/i.test(text)) {
+    tags.push('resolved')
+  } else {
+    if (/\b(?:hit (?:my |the )?(?:usage |rate |token |context )?limit|(?:usage|rate|token|context) limit (?:reached|exceeded|exhausted)|out of (?:tokens|credits|quota)|quota (?:exhausted|exceeded)|too many requests|rate limited)\b/i.test(text)) tags.push('limit')
+    if (/\b(?:waiting (?:on|for)|blocked (?:on|by|until)|depends? on)\b/i.test(text)) tags.push('waiting')
+    if (/\b(?:i(?:'m| am) (?:blocked|stuck)|(?:cannot|can't|unable to) (?:continue|proceed)|(?:need|requires?) (?:your |a |an )?(?:decision|approval|answer)|blocked (?:on|by|until))\b/i.test(text)) tags.push('blocked')
+  }
+  if (/\b(?:deploy|rollout|release|ship)\w*\b/i.test(text)) tags.push('release')
+  if (/\b(?:passed|succeeded|verified|working now)\b/i.test(text)) tags.push('success')
+  if (/\b(?:failed|failing|errors?)\b/i.test(text)) tags.push('failure')
+  if (/\b(?:tomorrow|tonight|deadline|by noon|due by)\b/i.test(text)) tags.push('deadline')
+  return tags
+}
+
+// Keep private text, ids and paths on the coordinator. A number is meaningful
+// only within this batch. An earlier model reply cannot refer to a new worker.
+function describe(batch: Work[]) {
+  const names = new Map<string, number>()
+  function index(key: string) {
+    if (!names.has(key)) names.set(key, names.size + 1)
+    return names.get(key)!
+  }
+  const topics = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\d]{5,}/gu))]
+    .filter(t => !/^(?:waiting|check|blocked|working|trying|progress|build|fixing|testing|about|their|using|going|before|after|still|needs|until|should|these|report|failed|errors|tests)$/.test(t))
+    .slice(0, 6).map(t => index('topic:' + t))
+  return batch.map(({ groups, memory, events, changed = events.length }, i) => {
+    let state: 'blocked' | 'limit' | 'question' | undefined
+    let window: ReturnType<typeof windowOf>
+    const failures = new Map<number, number>()
+    const seen = new Set<string>()
+    const history = []
+    const fresh = new Set(events.slice(events.length - changed))
+    let waiting = false
+    let question = false
+    for (const event of events.slice(-32)) {
+      if (seen.has(event.id)) continue
+      seen.add(event.id)
+      const { kind, text } = event
+      const tags = hints(text)
+      const check = event.check ? index('check:' + event.check) : undefined
+      if (kind === 'question') question = true
+      if (kind === 'answered' || kind === 'request' || kind === 'cancel') {
+        state = undefined
+        question = waiting = false
+        if (kind !== 'answered') { failures.clear(); window = undefined }
+      }
+      if (kind === 'progress') {
+        if (tags.includes('resolved')) { state = undefined; waiting = false }
+        if (tags.includes('waiting')) waiting = true
+        if (tags.includes('blocked')) state = 'blocked'
+        if (tags.includes('limit')) state = 'limit'
+        if (plan.test(text) || /\bcancell?ed\b/i.test(text)) window = windowOf(text)
+      }
+      if (kind === 'result' && check) {
+        if (event.error || event.failed) failures.set(check, (failures.get(check) ?? 0) + 1)
+        else if (event.failed === 0 || event.passed) failures.delete(check)
+      }
+      if (kind === 'end' && !event.error) continue
+      history.push({ fresh: fresh.has(event), kind, tags, topics: topics(text), check, failed: event.failed, passed: event.passed, error: event.error })
+    }
+    const repeated = [...failures.values()].some(n => n >= 2)
+    return { row: i + 1, projects: groups.slice(0, 8).map(g => index('group:' + g)),
+      history, state: question ? 'question' as const : state, repeated, window, waiting,
+      memory: memory.slice(-8).map(f => ({ kind: f.kind, tags: hints(f.text), topics: topics(f.text) })) }
+  })
+}
+
+function supported(proposal: Issue, rows: ReturnType<typeof describe>) {
+  const { kind, related, row, options } = proposal
+  const current = rows[row - 1]
+  if (!current) return false
+  const peer = related ? rows[related - 1] : undefined
+  if (related && (!peer || peer === current || !current.projects.some(p => peer.projects.includes(p)))) return false
+  if (kind === 'conflict') {
+    const a = current.window, b = peer?.window
+    return a && b && current.row < peer.row && a.resource === b.resource && a.demo !== b.demo &&
+      a.tomorrow === b.tomorrow && (a.exclusive || b.exclusive) && a.start < b.end && b.start < a.end &&
+      options.includes('protectDemo') && options.includes('protectTest')
+  }
+  if (!options.includes('owner') || !options.includes('check')) return false
+  if (kind === 'dependency') {
+    if (!peer || !current.waiting) return false
+    const other = new Set(peer.history.flatMap(h => h.topics))
+    return current.history.findLast(h => h.tags.includes('waiting'))?.topics.some(t => other.has(t))
+  }
+  return !peer && (kind === 'repeated' ? current.repeated : current.state === kind)
+}
+
+export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Promise<{ model: boolean; issues: Issue[]; proposed: Set<number> }> {
+  const rows = describe(batch.slice(0, 16))
+  const results = new Map<number, Issue>()
+  const proposed = new Set<number>()
+  let model = false
+  if (rows.some(r => r.history.some(h => h.fresh)) && !signal.aborted) {
+    try {
+      // Compare new changes with the local evidence, but never play the old stream back.
+      // Only attach a quiet peer when it can explain a current stop or resource collision.
+      const changes = rows.filter(r => r.history.some(h => h.fresh))
+      const show = rows.flatMap<{row: number}>(r => {
+        const history = r.history.filter(h => h.fresh).map(({ fresh, ...event }) => event)
+        if (!history.length) {
+          const linked = changes.some(other => {
+            if (!other.projects.some(p => r.projects.includes(p))) return false
+            if (other.window && other.window.resource === r.window?.resource) return true
+            if (!r.waiting && !other.waiting) return false
+            const topics = new Set(other.history.flatMap(h => h.topics))
+            return r.history.some(h => h.topics.some(t => topics.has(t)))
+          })
+          if (!linked) return []
+          return [{ row: r.row, projects: r.projects, window: r.window, waiting: r.waiting,
+            topics: [...new Set(r.history.flatMap(h => h.topics))].slice(-12) }]
+        }
+        return [{ ...r, history }]
+      })
+      const raw = await ask(instructions, JSON.stringify({ rows: show }), signal)
+      const { issues } = answer.parse(JSON.parse(raw))
+      if (issues.some(p => p.options[0] === p.options[1])) throw Error('duplicate option')
+      for (const p of issues) {
+        if (show.some(r => r.row === p.row) && (!p.related || show.some(r => r.row === p.related)) &&
+            !results.has(p.row) && supported(p, rows)) {
+          results.set(p.row, p)
+          proposed.add(p.row)
+        }
+      }
+      model = true
+    } catch { /* An explicit stop still goes to Decisions during provider loss. */ }
+  }
+  if (signal.aborted) return { model: false, issues: [], proposed: new Set() }
+  for (const row of rows) {
+    const kind = row.state ?? (row.repeated ? 'repeated' : undefined)
+    if (kind && !results.has(row.row)) results.set(row.row, { row: row.row, kind, options: ['owner', 'check'] })
+  }
+  if (!model) for (const row of rows) {
+    if (results.has(row.row)) continue
+    if (row.waiting) {
+      // During an outage one shared noun is too weak. Require two facts from the latest wait.
+      const topics = row.history.findLast(h => h.tags.includes('waiting'))?.topics ?? []
+      for (const peer of rows) {
+        const proposal: Issue = { row: row.row, related: peer.row, kind: 'dependency', options: ['owner','check'] }
+        if (!supported(proposal, rows)) continue
+        if (peer.history.some(h => h.topics.filter(t => topics.includes(t)).length >= 2)) {
+          results.set(row.row, proposal)
+          break
+        }
+      }
+    }
+    if (!row.window || results.has(row.row)) continue
+    for (const peer of rows.slice(row.row)) {
+      const proposal: Issue = { row: row.row, related: peer.row, kind: 'conflict', options: ['protectDemo','protectTest'] }
+      if (supported(proposal, rows)) { results.set(row.row, proposal); break }
+    }
+  }
+  return { model, proposed, issues: [...results.values()] }
+}

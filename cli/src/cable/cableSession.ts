@@ -610,6 +610,8 @@ export interface CableHost {
   chiefSessions?(): ReadonlyMap<string, import('./chiefKeys.js').PromptSource>
   chiefAppSession?(worker: PlayerSession): string | undefined
   chiefLibrary?(rows: PlayerSession[]): PlayerSession[]
+  chiefDelivery?: import('./chiefProjects.js').ProjectAccess['delivery']
+  chiefSession?(): import('./chiefCodex.js').ChiefCodex | undefined
   chiefPolicy?(): import('./chiefPolicy.js').ChiefPolicy | undefined
   chiefRead?: typeof import('./chiefLive.js').readTeam
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
@@ -1142,10 +1144,10 @@ export class CableSession {
     let policy
     try { policy = this.host.chiefPolicy?.() } catch (error) { this.log('chief policy unavailable' + ' · ' + errorKind(error)) }
     return configuredChief(mac, {
-      policy, played,
+      policy, played, session: this.host.chiefSession?.(),
       observe: this.host.chiefRead,
       projects: {
-        read: projectEvidence,
+        read: projectEvidence, delivery: this.host.chiefDelivery,
         appSession: this.host.chiefAppSession,
         machines: () => this.host.listMachines(),
         tabs: () => this.host.listSwarms().swarms,

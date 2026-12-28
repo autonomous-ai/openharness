@@ -1,0 +1,358 @@
+import { randomBytes } from 'node:crypto'
+import { errorKind } from '../lib/log.js'
+import { type SendOutcome } from './cableSession.js'
+import { actions, manage, type Issue, type Work } from './chiefManager.js'
+import { sessionFacts } from './chiefFacts.js'
+import type { ChiefPolicy } from './chiefPolicy.js'
+import type { ChiefSignal } from './chiefSignal.js'
+import { dialText, noticeSummary } from './dialText.js'
+import type { NeedRow } from './needs.js'
+import type { ReplyPin } from './notices.js'
+import type { PlayerSession } from './playerLibrary.js'
+
+export const progressRequest = 'Please report progress, blockers, and your next step.'
+export const chiefCard = (id: string) => /^c_[\da-f]{12}$/.test(id)
+interface Port {
+  current(): boolean
+  ask: Parameters<typeof manage>[1]
+  roster(): Promise<PlayerSession[]>
+  verify?(agent: PlayerSession, session: string, signal: AbortSignal): Promise<boolean>
+  bound(agent: PlayerSession, session: string): boolean
+  related(agent: PlayerSession): string[]
+  existing(): NeedRow[]
+  changed(): void
+  send(agent: PlayerSession, message: string): Promise<SendOutcome>
+  policy: ChiefPolicy
+  log(line: string): void
+}
+type Card = { row: NeedRow; pin?: ReplyPin; sending?: boolean; gone?: boolean; peer?: Slot; issue: Issue['kind'] }
+type Slot = {
+  machine: string; session: string; agent: string; engine: string; seen: Set<string>; events: ChiefSignal[]
+  updated: number; version: number; reviewed: number; retried?: boolean; name?: PlayerSession; card?: Card; due?: number; gap: boolean
+}
+type Review = { slot: Slot; version: number; agent: PlayerSession; work: Work }
+const reason = {
+  blocked: 'The worker is blocked.', question: 'A worker needs your answer.',
+  limit: 'Usage limit reached.', repeated: 'The same check failed twice.',
+  conflict: 'Two workers need the same device at the same time.',
+  dependency: 'Another worker may have what this task needs.',
+} as const
+const key = (machine: string, agent: string) => JSON.stringify([machine, agent])
+
+function urgent(e: ChiefSignal) {
+  return !!e.failed || !!e.error || ['question', 'answered', 'cancel', 'end'].includes(e.kind) ||
+    /\b(?:blocked|stuck|out of (?:tokens|quota)|limit|rate limited|need (?:your |a )?(?:decision|approval|answer)|cannot proceed)\b/i.test(e.text)
+}
+
+function revise(slot: Slot, e: ChiefSignal) {
+  if (slot.seen.has(e.id)) return false
+  if (slot.seen.size >= 128) slot.seen.delete(slot.seen.values().next().value!)
+  slot.seen.add(e.id)
+  if (e.gap) slot.gap = true
+  if (e.kind === 'progress' && (!e.text.trim() || slot.events.findLast(x => x.kind === e.kind)?.text === e.text)) return false
+  if ((e.kind === 'attempt' || e.kind === 'result') && !e.check && !e.error && !e.failed && !e.passed) return false
+  // Receipt of an empty turn boundary can flush real changes. It cannot start another review.
+  if (e.kind === 'end' && !e.error && slot.due === undefined) return false
+  if (e.kind === 'request') {
+    if (slot.events.some(previous => previous.kind === 'request')) slot.due = Date.now()
+    slot.events = []
+    slot.gap = !!e.gap
+  }
+  if (slot.events.length >= 32) {
+    if (slot.version - slot.reviewed >= slot.events.length) slot.gap = true
+    slot.events.shift()
+  }
+  slot.retried = false
+  slot.events.push(e)
+  slot.updated = Date.now()
+  slot.version++
+  slot.due = Math.min(slot.due ?? Infinity, slot.updated + (urgent(e) || slot.card ? 0 : 30000))
+  return true
+}
+
+// A single host watches the entire roster. There is no periodic model call. A first change
+// arms one deadline, and an urgent event can only bring it forward. Review one batch at a time.
+export class ChiefSupervisor {
+  private readonly slots = new Map<string, Slot>()
+  private readonly cards = new Map<string, Slot>()
+  private readonly controller = new AbortController()
+  private timer?: NodeJS.Timeout
+  private due = Infinity
+  private busy = false
+  private readonly retired = new Set<string>()
+  constructor(private readonly port: Port) {}
+
+  close() {
+    this.controller.abort()
+    clearTimeout(this.timer)
+    this.slots.clear()
+    this.cards.clear()
+  }
+
+  private current() { return !this.controller.signal.aborted && this.port.current() }
+
+  private finish(slot: Slot, outcome: string) {
+    const card = slot.card
+    if (!card) return
+    this.cards.delete(card.row.id)
+    slot.card = undefined
+    if (!card.gone) this.port.changed()
+    this.port.policy.outcome(card.row.id, outcome)
+  }
+
+  private remove(slot: Slot) {
+    this.slots.delete(key(slot.machine, slot.agent))
+    this.finish(slot, 'Session unavailable')
+    for (const other of this.cards.values()) if (other.card?.peer === slot) this.finish(other, 'Related session changed')
+  }
+
+  retain(machines: ReadonlySet<string>) {
+    for (const slot of this.slots.values()) if (!machines.has(slot.machine)) this.remove(slot)
+  }
+
+  receive(machine: string, events: ChiefSignal[]) {
+    if (!machine || !this.current()) return
+    for (const e of events.slice(0, 32)) {
+      if (e.agent === '@chief') continue
+      const id = key(machine, e.agent)
+      const binding = key(id, e.session)
+      if (this.retired.has(binding)) continue
+      let slot = this.slots.get(id)
+      if (e.kind === 'purge' || slot && (slot.session !== e.session || slot.engine !== e.engine)) {
+        this.retired.add(e.kind === 'purge' ? binding : key(id, slot!.session))
+        if (this.retired.size > 1000) this.retired.delete(this.retired.values().next().value!)
+        if (slot && (e.kind !== 'purge' || slot.session === e.session)) this.remove(slot)
+        if (e.kind === 'purge') continue
+        slot = undefined
+      }
+      if (!slot) {
+        if (this.slots.size === 1000) {
+          const oldest = [...this.slots.values()].find(s => !s.card && s.due === undefined)
+          if (!oldest) { this.port.log('chief review backlog full'); continue }
+          this.remove(oldest)
+        }
+        slot = { machine, agent: e.agent, engine: e.engine, session: e.session, events: [], seen: new Set(),
+          updated: 0, version: 0, reviewed: 0, gap: false }
+        this.slots.set(id, slot)
+      }
+      if (!revise(slot, e)) continue
+      if (slot.card) slot.card.pin = undefined
+      for (const other of this.cards.values()) if (other.card?.peer === slot) {
+        slot.due = Date.now()
+        other.card.pin = undefined
+      }
+      // Reject any outstanding pin synchronously when the owner or source supersedes it.
+      if (e.kind === 'answered' || e.kind === 'cancel' || e.kind === 'request') this.finish(slot, 'Question closed')
+      this.slots.delete(id)
+      this.slots.set(id, slot)
+      this.arm(slot.due!)
+    }
+  }
+
+  private arm(at: number) {
+    if (this.busy || this.due <= at || !this.current()) return
+    clearTimeout(this.timer)
+    this.due = at
+    this.timer = setTimeout(() => {
+      this.due = Infinity
+      this.busy = true
+      void this.review().catch(error => this.port.log('chief review unavailable · ' + errorKind(error))).finally(() => {
+        this.busy = false
+        let next = Infinity
+        for (const s of this.slots.values()) if (s.due !== undefined) next = Math.min(s.due, next)
+        this.arm(next)
+      })
+    }, Math.max(0, at - Date.now())).unref()
+  }
+
+  private async review() {
+    if (!this.current()) return
+    const start = Date.now()
+    const slots = Array.from(this.slots.values()).filter(s => s.due !== undefined)
+      .sort((a, b) => a.due! - b.due!).slice(0, 16)
+    if (!slots.length || slots[0].due! > start) return
+    // New changes during the await get a new deadline and invalidate that slot's response.
+    const versions = new Map(slots.map(slot => [slot, slot.version]))
+    for (const slot of slots) slot.due = undefined
+    let roster: PlayerSession[]
+    let timer: NodeJS.Timeout | undefined
+    try {
+      roster = await Promise.race([this.port.roster(), new Promise<PlayerSession[]>((_, reject) => {
+        timer = setTimeout(() => reject(Error('timeout')), 4500).unref()
+      })])
+    } catch (error) {
+      for (const slot of slots) this.retry(slot)
+      throw error
+    } finally { clearTimeout(timer) }
+    if (!this.current()) return
+    const agents = new Map<string, PlayerSession | undefined>()
+    for (const a of roster.slice(0, 1000)) agents.set(a.id, agents.has(a.id) ? undefined : a)
+    const rows: Review[] = []
+    const append = (slot: Slot, changed = 0) => {
+      const agent = agents.get(slot.agent)
+      if (!agent || agent.machineId !== slot.machine || slot.engine !== agent.engine ||
+          agent.status === 'offline' || !this.port.bound(agent, slot.session)) {
+        if (changed) this.retry(slot)
+        return
+      }
+      const groups = this.port.related(agent)
+      const events = slot.events.slice()
+      const memory = sessionFacts(events.slice(events.length - changed).filter(e => e.text).map(e => ({
+        role: e.kind === 'request' ? 'request' : 'agent', text: e.text,
+      })))
+      slot.name = agent
+      rows.push({ slot, version: slot.version, agent, work: { groups, events, changed, memory } })
+    }
+    for (const slot of slots) {
+      if (versions.get(slot) === slot.version && this.slots.get(key(slot.machine, slot.agent)) === slot) append(slot, Math.min(slot.events.length, slot.version - slot.reviewed))
+    }
+    if (!rows.length) return
+    // A changed booking can retire a conflict on a quiet peer. Preserve the original order.
+    const affected = new Set(slots)
+    const projects = new Set(rows.flatMap(r => r.work.groups))
+    for (const slot of [...this.slots.values()].reverse()) {
+      if (rows.length === 16) break
+      if (affected.has(slot) || slot.due !== undefined || !slot.name || start - slot.updated > 12 * 3600000) continue
+      if (slot.card?.peer && affected.has(slot.card.peer)) append(slot)
+      else if (this.port.related(slot.name).some(p => projects.has(p))) append(slot)
+    }
+    rows.sort((a,b) => a.agent.id.localeCompare(b.agent.id))
+    for (const row of rows) row.slot.reviewed = row.version
+    const result = await manage(rows.map(r => r.work), this.port.ask, this.controller.signal)
+    if (!this.current()) return
+    const issues = new Map(result.issues.map(i => [i.row, i]))
+    for (const [i, row] of rows.entries()) {
+      const { slot } = row
+      const problem = issues.get(i + 1)
+      const related = problem?.related ? rows[problem.related - 1] : undefined
+      if (!this.fresh(row) || related && !this.fresh(related)) continue
+      const before = slot.card
+      if (!affected.has(slot) && !(before?.peer && affected.has(before.peer)) && !(related && affected.has(related.slot))) continue
+      if (!problem) {
+        if (result.model || before?.issue === 'repeated' && slot.events.at(-1)?.failed === 0)
+          this.finish(slot, 'No longer waiting')
+        continue
+      }
+      if (before?.issue === problem.kind && before.peer === related?.slot) {
+        if (problem.kind === 'repeated' || problem.kind === 'conflict' || problem.kind === 'dependency') continue
+        const last = slot.events.findLast(e => e.kind === 'progress')
+        if (last && before.row.text.startsWith(dialText(last.text, 124))) continue
+      }
+      await this.offer(row, problem, related, result.proposed.has(i + 1))
+    }
+    this.port.log('chief review sessions=' + rows.length + ' issues=' + issues.size +
+      ' model=' + Number(result.model) + ' ms=' + (Date.now() - start))
+  }
+
+  private retry(slot: Slot) {
+    if (slot.due !== undefined || !this.current()) return
+    if (slot.retried) {
+      slot.gap = true
+      this.port.log('chief review missing source')
+      return
+    }
+    slot.retried = true
+    slot.due = Date.now() + 1500
+  }
+
+  private fresh({ slot, agent, version }: Review) {
+    return this.current() && slot.version === version && this.slots.get(key(slot.machine, slot.agent)) === slot &&
+      this.port.bound(agent, slot.session)
+  }
+
+  private covered(id: string) {
+    return this.port.existing().some(row => row.agentId === id && row.takes)
+  }
+
+  private async offer(review: Review, problem: Issue, related: Review | undefined, model: boolean) {
+    const { agent, slot } = review
+    const { policy } = this.port
+    const kind = problem.kind
+    const options = problem.options.map(o => actions[o])
+    const prompt = reason[kind]
+    const pick = await policy.choose(prompt, options)
+    if (!this.fresh(review) || related && !this.fresh(related)) return
+    this.finish(slot, 'A newer decision replaced this one')
+    const id = 'c_' + randomBytes(6).toString('hex')
+    const last = slot.events.findLast(e => e.kind === 'progress')
+    const reasonText = kind === 'blocked' || kind === 'limit' ? last?.text || prompt : prompt
+    const other = related ? ' With ' + dialText(related.agent.name, 36) + '.' : ''
+    const advice = options[pick]
+    const text = noticeSummary(dialText(reasonText, 124) + other + ' ' + advice + '?')
+    const row: NeedRow = { id, agentId: agent.id, engine: agent.engine, kind: 'card', at: Date.now(),
+      text, full: text, where: 'Chief', takes: true, act: ['codex','claude'].includes(agent.engine) ? 'v' : '' }
+    policy.predicted(id, prompt, options, pick)
+    const card: Card = { row, issue: kind, peer: related?.slot }
+    this.cards.set(id, slot)
+    slot.card = card
+    if (this.covered(agent.id)) return
+    // The only autonomous send is the existing, fixed progress request. A generated
+    // suggestion, uncertain result or unverified transfer always stays for the owner.
+    if (problem.options[pick] === 'check' && kind === 'repeated' && !slot.gap && model &&
+        policy.mode('followups') === 'act' && agent.status !== 'question') {
+      const result = await this.dispatch(slot, card, progressRequest)
+      if (result.ok || !this.fresh(review)) return
+    }
+    this.port.changed()
+  }
+
+  rows() {
+    if (!this.current() || !this.cards.size) return []
+    const covered = new Set(this.port.existing().filter(row => row.takes).map(row => row.agentId))
+    const rows: NeedRow[] = []
+    for (const slot of this.cards.values()) {
+      if (slot.name && slot.card && !slot.card.gone && !covered.has(slot.agent) && this.port.bound(slot.name, slot.session))
+        rows.push(slot.card.row)
+    }
+    return rows
+  }
+
+  ignore(id: string) {
+    const slot = this.cards.get(id)
+    if (!this.current() || !slot?.card || slot.card.gone || slot.card.sending) return false
+    slot.card.gone = true
+    this.port.policy.outcome(id, 'Dismissed')
+    this.port.changed()
+    return true
+  }
+
+  pin(id: string, agent: string) {
+    const slot = this.cards.get(id)
+    if (!slot?.card || slot.due !== undefined || slot.card.peer?.due !== undefined || agent !== slot.agent || !slot.name || slot.card.sending || !this.rows().includes(slot.card.row)) return
+    const { row } = slot.card
+    if (slot.engine !== 'codex' && slot.engine !== 'claude') return
+    this.port.policy.review(id)
+    return slot.card.pin ??= { id, agentId: agent, session: slot.engine + ':' + slot.session, engine: slot.engine,
+      at: row.at, line: row.text, full: row.full }
+  }
+
+  async answer(pin: ReplyPin, words: string): Promise<SendOutcome> {
+    const slot = this.cards.get(pin.id)
+    if (!slot?.card || slot.card.pin !== pin || slot.due !== undefined || slot.card.peer?.due !== undefined || !words.trim() || !this.current()) return { ok: false }
+    return this.dispatch(slot, slot.card, words)
+  }
+
+  private async dispatch(slot: Slot, card: Card, words: string): Promise<SendOutcome> {
+    const agent = slot.name
+    if (!agent || card.gone || card.sending || this.covered(slot.agent) || !this.port.bound(agent, slot.session)) return { ok: false }
+    card.sending = true
+    try {
+      if (this.port.verify && !await this.port.verify(agent, slot.session, this.controller.signal)) return { ok: false }
+      if (!this.current() || slot.card !== card || slot.due !== undefined || card.gone || this.covered(slot.agent) ||
+          !this.port.bound(agent, slot.session) || card.peer?.due !== undefined ||
+          (!card.pin && this.port.policy.mode('followups') !== 'act')) return { ok: false }
+      const sent = await this.port.send(agent, words)
+      if (slot.card === card && this.current() && sent.ok) {
+        card.gone = true
+        this.port.policy.outcome(card.row.id, sent.queued ? 'Queued' : 'Delivered, awaiting result')
+        this.port.changed()
+      }
+      return sent
+    } catch (e) {
+      this.port.log('chief delivery unconfirmed · ' + errorKind(e))
+      return { ok: false }
+    } finally {
+      card.sending = false
+    }
+  }
+}

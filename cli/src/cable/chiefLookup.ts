@@ -5,7 +5,7 @@ import type { SearchHit } from '../lib/sessionSearch/store.js'
 import type { DeliveryStatus, Message } from '../messages/model.js'
 import { projectEvidence, type ProjectAccess } from './chiefProjects.js'
 import { personalPrompt } from './chiefPrompts.js'
-import { openProject, readThread, type ChiefThreads, type Passage } from './chiefThreads.js'
+import { openProject, readThread, readableSession, type ChiefThreads, type Passage } from './chiefThreads.js'
 import { observedAgentId } from './hosts/observed.js'
 import type { PlayerSession } from './playerLibrary.js'
 
@@ -124,6 +124,44 @@ async function gather<T>(signal: AbortSignal, next: () => T | undefined, read: (
     signal.removeEventListener('abort', stop)
   }
   return failed || signal.aborted
+}
+
+/** Answer an explicit request for the recipient of an instruction from its original,
+ * visible user turn. A worker paraphrasing the owner never counts as the source. */
+export async function instructionSource(question: string, workers: PlayerSession[], access: ProjectAccess,
+  threads: ChiefThreads | undefined, clean: (s:string,n:number)=>string, signal: AbortSignal) {
+  if (!/^(?:who|which\s+(?:worker|agent|session|person|team))\b.{0,70}\b(?:did I|have I)\b.{0,26}\b(?:tell|instruct|ask|told|asked)\b/i.test(question)) return
+  const keys = new Set(words(question.slice(0, 256)).filter(word => !purpose.test(word) && !filler.test(word) &&
+    !/^(?:have|worker|agent|person|specifically|tell|told|asked|instruct|something|keep|below|under|over|above|less|than|more|exactly|about)$/.test(word)))
+  if (keys.size < 2 || signal.aborted) return
+  const numbers = [...keys].filter(word => /^\d+$/.test(word))
+  const candidates = workers.filter(readableSession)
+  const missing:PlayerSession[] = []
+  const matches = new Map<string,string>()
+  function match(a:PlayerSession, items: Passage[]) {
+    for (const item of items.slice(-96).reverse()) {
+      if (item.role !== 'request' || !personalPrompt(item.text)) continue
+      const text = clean(item.text, 512)
+      const terms = new Set(words(text))
+      if (!numbers.every(n => terms.has(n)) || [...keys].filter(k => terms.has(k)).length < Math.max(2,Math.ceil(keys.size * 0.65))) continue
+      matches.set(a.id, clean(a.name, 48) + '. ' + text)
+      break
+    }
+  }
+  for (const a of candidates) {
+    const cached = threads?.forWorker(a)
+    if (cached?.length) match(a,cached)
+    else missing.push(a)
+  }
+  // Large fleets use the existing search index. Do not fan out to the entire roster.
+  if (missing.length > 12) return
+  const until = AbortSignal.any([signal,AbortSignal.timeout(1400)])
+  await gather(until, () => missing.shift(), async a => {
+    const rows = await readThread(a,until,clean,undefined,access.appSession,true)
+    if (!until.aborted) match(a,rows)
+  })
+  if (signal.aborted || !matches.size) return
+  return cutText([...matches.values()].slice(0, 2).join(' '), 195)
 }
 
 /** A lookup has no persistent state. The roster, never a search result or message, decides whom we can read. */
@@ -291,7 +329,8 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
     }
     if (!row.external || app) {
       try {
-        const fresh = await readThread(agent, until, safe, undefined, access?.appSession)
+        const fresh = await readThread(agent, until, safe, undefined, access?.appSession,
+          /\b(goal|purpose|original|initial|opening|first|started|history|road ?map|why|decided|tried)\b/i.test(query))
         if (until.aborted) return
         // Preserve the earliest visible request even when a long reply fills the page.
         const request = fresh.find(p => p.role === 'request')

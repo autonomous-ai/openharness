@@ -52,14 +52,14 @@ async function projectDaemon(machine: string, signal?: AbortSignal) {
   }
 }
 
-export function openProject(machine: string) {
-  return projectDaemon(machine)
+export function openProject(machine: string, signal?: AbortSignal) {
+  return projectDaemon(machine, signal)
 }
 
 // session_get resolves a registered agent on its own machine. Read only visible messages, never
 // the tool or reasoning stream. Keep short mid-turn answers even after a later tool call.
 export async function readThread(agent: PlayerSession, signal: AbortSignal, clean: Clean,
-  open: Open = machine => projectDaemon(machine, signal), appSession?: (agent: PlayerSession) => string | undefined) {
+  open: Open = machine => projectDaemon(machine, signal), appSession?: (agent: PlayerSession) => string | undefined, opening = false) {
   const rows: Passage[] = []
   if (signal.aborted || !readableSession(agent)) return rows
   const { id: sessionId, engine } = agent
@@ -95,6 +95,13 @@ export async function readThread(agent: PlayerSession, signal: AbortSignal, clea
         if (typeof turn?.answer === 'string') append('agent', turn.answer)
       }
       return rows
+    }
+    if (opening) {
+      // Long conversations can begin thousands of events before session_get's last page.
+      const { readPages } = await import('./chiefPages.js')
+      const pages = await readPages(client, agent, signal, clean)
+      if (signal.aborted) return []
+      if (pages?.passages.length) return pages.passages.map(({role,text}) => ({role,text}))
     }
     const read = (limit: number) => client.request('session_get', { sessionId, limit }, 4000)
     let page = await read(12)

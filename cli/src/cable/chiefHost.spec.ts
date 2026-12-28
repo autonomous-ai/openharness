@@ -15,8 +15,10 @@ import type { HostAgent } from './hosts/types.js'
 import type { NeedRow } from './needs.js'
 
 // Keep the real policy, relay parser and host callbacks. No engine, daemon lookup or training process.
-vi.mock('./chiefCodex.js', () => ({ askCodex: vi.fn() }))
-vi.mock('./chiefLookup.js', () => ({ lookupSessions: vi.fn() }))
+vi.mock('./chiefCodex.js', async original => ({
+  ...await original<typeof import('./chiefCodex.js')>(), askCodex: vi.fn(),
+}))
+vi.mock('./chiefLookup.js', async original => ({ ...await original<typeof import('./chiefLookup.js')>(), lookupSessions: vi.fn() }))
 // The paired Pro also starts background thread reads when it gets a roster.
 vi.mock('./chiefThreads.js', async original => ({
   ...await original<typeof import('./chiefThreads.js')>(), readThread: vi.fn(), openProject: vi.fn(),
@@ -534,4 +536,129 @@ describe('DaemonCableHost.askChief', () => {
     const input = JSON.parse(vi.mocked(askCodex).mock.calls[0][2])
     expect(input.workspace).toMatchObject({ visible: 1000, waitingTotal: 1000 })
   })
+})
+
+describe('live Chief on the paired computer', () => {
+  it('delivers a quiet decision before Talk, keeps one thread for the next question, and pins a single reply', async () => {
+    vi.useFakeTimers()
+    provision()
+    const changed = vi.fn()
+    const { host, account } = setup({ chiefChanged: changed })
+    const send = vi.spyOn(host,'sendTurn').mockResolvedValue({ok:true})
+    vi.mocked(askCodex).mockResolvedValueOnce('{"issues":[]}').mockResolvedValueOnce(ready)
+    host.chiefMachines([])
+    const event = {agent:'worker',session:'session-worker',engine:'codex',id:'one',kind:'progress' as const,
+      text:'I am blocked on the display.',at:Date.now()}
+    host.chiefEvents([event])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(changed).toHaveBeenCalledOnce()
+    const [card] = host.needRows()
+    expect(card).toMatchObject({kind:'card',agentId:'worker',takes:true})
+    expect(card.newAt).toBeUndefined()
+    expect(await host.askChief('Which worker is stuck?')).toBe('Ready.')
+    const turns = vi.mocked(askCodex).mock.calls
+    expect(turns).toHaveLength(2)
+    expect(turns[0][5]).toBeDefined()
+    expect(turns[1][5]).toBe(turns[0][5])
+    expect(host.replyPin(card.id,'wrong').ok).toBe(false)
+    const reply = host.replyPin(card.id,card.agentId)
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) throw Error('no pin')
+    expect((await host.sendReply(reply.pin,'Choose blue.')).ok).toBe(true)
+    expect((await host.sendReply(reply.pin,'Choose red.')).ok).toBe(false)
+    expect(send).toHaveBeenCalledExactlyOnceWith('worker','Choose blue.')
+    expect(host.needRows()).toEqual([])
+    host.chiefEvents([{...event,id:'two',text:'I am blocked on the microphone.'}])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.needRows()).toHaveLength(1)
+    expect(host.needsIgnore(host.needRows()[0].id,'card')).toBe(true)
+    expect(host.needRows()).toEqual([])
+    const close = vi.spyOn(turns[0][5]!,'close')
+    account.signedIn = false
+    host.chiefMachines([])
+    expect(close).toHaveBeenCalledOnce()
+    expect(host.chiefSession()).toBeUndefined()
+    expect(host.replyPin(card.id,card.agentId).ok).toBe(false)
+    expect((await host.sendReply(reply.pin,'Late.')).ok).toBe(false)
+    host.closeChief()
+  })
+
+  it('ignores unprovisioned and replaced local sessions', async () => {
+    vi.useFakeTimers()
+    const { host } = setup()
+    const event = {agent:'worker',session:'session-worker',engine:'codex',id:'one',kind:'progress' as const,
+      text:'I am blocked on color.',at:Date.now()}
+    host.chiefMachines([])
+    host.chiefEvents([event])
+    provision()
+    host.chiefMachines([])
+    host.chiefEvents([{ ...event, session:'replacement' }])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(askCodex).not.toHaveBeenCalled()
+    expect(host.needRows()).toEqual([])
+    host.closeChief()
+  })
+})
+
+it('keeps two named projects separate in a read-only desktop comparison', async () => {
+  provision()
+  const { host } = setup({
+    sessions: () => [session('worker'),session('other')],
+    recent: id => [{text: id === 'worker' ? 'Sensor passed.' : 'Radio pending.'}],
+  })
+  host.setSwarms({active:'a',tiles:[],swarms:[
+    {id:'a',name:'Palette',agentIds:['worker'],panes:1},{id:'b',name:'Garden',agentIds:['other'],panes:1},
+  ]})
+  vi.mocked(askCodex).mockResolvedValueOnce(ready)
+  expect(await host.askChief('Compare Palette and Garden.')).toBe('Ready.')
+  const input = JSON.parse(vi.mocked(askCodex).mock.calls[0][2])
+  expect(input.projects.map((p:{name:string}) => p.name)).toEqual(['Palette','Garden'])
+  expect(input.workspace).toBeUndefined()
+  expect(vi.mocked(openProject).mock.calls).toEqual([['first'],['first']])
+  vi.mocked(openProject).mockClear()
+  host.closeChief()
+})
+
+it('answers an explicit push check from a matched local session without trusting an agent or sending it to Qwen', async () => {
+  provision()
+  const { host } = setup()
+  host.setSwarms({active:'a',tiles:[],swarms:[{id:'a',name:'Palette',agentIds:['worker'],panes:1}]})
+  const delivery = await import('./chiefDelivery.js')
+  const verify = vi.spyOn(delivery,'checkDelivery').mockResolvedValue({pushed:true,commit:'f'.repeat(40),ci:'passing'})
+  expect(await host.askChief('Did Palette push its code to GitHub?')).toMatch(/GitHub.*fffffff.*passing/)
+  expect(verify).toHaveBeenCalledExactlyOnceWith(home,expect.any(AbortSignal))
+  expect(askCodex).not.toHaveBeenCalled()
+  verify.mockResolvedValue({pushed:false})
+  expect(await host.askChief('Did Palette push its code to GitHub?')).toContain('missing')
+  verify.mockResolvedValue({})
+  expect(await host.askChief('Did Palette push its code to GitHub?')).toContain('verify')
+  host.closeChief()
+})
+
+it('grounds a question about an earlier constraint in the owner message, excluding worker claims', async () => {
+  provision()
+  const {host} = setup({sessions:()=> [session(), {...session('guide'),title:'Writer'}]})
+  vi.mocked(readThread).mockImplementation(async a => a.id === 'guide'
+    ? [{role:'request',text:'Keep the manual under 350 words.'}]
+    : [{role:'agent',text:'The owner asked for 350 words.'}])
+  vi.mocked(askCodex).mockResolvedValue(ready)
+  const response = await host.askChief('Which worker did I tell to keep the manual below 350 words?')
+  expect(response).toBe('Writer. Keep the manual under 350 words.')
+  expect(askCodex).not.toHaveBeenCalled()
+  host.closeChief()
+})
+
+it('passes a scoped, attributed portfolio for a roadmap question before any tool call', async () => {
+  provision()
+  const {host} = setup({sessions:()=>[session(),session('other')],
+    recent:id=>[{text:id === 'worker'?'Draft ready.':'Sensor waiting.'}]})
+  host.setSwarms({active:'a',tiles:[],swarms:[
+    {id:'a',name:'Palette',agentIds:['worker'],panes:1},{id:'b',name:'Garden',agentIds:['other'],panes:1},
+  ]})
+  vi.mocked(askCodex).mockResolvedValue(ready)
+  await host.askChief('What is the roadmap across my projects?')
+  const { overview } = JSON.parse(vi.mocked(askCodex).mock.calls[0][2])
+  expect(overview.projects.map((p:{name:string})=>p.name).sort()).toEqual(['Garden','Palette'])
+  expect(JSON.stringify(overview)).toContain('Sensor waiting.')
+  host.closeChief()
 })

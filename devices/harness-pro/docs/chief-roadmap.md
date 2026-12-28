@@ -10,8 +10,8 @@ Agents on Mac 1, Mac 2 and other computers
                  | live events
                  v
          Harness on Mac 1
-     Groups related updates
-     Urgent ones go straight through
+     Batch only new work by session
+     Urgent updates go straight through
                  |
                  v
   1. MANAGE
@@ -40,12 +40,12 @@ Agents on Mac 1, Mac 2 and other computers
         Back to the same Chief
 ```
 
-- **Manage.** Every connected computer streams changes through Harness. Mac 1 adds each related batch to the same running Codex session. Qwen4 identifies who needs help, why and which actions could unblock them. It sees ordinary progress as well as failures, questions and usage limits.
+- **Manage.** Every connected computer streams changes through Harness. Mac 1 adds only changed information to the same running Codex session. Ordinary updates go together at turn end or after 30 seconds, whichever comes first. If nothing changes, nothing is sent. Qwen4 identifies who needs help, why and which actions could unblock them. It sees ordinary progress as well as failures, questions and usage limits.
 - **Decide.** Your policy chooses among those actions. Harness checks the current recipient, evidence and permissions. Your corrections teach the policy. Only you can grant more authority.
 - **Follow through.** While you sleep, decisions wait quietly. A new event can resolve one before you wake. Chief checks the outcome of any action and removes obsolete cards.
 - **Remember.** Codex keeps the Chief conversation. Harness already keeps each agent's history. Chief can look up missing context when it joins late or detects a gap. There is no separate Chief memory database.
 
-**Why the design changed.** One manager needs continuity across updates. Starting another Codex thread for each batch loses that context. Copying every session into a second database duplicates histories Harness can already search. Mac 1 can resume the Chief thread after a restart and check what changed. The Pro depends on its USB connection to Mac 1. No other computer takes over.
+**Why the design changed.** One manager needs continuity across updates. Starting another Codex thread for each batch loses that context. Copying every session into a second database duplicates histories Harness can already search. The target is for Mac 1 to resume the thread after a restart. Today it can check the original sources again when needed. The Pro depends on its USB connection to Mac 1. No other computer takes over.
 
 A scheduled check and a delivery receipt have narrow jobs. If a promised build has no update at 9, Harness wakes Chief to check. If a worker received a message, Chief knows to wait for a result. Only verifying the build on GitHub closes the assignment. Neither mechanism drives the ordinary stream.
 
@@ -62,7 +62,7 @@ Leave Talk closed. A worker gets stuck during a turn. Chief must detect it from 
 
 **Example.** One worker plans to use the only prototype from 2 to 4. Another schedules a demo with it at 3. Both report that they are on track. Chief sends both updates with the inventory record. Qwen4 identifies the conflict and proposes moving the test, moving the demo or asking for a choice. An owner who protects demos may choose to move the test. Another may prioritize qualification. Chief sends a change only with the appropriate authorization, then checks both workers accepted the schedule.
 
-**Where the build stands.** Harness can forward a worker’s latest paragraph, Chief can answer questions and the Pro can announce pending decisions. The current paragraph handler stores a short update. It does not run the help check below. Finding 1,000 sessions did not test supervision. This feature remains open.
+**How the trigger works in this branch.** One useful change starts a 30-second deadline for that worker. Later fragments do not extend it. A turn ending with pending work, an explicit blocker, a question, a failure or a change of instruction brings the review forward. A heartbeat, replay, empty turn or already-reviewed update cannot start a model call. A second actual attempt has its own identity. The window only limits how long ordinary work waits before it can be reviewed. It does not bound inference time.
 
 ## What you can ask Chief to do
 
@@ -84,7 +84,9 @@ Each computer runs Harness under its own owner’s login. One designated compute
 
 **Already in the code.** For a Harness session, the engine adapter turns the agent’s activity into [typed events](../../../cli/src/engines/kit/events.ts#L10). The [turn handler](../../../cli/src/core/turns/recaps.ts#L118) passes batches with session identity and a replay flag to the [recaps service](../../../cli/src/services/recaps.ts#L126). The service calls `mirror.ingest`. The [display path](../../../cli/src/lib/commander.ts#L407) can suppress intermediate updates when a device is not watching. The [watch command](../../../cli/src/core/toolWatches.ts#L1) reports state changes, omitting the words of a conversation.
 
-**To build.** At the recaps service’s existing `lifecycle` handler, before display filtering, pass a copy of selected fields to a bounded local queue. The handler returns immediately. No network, database write or model call can hold up the agent. Keep Chief’s rules and records out of the daemon core. A background sender in each machine’s devices component receives these records through a private local connection. The sender uses the existing authenticated, encrypted connection to the owner’s coordinator. The new event type, receiver and acknowledgments still need implementation. The current Pro display protocol alone cannot deliver this feed.
+**Implemented on the branch.** [The recaps process](../../../cli/src/services/recapsProcess.ts) calls [ChiefReporter](../../../cli/src/cable/chiefReporter.ts) before display filtering. It ignores replay and hidden content, joins fragments and sends bounded batches to the local devices listener. Each update names its worker, engine and live session. The [devices service](../../../cli/src/services/devices.ts) checks the binding against the local registry. A paired computer can hold an authenticated [request for changes](../../../cli/src/cable/chiefFeed.ts) over Harness. A response carries up to 32 changes plus the next position. Renewing the subscription with no changes never calls the model. Only an owner computer linked and listed by this machine may subscribe.
+
+[ChiefSupervisor](../../../cli/src/cable/chiefSupervisor.ts) keeps at most 32 recent events per worker and 1,000 workers in RAM. It compares the new entries in up to 16 sessions together. An unchanged worker can supply a relevant time slot or dependency as context, without replaying its history. [Management](../../../cli/src/cable/chiefManager.ts) sends event types, general categories, counts, schedule windows and temporary numbers for shared topics to Qwen4. Names, event text and paths stay off the background model request. Only a supported proposal can trigger an authorized progress check. A failed review can still raise a quiet, locally verified decision. It cannot send a message on its own.
 
 | Input | What the local computer extracts | When Chief sees it |
 | --- | --- | --- |
@@ -131,10 +133,12 @@ A proposed record for a fictional failed check follows. The source computer assi
 
 ### 3. Group the work and send it to Qwen4
 
-There are two distinct steps. The first assembles fragments of a single worker’s reply. The second connects work across sessions so Qwen4 can reason about the team.
+**Owner clarification, 29 December 2026.** Workers often go longer than five seconds without meaningful progress. Do not send on a fixed schedule. The first useful change starts a single 30-second wait. End it earlier when the worker finishes or an urgent event arrives. No new work means no batch. This wait is separate from the short, local step that joins text fragments.
+
+For example, ten workers produce 100 updates. Harness discards duplicate deliveries, joins fragments, then places each worker's new information under its own session in one batch if it fits. The batch can contain unrelated work. Codex and Qwen4 can see links across the sections. If there is more than fits, preserve the rest for the next turn. While Qwen4 is busy, keep new changes for the following turn. A second real test attempt has its own ID even when its result is identical.
 
 1. Keep a separate position for each session’s last saved event and last reviewed event. Every new visible instruction, progress report, attempted action, result and handoff is eligible for review. An unassigned worker gets a review even if it belongs to no project or tab.
-2. Group the new observations by the work they concern. Use project membership, explicit assignments, handoffs, shared builds, resources and dependencies. Link across projects where the evidence supports it. Keep the author, machine, time and evidence reference on every item. Identical titles alone cannot join sessions.
+2. Group changes by the computer, agent and session that produced them. Preserve individual attribution. Qwen4 can compare the sections to identify related work. Use project membership, explicit assignments, handoffs, shared builds, resources and dependencies. Link across projects where the evidence supports it. Keep the author, machine, time and evidence reference on every item. Identical titles alone cannot join sessions.
 3. Use the goal, owner constraints, relevant earlier decisions, outcomes and open commitments in the running Codex thread. Include relevant facts from workers that have gone quiet. Give Qwen4 an overview of concurrent work and let it request original evidence through Codex if a relationship is unclear. It can discover a connection the initial grouping missed.
 4. Bound each request. If the group is too large, split it into smaller reviews and compare their findings against shared commitments before acting. Preserve uncovered changes for the next review. Never treat a failed or incomplete review as “all clear”.
 5. Qwen4 describes the situation and offers relevant options. The personal policy chooses whether to wait, investigate, help, coordinate or involve the owner. Chief records the alternatives, evidence, choice and next check. An outcome or a correction becomes input to the next review.
@@ -142,12 +146,12 @@ There are two distinct steps. The first assembles fragments of a single worker�
 | Trigger | Proposed response |
 | --- | --- |
 | Question, explicit blocker, failure, changed instruction or conflicting result | Save the event and queue review immediately. Let the existing open-question path work even if inference is down. |
-| Ordinary progress, including apparent successes | Collect new observations for five seconds. Send related changes together with their project context. No worker needs to ask for help or fail first. |
-| No meaningful progress for five minutes | Check whether the worker is running a long operation, waiting on an identified dependency, idle by design, disconnected or genuinely repeating work. Quiet alone cannot justify intervention. |
-| Promised check time or deadline | Read the current evidence even if the worker has sent nothing. Check follow-up permission and whether a reminder was already delivered. |
+| Ordinary progress, including apparent successes | Send once at turn end or 30 seconds after the first new update. Do not restart the clock on each fragment. No worker needs to ask for help or fail first. |
+| A quiet session | No model call just for silence. Check an explicit commitment when due. Wait for a change otherwise. |
+| Promised check time or deadline | Harness checks the source. New evidence or a newly overdue promise is meaningful. Suppress an unchanged repeat. Check follow-up permission and the last receipt. |
 | Heartbeat, duplicate event, replay of old history | Update liveness or rebuild the local record. Do not send a new message, alert or model request solely for that event. |
 
-These are proposed trigger intervals. Measure event arrival, time waiting for the model, decision time and delivery separately. A 750 ms text window does not promise a decision in 750 ms.
+Measure event arrival, time waiting for the model, decision time and delivery separately. The local 750 ms window joins fragments. It does not trigger a review by itself.
 
 ### 4. Decide what help is useful
 
@@ -202,11 +206,11 @@ The detailed agreement follows. The first demonstration above takes priority ove
 
 | What you should be able to do | Evidence so far | Still to prove |
 | --- | --- | --- |
-| Talk to Chief | The paired Pro runs firmware `0.1.63-chief20` and the Mac runs host `0.7.99-dev.chief27`. Voice, replies, Good Night and ranking use the original screens. | The same ongoing Codex thread for live management and owner questions. The deployed host still starts a fresh thread per request. |
-| Ask about any session | Harness already searches per-computer SQLite indexes. Chief can read recent context in memory. In a simulation, discovery reached 1,000 sessions on 11 computers. | A live stream from each supported app, a single resumed thread after restart and targeted recovery of any gaps. |
-| Understand an entire project | Tab membership, shared names, activity, decisions, reports and delivered messages provide evidence. | Dependencies, reversals and conflicts across projects without requiring a designated PM. |
-| Delegate an outcome | Chief can preview and send a confirmed message, follow up with a named worker and track selected results. | A persistent assignment, checkpoints, evidence of delivery, independent verification and escalation through restarts. |
-| Learn my judgment | Explicit preferences, corrections and category permissions work. The private GPU worker trained and scored a fictional dataset. | Real personal training, predicting multiple choices before the owner answers, learning from later outcomes and measuring progress separately by category. |
+| Talk to Chief | A single isolated Codex process and thread handles management and questions until closed. The previous installed host was `0.7.99-dev.chief27`. | Codex requires ephemeral mode for isolated tools. Resuming the exact thread after a process restart is still open. |
+| Watch my agents | Local recaps and linked computers can supply new events. An unanswered choice can appear in Decisions without Talk. | Each computer needs the updated service. Some outside apps offer status or history only. A roster entry alone proves neither live supervision nor complete coverage. |
+| Understand a project | Read opening requests and recent turns through Harness. Compare up to four named projects, including shared workers. | Recheck gaps in the live stream and verify more cross-project dependencies. |
+| Delegate an outcome | Pin a reply to its recipient, ask for progress under an explicit grant and check GitHub against the exact commit of a local worker. | Continuous verification, deadlines and follow-through across restarts. |
+| Learn my judgment | Freeze predictions before feedback. The isolated role-play profile trained on a GPU and beat its baseline on held-out comparisons. | The real owner needs their own corrections. No role-play answer, skip or silence trains that profile. |
 
 A passing fixture proves that particular case. A Git commit, a push, a deployed build and a result on a real device are four separate claims. The first demonstration above has not passed.
 
@@ -407,6 +411,7 @@ Rank the full queue before clipping it for display. First consider work that onl
 | Slow model | A fresh result arrives while review is running. Ignore the outdated response. Deliver urgent open questions by the existing local path. |
 | Reconnect and restart | Drop an acknowledgment after delivery. Replay the event and restart the coordinator. Preserve the confirmed outcome and resume only the outstanding check. |
 | Activity during Good Night | Observe active sessions while permitted, send no audible alert, then explain the overnight decisions, verified interventions and gaps. |
+| Unchanged work | Run ten idle minutes, replay the last page and repeat the last status. Expect zero additional model calls. Then report two distinct failed attempts with identical counts. Chief must retain both. |
 | 100 simultaneous workers | Compare the known input events to the reviewed evidence and decisions. Report missing events, time to detection, false interruptions, wrong deliveries, stale actions and queue delay. Discovery counts alone cannot pass. |
 
 ## How we keep the agreement

@@ -12,7 +12,9 @@ import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 
 import { askCodex } from './chiefCodex.js'
-vi.mock('./chiefCodex.js', () => ({askCodex:vi.fn()}))
+vi.mock('./chiefCodex.js', async original => ({
+  ...await original<typeof import('./chiefCodex.js')>(), askCodex: vi.fn(),
+}))
 import { heardClip } from './__fixtures__/heardClip.js'
 import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost } from './cableHost.js'

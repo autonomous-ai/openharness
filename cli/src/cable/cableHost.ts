@@ -33,6 +33,12 @@ import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
+import { askCodex, ChiefCodex } from './chiefCodex.js'
+import { checkDelivery } from './chiefDelivery.js'
+import { ChiefPeers } from './chiefFeed.js'
+import type { ChiefSignal } from './chiefSignal.js'
+import { chiefCard, ChiefSupervisor } from './chiefSupervisor.js'
+import { openProject } from './chiefThreads.js'
 import { askChiefQuestion, chiefProvision } from './chief.js'
 import { projectEvidence } from './chiefProjects.js'
 import { ChiefLearning, rewardWorker } from './chiefLearning.js'
@@ -182,6 +188,7 @@ export interface CableHostWiring {
    *  `needs` is given none, as it shows each in a row of its own. */
   noticeRows?: () => UnreadNotification[]
   /** The Needs you rows of the dials that say `needs`, oldest first. */
+  chiefChanged?: () => void
   needRows?: (scope?: 'walk') => NeedRow[]
   /** Which Harness pane request rang on which dial (dial-rang.json, CableHost.rang). */
   rang?: DialRang
@@ -354,19 +361,80 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
-  private personal?: { owner: string; policy: ChiefPolicy; training: boolean }
+  private personal?: {
+    owner: string; policy: ChiefPolicy; training: boolean; thread: ChiefCodex
+    supervisor: ChiefSupervisor; peers: ChiefPeers
+  }
+  chiefSession() { return this.personal?.thread }
+  closeChief() {
+    this.readingChief?.abort()
+    this.personal?.peers.close()
+    this.personal?.supervisor.close()
+    this.personal?.thread.close()
+    this.personal?.policy.close()
+    this.personal = undefined
+  }
+
+  chiefMachines(ids: string[]) {
+    this.chiefPolicy()
+    const active = this.personal
+    if (!active) return
+    const remote = ids.filter(id => id !== active.owner)
+    active.supervisor.retain(new Set([active.owner, ...remote]))
+    active.peers.sync(remote)
+  }
+
+  chiefEvents(events: ChiefSignal[]) {
+    const active = this.personal
+    active?.supervisor.receive(active.owner, events)
+  }
+
+  private watchChief(owner: string) {
+    const thread = new ChiefCodex()
+    const policy = new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner))
+    const log = (line: string) => this.wiring.log(line)
+    const current = () => this.personal?.thread === thread && this.wiring.machineId() === owner && !!this.wiring.signedIn?.()
+    const supervisor = new ChiefSupervisor({
+      policy, current, log,
+      ask: async (system, data, signal) => {
+        const provision = chiefProvision()
+        if (!provision || !current()) throw Error('Chief unavailable')
+        return askCodex(provision.key, system, data, signal, undefined, thread)
+      },
+      roster: () => this.playerLibrary('chief'),
+      bound: (a, session) => a.machineId === owner
+        ? this.wiring.sessions().some(s => s.active && s.agentId === a.id && s.sessionId === session && s.engine === a.engine)
+        : this.machineOf(a.id) === a.machineId,
+      verify: async (a, session, signal) => {
+        if (a.machineId === owner) return true
+        const client = await openProject(a.machineId, AbortSignal.any([signal,AbortSignal.timeout(4000)]))
+        try {
+          if (client.machineId !== a.machineId) return false
+          const reply = await client.request('sessions_list', {agentId:a.id}, 2500)
+          if (reply.error || !Array.isArray(reply.sessions) || reply.sessions.length !== 1) return false
+          const source = reply.sessions[0]
+          return source?.id === session && (source.engine === undefined || source.engine === a.engine) &&
+            (source.agentId === undefined || source.agentId === a.id) && source.active !== false
+        } finally { client.close() }
+      },
+      related: a => this.listSwarms().swarms.filter(tab => tab.agentIds?.includes(a.id)).map(tab => tab.id),
+      existing: () => this.wiring.needRows?.('walk') ?? [],
+      changed: () => this.wiring.chiefChanged?.(),
+      send: async (a, words) => this.sendTurn(a.id, words),
+    })
+    const peers = new ChiefPeers((machine, events) => supervisor.receive(machine, events), log)
+    return { owner, thread, policy, supervisor, peers, training:false }
+  }
+
   private readingChief?: AbortController
   readonly chiefPolicy = () => this.openChief(chiefProvision())
   private openChief(provision: ReturnType<typeof chiefProvision>) {
     const owner = this.wiring.signedIn?.() && this.wiring.machineId()
     if (!owner || !provision || this.personal?.owner !== owner) {
-      this.readingChief?.abort()
-      this.personal?.policy.close()
-      this.personal = undefined
+      this.closeChief()
     }
     if (!owner || !provision) return
-    this.personal ??= { owner, training: false,
-      policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner)) }
+    this.personal ??= this.watchChief(owner)
     const training = provision.training === true
     if (this.personal.training !== training) {
       const worker = training ? rewardWorker() : undefined
@@ -382,6 +450,19 @@ export class DaemonCableHost implements CableHost {
     }
     return this.personal.policy
   }
+  readonly chiefDelivery = async (agent: PlayerSession, signal: AbortSignal) => {
+    const find = () => {
+      if (!this.wiring.signedIn?.() || agent.machineId !== this.wiring.machineId() || signal.aborted) return
+      const matches = this.wiring.sessions().filter(s => s.active && s.agentId === agent.id && s.engine === agent.engine)
+      if (matches.length === 1) return matches[0]
+    }
+    const before = find()
+    if (!before?.sessionId || !before.cwd) return {}
+    const { sessionId, cwd } = before
+    const result = await checkDelivery(cwd, signal)
+    const after = find()
+    return after?.sessionId === sessionId && after.cwd === cwd ? result : {}
+  }
   readonly askChief = async (text: string) => {
     const provision = chiefProvision()
     const policy = this.openChief(provision)
@@ -396,10 +477,10 @@ export class DaemonCableHost implements CableHost {
       const agents = await Promise.race([this.playerLibrary('chief'), expired])
       if (!agents || !current()) return
       const turn = askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
-        read: projectEvidence, appSession: this.chiefAppSession, machines: () => this.listMachines(), selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
+        read: projectEvidence, delivery: this.chiefDelivery, appSession: this.chiefAppSession, machines: () => this.listMachines(), selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
         update: async id => (await this.activitySnapshot(id))?.action,
         reports: id => this.recentSummaries(id),
-      }, this.needRows('walk').slice(0, 1000), signal, current)
+      }, this.needRows('walk').slice(0, 1000), signal, current, this.chiefSession())
       const answer = await Promise.race([turn, expired])
       if (current()) return answer
     } finally {
@@ -1183,10 +1264,13 @@ export class DaemonCableHost implements CableHost {
   }
 
   needRows(scope?: 'walk'): NeedRow[] {
-    return this.wiring.needRows?.(scope) ?? []
+    const rows = this.wiring.needRows?.(scope) ?? []
+    const extra = this.personal?.supervisor.rows()
+    return extra?.length ? [...rows, ...extra] : rows
   }
 
   needsIgnore(id: string, kind: NeedRow['kind']): boolean {
+    if (chiefCard(id)) return this.personal?.supervisor.ignore(id) ?? false
     return this.wiring.needsIgnore?.(id, kind) ?? false
   }
 
@@ -1709,12 +1793,17 @@ export class DaemonCableHost implements CableHost {
   }
 
   replyPin(id: string, agentId: string): { ok: true; pin: ReplyPin; name: string } | { ok: false; message: string } {
+    if (chiefCard(id)) {
+      const pin = this.personal?.supervisor.pin(id, agentId)
+      return pin ? { ok:true, pin, name:this.describe(agentId)?.name ?? '' } : { ok:false, message:'Answered elsewhere.' }
+    }
     const answer = this.wiring.replyPin?.(id, agentId)
     if (answer?.ok) return { ok: true, pin: answer.pin, name: this.describe(agentId)?.name ?? '' }
     return { ok: false, message: answer?.why === 'sending' ? 'Still sending.' : 'Answered elsewhere.' }
   }
 
   sendReply(pin: ReplyPin, words: string, tell?: DeviceTell): Promise<SendOutcome> {
+    if (chiefCard(pin.id)) return this.personal?.supervisor.answer(pin, words) ?? Promise.resolve({ok:false})
     return this.wiring.sendReply?.(pin, words, tell) ?? Promise.resolve({ ok: false })
   }
 

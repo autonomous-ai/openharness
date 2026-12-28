@@ -1286,14 +1286,15 @@ describe('Chief', () => {
     set([...agents.slice(0, 90), lead])
     tabs.push({ id: 'p', name: 'Palette', agentIds: agents.slice(0,91).map(a => a.id) },
       { id: 'q', name: 'Garden', agentIds: [agents[1].id] })
-    reports.mockImplementation(async id => id === lead.id ? ['Palette QA'] : ['Greenhouse'])
+    reports.mockImplementation(async id => id === lead.id ? ['Palette QA'] : id === agents[1].id ? ['Garden greenhouse ready. Palette blocked.'] : ['Greenhouse'])
     await chief.ask('How is Palette doing?')
     expect(reports.mock.calls[0]?.[0]).toBe(lead.id)
     expect(reports.mock.calls.length).toBe(91)
     chief.listen()
     await chief.ask('And Garden?')
     expect(language.ask.mock.calls.at(-1)![0]).not.toContain('Palette QA')
-    expect(language.ask.mock.calls.at(-1)![0]).toContain('Greenhouse')
+    expect(language.ask.mock.calls.at(-1)![0]).toContain('Garden greenhouse ready.')
+    expect(language.ask.mock.calls.at(-1)![0]).not.toContain('Palette blocked.')
     chief.close()
   })
   it('ranks the last people prompted, even when an older one has more sends', () => {
@@ -2921,4 +2922,20 @@ describe('Chief', () => {
     expect(f.mock.calls[1][1].redirect).toBe('error')
     await expect(relay.speak('c', signal)).rejects.toThrow('relay 403')
   })
+})
+
+it('compares two named projects from Talk without mixing a third project or sending a reply', async () => {
+  const { chief, set, tabs, reports, language, send } = harness()
+  set(agents.slice(0,3))
+  const names = ['Palette','Garden','Orchard']
+  tabs.push(...names.map((name, i) => ({id:'p'+i,name,agentIds:[agents[i].id]})))
+  reports.mockImplementation(async id => [id === agents[0].id ? 'Pigment verified' : id === agents[1].id ? 'Seed tray fixed' : 'Trees planted'])
+  await chief.ask('Compare Palette and Garden. Which is blocked?')
+  const request = JSON.parse(language.ask.mock.calls.at(-1)![0])
+  expect(request.projects.map((p:{name:string}) => p.name)).toEqual(names.slice(0,2))
+  expect(JSON.stringify(request)).toContain('Pigment verified')
+  expect(JSON.stringify(request)).toContain('Seed tray fixed')
+  expect(JSON.stringify(request)).not.toContain('Trees planted')
+  expect(send).not.toHaveBeenCalled()
+  chief.close()
 })

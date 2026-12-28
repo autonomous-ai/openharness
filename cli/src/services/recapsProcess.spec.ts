@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CoreApi, TurnLifecycle } from '../core/api.js'
+import { tellDevices } from '../devices/listenerClient.js'
 import { DONE_QUIET_MS } from '../lib/agentNotifications.js'
 import type { LiveEvent } from '../lib/normalize.js'
 import { directorySyncSupported } from '../lib/secureState.js'
@@ -12,6 +13,7 @@ import { recapsCoreApi, runRecapsService } from './recapsProcess.js'
 
 // The real default reaches a real socket and this process's own channel: never in a test.
 vi.mock('./process.js', () => ({ runServiceProcess: vi.fn(() => ({ stop: vi.fn() })) }))
+vi.mock('../devices/listenerClient.js', () => ({ tellDevices: vi.fn(async () => true) }))
 // What the recaps' files went through, in order: each flush, a file or a folder (lib/secureState.ts writes through node:fs).
 const disk = vi.hoisted(() => ({ said: [] as string[] }))
 vi.mock('node:fs', async (original) => {
@@ -64,6 +66,43 @@ describe('the recaps in their own process', () => {
     const { options } = setup()
     expect(options).toMatchObject({ name: 'recaps', socketPath: '/data/daemon-1.sock', machineId: 'm', token: 't' })
     expect(Object.keys(options.requests)).toEqual(['liveCards'])
+  })
+
+  it('reports live work to this machine with no display, even if the listener fails, and releases it on disconnect and stop', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.useFakeTimers()
+    const { options, handle, dataDir } = setup()
+    const core = connection()
+    options.onConnected!(core.core)
+    const live = (events: LiveEvent[], replay = false) => options.onEvent!({
+      kind: 'lifecycle', event: { kind: 'events', session: { ...s1, engine: 'codex' }, events, replay },
+      watchers: { active: false, device: false },
+    })
+    const delta = { type: 'text_delta', payload: { content: 'Work underway' } } as const
+    live([started, delta, ended], true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(tellDevices).not.toHaveBeenCalled()
+    vi.mocked(tellDevices).mockRejectedValueOnce(Error('listener unavailable'))
+    live([started, delta])
+    expect(core.said('recaps').at(-1)).toMatchObject({ recaps: { busy: true } })
+    await vi.advanceTimersByTimeAsync(20)
+    expect(tellDevices).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(tellDevices).mock.calls[0].slice(0, 2)).toEqual([dataDir, {
+      type: 'chiefSignal', events: [expect.objectContaining({ kind: 'request', agent: 'a1', session: 's1', text: 'what is the fix?' })],
+    }])
+    options.onDisconnected!()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(tellDevices).toHaveBeenCalledTimes(1)
+    options.onConnected!(connection().core)
+    live([delta, ended])
+    await vi.advanceTimersByTimeAsync(20)
+    expect(vi.mocked(tellDevices).mock.calls[1][1].events).toMatchObject([
+      { kind: 'progress', text: 'Work underway' }, { kind: 'end' },
+    ])
+    live([delta])
+    await handle.stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(tellDevices).toHaveBeenCalledTimes(2)
   })
 
   // Its saves are renamed whole, never flushed (a cache write, lib/secureState.ts). The one as the process stops cleanly

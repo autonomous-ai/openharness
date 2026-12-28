@@ -15,6 +15,7 @@
  */
 import type { CoreApi, TurnCardFrame, TurnLifecycle, TurnSummaryFrame, RecapWatchers } from '../core/api.js'
 import type { LastTurnText } from '../lib/normalize.js'
+import { ChiefReporter } from '../cable/chiefReporter.js'
 import { processCoreApi } from './processCoreApi.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcess } from './process.js'
 import { createRecaps } from './recaps.js'
@@ -55,6 +56,7 @@ const isLifecycle = (payload: Record<string, unknown>): payload is { event: Turn
   && !!payload.watchers && typeof payload.watchers === 'object'
 
 export function runRecapsService(options: RecapsServiceOptions): ServiceProcess {
+  const chief = new ChiefReporter(options.dataDir)
   let core: CoreConnection | null = null
   /** What the current connection was last told of each session: whether its card was busy, and which of
    *  its stored recaps' revisions. A change is said once; a new connection is told everything. */
@@ -90,16 +92,18 @@ export function runRecapsService(options: RecapsServiceOptions): ServiceProcess 
     // itself asks one thing, when a dial attaches: the cards of every turn still at work.
     requests: { liveCards: async () => ({ cards: await recaps.port.liveCards() }) },
     onEvent: (payload) => {
-      if (payload.kind === 'lifecycle' && isLifecycle(payload)) recaps.port.lifecycle(payload.event, payload.watchers)
+      if (payload.kind !== 'lifecycle' || !isLifecycle(payload)) return
+      try { chief.lifecycle(payload.event) }
+      finally { recaps.port.lifecycle(payload.event, payload.watchers) }
     },
     onConnected: (connection) => {
       core = connection
       told.clear()
       for (const sessionId of recaps.mirror.sessions()) tell(sessionId)
     },
-    onDisconnected: () => { core = null },
+    onDisconnected: () => { core = null; chief.clear() },
   })
   // A stop, an update and a handover all stop this process through its host (services/process.ts `hostServices`):
   // the recaps' saves are not flushed, so the last one is, before the process goes.
-  return { stop: () => { recaps.mirror.saveBeforeStop(); return link.stop() } }
+  return { stop: () => { chief.clear(); recaps.mirror.saveBeforeStop(); return link.stop() } }
 }
