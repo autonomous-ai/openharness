@@ -381,7 +381,8 @@ class _NextPreviewState extends State<NextPreview> {
         Material(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(90, 4, 16, 4),
-            child: Row(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 const Text('Review, made-up accounts'),
                 TextButton(
