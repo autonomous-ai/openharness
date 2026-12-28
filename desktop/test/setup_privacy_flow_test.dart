@@ -227,7 +227,8 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SettingsScreen), findsOneWidget);
         expect(find.text('Share product usage data'), findsOneWidget);
-        expect(find.text(usageSwitchLine), findsOneWidget);
+        expect(find.text(usageSignedOutSwitchLine), findsOneWidget);
+        expect(find.text(usageSwitchLine), findsNothing);
         expect(find.text('Privacy'), findsNothing);
         await _readWhatIsShared(
           tester,
@@ -396,6 +397,15 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        // Only a signed-in person's counts can be kept with an account.
+        expect(
+          find.text(signedIn ? usageSwitchLine : usageSignedOutSwitchLine),
+          findsOneWidget,
+        );
+        expect(
+          find.text(signedIn ? usageSignedOutSwitchLine : usageSwitchLine),
+          findsNothing,
+        );
         final toggle = find.byKey(const ValueKey('product-usage-sharing'));
         await tester.ensureVisible(find.text('See what’s shared'));
         await tester.pumpAndSettle();

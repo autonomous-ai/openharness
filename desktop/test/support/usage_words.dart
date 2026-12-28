@@ -1,7 +1,12 @@
 /// The words about usage sharing that Tim and the web show, held to in every test that reads them.
 library;
 
-/// Under the switch.
+/// Under the switch before sign-in: no count is kept with an account yet.
+const usageSignedOutSwitchLine =
+    'Help improve Harness by sharing usage counts and duration statistics. '
+    'Your prompts, code, files, and conversations are never included.';
+
+/// Under the switch once signed in, and on the web.
 const usageSwitchLine =
     'Help improve Harness by sharing usage counts, kept with your account. '
     'A few people at Autonomous can read them. '
@@ -23,4 +28,4 @@ const usageDailyCounts =
     'For 13 months after a dial’s last day: its ID and model, its first and last day, '
     'and whether you had it before these counts began. '
     'A few people at Autonomous can read them, and each reading is logged. '
-    'Deleted when you turn sharing off.';
+    'Deleted within a day after you turn sharing off.';
