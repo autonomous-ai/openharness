@@ -59,7 +59,6 @@
 .section { min-width: 0; }
 .section + .section { border-left: 1px solid var(--download-border); }
 .sectionHeader { display: flex; align-items: baseline; gap: 2ch; padding: 1lh 2ch; border-bottom: 1px solid var(--download-border); }
-.sectionNumber { color: var(--download-muted); }
 .sectionHeader h2 { font: inherit; font-weight: 600; }
 .sectionBody { padding: 1lh 2ch 2lh; }
 .description { color: var(--download-muted); margin-bottom: 2lh; }

@@ -37,6 +37,6 @@ export function ForkButton({ harness, children = 'Open in Harness', onForkPage =
       countHub('hub_fork');
       window.location.href = desktopForkLink(harness.id, forkRequestId(harness.id)); setOpened(true);
     }}>{children}</button>
-    {opened && <span className={styles.handoffHelp} role="status">Opening Harness… <Link href={`${path}/fork`} onClick={() => countHub('hub_fork_need_app')}>Need the app?</Link></span>}
+    {opened && <span className={styles.handoffHelp} role="status">Opening Tim… <Link href={`${path}/fork`} onClick={() => countHub('hub_fork_need_app')}>Need the app?</Link></span>}
   </span>;
 }

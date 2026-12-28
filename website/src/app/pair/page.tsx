@@ -15,7 +15,7 @@ export default function PairPage() {
         <div className={styles.badge}>
           <Smartphone size={20} strokeWidth={2} />
         </div>
-        <h1 className={styles.title}>Scan this from the Harness app</h1>
+        <h1 className={styles.title}>Scan this from Tim</h1>
         <p className={styles.sub}>
           Open Harness on your iPhone, tap <strong>Yes — scan to connect</strong>, and point it at the code on
           your Mac.
