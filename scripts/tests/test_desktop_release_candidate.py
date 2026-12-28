@@ -82,6 +82,12 @@ def make_receipt():
                 created_at=(NOW - timedelta(seconds=10)).isoformat(), artifacts=entries)
 
 
+def recorded(entries):
+    """Each file's name and sha256 as the jobs hand them on: a dot after each character of a sum."""
+    return ' '.join(f'{candidate.FILES[key]}=' + ''.join(f'{character}.' for character in entry['sha256'])
+                    for key, entry in entries.items())
+
+
 def make_run():
     return dict(id=123, run_attempt=1, head_sha=SHA, path=candidate.WORKFLOW, event='workflow_dispatch',
                 repository=dict(full_name=REPOSITORY), display_title=f'Desktop candidate {VERSION}',
@@ -423,7 +429,8 @@ class CandidateIdentityTests(unittest.TestCase):
                 patch.object(candidate, 'output') as output, contextlib.redirect_stdout(io.StringIO()), \
                 patch.dict(os.environ, GITHUB_STEP_SUMMARY=''):
             self.assertEqual(candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET]), 0)
-        reused = ('reused', 'true') in [call.args for call in output.call_args_list]
+        self.outputs = [call.args for call in output.call_args_list]
+        reused = ('reused', 'true') in self.outputs
         self.assertEqual(promote.called, reused)
         return reused, [call.args for call in read.call_args_list]
 
@@ -448,6 +455,14 @@ class CandidateIdentityTests(unittest.TestCase):
     def test_a_new_installer_is_reused_over_any_live_one(self):
         receipt = make_receipt()
         self.assertTrue(self.reuse(receipt, [(live_manifest(receipt, sha256='4' * 64, built='1.2.50'), 7)])[0])
+
+    # No build job runs for a reused candidate: publish compares the promoted parts with the receipt's sums (#6365).
+    def test_reuse_hands_on_the_sums_its_receipt_names(self):
+        receipt = make_receipt()
+        self.assertTrue(self.reuse(receipt, [(live_manifest(receipt), 7)])[0])
+        self.assertEqual(dict(self.outputs).get('recorded'), recorded(receipt['artifacts']))
+        self.assertFalse(self.reuse(receipt, RuntimeError('HTTPError 403'))[0])
+        self.assertNotIn('recorded', dict(self.outputs))
 
     def test_a_live_manifest_that_cannot_be_read_means_a_fresh_build(self):
         for error in (RuntimeError('HTTPError 403'), ValueError('does not exist'), OSError('no gcloud'),
@@ -628,7 +643,7 @@ class CandidatePromotionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for name in candidate.publisher.PARTS:
                 (Path(folder) / name).write_bytes(objects[f'gs://{BUCKET}/harness/desktop/.ci/456-1/{name}'])
-            entries = candidate.publisher.read_parts(Path(folder), VERSION)
+            entries = candidate.publisher.read_parts(Path(folder), VERSION, recorded(receipt['artifacts']))
         self.assertTrue(all(entry['url'].startswith(f'https://cdn.autonomous.ai/harness/desktop/{VERSION}/') for entry in entries.values()))
         self.assertEqual({key: entries[key].get('signature') for key in LINUX}, SIGNATURES)
         # Who built the installer goes with it, and is no other entry's.
@@ -690,12 +705,26 @@ class CandidatePromotionTests(unittest.TestCase):
                 part = {key: dict(receipt['artifacts'][key], url='https://example.com/unverified') for key in keys}
                 (path / name).write_text(json.dumps(part))
             with patch.object(candidate, 'gcloud') as gcloud:
+                sums = recorded(receipt['artifacts'])
                 with self.assertRaisesRegex(ValueError, 'owned object'):
-                    candidate.seal(VERSION, BUCKET, PREFIX, path, identity)
+                    candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity)
+                # A file its job did not record is not sealed (#6365).
+                for line in [sums.replace('Tim-macos.zip=', 'Tim-macos.zip=0.'), sums.split(' ', 1)[1], '']:
+                    with self.subTest(line=line), self.assertRaisesRegex(ValueError, 'recorded|handed on'):
+                        candidate.seal(VERSION, BUCKET, PREFIX, path, line, identity)
                 gcloud.assert_not_called()
                 (path / 'linux-arm64.json').unlink()
                 with self.assertRaisesRegex(ValueError, 'expected 6 platform manifests'):
-                    candidate.seal(VERSION, BUCKET, PREFIX, path, identity)
+                    candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity)
+
+    def test_the_seal_command_takes_the_recorded_sums_from_its_environment(self):
+        identity = dict(repository=REPOSITORY)
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), \
+                patch.object(candidate, 'context', return_value=identity), \
+                patch.object(candidate, 'seal', return_value=dict(artifacts={})) as seal, \
+                patch.dict(os.environ, FILES_SHA256='the line'), contextlib.redirect_stdout(io.StringIO()):
+            candidate.main(['seal', '--version', VERSION, '--bucket', BUCKET, '--prefix', PREFIX, '--parts', 'parts'])
+        seal.assert_called_once_with(VERSION, BUCKET, PREFIX, Path('parts'), 'the line', identity)
 
     def test_sealing_checks_linux_signatures_with_the_key_it_is_given(self):
         receipt = make_receipt()
@@ -716,9 +745,10 @@ class CandidatePromotionTests(unittest.TestCase):
                 (path / name).write_text(json.dumps(part))
             with patch.object(candidate, 'gcloud'), patch.object(candidate, 'describe', side_effect=describe), \
                     patch.object(candidate.verification, 'download', side_effect=download), contextlib.redirect_stdout(io.StringIO()):
-                sealed = candidate.seal(VERSION, BUCKET, PREFIX, path, identity, public_key=SIGNER.public_key)
+                sums = recorded(receipt['artifacts'])
+                sealed = candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity, public_key=SIGNER.public_key)
                 with self.assertRaisesRegex(ValueError, 'failed verification'):
-                    candidate.seal(VERSION, BUCKET, PREFIX, path, identity)
+                    candidate.seal(VERSION, BUCKET, PREFIX, path, sums, identity)
         self.assertEqual({key: sealed['artifacts'][key]['signature'] for key in LINUX}, SIGNATURES)
 
     def test_cleanup_never_selects_production_recent_unknown_or_unpinned_objects(self):
