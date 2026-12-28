@@ -278,7 +278,9 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
   const reads = visible.filter(row => row.agent.status !== 'offline')
   const readsFailed = await gather(until, () => reads.shift(), async row => {
     const { agent } = row
-    if (!row.external) {
+    const app = access?.appSession?.(agent)
+    if (app) ids.add(app)
+    if (!row.external && !app) {
       try {
         const evidence = await (access ? access.read(agent, 'reports', until) : projectEvidence(agent, 'reports', until))
         if (until.aborted) return
@@ -286,8 +288,10 @@ export async function lookupSessions(query: string, agents: PlayerSession[], acc
         row.reports = evidence.reports?.slice(0, 2)
       } catch { partial = true }
       if (until.aborted) return
+    }
+    if (!row.external || app) {
       try {
-        const fresh = await readThread(agent, until, safe)
+        const fresh = await readThread(agent, until, safe, undefined, access?.appSession)
         if (until.aborted) return
         // Preserve the earliest visible request even when a long reply fills the page.
         const request = fresh.find(p => p.role === 'request')

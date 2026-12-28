@@ -9,6 +9,7 @@ import { askCodex } from './chiefCodex.js'
 import { rewardWorker } from './chiefLearning.js'
 import { lookupSessions } from './chiefLookup.js'
 import { openProject, readThread } from './chiefThreads.js'
+import { observedAgentId } from './hosts/observed.js'
 import { HostRegistry } from './hosts/registry.js'
 import type { HostAgent } from './hosts/types.js'
 import type { NeedRow } from './needs.js'
@@ -240,6 +241,82 @@ describe('DaemonCableHost.askChief', () => {
     vi.mocked(askCodex).mockResolvedValue(ready)
   })
 
+  it('counts sessions across apps and names unreachable computers without waking an agent', async () => {
+    const { host, wiring } = setup()
+    attach(host, [app('designer')])
+    vi.spyOn(host, 'listMachines').mockResolvedValue({ source: 'backend', machines: [
+      { id: 'first', name: 'Desk', local: true, state: 'ready' },
+      { id: 'remote', name: 'Studio', local: false, state: 'offline' },
+      { id: 'third', name: 'Tablet', local: false, state: 'needs-link' },
+    ] })
+    expect(await host.askChief('Can you see all of my sessions?')).toBe('I see 2 sessions on 1 computer. 2 computers are unreachable.')
+    expect(askCodex).not.toHaveBeenCalled()
+    expect(lookupSessions).not.toHaveBeenCalled()
+    expect(wiring.sendTurn).not.toHaveBeenCalled()
+  })
+
+  it('does not claim fleet coverage from the local roster or leak a count after sign-out', async () => {
+    const { host, account } = setup()
+    const list = vi.spyOn(host, 'listMachines').mockRejectedValueOnce(Error('private signal'))
+    expect(await host.askChief('How many sessions can you see?')).toBe('I see 1 session on 1 computer. I can’t verify the rest.')
+    list.mockImplementationOnce(async () => {
+      account.signedIn = false
+      return { source: 'backend', machines: [] }
+    })
+    expect(await host.askChief('How many agents do I have?')).toBeUndefined()
+    expect(askCodex).not.toHaveBeenCalled()
+  })
+
+  it('only counts reachable registered sessions, reports the cutoff, and keeps the model out of it', async () => {
+    const { host } = setup()
+    const machine = { id: 'first', name: 'Desk', local: true, state: 'ready' as const }
+    vi.spyOn(host, 'listMachines').mockResolvedValue({ source: 'backend', machines: [machine] })
+    expect(await host.askChief('How many agents do you see?')).toBe('I see 1 session on 1 computer.')
+    const sessions = vi.spyOn(host, 'playerLibrary')
+    const person = { id: 'local', machineId: 'first', engine: 'codex', status: 'working' as const,
+      name: 'Builder', lastActivityAt: null }
+    sessions.mockResolvedValueOnce([person, { ...person, id: 'remote', machineId: 'other' }])
+    expect(await host.askChief('How many sessions?')).toContain('I can’t verify the rest.')
+    vi.mocked(host.listMachines).mockResolvedValue({ source: 'backend', machines: [machine,
+      { ...machine, id: 'other', state: 'offline', local: false }] })
+    sessions.mockResolvedValueOnce([person, { ...person, id: 'remote', machineId: 'other' }])
+    expect(await host.askChief('Do you know about all my sessions?')).toBe('I see 1 session on 1 computer. 1 computer is unreachable.')
+    sessions.mockResolvedValueOnce(Array.from({ length: 1001 }, (_, i) => ({ ...person, id: 's' + i })))
+    expect(await host.askChief('How many sessions are there?')).toContain('first 1,000')
+    expect(askCodex).not.toHaveBeenCalled()
+  })
+
+  it('uses the roster when the machine list stalls', async () => {
+    vi.useFakeTimers()
+    const { host } = setup()
+    vi.spyOn(host, 'listMachines').mockReturnValueOnce(new Promise(() => {}))
+    const answer = host.askChief('How many sessions are you tracking?')
+    await vi.advanceTimersByTimeAsync(600)
+    expect(await answer).toContain('I can’t verify the rest.')
+    expect(askCodex).not.toHaveBeenCalled()
+  })
+
+  it('never calls a missing or offline report a completed project when the model is down', async () => {
+    const { host } = setup()
+    vi.mocked(askCodex).mockRejectedValue(Error('private reply'))
+    expect(await host.askChief('How is Builder doing?')).toContain('couldn’t verify a recent report')
+    vi.spyOn(host, 'playerLibrary').mockResolvedValueOnce([{
+      id: 'worker', name: 'Builder', machineId: 'first', engine: 'codex', status: 'offline', lastActivityAt: null,
+    }])
+    expect(await host.askChief('How is Builder doing?')).toContain('can’t reach that project')
+  })
+
+  it('will not fetch fallback evidence if the model failed because the owner signed out', async () => {
+    const recent = vi.fn(() => [{ recap: 'private answer', text: 'private report' }])
+    const { host, account } = setup({ recent })
+    vi.mocked(askCodex).mockImplementationOnce(async () => {
+      account.signedIn = false
+      throw Error('offline')
+    })
+    await expect(host.askChief('How is Builder doing?').catch(() => undefined)).resolves.toBeUndefined()
+    expect(recent).not.toHaveBeenCalled()
+  })
+
   it('answers from the selected tab, current action, reports and a live app question outside the player', async () => {
     const { host } = setup({
       needRows: scope => scope === 'walk' ? [question('one')] : [],
@@ -394,11 +471,45 @@ describe('DaemonCableHost.askChief', () => {
     expect(await host.askChief('On time')).toBe('Ready.')
   })
 
+  it('keeps a named project usable on model failure without replaying a partial action', async () => {
+    const recent = vi.fn(() => [{ recap: 'Tested the mount.', text: 'A prior report' }])
+    const { host, wiring } = setup({ recent })
+    vi.mocked(askCodex).mockRejectedValueOnce(Error('private relay details'))
+    expect(await host.askChief('How is Builder doing?')).toBe('Last report from Builder. Tested the mount.')
+    expect(recent).toHaveBeenCalledOnce()
+    expect(wiring.sendTurn).not.toHaveBeenCalled()
+  })
+
+  it('reports a waiting question before an older project report on model failure', async () => {
+    const { host, wiring } = setup({ needRows: () => [{ ...question('one'), agentId: 'worker' }] })
+    vi.mocked(askCodex).mockRejectedValueOnce(Error('private failure'))
+    expect(await host.askChief('How is Builder doing?')).toBe('Builder is waiting. Which color?')
+    expect(wiring.sendTurn).not.toHaveBeenCalled()
+  })
+
   it('releases the next question even when the model fails', async () => {
     const { host } = setup()
     vi.mocked(askCodex).mockRejectedValueOnce(Error('Chief Codex failed'))
     await expect(host.askChief('First')).rejects.toThrow('Chief Codex failed')
     expect(await host.askChief('Second')).toBe('Ready.')
+  })
+
+  it('binds only a live device app session belonging to this computer, engine and account', async () => {
+    const { host, account } = setup()
+    const sessionId = 'mock-thread'
+    const id = observedAgentId('claude', sessionId)
+    const active = app(id, { sessionId })
+    attach(host, [active])
+    const worker = (await host.playerLibrary('chief')).find(a => a.id === id)!
+    expect(host.chiefAppSession(worker)).toBe(sessionId)
+    expect(host.chiefAppSession({ ...worker, machineId: 'elsewhere' })).toBeUndefined()
+    expect(host.chiefAppSession({ ...worker, engine: 'codex' })).toBeUndefined()
+    expect(host.chiefAppSession({ ...worker, id: 'missing' })).toBeUndefined()
+    account.signedIn = false
+    expect(host.chiefAppSession(worker)).toBeUndefined()
+    account.signedIn = true
+    active.ended = true
+    expect(host.chiefAppSession(worker)).toBeUndefined()
   })
 
   it('keeps fleet entries first and stops adding app sessions at 1,000', async () => {

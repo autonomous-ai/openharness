@@ -25,6 +25,13 @@ describe('the decision queue', () => {
     expect(focus.questions(rows, label, label, '')).toHaveLength(1000)
   })
 
+  it('groups shared checks on a desk without tabs and leaves a vanished preferred choice alone', () => {
+    const focus = new ChiefFocus()
+    focus.prefer('removed')
+    focus.update([card(1, 'Checkout tests failed.'), card(2, 'Checkout tests failed.')], label, label)
+    expect(focus.current).toMatchObject({ group: 2, agent: 'a1' })
+  })
+
   it('keeps unassigned failures separate and a stated priority ahead of an older model choice', () => {
     const focus = new ChiefFocus(() => [{ id: 'empty' }])
     const rows = [card(1, 'Tests failed'), card(2, 'Tests failed'), card(3, 'Ship checkout?')]

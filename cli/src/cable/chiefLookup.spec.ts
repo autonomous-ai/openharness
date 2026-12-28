@@ -15,7 +15,7 @@ import type { PlayerSession } from './playerLibrary.js'
 const { open } = vi.hoisted(() => ({ open: vi.fn() }))
 vi.mock('./chiefThreads.js', async importOriginal => {
   const original = await importOriginal<typeof import('./chiefThreads.js')>()
-  const readThread: typeof original.readThread = (agent, signal, clean) => original.readThread(agent, signal, clean, open)
+  const readThread: typeof original.readThread = (agent, signal, clean, _open, app) => original.readThread(agent, signal, clean, open, app)
   return { ...original, openProject: open, readThread }
 })
 
@@ -517,6 +517,22 @@ describe('Chief session lookup', () => {
     const out = await lookupSessions('Author', [a, b, c], access, undefined, clean, signal)
     expect(JSON.parse(out)).toMatchObject({ partial: false, sessions: [{ name: 'Author' }] })
     expect(out).not.toMatch(/sentTo|Reviewer|Observer|hidden/)
+  })
+
+  it('uses the bound local app’s indexed turns when its current card contains no goal', async () => {
+    const id = observedAgentId('claude', 'drawing-thread')
+    const app = { ...worker(1, 'Drawings'), id, engine: 'claude' }
+    request.mockImplementation(async (_, op) => op === 'session_tail'
+      ? { sessionId: 'drawing-thread', external: { title: 'Private project', cwd: '/secret' },
+          rows: [{ turn: 9, ask: 'Make a brass frame.', answer: 'Waiting for a sample.', tools: 'private tool call' }] }
+      : { ready: true, hits: [{ sessionId: 'drawing-thread', field: 'name', external: {}, engine: 'claude' }] })
+    const appSession = vi.fn(() => 'drawing-thread')
+    const out = await lookupSessions('Drawings', [app], { ...access, appSession }, undefined, clean, signal)
+    expect(JSON.parse(out).sessions[0].conversation).toEqual([
+      { role: 'agent', text: 'Waiting for a sample.' }, { role: 'request', text: 'Make a brass frame.' },
+    ])
+    expect(out).not.toMatch(/drawing-thread|private tool|secret|Private project/)
+    expect(request.mock.calls.map(([,op]) => op)).toEqual(['session_search', 'session_tail'])
   })
 
   it('uses the last published card when an app title has no searchable thread', async () => {

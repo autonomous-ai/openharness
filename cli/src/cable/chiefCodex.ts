@@ -186,6 +186,9 @@ function exchange(engine: EngineProcess, home: string, cwd: string, system: stri
         } else if (method === 'turn/completed') {
           if (!turnId || params.threadId !== threadId || params.turn.id !== turnId || params.turn.status !== 'completed' ||
               params.turn.error || pending.size || !answer || Buffer.byteLength(answer) > MAX_TEXT_BYTES) return fail()
+          // A final answer may have one Markdown fence. An incomplete fence,
+          // extra prose, two objects or a failed turn still cannot become a reply.
+          answer = answer.replace(/^```(?:json)?\s*\n([\s\S]+?)\n\s*```$/i, '$1')
           const parsed = JSON.parse(answer)
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fail()
           finish()

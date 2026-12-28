@@ -1215,8 +1215,35 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(await host.playerLibrary('chief')).toEqual([...normal, {
       id:'other', engine:'codex', name:'API', machineId:'mine', status:'question', lastActivityAt:91,
     }])
+    const snapshot = normal.slice()
+    expect(host.chiefLibrary(normal)).toEqual(await host.playerLibrary('chief'))
+    expect(normal).toEqual(snapshot)
+    const row = host.chiefLibrary(normal).at(-1)!
+    const full = Array.from({ length: 1000 }, (_, i) => ({ ...row, id: 'w' + i }))
+    expect(host.chiefLibrary(full)).toEqual(full)
     host.setRegistry(null)
     expect(await host.playerLibrary('chief')).toEqual(normal)
+  })
+
+  it('binds app history to the signed-in local session for its lifetime only', async () => {
+    let signedIn = true
+    const host = new DaemonCableHost(wiring({ sessions, signedIn: () => signedIn }), fleetOf([]))
+    const sessionId = 'external'
+    const app = observedAgent({ id: observedAgentId('claude', sessionId), sessionId })
+    host.setRegistry(new HostRegistry([host.harness, observed([app])]))
+    const row = (await host.playerLibrary('chief')).find(a => a.id === app.id)!
+    expect(host.chiefAppSession(row)).toBe(sessionId)
+    expect(host.chiefAppSession({ ...row, machineId: 'other' })).toBeUndefined()
+    expect(host.chiefAppSession({ ...row, engine: 'codex' })).toBeUndefined()
+    expect(host.chiefAppSession({ ...row, id: 'other' })).toBeUndefined()
+    signedIn = false
+    expect(host.chiefAppSession(row)).toBeUndefined()
+    signedIn = true
+    app.sessionId = 'changed'
+    expect(host.chiefAppSession(row)).toBeUndefined()
+    app.sessionId = sessionId
+    app.ended = true
+    expect(host.chiefAppSession(row)).toBeUndefined()
   })
 
   it('no window and a registry: the rows of the ring with host and caps, and view machine', async () => {

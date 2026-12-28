@@ -993,13 +993,20 @@ describe('cable session', () => {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({mac, key: 'Lamp_' + 'x'.repeat(32)}), { mode: 0o600 })
     let name = 'First'
+    const logs: string[] = []
     const host = makeHost({
+      log: line => logs.push(line),
+      chiefLibrary: rows => [...rows, { ...rows[0], id: 'app', name: 'Companion' }],
       playerLibrary: async () => [{ id: 'a1', name, engine: 'codex', machineId: 'mac-local', status: 'working', lastActivityAt: null }],
     })
     const { session, port } = await connect(host)
     try {
       port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', chief: 'v2', glass: 'v1', wake: 'v1' })
       await vi.waitFor(() => expect(port.types()).toContain('player.library'))
+      const refresh = vi.spyOn(session['chief']!, 'library')
+      await session.syncPlayerLibrary(true)
+      expect(refresh).toHaveBeenCalledWith([expect.objectContaining({ id: 'a1' }), expect.objectContaining({ id: 'app' })])
+      expect(JSON.stringify(port.sent)).not.toContain('Companion')
       expect(await session.sleep()).toBe(true)
       const start = port.sent.length
       name = 'Updated'
@@ -1014,6 +1021,12 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(JSON.stringify(port.sent.slice(start))).toContain('Updated'))
       await session.turnReply('a1', 'Back at work')
       expect(port.sent.some(m => m.t === 'turn.activity' && m.action === 'Back at work')).toBe(true)
+      expect(JSON.stringify(port.sent)).not.toContain('Companion')
+      expect(await session.sleep()).toBe(true)
+      vi.spyOn(session, 'pushAgents').mockRejectedValueOnce(new TypeError('private detail'))
+      expect(await session.wake()).toBe(true)
+      await vi.waitFor(() => expect(logs.join(' ')).toContain('chief wake refresh failed · TypeError'))
+      expect(logs.join(' ')).not.toContain('private detail')
     } finally {
       await session.stop()
       vi.unstubAllEnvs()
@@ -1036,10 +1049,13 @@ describe('cable session', () => {
       log: line => lines.push(line),
       playerLibrary: async () => [],
       chiefPolicy: () => { throw new TypeError('private preference') },
+      // A greeting has no decision to keep. Exercise the refusal with an open card.
+      needRows: () => [{ id: '9ad451e1', agentId: 'a1', engine: 'codex', where: 'Mac', at: 10,
+        text: 'Which screen should I test?', kind: 'card', act: 'v', takes: true }],
     })
     const { session, port } = await connect(host)
     try {
-      port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', chief: 'v2', played: 1 })
+      port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', needs: 'v1', chief: 'v2', played: 1 })
       await vi.waitFor(() => expect(port.types()).toContain('chief.ready'))
       expect(lines.join(' ')).toContain('chief policy unavailable · TypeError')
       expect(lines.join(' ')).not.toContain('private preference')

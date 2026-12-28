@@ -1,6 +1,7 @@
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { ChiefThreads, readThread, type Passage } from './chiefThreads.js'
+import { ChiefThreads, openProject, readThread, type Passage } from './chiefThreads.js'
+import { observedAgentId } from './hosts/observed.js'
 import type { PlayerSession } from './playerLibrary.js'
 
 const workers = (length: number): PlayerSession[] => Array.from({ length }, (_, i) =>
@@ -11,6 +12,95 @@ const user = (content: string) => ({ type: 'user_message', payload: { content } 
 const said = (content: string) => ({ type: 'text_delta', payload: { content } })
 
 describe('visible session context', () => {
+  it('opens the requested computer and uses the local machine only for an unscoped project read', async () => {
+    const openDaemon = vi.fn()
+    vi.doMock('../agentClient/daemon.js', () => ({ whereFor: () => ({ machineId: 'here' }), openDaemon, connectSocket: vi.fn() }))
+    try {
+      await openProject('there')
+      await openProject('')
+      expect(openDaemon.mock.calls.map(call => call[1])).toEqual(['there', 'here'])
+    } finally { vi.doUnmock('../agentClient/daemon.js') }
+  })
+
+  it('releases a failed socket before a later session read', async () => {
+    vi.doMock('../agentClient/daemon.js', () => ({
+      whereFor: () => ({ machineId: 'here' }),
+      connectSocket: async () => { throw Error('unreachable') },
+      openDaemon: async (where: unknown, _id: string, connect: (v: unknown) => Promise<unknown>) => connect(where),
+    }))
+    try {
+      await expect(readThread(roster[0], new AbortController().signal, clean)).rejects.toThrow('unreachable')
+    } finally { vi.doUnmock('../agentClient/daemon.js') }
+  })
+
+  it('keeps the next human turn after clipping a long response and deduplicates repeated goals', async () => {
+    const events = [said('x'.repeat(8300)), said('discarded'), user('Use brass.'), user('Use brass.')]
+    const open = async () => ({ request: async () => ({ events }), close: vi.fn() })
+    const book = new ChiefThreads((agent, signal) => readThread(agent, signal, clean, open), vi.fn())
+    book.library([roster[0]])
+    await nextTurn()
+    const rows = book.forWorker(roster[0])
+    expect(rows.filter(p => p.role === 'request')).toEqual([{ role: 'request', text: 'Use brass.' }])
+    expect(rows[1].text).toBe('x'.repeat(512))
+    book.clear()
+  })
+
+  it('discards a rejected read for a removed worker and reports a current one without its message', async () => {
+    const log = vi.fn()
+    const book = new ChiefThreads(async () => { throw Error('sensitive explanation') }, log)
+    book.library(roster.slice(0, 2))
+    book.library(roster.slice(1, 2))
+    await nextTurn()
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('unavailable=1'))
+    expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive')
+    book.clear()
+  })
+
+  it('reads a bound app conversation from the existing index without copying paths, tools or routed instructions', async () => {
+    const session = 'app-thread'
+    const agent = { ...roster[0], id: observedAgentId('codex', session) }
+    const request = vi.fn(async () => ({
+      sessionId: session, external: { cwd: '/private/workspace' },
+      lastAsk: { turn: 2, ask: 'Make a wide stand.' },
+      rows: [
+        { turn: 3, ask: '[Harness] hidden', answer: 'Tried a flat base.', tools: 'hidden command' },
+        { turn: 4, ask: 'Keep it light.', answer: 'Waiting on samples. private-word' },
+      ],
+    }))
+    const close = vi.fn()
+    const rows = await readThread(agent, new AbortController().signal, clean, async () => ({ request, close }), () => session)
+    expect(request).toHaveBeenCalledExactlyOnceWith('session_tail', { sessionId: session, maxChars: 12000 }, 4000)
+    expect(rows).toEqual([
+      { role: 'request', text: 'Make a wide stand.' },
+      { role: 'agent', text: 'Tried a flat base.' },
+      { role: 'request', text: 'Keep it light.' },
+      { role: 'agent', text: 'Waiting on samples. [masked]' },
+    ])
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it.each(['identity', 'removed', 'swapped', 'unavailable', 'unbound', 'expired', 'duplicate'] as const)(
+    'checks the app identity and active binding around the indexed read on %s', async scenario => {
+      const stop = new AbortController()
+      let session: string | undefined = 'app-thread'
+      const id = observedAgentId('codex', scenario === 'identity' ? 'someone-else' : session)
+      const request = vi.fn(async () => {
+        if (scenario === 'expired') stop.abort()
+        if (scenario === 'removed') session = undefined
+        return {
+          sessionId: scenario === 'swapped' ? 'different' : 'app-thread',
+          external: scenario === 'unbound' ? undefined : {},
+          rows: scenario === 'unavailable' ? null : [{ turn: 1, ask: 'Use brass.', answer: '' }],
+          lastAsk: { turn: 1, ask: 'Use brass.' },
+        }
+      })
+      const read = readThread({ ...roster[0], id }, stop.signal, clean, async () => ({ request, close: vi.fn() }), () => session)
+      if (scenario === 'expired') expect(await read).toEqual([])
+      else if (scenario === 'duplicate') expect(await read).toEqual([{ role: 'request', text: 'Use brass.' }])
+      else await expect(read).rejects.toThrow('conversation unavailable')
+      if (scenario === 'identity') expect(request).not.toHaveBeenCalled()
+    })
+
   it('reads the actual worker on its machine and keeps the decision from the middle of a tool-heavy turn', async () => {
     const events = [user('Keep the hinge at 14 degrees.'), said('The hinge '), said('binds at 15. private-word'),
       { type: 'tool_end', payload: { content: 'sensitive output' } },
@@ -95,7 +185,7 @@ describe('visible session context', () => {
       whereFor: () => ({ machineId: 'here' }),
       connectSocket: async () => {
         if (phase === 'opening') stop.abort()
-        return { close, once: vi.fn() }
+        return { close, once: (_event: string, callback: () => void) => callback() }
       },
       openDaemon: async (where: unknown, _machine: string, connect?: (where: unknown) => Promise<unknown>) => {
         await connect?.(where)

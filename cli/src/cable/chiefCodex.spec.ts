@@ -340,8 +340,16 @@ it('keeps the completed answer if an already exited child closes in the same bat
   expect(s.kill).not.toHaveBeenCalled()
 })
 
+it('accepts one complete JSON answer wrapped in a code fence', async () => {
+  const s = server()
+  await s.begin()
+  s.message('```json\n' + answer + '\n```')
+  s.finish()
+  await expect(s.result).resolves.toBe(answer)
+})
+
 it('accepts only a bounded JSON object as the final answer', async () => {
-  for (const text of ['null', '42', '[]', JSON.stringify({ answer: '界'.repeat(10_667) })]) {
+  for (const text of ['null', '42', '[]', '```json\n' + answer, answer + '\n```', '```\n' + answer + '\n``` Extra', JSON.stringify({ answer: '界'.repeat(10_667) })]) {
     const s = server()
     await s.begin()
     s.message(text)

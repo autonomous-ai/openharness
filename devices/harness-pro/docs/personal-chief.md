@@ -2,7 +2,7 @@
 
 The owner's Chief runs in the existing devices process, outside the daemon core. The
 Pro keeps Decisions, Home and Live. Desktop uses the same coordinator from any
-owned computer. Neither needs a second session index or message transport.
+owned computer. Both reuse the existing session search and message transport.
 The first coordinator is the machine provisioned for the Pro relay.
 
 ## Design
@@ -13,6 +13,9 @@ The first coordinator is the machine provisioned for the Pro relay.
 | Decisions | Keep at most 128 short, masked observations and explicit corrections. Show the last 20. | Remove on forget, reset or eviction. Skips and silence contribute no training label. |
 | Authority | One value per category. Only an owner settings request can increase authority. | Missing or invalid state never grants an action. Downgrade takes effect before the next dispatch. |
 | Session evidence | The player library and tabs identify sessions. On demand, read bounded reports and public messages from their own daemon. | Access loss, disconnect or lock cancels live reads. No transcript copy in policy state. |
+| Watch | Keep a bounded, owner-scoped queue of masked events and outstanding reviews in the private SQLite file beside the policy. Key by source machine, registered agent, conversation and stable event id. Keep the latest 32 observations per binding and at most 1,000 bindings. | Commit before scheduling a review. Retire on replacement, purge or reset. A source gap invalidates action and calls for a fresh read. An unavailable machine cannot receive a command. |
+| Management review | The coordinator combines observations and related local evidence. Background inference uses only row numbers, categories, numeric ranges and opaque within-batch references. Build card copy from grounded local evidence. | A newer observation supersedes a pending result. Ignore malformed, late or ungrounded options. Never trust model text as a command. |
+| Decisions in the tray | Store one current decision per binding in the same database. Publish through Needs when the result changes, independent of Talk. No ring or takeover during Good Night. Keep the proposal separate from its permission. | An answer pins its exact version. Check ownership and the live recipient before dispatch. Record the dispatch first. Never retry an uncertain delivery. Remove the card on a verified resolution or withdrawal. |
 | Follow-up in Ask mode | Keep one named session and its computer in memory for the next utterance. | Clear on interrupt, lock, disconnect or after two minutes. Only an explicit “Say, …” makes a preview. Check the same recipient again before Send. |
 | Ranks | One bounded set of outstanding notices, keyed to the actual question revision. | Discard on revision, expiry, cancellation or disconnect. A timeout uses the local order. |
 | Training | Explicit comparisons only, isolated by owner. Keep candidate weights separate until evaluated. | A removed example invalidates derived weights. Do not pool owners or download raw transcripts. |
@@ -47,6 +50,31 @@ The first coordinator is the machine provisioned for the Pro relay.
 10. The host and Flutter client target macOS, Linux and Windows. A paired USB Pro handles
     voice. The isolated TRL job runs on Linux with CUDA. No change to the phone or web.
 
+### Persistent project memory
+
+Read the [product agreement](chief-roadmap.md) before extending Chief. The owner’s existing
+per-machine search index still owns the source turns. The devices process stores a separate
+private SQLite projection beside the owner’s Chief preferences. The account’s machine ID
+selects the file. Use the existing SQLite binding and private state checks. A missing or
+incompatible binding, unsafe path or corrupt file disables this projection with a named
+diagnostic. It cannot prevent reading the live roster or the operation of the Pro.
+
+| Record | Write, bound and reuse | Removal and failure |
+| --- | --- | --- |
+| Session | Key by machine, engine and stable agent. Store the verified source session and last indexed turn when known, latest observation and a digest for replay. Bound the active roster at 1,000. | On a different binding, replace the old record. A lower turn number alone never advances it. Only an explicitly offline machine may supply a dated saved answer when its worker has disappeared. |
+| Evidence | Keep up to 48 short masked facts per session, with role, turn when known, source digest, kind and observation time. Keep the first visible goal when newer instructions arrive. | Never store whole messages, tools, file paths from the index, credentials or model text as proof. A newer fact does not turn the older one into a live blocker. |
+| Project | Keep membership for up to 128 tabs and named families. Derive the current project from the joined facts in SQLite so a change cannot leave a second summary stale. | Replace membership for refreshed sessions. Delete associated facts and links with the session. |
+| Verification | Retain checked branch and commit evidence with the observation time and exact source. | A different checkout, unknown remote state or expired observation cannot confirm delivery. |
+
+Use a single writer on the coordinator. Publish facts, membership and the cursor in one
+transaction. A stale read after a newer write, lock, reset or sign-out cannot publish.
+On a replay, reuse source fingerprints. Local rules run without inference. A model can
+label masked source excerpts only, with a reference checked against the same input.
+An owner question receives bounded, masked evidence and never raw session or account IDs.
+On disconnect clear live buffers. On sign-out deny all reads and close the previous owner.
+A forget or purge removes the projection before another answer. Keep only counts and
+elapsed times in logs. A rollback ignores the new file. No core or backend schema change.
+
 ## Running a decision
 
 On a named request, Codex starts with a private temporary home and the existing
@@ -58,7 +86,11 @@ completed, partial and unavailable searches separately. A message receipt suppli
 A title does not establish authority. A shared project prefix can group
 workers without a PM. The briefing keeps decisions, failures and blockers
 from ungrouped sessions. With no groups it uses the sessions directly.
-A named session can supply both the earliest human request still in view
+For another app, the current registry must bind the same engine and session
+to the local computer and owner both before and after the read. Use its
+existing session_tail for visible asks and answers only. Do not copy tool
+lists, paths or account identifiers into the conversation. The binding never
+authorizes a send or a new login. A named session can supply both the earliest human request still in view
 and a newer constraint alongside recent reported attempts. Never turn a
 teammate’s request into an owner instruction or claim a complete history.
 
@@ -68,6 +100,11 @@ on the next Talk opens the top decision with the number of turns Chief saw
 finish while locked. A sleep phrase in a dictated reply stays in that reply.
 If a decision is resolved on another computer while speech is in flight, its
 late receipt can’t schedule another alert or create a stale feedback example.
+
+Ask “Can you see all my sessions?” to count registered, reachable sessions.
+The host answers locally from its current roster and existing machine states.
+A missing or stale machine list and a full roster are explicit limits. The
+answer counts availability only. It does not claim every thread has been read.
 
 With the Pro unplugged, use `harness hardware list --json` to find the paired
 computer, then `harness hardware chief --machine ID --ask "What needs a decision?"`.

@@ -11,7 +11,7 @@ import { maskSecrets } from '../lib/secretMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import { ChiefFocus, returnCue, speakFocus, checkFailed, type Focus } from './chiefFocus.js'
 import { reminderPlan } from './chiefReminders.js'
-import { ChiefThreads, readThread } from './chiefThreads.js'
+import { ChiefThreads, readThread, readableSession } from './chiefThreads.js'
 import { ChiefDesk } from './chiefDesk.js'
 import { ChiefChecks } from './chiefChecks.js'
 import { briefNow } from './chiefBrief.js'
@@ -240,9 +240,38 @@ export function chiefProvision(mac?: string): { key: string; training?: boolean 
   } catch { return }
 }
 
+const asksForCoverage = /^(?:chief[, ]+)?(?:how many (?:sessions|agents)(?: can you see| do you see| are you tracking| are there| do i have)?|(?:can you see|do you know about|are you tracking) all (?:of )?(?:my )?(?:sessions|agents))[.?!]*$/i
+
+// Count what is on the roster. Reading a session and being able to deliver a
+// message to it are separate facts. Neither follows from this count.
+async function rosterAnswer(agents: PlayerSession[], access: ProjectAccess) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const list = await Promise.race([
+    access.machines?.().catch(() => undefined),
+    new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), 600)
+      timer.unref?.()
+    }),
+  ])
+  clearTimeout(timer)
+  const known = list?.source === 'backend'
+  const ready = new Map(list?.machines.map(m => [m.id, m.state === 'ready']))
+  const visible = agents.slice(0, 1000).filter(a => readableSession(a) && ready.get(a.machineId) !== false)
+  const count = visible.length
+  const computers = new Set(visible.map(a => a.machineId)).size
+  const missing = [...ready.values()].filter(value => !value).length
+  const total = 'I see ' + count + (count === 1 ? ' session on ' : ' sessions on ') +
+    computers + (computers === 1 ? ' computer.' : ' computers.')
+  if (agents.length >= 1000) return total + ' I checked the first 1,000.'
+  if (!known || visible.some(a => !ready.has(a.machineId))) return total + ' I can’t verify the rest.'
+  if (missing) return total + (missing === 1 ? ' 1 computer is unreachable.' : ' ' + missing + ' computers are unreachable.')
+  return total
+}
+
 // Text clients have a read-only turn. Model output never crosses a delivery boundary.
 export async function askChiefQuestion(key: string, text: string, policy: ChiefPolicy, agents: PlayerSession[],
   access: ProjectAccess, needs: NeedRow[], signal: AbortSignal, current = () => !signal.aborted) {
+  if (asksForCoverage.test(text.trim())) return rosterAnswer(agents, access)
   const relay = createRelay(key, fetch, async query => {
     if (!current()) return ''
     const result = await lookupSessions(query, agents, access, undefined, clean, signal)
@@ -251,16 +280,33 @@ export async function askChiefQuestion(key: string, text: string, policy: ChiefP
   const input = JSON.stringify({
     user: clean(text, 1600), personal: policy.context(), workspace: chiefContext(agents, needs, new Map()),
   })
-  const result = await relay.ask(input, signal, 'project')
-  if (result.message || result.to.length || result.watch?.length) return 'Use the Pro to review and send.'
-  return result.answer
+  try {
+    const result = await relay.ask(input, signal, 'project')
+    if (result.message || result.to.length || result.watch?.length) return 'Use the Pro to review and send.'
+    return result.answer
+  } catch (error) {
+    // A relay failure can still leave useful, local evidence. Only answer for
+    // the named project and never reuse the model's incomplete response.
+    if (!current() || signal.aborted) throw error
+    const project = projectFor(access, agents, text)
+    if (!project || typeof project === 'string') throw error
+    const members = new Map(project.members.filter(readableSession).map(a => [a.id, a]))
+    const question = needs.find(n => n.takes && members.has(n.agentId))
+    if (question) return clean(members.get(question.agentId)!.name + ' is waiting. ' + question.text, 210)
+    const source = [...members.values()].sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))[0]
+    if (!source) return 'I can’t reach that project right now.'
+    const [last] = await access.reports(source.id)
+    if (!current() || signal.aborted) throw error
+    if (!last?.recap) return 'I couldn’t verify a recent report for ' + clean(project.name, 64) + '.'
+    return clean('Last report from ' + source.name + '. ' + last.recap, 210)
+  }
 }
 
 export function configuredChief(mac: string, port: Port): Chief | undefined {
   try {
     const settings = chiefProvision(mac)
     if (!settings) return
-    const threads = new ChiefThreads((agent, signal) => readThread(agent, signal, clean), line => port.log(line))
+    const threads = new ChiefThreads((agent, signal) => readThread(agent, signal, clean, undefined, port.projects?.appSession), line => port.log(line))
     const language = createRelay(settings.key, fetch, async (query, signal) =>
       lookupSessions(query, await port.agents(), port.projects, threads, clean, signal))
     return new Chief(language, {
@@ -1667,6 +1713,11 @@ export class Chief {
       const access = this.port.projects
       // A project’s shipping status must not inherit unrelated team-wide merges.
       if (access && fact !== 'quota' && !wantDraft && !answering && !intent && !direct && !catchUp && words !== brief && words !== explain) {
+        if (asksForCoverage.test(command)) {
+          this.project = undefined
+          await this.result(await rosterAnswer(agents, access), signal)
+          return
+        }
         const prior = this.project && this.project.until > Date.now() ? this.project : undefined
         const project = projectFor(access, agents, user, prior?.key)
         const notes = {

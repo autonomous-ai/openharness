@@ -28,12 +28,25 @@ Computer C ─┘             │
              Ask · Recommend · Act
                           │
                           ▼
+      Needs you? Push a card to Decisions now
+      Authorized? Send once to the checked session
+                          │
+                          ▼
              Chief follows up and checks the result
                           │
              The result updates memory and feedback
 ```
 
 **Owner clarification, 29 December 2026.** Chief replaces the work of sitting in front of many sessions. Keep the assessment of the situation separate from the owner's decision. No rule has to detect a failure before the model can see ordinary progress. Once the policy chooses, code checks the actual permission, current recipient and evidence. Even a perfect prediction grants no new authority.
+
+### The first test is silence from the owner
+
+Leave Talk closed. A worker gets stuck during a turn. Chief must detect it from the stream, decide what help would be useful and push a card into **Decisions** before the owner asks. A card shows the project and worker, the concrete problem, the proposed next step and who would get the answer. Repeat evidence updates that card. A stale answer cannot reach a replacement worker.
+
+- An existing worker question is already a decision. Link it to the same case. Never give the owner two cards for one question.
+- While the owner sleeps, keep watching and put the decision in the tray quietly. On waking, unresolved choices are waiting. A worker fixing it first withdraws the stale card. Keep the verified outcome available to explain what happened overnight.
+- In Ask or Recommend, wait for the person. In Act, verify the precise grant again and record an attempt before sending. Acknowledging receipt is different from resolving the issue. Check the next result and reopen the issue if the worker is still blocked.
+- Test the same problem under two separate owners. Policy 1 belongs to the role-play tester. Corrections, examples, frozen predictions and GPU weights stay under a test identity. Policy 2 is the real owner's. No simulated answer, silence or generated correction may ever teach policy 2 or authorize a real action. Evaluate unseen cases, swapped option order, a restart and an offline worker.
 
 **Example.** One worker plans to use the only prototype from 2 to 4. Another schedules a demo with it at 3. Both report that they are on track. Chief sends both updates with the inventory record. Qwen4 identifies the conflict and proposes moving the test, moving the demo or asking for a choice. An owner who protects demos may choose to move the test. Another may prioritize qualification. Chief sends a change only with the appropriate authorization, then checks both workers accepted the schedule.
 

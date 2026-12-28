@@ -1,4 +1,5 @@
 import type { Daemon } from '../agentClient/daemon.js'
+import { observedAgentId } from './hosts/observed.js'
 import { personalPrompt } from './chiefPrompts.js'
 import type { PlayerSession } from './playerLibrary.js'
 
@@ -14,7 +15,7 @@ function validId(value: string) {
     !/[\s\x00-\x1f\x7f]/.test(value) && Buffer.byteLength(value) < 48
 }
 
-function eligible(agent: PlayerSession) {
+export function readableSession(agent: PlayerSession) {
   return validId(agent.id) && agent.id !== '@chief' && validId(agent.machineId) && agent.status !== 'offline' &&
     typeof agent.engine === 'string' && !/^(terminal|shell|cmd|powershell|pwsh|bash|zsh|sh|fish|system)$/i.test(agent.engine.trim())
 }
@@ -58,9 +59,9 @@ export function openProject(machine: string) {
 // session_get resolves a registered agent on its own machine. Read only visible messages, never
 // the tool or reasoning stream. Keep short mid-turn answers even after a later tool call.
 export async function readThread(agent: PlayerSession, signal: AbortSignal, clean: Clean,
-  open: Open = machine => projectDaemon(machine, signal)) {
+  open: Open = machine => projectDaemon(machine, signal), appSession?: (agent: PlayerSession) => string | undefined) {
   const rows: Passage[] = []
-  if (signal.aborted || !eligible(agent)) return rows
+  if (signal.aborted || !readableSession(agent)) return rows
   const { id: sessionId, engine } = agent
   let close: (() => void) | undefined
   try {
@@ -68,13 +69,6 @@ export async function readThread(agent: PlayerSession, signal: AbortSignal, clea
     if (signal.aborted) { client.close(); return rows }
     close = () => client.close()
     signal.addEventListener('abort', close, { once: true })
-    const read = (limit: number) => client.request('session_get', { sessionId, limit }, 4000)
-    let page = await read(12)
-    if (page.error && page.retryable === true && !signal.aborted) page = await read(3)
-    if (signal.aborted) return rows
-    if (page.error || !Array.isArray(page.events) || (page.id !== undefined && page.id !== sessionId) ||
-        (page.engine !== undefined && page.engine !== engine)) throw Error('conversation unavailable')
-    let reply = ''
     const append = (role: Passage['role'], value: string) => {
       const text = clean(value.slice(0, 8192), 4096)
       // Split after masking and keep both halves of a character in the same passage.
@@ -84,6 +78,31 @@ export async function readThread(agent: PlayerSession, signal: AbortSignal, clea
         i += width
       }
     }
+    // The app owns this conversation. Resolve it again after the read, since
+    // a sign-out or a closed window can retire its binding in the meantime.
+    const session = appSession?.(agent)
+    if (session) {
+      if (session.length > 200 || observedAgentId(engine, session) !== sessionId) throw Error('conversation unavailable')
+      const page = await client.request('session_tail', { sessionId: session, maxChars: 12000 }, 4000)
+      if (signal.aborted) return []
+      if (page.sessionId !== session || page.error || !page.external || !Array.isArray(page.rows) ||
+          appSession?.(agent) !== session) throw Error('conversation unavailable')
+      const turns = page.rows.slice(-48)
+      const last = page.lastAsk as { turn?: unknown; ask?: unknown } | undefined
+      if (last && !turns.some(t => t?.turn === last.turn) && personalPrompt(last.ask)) append('request', last.ask)
+      for (const turn of turns) {
+        if (personalPrompt(turn?.ask)) append('request', turn.ask)
+        if (typeof turn?.answer === 'string') append('agent', turn.answer)
+      }
+      return rows
+    }
+    const read = (limit: number) => client.request('session_get', { sessionId, limit }, 4000)
+    let page = await read(12)
+    if (page.error && page.retryable === true && !signal.aborted) page = await read(3)
+    if (signal.aborted) return rows
+    if (page.error || !Array.isArray(page.events) || (page.id !== undefined && page.id !== sessionId) ||
+        (page.engine !== undefined && page.engine !== engine)) throw Error('conversation unavailable')
+    let reply = ''
     for (const event of page.events.slice(-1500)) {
       const role = event?.type === 'text_delta' ? 'assistant' : event?.type === 'user_message' ? 'user' : undefined
       const value = role && visible(event, role) && visible(event.payload, role) ? event.payload.content : undefined
@@ -172,7 +191,7 @@ export class ChiefThreads {
       if (!a?.id) continue
       // Activity names only an id. Even an offline or terminal copy makes that id ambiguous.
       if (seen.has(a.id)) all.delete(a.id)
-      else if (eligible(a)) all.set(a.id, a)
+      else if (readableSession(a)) all.set(a.id, a)
       seen.add(a.id)
     }
     if (!all.size) return this.clear()

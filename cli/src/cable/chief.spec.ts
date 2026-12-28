@@ -712,6 +712,7 @@ describe('Chief', () => {
     ['Volume to 15 percent. Good night.', 15],
     ['I am going to sleep now.', 100],
     ['Good night, Chief.', 100],
+    ['Volume to 120 percent. Good night.', 100],
   ] as const)('ends quietly and saves both settings together when asked to sleep with “%s”', async (words, level) => {
     const home = mkdtempSync(join(tmpdir(), 'chief-bedtime-'))
     try {
@@ -1083,6 +1084,16 @@ describe('Chief', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+  it('answers a coverage question locally, excluding shells and sleeping computers', async () => {
+    const { chief, set, sent, send, language } = harness()
+    set([agents[1], agents[2], { ...agents[3], status: 'offline' }, { ...agents[4], engine: 'terminal' }])
+    await chief.ask('Chief, are you tracking all my sessions?')
+    expect(sent.at(-1)?.text).toBe('I see 2 sessions on 2 computers. I can’t verify the rest.')
+    expect(language.ask).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+
   it('starts a briefing with the decision from a session outside every team', async () => {
     const { chief, set, tabs, language, send } = harness()
     set(agents.slice(0, 5), [row('solo')])

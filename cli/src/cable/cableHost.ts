@@ -396,7 +396,7 @@ export class DaemonCableHost implements CableHost {
       const agents = await Promise.race([this.playerLibrary('chief'), expired])
       if (!agents || !current()) return
       const turn = askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
-        read: projectEvidence, selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
+        read: projectEvidence, appSession: this.chiefAppSession, machines: () => this.listMachines(), selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
         update: async id => (await this.activitySnapshot(id))?.action,
         reports: id => this.recentSummaries(id),
       }, this.needRows('walk').slice(0, 1000), signal, current)
@@ -1454,6 +1454,13 @@ export class DaemonCableHost implements CableHost {
     return text ? { text } : null
   }
 
+  readonly chiefAppSession = (worker: PlayerSession) => {
+    if (!this.wiring.signedIn?.() || worker.machineId !== this.wiring.machineId()) return
+    const app = this.outside(worker.id)
+    if (app?.sessionId && !app.ended && app.engine === worker.engine &&
+        observedAgentId(app.engine, app.sessionId) === worker.id) return app.sessionId
+  }
+
   chiefSessions(): ReadonlyMap<string, PromptSource> {
     const bindings = new Map<string, PromptSource>()
     const sessions = this.wiring.sessions().slice(0, 1000)
@@ -1482,9 +1489,14 @@ export class DaemonCableHost implements CableHost {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
     const library = agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
       status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
+    return scope === 'chief' ? this.chiefLibrary(library) : library
+  }
+
+  chiefLibrary(rows: PlayerSession[]): PlayerSession[] {
+    const library = rows.slice(0, 1000)
     // Needs includes app sessions outside the player's Harness tabs. Only the registry can
     // bind such a decision to an actual session. A matching display name is insufficient.
-    if (scope === 'chief' && this.registry) {
+    if (this.registry && library.length < 1000) {
       const ids = new Set(library.map(a => a.id))
       const sessions = new Set(this.wiring.sessions().map(s => s.sessionId))
       const machineId = this.wiring.machineId()

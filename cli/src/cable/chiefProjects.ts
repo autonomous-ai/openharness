@@ -87,6 +87,8 @@ export async function projectEvidence(agent: Pick<PlayerSession, 'id' | 'machine
 
 export interface ProjectAccess {
   read: Read
+  appSession?(agent: PlayerSession): string | undefined
+  machines?(): Promise<{ source: string; machines: { id: string; state: string }[] }>
   selected(): string | undefined
   tabs(): { id: string; name: string; agentIds?: string[] }[]
   reports(id: string): Promise<Array<{ recap: string; text: string }>>

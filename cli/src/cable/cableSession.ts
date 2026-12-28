@@ -608,6 +608,8 @@ export interface CableHost {
   playerLibrary?(scope?: 'chief'): Promise<PlayerSession[]>
   /** Local session bindings stay on the host. Never use an open or engine activity as a prompt. */
   chiefSessions?(): ReadonlyMap<string, import('./chiefKeys.js').PromptSource>
+  chiefAppSession?(worker: PlayerSession): string | undefined
+  chiefLibrary?(rows: PlayerSession[]): PlayerSession[]
   chiefPolicy?(): import('./chiefPolicy.js').ChiefPolicy | undefined
   chiefRead?: typeof import('./chiefLive.js').readTeam
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
@@ -1144,6 +1146,8 @@ export class CableSession {
       observe: this.host.chiefRead,
       projects: {
         read: projectEvidence,
+        appSession: this.host.chiefAppSession,
+        machines: () => this.host.listMachines(),
         tabs: () => this.host.listSwarms().swarms,
         selected: () => this.host.listSwarms().selected,
         reports: async id => (await this.host.recentSummaries(id)).slice(0, 2).map(({ recap, text }) => ({
@@ -4095,7 +4099,7 @@ export class CableSession {
       if (await this.send({ t: 'player.library', request, ...page, machines })) {
         if (keys && keys === this.liveKeys) {
           keys.library(sessions, this.host.chiefSessions?.())
-          this.chief?.library(sessions)
+          this.chief?.library(this.host.chiefLibrary?.(sessions) ?? sessions)
         }
         // The Pro can request the next page before the USB write returns. Never rewind that request.
         if (request !== this.playerRequest || offset !== this.playerOffset) return
