@@ -374,7 +374,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # The folder holds that CLI alone, checked before it goes on PATH: any other program there would run in place
         # of one a later step names.
         for text in ('"$(ls -A tauri)" != cargo-tauri.exe', '-z "$TAURI_CLI_SHA256"',
-                     '"${sum%% *}" != "${TAURI_CLI_SHA256//./}"'):
+                     '''"$(sha256sum <tauri/cargo-tauri.exe | cut -d' ' -f1)" != "${TAURI_CLI_SHA256//./}"'''):
             with self.subTest(text=text):
                 self.assertLess(path.index(text), path.rindex("exit 1"))
         self.assertLess(path.rindex("exit 1"), path.index("GITHUB_PATH"))
@@ -393,8 +393,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn(f"      {name}_SUMS: ${{{{ needs.{output} }}}}\n", header(publish) + "\n")
         check = steps(publish)[self.step(publish, '--part "$part" --check')]
         compare = check.index('"$(sha256sum <"$folder/sums.json")" != "${sum//./}  -"')
-        self.assertLess(compare, check.rindex("exit 1"))
-        self.assertLess(check.rindex("exit 1"), check.index("--check"))
+        self.assertLess(check.index("exit 1", compare), check.index("--check"))
 
     def test_only_sign_update_holds_the_updater_key_on_windows(self):
         holders = []
