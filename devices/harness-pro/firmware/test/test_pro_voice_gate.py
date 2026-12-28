@@ -962,6 +962,78 @@ static void dictate(void) {
     now += 100; pro_app_tick();
     REC.speaking = false;
 }
+// The cap closes Live before the host acknowledges the note. A second question would
+// otherwise be accepted and the answer discarded by the still-open upload.
+static void decision_during_upload(void) {
+    for (int from_live = 0; from_live <= 1; from_live++) {
+        capped_note();
+        request_for("a2");
+        render();
+        swipe_to("live", true);
+        if (!from_live) {
+            swipe_to("chief", true);
+            swipe_to("decisions", true);
+        }
+        tap(POD_A_NEED, 0);
+        CHECK(!CAB.questions && !U.model.chief.thinking && pro_voice_waiting() && U.notice_on);
+        CHECK(!strcmp(U.notice, "Still sending") && !CAB.cancels && wire_is("begin end"));
+        pro_app_voice_result(PRO_VOICE_OK, "a1", REC.upload);
+        now = U.notice_until; pro_app_tick(); render();
+        CHECK(!pro_voice_open() && !U.notice_on);
+        tap(POD_A_NEED, 0);
+        CHECK(CAB.questions == 1 && !strcmp(CAB.question, "c1") && U.model.chief.thinking);
+        pro_app_chief("chief.answer", 93, "Bravo asks, Ship it?", "", "", "", "", 1, "Bravo", "Ship it?", false);
+        CHECK(!U.model.chief.thinking && !strcmp(U.model.chief.question, "Ship it?"));
+    }
+}
+
+static void withdraw_decisions(void) { pro_app_needs_on(false, false); }
+static void decision_access_lost(void) {
+    for (int step = 1; step <= 5; step++) {
+        pinned_question();
+        pro_app_needs_on(true, true);
+        STEP_AT = step; STEP_DO = withdraw_decisions;
+        tap(POD_A_CHIEF, CHIEF_REPLY);
+        STEP_AT = 0;
+        CHECK(!pro_voice_open() && !REC.recording && !U.model.chief.recording && !U.notice_on);
+        sender_done();
+        CHECK(wire_is("begin abort") && !U.model.chief.question[0] && !CAB.confirms);
+    }
+
+    pinned_question();
+    pro_app_needs_on(true, true);
+    dictate();
+    pro_app_needs_on(false, false);
+    pro_app_tick(); render();
+    CHECK(!REC.recording && !pro_voice_open() && !pod_ui_talking(&U));
+    CHECK(!U.model.chief.focus.id && !U.model.chief.question[0] && !U.model.chief.asker[0]);
+    sender_done();
+    CHECK(!CAB.confirms && !REC.stops && wire_is("begin abort"));
+
+    pinned_question();
+    pro_app_needs_on(true, true);
+    dictate();
+    tap(POD_A_CHIEF, CHIEF_SEND);
+    sender_done();
+    pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);
+    pro_app_chief("chief.answer", 94, "Hold off.", "Bravo", "", "", "", 1, "", "", true);
+    render();
+    CHECK(U.model.chief.proposal == 94 && hit(POD_A_CHIEF, CHIEF_CONFIRM));
+    withdraw_decisions();
+    render();
+    CHECK(!U.model.chief.proposal && !hit(POD_A_CHIEF, CHIEF_CONFIRM) && !CAB.confirms);
+    CHECK(!U.model.chief.voice_reply && !U.model.chief.text[0] && U.model.chief.quiet);
+
+    // Turning off decisions must leave an ordinary voice note alone.
+    situation();
+    pro_app_needs_on(true, true);
+    to_agent(0);
+    press(); mic_opens();
+    pro_app_needs_on(false, false);
+    pro_app_tick();
+    CHECK(recording_for("a1") && !REC.aborts);
+}
+
 static void pinned_reply_review(void) {
     pinned_question();
     STEP_AT = 1; STEP_DO = pro_app_tick;
@@ -1318,6 +1390,7 @@ int main(int argc, char **argv) {
         {"no_ask_while_the_reply_waits", no_ask_while_the_reply_waits},
         {"reply_turn_start_ends_lost_result", reply_turn_start_ends_lost_result},
         {"button_during_start", button_during_start},
+        {"decision_during_upload", decision_during_upload}, {"decision_access_lost", decision_access_lost},
     };
     CHECK(argc <= 2);
     int ran = 0;

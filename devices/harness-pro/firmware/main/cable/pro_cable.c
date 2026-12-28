@@ -1198,7 +1198,6 @@ static void session_up(const cJSON *p)
     atomic_store(&s_features, cable_features_parse(p));
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
     pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
-    pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
     pro_app_asks_on(supports(CABLE_FEATURE_ASK));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
@@ -1214,6 +1213,9 @@ static void session_up(const cJSON *p)
 #ifdef PRO_CHIEF
     if (moved) pro_app_chief_disconnect();
 #endif
+    // Retire the previous link before withdrawing its decision access. No
+    // cancellation for the old host may be sent to the new one.
+    pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
     atomic_store(&s_session, true);
     if (!was) {
         // Route the log through the link only once a peer is listening. Unplugged, the port stays an ordinary

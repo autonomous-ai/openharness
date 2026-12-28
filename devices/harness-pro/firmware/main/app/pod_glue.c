@@ -428,6 +428,15 @@ static bool live_drag(pod_ui_t *u, bool down, int x, int y, uint32_t now, bool *
     return true;
 }
 
+// The previous note can still own the audio channel after its tile closes.
+// Keep the selection visible until the host can take a new question.
+static bool question_blocked(pod_ui_t *u, uint32_t now)
+{
+    if (!u->voice_out) return false;
+    pod_ui_notice(u, "Still sending", now);
+    return true;
+}
+
 static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
 {
     struct pod_chief *c = &u->model.chief;
@@ -481,6 +490,7 @@ static pod_out_t chief_press(pod_ui_t *u, int action, uint32_t now)
             c->thinking || c->recording || c->proposal) break;
         if (action == CHIEF_REVIEW) {
             if (!c->quiet) {
+                if (question_blocked(u,now)) break;
                 (void)chief_press(u,CHIEF_NEWS,now);
                 u->chief_id = c->focus.id;
                 break;
@@ -704,6 +714,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
                 }
                 return none;
             }
+            if (question_blocked(u,now_ms)) return none;
             if (c->team) (void)chief_press(u,CHIEF_HOME,now_ms);
             (void)chief_press(u,CHIEF_NEWS,now_ms);
             u->chief_op = "question";
@@ -719,6 +730,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
                 const bool priority = c->focus.id && c->focus.kind[0];
                 if (u->second_tap) {
                     if (first<0 && !priority) return none;
+                    if (!listening && !c->quiet && question_blocked(u,now_ms)) return none;
                     pod_out_t stop = listening ? chief_press(u,CHIEF_CANCEL,now_ms) : none;
                     if (!c->quiet) (void)chief_press(u,CHIEF_NEWS,now_ms);
                     else if (first>=0) (void)chief_press(u,CHIEF_DECISIONS,now_ms);

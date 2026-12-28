@@ -887,9 +887,29 @@ void pro_app_focus(const char *id)
 void pro_app_needs_on(bool needs, bool text)
 {
     pro_app_lock();
+    bool discard = false;
+    if (!needs && s_pod.model.needs_on) {
+        struct pod_chief *c = &s_pod.model.chief;
+        if (c->focus.row[0]) {
+            c->focus = (struct pod_priority){0};
+            c->reading = false;
+            change();
+        }
+        // A keepalive can revoke access mid-reply. Retire the old question,
+        // preview and automatic listening window without touching a Live note.
+        if (!c->team && (c->question[0] || c->voice_reply)) {
+            discard = c->recording && !s_begin_pending;
+            *c = (struct pod_chief){.enabled = c->enabled, .quiet = c->quiet};
+            s_pod.down_focus = s_pod.down_proposal = 0;
+            audio_silence();
+            s_reply_cue = s_playback.id = 0;
+            change();
+        }
+    }
     pod_ui_needs_on(&s_pod, needs, text, pro_cable_needs_ignore_supported(), ms());
     settle((pod_out_t){0});
     leave();
+    if (discard) voice_abort();
 }
 
 typedef char need_id_t[sizeof s_need_rows[0].id];
