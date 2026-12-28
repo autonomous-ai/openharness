@@ -35,10 +35,11 @@ PARTS = {
     "macos-apple-silicon.json": {"tim-macos-arm64", "tim-macos-arm64-dmg"},
     "linux-x64.json": {"tim-linux-x64"},
     "linux-arm64.json": {"tim-linux-arm64"},
-    # The installer is built by the x64 job: one x64 program for every PC (installer spec, Decision 4).
+    # The installer goes with x64: one x64 program for every PC (installer spec, Decision 4).
     "windows-x64.json": {"tim-windows-x64", "tim-windows-installer"},
     "windows-arm64.json": {"tim-windows-arm64"},
 }
+INSTALLER = "tim-windows-installer"
 
 
 def version_tuple(value):
@@ -98,6 +99,30 @@ def require_shape(live, allow_initialize=False):
                      "desktop-* keys again")
 
 
+def require_installer(entries, version, live=None):
+    """The installer's entry names the release that built the file (`built`). With live, the manifest this release goes
+    onto, a file an earlier release built is the live one: every older Tim-install.exe carries our signature too, so
+    only the live entry says which one is the last (#6348)."""
+    entry = entries[INSTALLER]
+    built = entry.get("built")
+    try:
+        newer = version_tuple(built) > version_tuple(version)
+    except ValueError:
+        raise ValueError(f"{INSTALLER}: built is {built!r}, not the X.Y.Z that built the file") from None
+    if newer:
+        raise ValueError(f"{INSTALLER}: built {built} is newer than this release, {version}")
+    if live is None or built == version:
+        return
+    last = live.get(INSTALLER)
+    if not isinstance(last, dict):
+        raise ValueError(f"{INSTALLER}: built by {built}, but the live manifest has none to keep")
+    # An entry from before `built` was built by its own version.
+    last = dict(last, built=last.get("built", last.get("version")))
+    if differs := [f"{field} {entry[field]}, not {last.get(field)}" for field in ("built", "sha256", "size")
+                   if entry[field] != last.get(field)]:
+        raise ValueError(f"{INSTALLER}: an earlier release's file that is not the live one ({'; '.join(differs)})")
+
+
 def read_parts(directory, version):
     files = {path.name for path in directory.glob("*.json")}
     if files != set(PARTS):
@@ -110,6 +135,7 @@ def read_parts(directory, version):
             raise ValueError(f"{name}: expected exactly {sorted(keys)}")
         entries.update(part)
     verification.entries_for_version(entries, version)
+    require_installer(entries, version)
     return entries
 
 
@@ -118,6 +144,9 @@ def publish(uri, version, parts, allow_initialize=False):
     live, generation = read_live(uri, allow_initialize)
     require_new_version(version, live, allow_initialize)
     require_shape(live, allow_initialize)
+    # Only the live manifest goes without --allow-initialize: another one never held the file that was kept.
+    if not allow_initialize:
+        require_installer(entries, version, live)
     # Every entry is checked against this read, so the write lands on its generation or not at all.
     manifests.write(uri, [("key", key, entry) for key, entry in entries.items()], {"at": generation}, run=run)
     return dict(live, **entries)

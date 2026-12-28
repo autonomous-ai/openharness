@@ -260,7 +260,7 @@ def require_shape(artifacts):
 def check_jobs(run, jobs, windows_signing=False):
     required = {'version', 'preflight', 'build-macos', 'build-linux (ubuntu-22.04, x64)',
                 'build-linux (ubuntu-22.04-arm, arm64)', 'sign-linux', 'upload-linux', 'build-windows (windows-latest, x64)',
-                'build-windows (windows-11-arm, arm64)', 'upload-windows', 'candidate', 'cleanup'}
+                'build-windows (windows-11-arm, arm64)', 'windows-installer', 'upload-windows', 'candidate', 'cleanup'}
     # While WINDOWS_SIGNING is `required`, a candidate built before it (sign-windows skipped) would ship unsigned.
     if windows_signing:
         required.add('sign-windows')
@@ -350,6 +350,12 @@ def check_sources(receipt):
                 'candidate source disappeared or changed')
 
 
+def check_installer(receipt):
+    """A kept Tim-install.exe is still the live manifest's: another release may have put out a new one since."""
+    live, _ = publisher.read_live(f'gs://{receipt["bucket"]}/harness/desktop/metadata.json')
+    publisher.require_installer(receipt['artifacts'], receipt['version'], live)
+
+
 def promote(receipt, destination, scratch):
     """Copy pinned generations, never overwrite any release artifact; a rerun skips what is there with the same bytes."""
     bucket, version = receipt['bucket'], receipt['version']
@@ -357,8 +363,10 @@ def promote(receipt, destination, scratch):
             re.fullmatch(r'harness/desktop/\.candidate-check/[1-9][0-9]*-[1-9][0-9]*/artifacts', destination), 'invalid promotion destination')
     require(re.fullmatch(r'harness/desktop/\.ci/[1-9][0-9]*-[1-9][0-9]*', scratch), 'invalid scratch prefix')
     require_shape(receipt['artifacts'])
-    # Publish refuses parts without a Linux signature: refuse such a receipt before the first immutable copy.
+    # Publish refuses parts without a Linux signature, or an installer without the release that built it: refuse such a
+    # receipt before the first immutable copy.
     verification.entries_for_version(receipt['artifacts'], version)
+    publisher.require_installer(receipt['artifacts'], version)
     def copy(key):
         artifact = receipt['artifacts'][key]
         put.put_once(source_uri(receipt, key), f'gs://{bucket}/{destination}/{FILES[key]}', size=artifact['size'],
@@ -373,6 +381,8 @@ def promote(receipt, destination, scratch):
                 entry['url'] = f'{base}/{destination}/{FILES[key]}'
                 if key in verification.SIGNED:
                     entry['signature'] = receipt['artifacts'][key]['signature']
+                if key == publisher.INSTALLER:
+                    entry['built'] = receipt['artifacts'][key]['built']
             path = Path(folder) / name
             path.write_text(json.dumps(entries) + '\n')
             digest, size = put.file_digest(path)
@@ -452,6 +462,7 @@ def main(argv=None):
                                  args.wait_seconds)
         if receipt:
             check_sources(receipt)
+            check_installer(receipt)
     except CandidatePendingError:
         raise
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError, zipfile.BadZipFile) as error:

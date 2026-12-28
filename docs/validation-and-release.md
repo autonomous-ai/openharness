@@ -327,6 +327,7 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `the master killed mid-update, as a power cut would: …` (`cli/e2e/updateHostile.e2e.ts:454`): timed out waiting 15 s, once in seven runs, in a whole end-to-end run for #6327, which changes no update code; 5 of 5 on `main`; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | #6327 |
 | `keeps a later Cursor turn open when Cancel superseded its linked Stop registration` (`cli/e2e/hookclient.e2e.ts:165`): timed out at 20 s once in five runs on `main`, with the Mac Studio's load near 34; its cause is not found yet | the CLI's end-to-end suite, run locally on a Mac | 2026-12-27 | seen on `main` while #6327 was tested |
 | `registers this computer once, uses PKCE and saves a renewable token` (`cli/src/lib/connectors/connectors.spec.ts:75`): two registrations for one (line 84), once in a whole `test:core` with four workers, for #6327, which changes no connector; 69 of 69 alone; its cause is not found yet | `cli-core`, run locally on a Mac | 2026-12-27 | #6327 |
+| `desktop/test/new_harness_guest_test.dart`: `Connection closed before test suite loaded`, once in a whole run with four workers on a busy Mac Studio (#6321); 7 of 7 alone; its cause is not found yet | whole Desktop suite, run locally on a Mac | 2026-12-28 | #6321 at `c99eb52df7` |
 
 ### Suite details
 

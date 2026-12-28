@@ -1,5 +1,5 @@
 name: Release desktop
-run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidate_reuse && 'promotion check' || inputs.test_publication && 'publication check' || 'release' }} ${{ inputs.version || github.ref_name }}
+run-name: Desktop ${{ inputs.test_installer && 'installer check' || inputs.prepare_only && 'candidate' || inputs.test_candidate_reuse && 'promotion check' || inputs.test_publication && 'publication check' || 'release' }} ${{ inputs.version || github.ref_name }}
 
 # Cut a release by pushing a tag:  git tag -a v1.0.51_desktop -F notes.md && git push origin v1.0.51_desktop
 # (or `make release-desktop` from the repo root, which does exactly that).
@@ -21,7 +21,11 @@ run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidat
 # Linux is three jobs, so no job that runs build code holds the bucket write or the signing key: build-linux builds
 # and packages each architecture with neither; sign-linux signs both AppImages with Harness Device's Tauri key, running
 # nothing but the pinned minisign, and checks them against the key the apps pin; upload-linux uploads them and writes
-# their parts, with the bucket write and no key. build-linux, sign-linux and build-windows get no id-token.
+# their parts, with the bucket write and no key. build-linux, sign-linux, build-windows and windows-installer get no
+# id-token.
+#
+# Tim-install.exe is not built by every release (#6348): windows-installer decides whether the last signed one goes out
+# again, byte for byte, under the new version. RELEASE.md, "Windows", says when a new one is made and how to ask for it.
 #
 # The tag IS the version — CI never auto-bumps. The scripts bump by reading the current version out
 # of the remote metadata.json, so four jobs left to bump on their own would read the same number
@@ -31,7 +35,8 @@ run-name: Desktop ${{ inputs.prepare_only && 'candidate' || inputs.test_candidat
 # build, on Skia — also what the website reads), tim-macos-arm64 and tim-macos-arm64-dmg (Apple Silicon, on
 # Impeller), tim-linux-x64 and tim-linux-arm64, and Windows's tim-windows-x64, tim-windows-arm64 (the install-shaped
 # zips the Windows updater and install.ps1 -App take) and tim-windows-installer (Tim-install.exe, which the website
-# serves). The old desktop-* keys stay frozen at the bridge release, 1.4.77 (RELEASE.md, "Tim: the bridge release").
+# serves; its `built` names the release that built the file). The old desktop-* keys stay frozen at the bridge release,
+# 1.4.77 (RELEASE.md, "Tim: the bridge release").
 # A MINOR bump (1.0.x -> 1.1.1) is a forced update — running apps block until it
 # is installed. See RELEASE.md, "Two macOS builds" for why macOS is published twice.
 #
@@ -70,6 +75,10 @@ on:
         description: 'Promote a matching candidate to disposable paths, verify and delete it; no product release'
         type: boolean
         default: false
+      test_installer:
+        description: 'Only say whether a release would keep the last Tim-install.exe; nothing is built, signed or published'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,7 +88,7 @@ permissions:
 concurrency:
   # Different versions build concurrently. Only publish+verification takes the
   # shared manifest lock below; a whole-workflow lock added 4m35s to 1.2.47.
-  group: desktop-release-${{ github.ref }}-${{ inputs.version }}-${{ inputs.prepare_only }}-${{ inputs.test_candidate_reuse }}
+  group: desktop-release-${{ github.ref }}-${{ inputs.version }}-${{ inputs.prepare_only }}-${{ inputs.test_candidate_reuse }}-${{ inputs.test_installer }}
   cancel-in-progress: false
 
 env:
@@ -100,7 +109,7 @@ jobs:
   # Resolve and validate before anything expensive starts. A malformed tag fails here in seconds
   # rather than 25 minutes into a notarized build.
   version:
-    if: ${{ github.event_name != 'schedule' && !inputs.test_publication }}
+    if: ${{ github.event_name != 'schedule' && !inputs.test_publication && !inputs.test_installer }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.resolve.outputs.version }}
@@ -163,9 +172,47 @@ jobs:
           echo "test_prefix=$test_prefix" >> "$GITHUB_OUTPUT"
           echo "Desktop **$ver** · candidate=$PREPARE_ONLY · disposable promotion=$TEST_REUSE" >> "$GITHUB_STEP_SUMMARY"
 
+  # Whether the last signed Tim-install.exe goes out again or a new one is made (scripts/desktop-windows-installer.py).
+  # Windows' reputation gathers per file, so a new one is made only for a reason. On Windows, whose own check says if
+  # the signature holds; it only reads, and has no environment: WINDOWS_SIGNING_PUBLISHER is a repository variable.
+  # preflight waits for it: a stop here comes before anything is uploaded, so the same version can be run again.
+  windows-installer:
+    if: ${{ github.event_name != 'schedule' && (inputs.test_installer || !inputs.test_publication) }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      keep: ${{ steps.choose.outputs.keep }}
+      built: ${{ steps.choose.outputs.built }}
+      sha256: ${{ steps.choose.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /scripts/desktop-windows-installer.py
+            /installer/
+            /desktop/windows/runner/resources/app_icon.ico
+          sparse-checkout-cone-mode: false
+      - name: Keep the last Tim-install.exe, or ask for a new one
+        id: choose
+        env:
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+          PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER || 'AUTONOMOUS INC.' }}
+        # Windows runners have python, not python3.
+        run: python -I scripts/desktop-windows-installer.py
+      # Not a desktop-windows-* name: sign-windows takes those, and a kept file is never signed again.
+      - uses: actions/upload-artifact@v4
+        if: steps.choose.outputs.keep == 'true'
+        with:
+          name: kept-windows-installer
+          path: kept-installer/Tim-install.exe
+          if-no-files-found: error
+          overwrite: true
+
   # Reject duplicate/older versions and broken credentials before expensive builds.
   preflight:
-    needs: version
+    needs: [version, windows-installer]
     runs-on: ubuntu-latest
     timeout-minutes: 24  # follows an existing candidate for at most its 20-minute budget
     outputs:
@@ -514,11 +561,12 @@ jobs:
 
   # Each architecture on its own runner, like Linux (docs/superpowers/specs/2026-10-19-windows-installer-design.md
   # §2.2). sign-windows signs what these build. The x64 job also builds harness-install.exe, one x64
-  # program for every PC. upload-windows publishes the files from ubuntu, so these runners need no gcloud.
+  # program for every PC, when windows-installer does not keep the last one. upload-windows publishes the files from
+  # ubuntu, so these runners need no gcloud.
   build-windows:
     # The name desktop-release-candidate.py's check_jobs requires: without it GitHub would add the target too.
     name: build-windows (${{ matrix.runner }}, ${{ matrix.arch }})
-    needs: [version, preflight]
+    needs: [version, preflight, windows-installer]
     if: needs.preflight.outputs.reused != 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -583,8 +631,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows package failed ($LASTEXITCODE)" }
           New-Item -ItemType Directory -Force -Path windows-release | Out-Null
           Move-Item -LiteralPath "desktop/build/windows-zip/harness-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip" -Destination 'windows-release/Tim-windows-${{ matrix.arch }}.zip'
+      # A change to this step makes no new installer by itself: a test holds it as it is.
       - name: Build harness-install.exe
-        if: matrix.arch == 'x64'
+        if: matrix.arch == 'x64' && needs.windows-installer.outputs.keep != 'true'
         working-directory: installer
         env:
           HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/
@@ -603,9 +652,10 @@ jobs:
   # WINDOWS_SIGNING is `required`; until then this is skipped and Windows ships unsigned, as before. One x64 job for
   # both architectures: the signing action does not run on Windows Arm. Each zip is opened, its .exe and .dll files
   # signed, and written again in package-windows.ps1's layout under the same artifact name, so upload-windows and
-  # check-windows-zip.py see the shape they always have, and the published sha256 is the signed bytes'.
+  # check-windows-zip.py see the shape they always have, and the published sha256 is the signed bytes'. A kept
+  # Tim-install.exe never comes here.
   sign-windows:
-    needs: [version, build-windows]
+    needs: [version, build-windows, windows-installer]
     if: vars.WINDOWS_SIGNING == 'required'
     runs-on: windows-latest
     timeout-minutes: 20
@@ -626,6 +676,8 @@ jobs:
           pattern: desktop-windows-*
           path: windows-release
       - name: Open the zips
+        env:
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
         run: |
           $ErrorActionPreference = 'Stop'
           foreach ($arch in 'x64', 'arm64') {
@@ -634,7 +686,7 @@ jobs:
             Expand-Archive -LiteralPath $zip -DestinationPath "windows-sign/$arch"
             Remove-Item -LiteralPath $zip
           }
-          Move-Item -LiteralPath 'windows-release/desktop-windows-x64/Tim-install.exe' -Destination 'windows-sign/Tim-install.exe'
+          if ($env:INSTALLER_KEPT -ne 'true') { Move-Item -LiteralPath 'windows-release/desktop-windows-x64/Tim-install.exe' -Destination 'windows-sign/Tim-install.exe' }
       - uses: ./.github/actions/windows-signing
         with:
           path: windows-sign
@@ -682,6 +734,8 @@ jobs:
           }
       # The same entries package-windows.ps1 writes: files only, relative, with forward slashes.
       - name: Write the signed zips
+        env:
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
         run: |
           $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.IO.Compression
@@ -702,7 +756,7 @@ jobs:
             }
             Write-Output "$zip $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
           }
-          Move-Item -LiteralPath 'windows-sign/Tim-install.exe' -Destination 'windows-release/desktop-windows-x64/Tim-install.exe'
+          if ($env:INSTALLER_KEPT -ne 'true') { Move-Item -LiteralPath 'windows-sign/Tim-install.exe' -Destination 'windows-release/desktop-windows-x64/Tim-install.exe' }
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x64
@@ -717,9 +771,9 @@ jobs:
           overwrite: true
 
   upload-windows:
-    needs: [version, build-windows, sign-windows]
+    needs: [version, build-windows, sign-windows, windows-installer]
     # Signed when WINDOWS_SIGNING is `required`, and then never without it; unsigned only while signing is off.
-    if: ${{ !cancelled() && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || (needs.sign-windows.result == 'skipped' && vars.WINDOWS_SIGNING != 'required')) }}
+    if: ${{ !cancelled() && needs.windows-installer.result == 'success' && needs.build-windows.result == 'success' && (needs.sign-windows.result == 'success' || (needs.sign-windows.result == 'skipped' && vars.WINDOWS_SIGNING != 'required')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -741,13 +795,22 @@ jobs:
           pattern: desktop-windows-*
           path: windows-release
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.windows-installer.outputs.keep == 'true'
+        with:
+          name: kept-windows-installer
+          path: windows-release
       - name: Authenticate to GCP (workload identity federation)
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
+      # A kept Tim-install.exe goes up only as the file windows-installer checked. Both are empty for a new one.
       - name: Upload the Windows files and write their parts
+        env:
+          INSTALLER_BUILT: ${{ needs.windows-installer.outputs.built }}
+          INSTALLER_SHA256: ${{ needs.windows-installer.outputs.sha256 }}
         run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release
 
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
@@ -1032,7 +1095,7 @@ jobs:
   # This mode exercises actual GCS generation preconditions using tiny fixture
   # artifacts under its own run prefix. All product build/publish jobs are skipped.
   publication-test:
-    if: ${{ inputs.test_publication }}
+    if: ${{ inputs.test_publication && !inputs.test_installer }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

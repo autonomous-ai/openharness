@@ -570,6 +570,11 @@ a build that starts but is otherwise broken, publish a **higher** version contai
 the updater refuses to move backwards, so editing the manifest to an older version will not roll a
 running app back.
 
+`Tim-install.exe` needs nothing of its own in a rollback. The older code keeps the last release's file when that
+file's program is the same in it, and otherwise builds and signs its own as a new one; publishing takes both. An
+older signed installer is never put back. Code from before the kept installer (1.5.1 and older) releases with its own
+workflow, which builds a new one each time, and that one is then the last.
+
 ## Linux
 
 Linux ARM64 and x64 publish to the **same** `metadata.json` as macOS, from three jobs of `release-desktop.yml`, so no
@@ -725,8 +730,9 @@ its own runner and `upload-windows` publishes from ubuntu. Three files go to `ha
 - `Tim-install.exe` (`tim-windows-installer`), the `harness-install.exe` program, what the website's **Download for
   Windows** serves. It carries no app: it reads the manifest when it runs, picks this PC's zip as `install.ps1 -App`
   does, checks it and runs its `Tim.exe --install` (`installer/`, docs/superpowers/specs/2026-10-19-windows-installer-design.md).
+  Most releases publish the last one again: see "One `Tim-install.exe` over releases" below.
 
-`sign-windows` Authenticode-signs every `.exe` and `.dll` in both zips and `Tim-install.exe` through Azure Artifact
+`sign-windows` Authenticode-signs every `.exe` and `.dll` in both zips, and a new `Tim-install.exe`, through Azure Artifact
 Signing, then writes and signs `app/<version>/harness-desktop.cat`, a catalog of every file in the version folder
 that the updater checks ("How a running app self-updates", step 4), as **AUTONOMOUS INC.**, once the repository variable `WINDOWS_SIGNING` is `required`
 ([docs/windows-code-signing.md](../docs/windows-code-signing.md)). Until then it is skipped and the files ship
@@ -736,6 +742,57 @@ not reused. A failed Windows build stops the release, as a failed macOS or Linux
 
 If Microsoft Defender flags `harness-install.exe` or the app, submit the file as a software developer at
 https://www.microsoft.com/wdsi/filesubmission with the release version. Do not change the build to dodge a detection.
+
+### One `Tim-install.exe` over releases
+
+Windows gives each file a reputation of its own, so a new installer starts as one Windows has never seen. A release
+therefore publishes the last signed `Tim-install.exe` again, byte for byte, under its own version
+(`scripts/desktop-windows-installer.py`, the `windows-installer` job). It makes a new one only when:
+
+- something in the program changed since the release that built the last one: `installer/` without `installer/tests/`,
+  or its icon, `desktop/windows/runner/resources/app_icon.ico`;
+- the publisher we sign as changed (`WINDOWS_SIGNING_PUBLISHER`);
+- there is no last one: none in the live manifest, or no tag of the release that built it;
+- Windows signing is off.
+
+A new compiler or runner image alone makes no new file. Neither does a change to the workflow step that builds it: a
+test holds that step, and asks for a new file when it changes.
+
+**By hand:** raise `version` in `installer/Cargo.toml` and in its line of `installer/Cargo.lock`, in a pull request. The
+next release then makes a new file.
+
+**When the last file is wrong, the release stops** before anything is built or uploaded: its size, its sha256, its
+signature or its timestamp does not hold, its properties name another release than `built`, or it cannot be read. If the
+network failed, `gh run rerun <run> --failed` goes on with the same version; a candidate (`prepare_only`) is started as
+a new run instead. Otherwise ask for a new file by hand, which gets past the stop, and release it as the next version.
+
+**The version inside the file** (its properties, its log, its user agent) is the release that built the program, not
+the app's. The manifest, the download address and the release page carry the app's version. The manifest's
+`tim-windows-installer` also says who built the file, as `built`:
+
+```json
+"tim-windows-installer": {
+  "version": "1.5.2",
+  "url": "https://cdn.autonomous.ai/harness/desktop/1.5.2/Tim-install.exe",
+  "sha256": "<64 hex>",
+  "size": 549152,
+  "built": "1.5.1"
+}
+```
+
+**An older installer never comes back.** All of ours are signed, so the signature does not say which is the last. The
+publish step takes a file an earlier release built only when its `built`, sha256 and size are those of the live
+manifest it is about to replace. If another release put out a new one meanwhile, publishing refuses and the release goes
+out as the next version. A prepared candidate that kept a file is reused only while that file is the live one;
+if not, the release builds afresh.
+
+**Dry run:** see what the next release would do. It runs that one job and builds, signs and publishes nothing:
+
+```bash
+gh workflow run release-desktop.yml --ref <branch> -f version=<version> -f test_installer=true
+```
+
+The run's summary says `keep` or `new`, why, and the kept file's sha256.
 
 ### Staging
 
