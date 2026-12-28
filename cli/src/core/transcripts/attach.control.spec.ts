@@ -1370,7 +1370,7 @@ it.each(['inline', 'worker'] as const)('%s: codex: an earlier Stop that fit no t
   expect(t.held()).toBe(unmatched)
 })
 // A held row says so in the daemon's log, once for each new reason, with no id or path in it: a retry of the same
-// recovery says nothing new.
+// recovery says nothing new. A Stop that fit no turn is said by its code, as a log line holds no error's words.
 it.each(['inline', 'worker'] as const)('%s: codex: a held row logs its reason once', async mode => {
   const t = await codexStoppedThenInterrupted(mode)
   const said = vi.mocked(console.warn)
@@ -1378,8 +1378,23 @@ it.each(['inline', 'worker'] as const)('%s: codex: a held row logs its reason on
   await t.restarts()
   await t.attach.attachSession(t.row); await settled(t)
   const lines = said.mock.calls.map(args => args.join(' ')).filter(words => words.startsWith('[transcripts]'))
-  expect(lines).toEqual([`[transcripts] codex row held: ${unmatched}`])
+  expect(lines).toEqual(['[transcripts] codex row held: STOP_UNMATCHED'])
   expect(lines.some(words => [t.row.sessionId, t.row.agentId, t.file].some(id => words.includes(id)))).toBe(false)
+  expect(t.held()).toBe(unmatched)
+})
+// Export logs sends the log off the machine, and an fs error's words name a path in the person's home (lib/log.ts
+// errorKind): a recovery that fails so logs the error's kind, and its row's hold keeps its words.
+it.each(['inline', 'worker'] as const)('%s: a held row whose recovery fails with a path in its error logs no path', async mode => {
+  const t = setup(mode)
+  await t.attach.attachSession(t.row)
+  const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const words = `ENOENT: no such file or directory, open '${t.file}'`
+  vi.spyOn(t.watcher, 'removeSession').mockRejectedValueOnce(Object.assign(new Error(words), { code: 'ENOENT' }))
+  t.hold(); t.recover(); await t.attach.attachSession(t.row)
+  const lines = said.mock.calls.map(args => args.join(' '))
+  expect(lines.filter(line => line.startsWith('[transcripts]'))).toEqual(['[transcripts] claude row held: ENOENT'])
+  expect(lines.some(line => line.includes(t.file))).toBe(false)
+  expect(t.row.interpretationHold).toBe(waits(words))
 })
 // Codex is started again, and a new turn's start is written before its rollout is read again: the one reading has the
 // interrupted turn and the new one, which is Working, and is told so, and later its end.
