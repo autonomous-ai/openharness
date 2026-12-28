@@ -1932,7 +1932,8 @@ action stays whole.
 `SettingRow` with its switch. In the row's footer, at the left, a text button `See what’s shared`
 (`UsageSharedFields`) opens what is sent and how long it is kept under it, in place, as body text a person can select;
 the button then says `Hide shared fields`. It is the same signed in, signed out and for a guest, and works while the
-choice loads or can't be read. The web's Privacy page has the same button and text under its row. Feedback stays on the
+choice loads or can't be read. Only the line under the title differs: signed in, it says the counts are kept with the
+account. The web's Privacy page has the same button and text under its row. Feedback stays on the
 web's page.
 
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised

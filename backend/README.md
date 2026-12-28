@@ -208,9 +208,9 @@ backend's switch for it is on (it is off), Harness keeps a row for each account,
 computers that have had a dial, for 10 weeks, and a record of each dial until 13 months after its last day: its made-up
 id, its model, its first and last day, and whether the computer had it before these counts began. A dial's id is made
 up on the computer, never its serial or MAC address. A few named people can read them and each reading is logged; the
-log covers our reading command and does not see people with direct database access. Turning sharing off deletes both. A
-deletion at Autonomous does not reach Harness today, so the apps must not promise it
-([daily counts by account](../docs/product-measurement.md#daily-counts-by-account)).
+log covers our reading command and does not see people with direct database access. Turning sharing off deletes both,
+usually at once, within a day at the latest. A deletion at Autonomous does not reach Harness today, so the apps must not
+promise it ([daily counts by account](../docs/product-measurement.md#daily-counts-by-account)).
 
 For the combined totals, the gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
 days, first measured work and response, repeat work, D1/D7 and consecutive-week returns, app opens,

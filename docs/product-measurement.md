@@ -149,8 +149,9 @@ voice language is the one set on the dial, not one heard in the words.
 
 A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, and each
 reading is logged. The log covers our reading command; it does not see people with direct database access. Turning
-sharing off deletes both. Deleting an account at Autonomous does not reach Harness today, so the apps must not promise
-that it deletes them. "See what's shared" in Tim, on the phone and on the web lists what both hold.
+sharing off deletes both, usually at once, within a day at the latest. Deleting an account at Autonomous does not reach
+Harness today, so the apps must not promise that it deletes them. "See what's shared" in Tim, on the phone and on the
+web lists what both hold.
 
 ## The dial's counts
 
@@ -653,7 +654,8 @@ Suggested visible release note:
 For the release that carries the daily counts by account:
 
 > Usage counts are now kept with your account, not only as totals. A few people at Autonomous can read them, and
-> each reading is logged. Never your prompts, code or files. Turn it off in Settings → Experimental.
+> each reading is logged. Never your prompts, code or files. Turn it off in Settings, or with
+> `harness privacy off`.
 
 Sharing off prevents subsequent admission of new reports and clears local queues at the next
 successful preference check. An already admitted operation may finish. Combined totals cannot be

@@ -38,7 +38,7 @@ const List<_Field> _sent = [
         'For 13 months after a dial’s last day: its ID and model, its first and last day, '
         'and whether you had it before these counts began. '
         'A few people at Autonomous can read them, and each reading is logged. '
-        'Deleted when you turn sharing off.',
+        'Deleted within a day after you turn sharing off.',
   ),
   (
     label: 'Turns',
