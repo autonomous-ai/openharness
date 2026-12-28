@@ -33,6 +33,7 @@ export interface ShownAgent { engine: DialUsageEngine; host: DialUsageHost }
 export interface AccountCounts {
   /** The dial whose press, words or answer is being handled now. */
   dial(): string | undefined
+  /** The dials attached while an account is counted. */
   attached(): string[]
   /** The attached dials are connected today. */
   connected(): void
@@ -87,6 +88,7 @@ export class AccountUsageFile implements AccountCounts {
   dial(): string | undefined { return this.deps.dial() }
 
   attached(): string[] {
+    if (!this.account()) return []
     return [...this.seen].filter(([, dial]) => dial.attached).map(([id]) => id)
   }
 
@@ -210,7 +212,11 @@ export class AccountUsageFile implements AccountCounts {
     const others = Object.keys(accounts).filter((id) => id !== machineId)
     const latest = (id: string): string => Object.keys(accounts[id].days).sort().at(-1) ?? ''
     others.sort((a, b) => latest(a) < latest(b) ? -1 : latest(a) > latest(b) ? 1 : 0)
-    for (const id of others.slice(0, Math.max(0, others.length - ACCOUNT_USAGE_ACCOUNTS_MAX + 1))) delete accounts[id]
+    for (const id of others.slice(0, Math.max(0, others.length - ACCOUNT_USAGE_ACCOUNTS_MAX + 1))) {
+      delete accounts[id]
+      this.agents.delete(id)
+    }
+    this.agents.delete(machineId)
     return accounts[machineId] = { startDay: choice.startDay, secret: randomBytes(32).toString('hex'), days: {} }
   }
 
@@ -220,9 +226,10 @@ export class AccountUsageFile implements AccountCounts {
     this.lookedFor = machineId
     const read = readAccountChoice(this.deps.choiceFile)
     this.choice = typeof read === 'object' ? read : undefined
-    // Not read this once, as the gateway writes it: nothing is counted, and the next count looks again.
+    // Not read this once, as the gateway writes it: nothing is counted until a look a few seconds on. Not at the next
+    // count: a failed read holds this process up between its tries.
     if (read === 'unreadable') {
-      this.lookedAt = -Infinity
+      this.lookedAt = now - ACCOUNT_CHOICE_READ_MS + ACCOUNT_USAGE_WRITE_MS
       return
     }
     if (!this.choice) return this.forget()
