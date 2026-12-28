@@ -24,7 +24,7 @@ it("answers a viewer link with a page of its own, and hands its ids to no other 
   ]);
   const page = await readFile(path.join(import.meta.dirname, "../public/moved/index.html"), "utf8");
   expect(page).toContain("<h1>This page has moved.</h1>");
-  expect(page).toContain("<p>Open it in the Harness app.</p>");
+  expect(page).toContain("<p>Open it in Tim.</p>");
   expect(page).toContain('<a href="/download">Get the app</a>');
   expect(page).not.toContain("<script");
 });
