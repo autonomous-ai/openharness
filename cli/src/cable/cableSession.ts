@@ -1131,6 +1131,7 @@ export class CableSession {
   private asksOn = false
   private chief?: Chief
   private pairedV2 = false
+  private darkChief = false
   private get liveKeys() { return this.pairedV2 ? this.chief?.keys : undefined }
   private chiefWindow?: ChiefWindow
 
@@ -1207,7 +1208,7 @@ export class CableSession {
    *  or a host's sync inside it sent the machines, swarms, library and drawer, and the push sent each again
    *  (#5238). Checked as a send starts and again after any read it awaits: one under way as a dial greets anew on its
    *  port ends inside the wait. */
-  private listsWait(): boolean { return this.attachReading > 0 }
+  private listsWait(): boolean { return this.attachReading > 0 || this.darkChief }
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
@@ -1221,7 +1222,7 @@ export class CableSession {
     this.chiefWindow = undefined
     this.chief?.close()
     this.chief = undefined
-    this.pairedV2 = false
+    this.pairedV2 = this.darkChief = false
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
     this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
@@ -1615,6 +1616,8 @@ export class CableSession {
       await this.send({ t: 'ping' })
     }
 
+    // Keep the heartbeat and recorder protocol running. The display will refresh once on wake.
+    if (this.darkChief) return
     // "Say nothing when nothing changed" has to be paired with "say something when something did".
     // Without this the list was sent ONCE per session and never corrected — and a daemon that has just
     // restarted greets the dial before its registry has finished loading, so the one thing it ever said
@@ -2115,6 +2118,7 @@ export class CableSession {
           this.chiefWindow = undefined
           this.chief?.close()
           this.chief = chiefCapable ? this.connectChief(mac, fullWalk) : undefined
+          this.darkChief = false
           this.pairedV2 = fullWalk && !!this.chief
           this.liveKeys?.listen(accountHome(),line => this.log(line))
         }
@@ -3997,6 +4001,7 @@ export class CableSession {
 
   private async send(msg: Message): Promise<boolean> {
     if (!this.link?.isOpen) return false
+    if (this.darkChief && (msg.t === 'turn.activity' || msg.t === 'turn.stats' || msg.t === 'chief.keys')) return false
     // A message over the frame cap is this side's bug, never a dead port: it is dropped and said, and the link stays up.
     // Closing over it took the whole dial down on every tap of a long model list (Diego, 2026-11-03).
     const flow = this.chiefWindow
@@ -4389,6 +4394,7 @@ export class CableSession {
    *  just sent them. */
   async pushAgents(greets = false, machines = true): Promise<void> {
     if (greets) this.greetWaits = false
+    if (this.darkChief) return
     // A dial that has just greeted us has no history at all — it rebooted, or the cable was out. This is
     // the one place that says so; everywhere else, [restored] is what keeps the link quiet.
     this.restored.clear()
@@ -4637,8 +4643,13 @@ export class CableSession {
    *  fleet counts the dials it woke. */
   async wake(): Promise<boolean> {
     if (!this.wakeOn || !this.isConnected) return false
+    const restore = this.darkChief
+    this.darkChief = false
     const sent = await this.send({ t: 'wake' })
     this.chief?.wake()
+    if (restore && sent && !this.greeting) {
+      void this.pushAgents().catch(() => this.log('chief wake refresh failed'))
+    }
     return sent
   }
 
@@ -4646,6 +4657,7 @@ export class CableSession {
    *  fleet counts the dials it slept. */
   async sleep(): Promise<boolean> {
     if (!this.glassOn || !this.isConnected) return false
+    this.darkChief = this.pairedV2 && this.wakeOn
     this.chief?.sleep()
     return this.send({ t: 'sleep' })
   }
@@ -5041,6 +5053,7 @@ export class CableSession {
     this.activityEndedAt.set(agentId, Date.now())
     recap = extendShortRecap(recap, text)
     if (!subagent && !quota) this.chief?.summary(agentId, recap, fullText || text)
+    if (this.darkChief) return
     const { name, engine, machine } = this.whoIs(agentId)
     // The card carries the answer; the host is asked only when it did not, and not for long. The card's is the stored
     // copy as written, masked here; the host's comes masked already, and a second pass would drop another word at its cut.

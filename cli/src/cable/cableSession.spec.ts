@@ -982,6 +982,43 @@ describe('cable session', () => {
       }
     })
 
+  it('keeps a sleeping Chief off the roster and activity stream, then refreshes on wake', async () => {
+    const mac = 'e2:e0:00:00:00:03'
+    const home = mkdtempSync(join(tmpdir(), 'chief-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    const folder = join(home, '.config', 'harness')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({mac, key: 'Lamp_' + 'x'.repeat(32)}), { mode: 0o600 })
+    let name = 'First'
+    const host = makeHost({
+      playerLibrary: async () => [{ id: 'a1', name, engine: 'codex', machineId: 'mac-local', status: 'working', lastActivityAt: null }],
+    })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', chief: 'v2', glass: 'v1', wake: 'v1' })
+      await vi.waitFor(() => expect(port.types()).toContain('player.library'))
+      expect(await session.sleep()).toBe(true)
+      const start = port.sent.length
+      name = 'Updated'
+      for (let i = 0; i < 100; i++) {
+        await session.turnReply('a1', 'Working ' + i)
+        await session.turnStep('a1', 'Testing')
+      }
+      await session.syncPlayerLibrary(true)
+      const hidden = port.sent.slice(start).filter(m => m.t === 'turn.activity' || m.t === 'player.library')
+      expect(hidden.length).toBe(0)
+      expect(await session.wake()).toBe(true)
+      await vi.waitFor(() => expect(JSON.stringify(port.sent.slice(start))).toContain('Updated'))
+      await session.turnReply('a1', 'Back at work')
+      expect(port.sent.some(m => m.t === 'turn.activity' && m.action === 'Back at work')).toBe(true)
+    } finally {
+      await session.stop()
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it.each(['v1', 'v2'])('takes a spoken chief question through the cable, returns speech, then confirms exactly once (%s)', async chief => {
     const mac = 'e2:e0:00:00:00:03'
     const home = mkdtempSync(join(tmpdir(), 'chief-'))

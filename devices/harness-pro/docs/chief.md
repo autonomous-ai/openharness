@@ -62,7 +62,7 @@ Use a signed-in Harness Mac with its own provisioned Pro and relay access. The p
 From the repository root with CLI dependencies installed and ESP-IDF 5.5.4 active, build both halves together. The flash script checks the attached board against its V3 allowlist and restarts Harness. A different test unit needs its own verified board entry. For a port other than the default, set `FLASH_PORT` to the device shown by `harness hardware list --json`.
 
 ```sh
-(cd cli && ADAPTER_VERSION=0.7.99-dev.chief23 npm run bundle)
+(cd cli && ADAPTER_VERSION=0.7.99-dev.chief24 npm run bundle)
 make install-cli ARGS='--no-build --no-restart'
 cd devices/harness-pro/firmware
 idf.py -B build-chief -DPROJECT_VER=0.1.63-chief17 build
@@ -77,8 +77,11 @@ From `cli/`, use `npm test -- src/cable/chief*.spec.ts src/cable/cableHost.spec.
 
 From `devices/harness-pro/firmware/`, run `bash test/test_pro_sim.sh` for the Chief interaction paths. The Pro simulator drives the same C code as the glass, including touch, the speech meter, pause detection, packet acknowledgments, lock and wake, and a double tap on **Send**. The speaker tests exercise the shared codec and interrupt path. The older `test/run.sh` and `test/golden.sh` suites still include legacy views. In particular, `test_pro_app.py` still references the deleted resting screen and `test_pro_voice_gate.py` expects a hold to open Talk. These old fixtures need migration.
 
-## Pro check · CLI chief23 and firmware chief17
+## Pro check · CLI chief24 and firmware chief17
 
+- The Mac stops streaming display lists, recaps, activity and statistics to a sleeping paired Pro. Turn tracking and the cable heartbeat continue. Wake refreshes the roster in place. In the cable replay, 100 reply fragments, 100 step updates and a roster change sent 201 display frames before this change and zero after. The changed roster and next activity appeared on wake.
+- On the sleeping V3, USB receive traffic averaged 135 kB per minute over five minutes before the change and measured 27 kB in the first full minute after it. This short sample cannot establish that the USB receive fault is fixed.
+- On macOS, 1,574 Chief and cable session tests, the TypeScript checks and the isolated pairing test passed. The attached Pro reported firmware chief17. Testing stayed silent on the physical speaker.
 - Replay a project with a PM and 47 workers. A regression from worker 43 survives 60 unrelated PM updates. A cold read also finds worker 51 of 64. A request and a mid-turn observation remain separate, and another project stays out.
 - A changed decision speaks again. Reconnect, elapsed time and unrelated results do not reopen deferred items. A requested test result or clock reminder fires once. The read-only case remains audible but cannot take dictation.
 - The Pro simulator starts with the light, shows empty Decisions and pages vertically. It covers an interrupted announcement, a spoken follow-up, the second tap of a voice note and the absence of the old delivery dot. The cable parser test uses the Pro board.
