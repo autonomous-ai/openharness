@@ -7,8 +7,8 @@
 // conversation it is in. So a row is its process's: the pid, when it started and, where that start counts from the boot,
 // the boot. The file is outside text as any other: each row is held to its form here, and each id in a hint to its own by
 // the adapter that reads it (adapter.ts rule 1).
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { errorKind } from '../../lib/log.js'
+import { readPlainFile } from '../../lib/plainFile.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 
 export const KEPT_PLACES_FILE = 'dial-places.json'
@@ -86,18 +86,9 @@ const isRow = (row: unknown): row is Row => isObject(row)
 const read = (file: string): unknown[] | Dropped | 'other' => {
   let text: string
   try {
-    // A plain open of a pipe waits for its writer, and the devices would never start. Windows has neither.
-    const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
-    try {
-      if (!fstatSync(fd).isFile()) return 'other'
-      // One byte past the limit tells a file at the limit from a longer one.
-      const buffer = Buffer.alloc(KEPT_PLACES_MAX_BYTES + 1)
-      const length = readSync(fd, buffer, 0, buffer.length, 0)
-      if (length > KEPT_PLACES_MAX_BYTES) return 'long'
-      text = buffer.toString('utf8', 0, length)
-    } finally {
-      closeSync(fd)
-    }
+    const plain = readPlainFile(file, KEPT_PLACES_MAX_BYTES)
+    if (typeof plain === 'string') return plain
+    text = plain.text
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : 'unreadable'
   }

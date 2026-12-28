@@ -37,8 +37,8 @@ export interface HostAgent {
    *  voice. The registry gives its row to another source's live copy (`registry.ts`). */
   ended?: true
   /**
-   * No process runs it: a row of the Claude app's store (`claudeAppSource.ts`) or of the ChatGPT app's threads
-   * (`codexAppSource.ts`). It is on its app's page and counts for nothing in the dial's default app (`select.ts`'s
+   * No process runs it: a row of the Claude app's store (`claudeAppSource.ts`), of the ChatGPT app's threads
+   * (`codexAppSource.ts`), of Orca's chats (`orcaChatSource.ts`) or of CTerm's sleeping agents (`ctermSleeping.ts`). It is on its app's page and counts for nothing in the dial's default app (`select.ts`'s
    * `known`), as `appPending`; it still counts for the app in front (`AppCounts.inFront`). It is left out of the single
    * machine ring of a dial that does not say `appFilter` (`cableHost.ts` `machineSnapshot`), where it would push live
    * agents out.
@@ -134,7 +134,7 @@ export interface PaneTell { line(kind: PaneLineKind): void }
 
 export interface HostSource {
   /** 'harness' | 'observed' | a listing source's name (`herdr`, `herdr-app`, `opencode`, `cmux`,
-   *  `claude-app`, `codex-app`). */
+   *  `claude-app`, `codex-app`, `cterm-sleeping`). */
   readonly id: string
   list(): HostAgent[]
   /** An agent it no longer lists, kept so a tap on its Needs you row still reaches its place (#5545). A source without
