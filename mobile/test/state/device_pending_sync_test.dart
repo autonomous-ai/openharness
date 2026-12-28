@@ -15,6 +15,7 @@ import 'package:harness_mobile/e2ee/keys.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/phone/device_detail_page.dart';
 import 'package:harness_mobile/phone/devices_page.dart';
+import 'package:harness_mobile/phone/machines_tab.dart';
 import 'package:harness_mobile/phone/phone_shell.dart';
 import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
@@ -127,7 +128,17 @@ class _Backend {
   bool dropAppends = false;
   String refuseWith = 'FORBIDDEN';
 
+  /// No append is answered while set: it is taken all the same, or [late] keeps it, to be taken by [land].
+  ({bool taken})? silent;
+  DevLogEntry? late;
+
+  Future<void> land() async => _push(late!);
+
   Future<DeviceLogAppendAnswer?> append(DevLogEntry entry) async {
+    if (silent case (:final taken)) {
+      taken ? await _push(entry) : late = entry;
+      return null;
+    }
     if (dropAppends) return (head: state.head, error: null);
     if (refuseAppends) return (head: null, error: refuseWith);
     if (entry.seq != state.head.seq + 1 || entry.prev != state.head.hash) {
@@ -1634,6 +1645,114 @@ void main() {
       }
     });
 
+    group('a removal nobody answered for:', () {
+      const asked = 'Asked to remove box2. Not confirmed yet.';
+      const waits = 'Removal not confirmed yet';
+
+      /// box2's page in Your devices, its Remove pressed, and nobody answering for it.
+      Future<AppNotifier> removeBox2(
+        WidgetTester tester, {
+        required bool taken,
+      }) async {
+        final app = await open(tester);
+        await then(tester, app, () async {
+          await backend.add(box2, 'machine', _mid2, 'box2');
+          await backend.add(box3, 'machine', _mid3, 'box3');
+        });
+        await openDevices(tester, app);
+        await tap(tester, rowOf(box2));
+        backend.silent = (taken: taken);
+        await tap(tester, find.byKey(const Key('device-detail-remove')));
+        await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+        // The list is read again, then the page answers.
+        await turn(tester);
+        return app;
+      }
+
+      Finder rowWaits() => find.descendant(
+        of: rowOf(box2),
+        matching: find.textContaining(waits),
+      );
+
+      testWidgets('taken: the page closes and the row is gone', (tester) async {
+        await removeBox2(tester, taken: true);
+        expect(find.byType(DeviceDetailPage), findsNothing);
+        expect(rowOf(box2), findsNothing);
+      });
+
+      testWidgets(
+        'late: the page says it is asked for, the row too, until the list has it',
+        (tester) async {
+          final app = await removeBox2(tester, taken: false);
+          final line = find.text(asked);
+          expect(line, findsOneWidget);
+          expect(
+            tester.widget<Text>(line).style!.color,
+            Tty.of(tester.element(line)).yellow,
+          );
+          expect(find.textContaining('Try again'), findsNothing);
+          expect(find.text('Remove this device'), findsOneWidget);
+
+          Navigator.of(tester.element(line)).pop();
+          await turn(tester);
+          expect(rowWaits(), findsOneWidget);
+          // Opened again, it still says so.
+          await tap(tester, rowOf(box2));
+          expect(line, findsOneWidget);
+          await then(tester, app, backend.land);
+          await turn(tester);
+          expect(find.byType(DeviceDetailPage), findsNothing);
+          expect(rowOf(box2), findsNothing);
+        },
+      );
+
+      testWidgets(
+        'never made, and refused when asked again: the row is as before, and Remove works',
+        (tester) async {
+          final app = await removeBox2(tester, taken: false);
+          expect(find.text(asked), findsOneWidget);
+          backend
+            ..silent = null
+            ..refuseAppends = true;
+          await then(tester, app, () => backend.removeBy(b64e(box3.pub), box3));
+          await turn(tester);
+          expect(find.text(asked), findsNothing);
+          backend.refuseAppends = false;
+          await tap(tester, find.byKey(const Key('device-detail-remove')));
+          await tap(tester, find.widgetWithText(FilledButton, 'Remove'));
+          expect(rowOf(box2), findsNothing);
+          expect(backend.state.active, isNot(contains(b64e(box2.pub))));
+        },
+      );
+
+      testWidgets(
+        'a computer in Computers: its row says so, and once the list has it the app says it was removed',
+        (tester) async {
+          final (app, lines, _) = await withAgents(tester, chat: false);
+          backend.silent = (taken: false);
+          expect(await during(tester, () => app.deleteMachine(_mid2)), asked);
+          await turn(tester);
+          expect(lines[_mid2]!.ended, 1);
+          expect(find.text(removed), findsNothing);
+          unawaited(
+            Navigator.of(tester.element(find.byType(PhoneShellScope))).push(
+              MaterialPageRoute<void>(
+                builder: (_) => MachinesTab(notifier: app),
+              ),
+            ),
+          );
+          await turn(tester);
+          expect(find.text('removal not confirmed yet'), findsOneWidget);
+          await then(tester, app, backend.land);
+          expect(find.text('removal not confirmed yet'), findsNothing);
+          expect(find.text(removed), findsOneWidget);
+          expect(app.stateOf(_mid2)!.linkAsk, LinkAsk.removed);
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 5));
+        },
+      );
+    });
+
     testWidgets(
       'a computer removed here, another device a moment before: it says so',
       (tester) async {
@@ -1644,7 +1763,7 @@ void main() {
           () => app.removeDevice(b64e(box2.pub)),
         );
         await turn(tester);
-        expect(error, 'NOT_IN_LOG');
+        expect(error, isNull);
         expect(lines[_mid2]!.ended, 1);
         expect(onScreen(tester), 'a3');
         expect(find.text(removed), findsOneWidget);

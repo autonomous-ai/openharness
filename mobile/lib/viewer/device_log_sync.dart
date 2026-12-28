@@ -332,6 +332,7 @@ class DeviceLogRow {
     required this.self,
     this.pending = false,
     this.suspended = false,
+    this.unconfirmed = false,
     this.confirmed,
   });
 
@@ -344,6 +345,9 @@ class DeviceLogRow {
 
   /// Not trusted here after a fork, until the list is reviewed.
   final bool suspended;
+
+  /// Its removal was asked for here and nobody answered: it may be made yet ([ViewerDeviceLog.remove]).
+  final bool unconfirmed;
 
   /// Another trusted device said "It's mine" for it while it was new here; null when none did.
   final DeviceLogConfirmed? confirmed;
@@ -361,6 +365,7 @@ class DeviceLogListing {
     this.baselineSeen = true,
     this.departed = const [],
     this.registerError,
+    this.off = const {},
   });
 
   static const empty = DeviceLogListing(
@@ -397,6 +402,9 @@ class DeviceLogListing {
   /// Why the backend last refused to put this app's key into the log (`TOO_MANY`, …), until a
   /// register lands; null when it never did (a lost race or no answer is not a refusal).
   final String? registerError;
+
+  /// The keys it says, as verified here, were taken off it ([ViewerDeviceLog._provenOff]).
+  final Set<String> off;
 }
 
 /// The newest hashes a `group_sync` carries, so a fork can be located.
@@ -554,6 +562,7 @@ class ViewerDeviceLog {
     this.onSignedOut,
     this.onTakenOut,
     this.onChanged,
+    this.confirmWait = const Duration(seconds: 5),
     int Function()? now,
     Future<void> Function(Duration)? sleep,
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch),
@@ -587,12 +596,23 @@ class ViewerDeviceLog {
   /// The list, or whether it is frozen, changed.
   final void Function()? onChanged;
 
+  /// How long a removal nobody answered for waits for the list to be read again.
+  final Duration confirmWait;
+
   final int Function() _now;
   final Future<void> Function(Duration) _sleep;
   final Map<String, bool> _frozenPeers = {};
   Future<void>? _refreshing;
   final _random = Random();
   final Set<String> _removing = {};
+
+  /// The removals nobody answered for, by key, and the list each was signed on, this run only: once the list
+  /// has gone on from that head, one can no longer be taken, and [_trust] asks for it again.
+  final Map<String, ({String acct, String head})> _unanswered = {};
+
+  bool _unconfirmed(String pub, DevLogState? state) =>
+      _unanswered.containsKey(pub) &&
+      (_removing.contains(pub) || _unanswered[pub]?.head == state?.head.hash);
 
   /// Every entry fetched for the history so far (seq 1..n), this run only: never written to disk.
   List<DevLogEntry> _histCache = [];
@@ -1955,25 +1975,65 @@ class ViewerDeviceLog {
   }
 
   /// Remove a device from the account, signed by this app. It stops being trusted here at once.
-  /// Null when done, else why not.
-  Future<String?> remove(String pub) async {
+  /// Null when done, else why not: `UNCONFIRMED` when nobody answered and the list read since does not
+  /// say it is done. It may be yet.
+  Future<String?> remove(String pub) => _remove(pub, confirm: true);
+
+  Future<String?> _remove(String pub, {required bool confirm}) async {
     _removing.add(pub);
+    var refused = false, again = false;
     try {
-      return await _removeOnce(pub);
+      final error = await _removeOnce(pub, confirm: confirm);
+      if (error != 'UNCONFIRMED') {
+        refused = _unanswered.remove(pub) != null && error != null;
+      } else {
+        again = await _wentOn(pub);
+      }
+      return error;
     } finally {
       _removing.remove(pub);
+      // Asked again by itself, nobody else says how it ended.
+      if (refused) onChanged?.call();
+      if (again) remove(pub).ignore();
     }
   }
 
-  Future<String?> _removeOnce(String pub) async {
+  /// Whether the list went on while [pub]'s removal waited for its answer, which kept [_trust] from
+  /// asking again. Judged as it does: never one linked again since, or another account's.
+  Future<bool> _wentOn(String pub) async {
+    final asked = _unanswered[pub];
+    if (asked == null) return false;
+    try {
+      final file = await _read();
+      final state = file.state;
+      return file.frozen == null &&
+          state != null &&
+          state.acct == asked.acct &&
+          state.head.hash != asked.head &&
+          state.active[pub] != null &&
+          (await _removedHere(await keys.machineKeys())).contains(pub);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> _removeOnce(String pub, {required bool confirm}) async {
     final identity = await keys.identity();
     final selfPub = b64e(identity.pub);
+    String? acct;
     for (var attempt = 0; attempt < _appendAttempts; attempt++) {
       final file = await _read();
       final state = file.state;
-      if (state == null) return 'UNAVAILABLE';
+      // Another account's by now: it says nothing of this one.
+      if (state == null || state.acct != (acct ??= state.acct)) {
+        return 'UNAVAILABLE';
+      }
       final target = state.active[pub];
-      if (target == null) return 'NOT_IN_LOG';
+      if (target == null) {
+        if (!state.removed.contains(pub)) return 'NOT_IN_LOG';
+        // Off it already: done, by whichever entry got there first.
+        return (await _provenOff(file)).contains(pub) ? null : 'UNCONFIRMED';
+      }
       if (state.active[selfPub] == null) return 'NOT_ACTIVE';
       await _drop(target);
       final entry = await signDevLogEntry(
@@ -1990,7 +2050,13 @@ class ViewerDeviceLog {
         identity,
       );
       final answer = await append(entry);
-      if (answer == null) return 'UNAVAILABLE';
+      if (answer == null) {
+        if (confirm) {
+          if (await _isOff(pub, state.acct)) return null;
+          _unanswered[pub] = (acct: state.acct, head: state.head.hash);
+        }
+        return 'UNCONFIRMED';
+      }
       if (answer.error == null) {
         await refresh();
         return null;
@@ -2004,10 +2070,44 @@ class ViewerDeviceLog {
     return 'UNAVAILABLE';
   }
 
+  /// The keys [file] says, as verified here, were taken off this sign-in's list. A frozen one takes a
+  /// removal by its signature alone, which proves nothing.
+  Future<Set<String>> _provenOff(_File file) async {
+    final state = file.state;
+    if (state == null || file.frozen != null || !await _ownsFile(file)) {
+      return const {};
+    }
+    final loose = {for (final e in file.looseRemoved) e.pub};
+    return {
+      for (final pub in state.removed)
+        if (!loose.contains(pub) && !state.active.containsKey(pub)) pub,
+    };
+  }
+
+  /// Whether [pub] is off the list of [acct], as read now. False when no read came in time.
+  Future<bool> _isOff(String pub, String acct) async {
+    await _readAnew().timeout(confirmWait, onTimeout: () {});
+    try {
+      final file = await _read();
+      return file.state?.acct == acct && (await _provenOff(file)).contains(pub);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Read the log as it is from now on: a read already on its way may have fetched before, so it is
+  /// waited for, then the log is read again. Never throws.
+  Future<void> _readAnew() async {
+    final earlier = _refreshing;
+    await refresh();
+    if (earlier != null) await refresh();
+  }
+
   /// Signing out of this app: its key leaves the account's devices (best effort).
   Future<void> leave() async {
+    _unanswered.clear();
     try {
-      await remove(await _selfPub());
+      await _remove(await _selfPub(), confirm: false);
     } catch (_) {}
   }
 
@@ -2570,6 +2670,7 @@ class ViewerDeviceLog {
             self: m.pub == selfPub,
             pending: file.pending.contains(m.pub),
             suspended: file.suspended.contains(m.pub),
+            unconfirmed: _unconfirmed(m.pub, file.state),
             confirmed: file.confirmed[m.pub],
           ),
       ],
@@ -2589,6 +2690,7 @@ class ViewerDeviceLog {
       baselineSeen: file.baselineSeen,
       departed: file.departed,
       registerError: _registerError,
+      off: await _provenOff(file),
     );
   }
 }

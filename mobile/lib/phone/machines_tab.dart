@@ -266,7 +266,8 @@ class _Body extends StatelessWidget {
         rows.add(_GroupLine(word: group.word, hint: group.hint));
       }
       for (final state in ordered.sublist(start, end)) {
-        rows.add(_row(context, state, tty, ownLine: !gathered));
+        final asked = notifier.machineRemovalAsked(state.machine.machineId);
+        rows.add(_row(context, state, tty, ownLine: !gathered || asked));
       }
       start = end;
     }
@@ -330,6 +331,9 @@ class _Body extends StatelessWidget {
         'turn it on, or run harness start there',
       ),
     };
+    if (notifier.machineRemovalAsked(machineId)) {
+      detail = 'removal not confirmed yet';
+    }
     // Something asked of it by hand is still on its way: the row says so, rather than the state it
     // is about to leave.
     if (notifier.machineRemoving(machineId)) {

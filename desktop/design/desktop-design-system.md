@@ -1457,6 +1457,11 @@ History `Removed by a new device` in red with Review and Got it, and `Left
 before you looked` with Got it; a list that froze, or another key in this
 computer's place, as a line in Machines. What could not be read or saved is one
 line there too, and what was on the page stays.
+A Remove nobody answered for is not told as failed: `Asked to remove Studio. Not
+confirmed yet.` in amber on the page it was pressed on, which stays with its
+Remove, and `Removal not confirmed yet` in the device's row, both until the list
+settles it. Remove of the unused apps stops at the first one and names it. A
+refusal still says why. The phone says the same, in its Computers too.
 `test/device_pages_test.dart` clicks through each.
 
 **Harness still open** (`update/legacy_app_wait.dart`) — while a Harness.app
