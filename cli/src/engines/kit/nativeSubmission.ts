@@ -221,7 +221,7 @@ function holdsPrompt(engine: AgentEngine, held: string, prompt: string): 'held' 
 
 /**
  * A box as its engine's reader finds it: its rows, the screen's rows under them where nothing drawn ends it, and the columns its
- * rows wrap at where its reader knows them. [whole]: false where rows may be hidden above them, so none is exact. [cut], where
+ * rows wrap at where its reader knows them. [whole]: false where rows of its words may be hidden, so none is exact. [cut], where
  * it shows only part of what it holds.
  */
 interface Box { rows: string[]; under: string[]; wrapsAt?: number; whole?: boolean; cut?: boolean }
@@ -243,7 +243,7 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const pictures = boxPictures(engine, box, found)
     // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint.
-    const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns - CODEX_FREE))
+    const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
       && !hinted(capture, found.rows.length) ? { exact: true as const } : {}
     if (box === 'own' && pictures) return { draft: true, composer, nativeDraft: 'pending', box, pictures, ...exact }
     const there = box === 'empty' ? null : holdsPrompt(engine, held, prompt), holds = there === 'held'

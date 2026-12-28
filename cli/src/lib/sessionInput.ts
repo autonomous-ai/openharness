@@ -627,8 +627,10 @@ export interface SessionInputDeps {
     look: (agentId: string, enters?: () => boolean) => Promise<LeftEnd>
     /** Something of the computer's goes into the box (core/leftInBox.ts `touch`). */
     touch: (agentId: string) => void
+    /** The turn of the message sent last began (core/leftInBox.ts `taken`). */
+    taken: (agentId: string) => void
     has: (agentId: string) => boolean
-    keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null) => void
+    keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null, entered?: boolean) => void
     stop: (agentId: string) => void
     back: (session: RegisteredSession, texts: readonly string[], unsent?: string) => void
     holds: (agentId: string, texts: readonly string[]) => Promise<readonly string[] | null>
@@ -1875,7 +1877,11 @@ export class SessionInputController {
         receipt?.('prompt_mismatch')
       }
       const began = (typed: string | null): void => {
-        if (typed === expected || picturesTurn(userMessage, content, pictures)) { receipt?.('started'); return }
+        if (typed === expected || picturesTurn(userMessage, content, pictures)) {
+          if (session) this.deps.left?.taken(session.agentId)
+          receipt?.('started')
+          return
+        }
         console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
         // Typed alone, or into the turn of the one ahead of it, or its box already held a picture or a draft, sent with it.
         if (alone || (typed !== null && ahead.includes(typed)) || sentBehind(userMessage, content, pictures)) behind(true)
@@ -3077,7 +3083,7 @@ export class SessionInputController {
         const stopped = !going() || state.attempt?.stopped === true
         if (result === null) this.deps.left?.stop(session.agentId)
         // Cut short with its words in the box, nobody has kept them yet: whatever its sender is told.
-        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, underWay.typedInto)
+        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, underWay.typedInto, false)
         if (result !== null && wasTyped(result) && stopped && !team) {
           this.delivery(sessionId, deliveryId, 'unknown', 'cancelled_after_paste')
           receipt?.('cancelled')

@@ -64,9 +64,10 @@ const STATUS_ROW = /^ {2}\S.*\s·(?:\s|$)/
  * 0.175 on Windows) has only the footer under it, which shows the thread's title, a new thread's first message (#6110): its
  * rows go on to the blank row over a status row, or with none to the capture's end, its paragraphs not taken for the footer.
  * A box taller than the pane has its `›` on the first row still in sight, and only its footer missing says so (0.180, #6162): with
- * nothing but a rule drawn under it, it is [cut]. Null with none on screen.
+ * nothing but a rule drawn under it, it is [cut]. [whole]: false where more than a
+ * footer's row stands under a box nothing drawn ends, which may be more of its words. Null with none on screen.
  */
-export function composerRows(capture: string): { rows: string[]; under: string[]; cut: boolean } | null {
+export function composerRows(capture: string): { rows: string[]; under: string[]; whole: boolean; cut: boolean } | null {
   const { lines, raw } = screenLines(capture)
   const box = composerBox(lines, raw)
   if (!box) return null
@@ -79,7 +80,7 @@ export function composerRows(capture: string): { rows: string[]; under: string[]
   const cut = lines.slice(end).every((line) => !line.trim() || RULE.test(line))
   // The last row of its shade is no row of the words: Codex keeps one blank under them.
   const words = shaded && end > composer + 1 && !lines[end - 1].trim() ? end - 1 : end
-  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, words)], under, cut }
+  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, words)], under, whole: shaded || ruled || lines.slice(end).filter((line) => line.trim()).length <= 1, cut }
 }
 
 export function composerState(capture: string): ComposerState {

@@ -148,7 +148,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     // The record the text went in under, or its Enter where it was there already: a row changes in place, another process included.
     let into: RegisteredSession | undefined
     const at: Typing['at'] = (step) => {
-      if (step === 'pasting') left?.touch(session.agentId)
+      if (step === 'pasting') left?.pasting(session.agentId)
       if (step === 'pasting' || (step === 'entering' && !into)) into = structuredClone(resolve(id))
       typing?.at(step, into?.processIdentity)
     }
@@ -173,18 +173,26 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }
+    // The same words, left there by a daemon before this one, get their Enter; seen after that look alone, a draft is not typed behind.
+    const same = left && !typing?.pictures ? await left.enterSame(session, text, {
+      held: async (screen, capture) => (await hold?.(session, screen, capture)) ?? null,
+      pressing: (screen, capture) => { promptTyped?.(session, capture, screen) },
+      enters: () => !stopped() && (!typing || entersOf({ goes: typing.goes, at })()),
+    }) : null
+    if (same && typeof same !== 'string') {
+      if (stopped() && same.result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
+      if (submission.policy(session.engine)?.keyAfterEnter && same.result.dispatch === 'executed') await pressNext(structuredClone(session), same.idle === true)
+      return same.result
+    }
+    if (unknown) return terminalActionNotStarted(LEFT_UNKNOWN)
     const cleared = replace ? await clearBack(id, session, replace, stopped) : null
     if (cleared) return terminalActionNotStarted(cleared)
     const capture = await captureTerminal(id)
     const screen = await readScreen(session, capture)
     if (!screen) return terminalActionNotStarted((await hold?.(session, null, capture)) ?? 'screen_unreadable')
     const reason = (await hold?.(session, screen, capture)) ?? screen.messageHold
-    if (left && !typing?.pictures && (screen.pane.draft || unknown) && (!reason || reason === BOX_NOT_EMPTY || reason === 'team_waiting_draft')) {
-      const same = await left.enterSame(session, text, () => !stopped() && (!typing || entersOf({ goes: typing.goes, at })()))
-      if (same) return stopped() && same.dispatch === 'not_started' ? terminalActionNotStarted(STOPPED_FIRST) : same
-    }
-    if (unknown) return terminalActionNotStarted(LEFT_UNKNOWN)
     if (reason) return terminalActionNotStarted(reason)
+    if (same && screen.pane.draft) return terminalActionNotStarted(same === 'waits' ? LEFT_UNKNOWN : LEFT_IN_BOX)
     promptTyped?.(session, capture, screen)
     const policy = submission.policy(session.engine)
     // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
@@ -235,7 +243,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
      * capture gives both what is open on the pane and the engine's answer, so a key goes only to a screen just read, and never
      * into a dialog. The message is written by now, and a throw would have it written again: it ends here.
      */
-    const pressNext = async (typed: RegisteredSession): Promise<void> => {
+    async function pressNext(typed: RegisteredSession, idle: boolean): Promise<void> {
       const allowed = (): boolean => !stopped()
       let pressed: NextKey | 'none' = 'none'
       let looks = 0
@@ -259,7 +267,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
             break
           }
           // Idle before the paste, it has no turn to queue the message behind, so no row will come.
-          if (last || (key === null && screen.pane.idle)) break
+          if (last || (key === null && idle)) break
           await new Promise((settle) => setTimeout(settle, NEXT_KEY_LOOK_MS))
         }
         console.log(`[inject] ${sid(id)} next key · ${pressed} · looks=${looks} · ${Math.round(performance.now() - began)} ms`)
@@ -285,7 +293,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         } }) : { result: await submit(listShut(text, policy?.opensList), () => enter(), goes, at), part: undefined }
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
     if (enterWithheldReason(result)) left?.typed(launchBound(into ?? session, resolve(id)), part ?? text, { stopped: stopped(), partial: part !== undefined })
-    if (asked && result.dispatch === 'executed') await pressNext(asked)
+    if (asked && result.dispatch === 'executed') await pressNext(asked, screen.pane.idle)
     // What the box held goes with the message: its turn begins with those words (lib/sessionInput.ts `sentOver`).
     return result.state === 'succeeded' && policy && screen.pane.draft && capture !== null ? { ...result, over: capture } : result
   }
@@ -553,8 +561,9 @@ export function sessionInputDeps(
     left: {
       look: (agentId, enters) => deviceInput().legacyWrite(agentId, () => left.look(agentId, enters)),
       touch: (agentId) => left.touch(agentId),
+      taken: (agentId) => left.taken(agentId),
       has: (agentId) => left.has(agentId),
-      keep: (agentId, text, typedInto) => left.keep(agentId, text, typedInto),
+      keep: (agentId, text, typedInto, entered) => left.keep(agentId, text, typedInto, entered),
       stop: (agentId) => left.stop(agentId),
       back: (session, texts, unsent) => left.back(session, texts, unsent),
       holds: (agentId, texts) => deviceInput().legacyWrite(agentId, () => left.holds(agentId, texts)),
