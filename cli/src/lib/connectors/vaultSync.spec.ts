@@ -338,11 +338,10 @@ describe('two computers and the backend', () => {
       const backend = new FakeBackend()
       const a = computer('A', backend), b = computer('B', backend)
       const old = await signIn(a.vault, 'finished')
-      // A minute ago: which token is newer is told in whole seconds.
-      const token = a.vault.token('linear')!
-      a.vault.save('linear', { ...token, obtained_at: token.obtained_at! - 60 })
+      // A minute ago, since which token is newer is told in whole seconds, and at an address no sign-in gets, so the next registers anew.
+      const token = a.vault.token('linear')!, registration = a.vault.client(SERVICE)!
+      a.vault.save('linear', { ...token, obtained_at: token.obtained_at! - 60 }, { ...registration, redirect_uri: 'http://127.0.0.1:1/callback' })
       await a.sync.run(); await b.sync.run()
-      await signIn(a.vault, 'left')
       const client_id = await signIn(a.vault, 'finished')
       expect(client_id).not.toBe(old)
       await a.sync.run(); await b.sync.run()
