@@ -625,6 +625,8 @@ export interface SessionInputDeps {
    *  Enter was held back is the person's to send. */
   left?: {
     look: (agentId: string, enters?: () => boolean) => Promise<LeftEnd>
+    /** Something of the computer's goes into the box (core/leftInBox.ts `touch`). */
+    touch: (agentId: string) => void
     has: (agentId: string) => boolean
     keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null) => void
     stop: (agentId: string) => void
@@ -2248,6 +2250,7 @@ export class SessionInputController {
   /** The person typed into [agentId]'s terminal: what they do from now is theirs, which no Stop of the app's ends. Typing
    *  from outside Harness's windows is not seen. */
   personTyped(agentId: string): void {
+    this.deps.left?.touch(agentId)
     // On every typed chunk: its agent's states by key, never a pass over all of them.
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
@@ -2264,6 +2267,7 @@ export class SessionInputController {
    * key, as [personTyped].
    */
   appPut(agentId: string, client: string | null): void {
+    this.deps.left?.touch(agentId)
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
       const state = this.states.get(id)
@@ -2279,6 +2283,7 @@ export class SessionInputController {
   /** An arrow in [agentId]'s terminal, which may have brought words into the box. It is no typed key: it ends no late Stop, nor
    *  the guard against a second Ctrl-C. */
   arrowPressed(agentId: string): void {
+    this.deps.left?.touch(agentId)
     for (const state of this.agentStates(agentId)) this.wordsMayBeBack(state)
     this.lookSoon(agentId)
   }

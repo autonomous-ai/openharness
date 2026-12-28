@@ -12,9 +12,9 @@ export function createSubmissionTransport(deps: SnapshotTransportDeps) {
   return {
     connected: transport.connected,
     disconnected: transport.disconnected,
-    async read(engine: string, capture: string, prompt: string): Promise<SubmissionReading> {
+    async read(engine: string, capture: string, prompt: string, columns?: number): Promise<SubmissionReading> {
       if (!submissionCapture(capture) || !submissionText(prompt)) invalid()
-      return await transport.read(engine, SUBMISSION_READ, { capture, prompt }, submissionReading) as SubmissionReading
+      return await transport.read(engine, SUBMISSION_READ, { capture, prompt, columns: columns ?? null }, submissionReading) as SubmissionReading
     },
     async echo(engine: string, recorded: string): Promise<PromptSpan> {
       if (!submissionText(recorded)) invalid()

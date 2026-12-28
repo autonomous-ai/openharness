@@ -25,7 +25,7 @@ import { writePictured } from '../lib/messagePictures.js'
 import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
-import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, boxEmpty, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type BoxPuts, type MessageOutcome, type MessageReceipt, type PutsFrom, type Replace, type SessionInputDelivery, type SessionInputDeps, type StopSource, type Typing } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, boxEmpty, entersOf, GONE, LEFT_IN_BOX, LEFT_UNKNOWN, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type BoxPuts, type MessageOutcome, type MessageReceipt, type PutsFrom, type Replace, type SessionInputDelivery, type SessionInputDeps, type StopSource, type Typing } from '../lib/sessionInput.js'
 import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, passingHold, pictureNotTakenText } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -62,7 +62,7 @@ export interface InputDeps {
   byAgent: (agentId: string) => RegisteredSession | undefined
   /** Whether a terminal's keys, paste or upload are still on their way into [agentId]'s pane. */
   writesUnderWay?: (agentId: string) => boolean
-  terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'terminalGone' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
+  terminal: Pick<TerminalControl, 'captureTerminal' | 'captureSized' | 'validateTerminal' | 'terminalGone' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
   /** The turns delivered under a caller's own id (core/deliveries.ts): the Wi-Fi device's, Agent Messages', the orchestrator's. */
   deliveries: {
     /** A delivery settled: its caller hears of it. */
@@ -148,6 +148,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     // The record the text went in under, or its Enter where it was there already: a row changes in place, another process included.
     let into: RegisteredSession | undefined
     const at: Typing['at'] = (step) => {
+      if (step === 'pasting') left?.touch(session.agentId)
       if (step === 'pasting' || (step === 'entering' && !into)) into = structuredClone(resolve(id))
       typing?.at(step, into?.processIdentity)
     }
@@ -161,11 +162,14 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (stopped()) return terminalActionNotStarted(STOPPED_FIRST)
     // Words an earlier message left in the box go first. Its Enter just pressed, this one is asked for again, so that the box
     // is read empty before it is typed into; the same text sent again was sent by that Enter: until then nothing of it went in.
+    let unknown = false
     if (left?.has(session.agentId)) {
       const again = left.again(session.agentId, text)
       const before = await left.look(session.agentId, again && typing ? entersOf({ goes: typing.goes, at }) : undefined)
       // Not read at this look, the screen holds it as one not read below does: a delivery and the Device's wait for it.
-      if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && await hold?.(session, null, null)) || before.reason)
+      // Words of an earlier daemon, whose text nobody has: this message's own, or not, is seen below.
+      if (before.end === 'waits' && before.reason === LEFT_UNKNOWN) unknown = true
+      else if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && await hold?.(session, null, null)) || before.reason)
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }
@@ -175,6 +179,11 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     const screen = await readScreen(session, capture)
     if (!screen) return terminalActionNotStarted((await hold?.(session, null, capture)) ?? 'screen_unreadable')
     const reason = (await hold?.(session, screen, capture)) ?? screen.messageHold
+    if (left && !typing?.pictures && (screen.pane.draft || unknown) && (!reason || reason === BOX_NOT_EMPTY || reason === 'team_waiting_draft')) {
+      const same = await left.enterSame(session, text, () => !stopped() && (!typing || entersOf({ goes: typing.goes, at })()))
+      if (same) return stopped() && same.dispatch === 'not_started' ? terminalActionNotStarted(STOPPED_FIRST) : same
+    }
+    if (unknown) return terminalActionNotStarted(LEFT_UNKNOWN)
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
     const policy = submission.policy(session.engine)
@@ -508,8 +517,8 @@ export function sessionInputDeps(
     },
     beforeTeamWrite: async (session) => {
       const { hold } = await readTeamHold(deps, session)
-      // A teammate's own words, left there by a Stop, are no draft: its write sends them first, or reads the draft they became.
-      return hold === 'team_waiting_draft' && left.hasBack(session.agentId) ? null : hold
+      // Its write reads the box itself: words a Stop left there go first, and its own, typed before a restart, get their Enter.
+      return hold === 'team_waiting_draft' ? null : hold
     },
     validateRuntime: validateTerminal,
     terminalGone: terminal.terminalGone,
@@ -532,8 +541,8 @@ export function sessionInputDeps(
       const going = left.going(id)
       return deviceInput().legacyWrite(id, async () => {
         if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
-        const written = await writeMessage(id, text, (_session, screen) => paneHold(screen)
-          ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'), going, typing)
+        const written = await writeMessage(id, text, (_session, screen) =>
+          deliveries.canWrite(deliveryId) ? paneHold(screen) : 'team_waiting_control', going, typing)
         // Behind words that only the person can send or clear, or that nothing reads, it goes back too: waited for here, it
         // would hold up the person's own next message, and nobody would be told.
         const behind = behindLeft(written)
@@ -543,6 +552,7 @@ export function sessionInputDeps(
     sendKey: (id, key, allowed, ...scroll) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key, allowed, ...scroll)),
     left: {
       look: (agentId, enters) => deviceInput().legacyWrite(agentId, () => left.look(agentId, enters)),
+      touch: (agentId) => left.touch(agentId),
       has: (agentId) => left.has(agentId),
       keep: (agentId, text, typedInto) => left.keep(agentId, text, typedInto),
       stop: (agentId) => left.stop(agentId),

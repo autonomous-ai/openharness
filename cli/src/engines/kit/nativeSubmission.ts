@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto'
 import type { BoxPictures, SubmissionReading } from '../facets/submission.js'
 import type { AgentEngine } from '../types.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
-import { claudeCappedRule, inspectPane, pastIdeLabels } from './pane.js'
+import { screenLines } from './composer.js'
+import { claudeCappedRule, hasPlaceholderSgr, inspectPane, pastIdeLabels } from './pane.js'
 import { ANY_PICTURE, composerHolds, composerShown, picturesBehind, splitPictures, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
@@ -28,6 +29,9 @@ const CLAUDE_CUT = /^(.*)\[\.\.\.Truncatedtext#\d+\+\d+lines\.\.\.\](.*)$/
 const CODEX_LABEL = /^\[PastedContent\d+chars\]$/
 /** Codex's label for [prompt], or for as many letters, every space out. */
 const codexLabel = (prompt: string | number): string => `[PastedContent${typeof prompt === 'number' ? prompt : [...prompt].length}chars]`
+
+/** Of the pane's columns, those Codex's words never take: two before them and one behind (0.175-0.180, `__fixtures__/`). */
+const CODEX_FREE = 3
 
 /** Text compared without spaces: a row wraps inside a word too. */
 const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
@@ -182,6 +186,13 @@ function exactly(drawn: string[], prompt: string, wrapsAt?: number): boolean {
   return at === prompt.length
 }
 
+/** Whether any of a box's [count] rows, from its marker's down, is drawn as a hint, which reads like words typed there: a suggestion
+ *  over two rows is no draft either, nor is an ending offered behind words that are. */
+function hinted(capture: string, count: number): boolean {
+  const { lines, raw } = screenLines(capture), first = lines.findLastIndex((line) => /^[❯›»>](?:\s|$)/.test(line))
+  return first < 0 || raw.slice(first, first + count).some(hasPlaceholderSgr)
+}
+
 /** Where in [held], every space out, the marks of [prompt] with its words, or Codex's label for them, end: behind its marks, or a
  *  command's marks behind its words (#6162). */
 function picturesEnd(engine: AgentEngine, held: string, prompt: string): number[] {
@@ -226,12 +237,14 @@ interface Box { rows: string[]; under: string[]; wrapsAt?: number; whole?: boole
  * picture behind its own ([holdsPrompt]). With none found, the pane is read as before.
  */
 export function nativeSubmission(engine: AgentEngine, composerRows: (capture: string) => Box | null) {
-  return (capture: string, prompt: string): SubmissionReading => {
+  return (capture: string, prompt: string, columns?: number): SubmissionReading => {
     const found = composerRows(capture), box = readBox(engine, capture, found, prompt), composer = composerShown(capture)
     if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box, pictures: null }
     const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const pictures = boxPictures(engine, box, found)
-    const exact = box === 'own' && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt) ? { exact: true as const } : {}
+    // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint.
+    const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns - CODEX_FREE))
+      && !hinted(capture, found.rows.length) ? { exact: true as const } : {}
     if (box === 'own' && pictures) return { draft: true, composer, nativeDraft: 'pending', box, pictures, ...exact }
     const there = box === 'empty' ? null : holdsPrompt(engine, held, prompt), holds = there === 'held'
     // Of a message with pictures, the end of its words behind the marks in sight, or before a command's; marks alone are its end
@@ -239,6 +252,6 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     const command = box === 'maybe' ? beforeMarks(prompt, shown) : null
     const last = command ? command.held : box === 'maybe' && ofPictures(engine, shown, prompt).marks.length ? marksFirst(shown, found.cut).behind : shown
     const end = box === 'maybe' && (last ? (command ? bare(command.words) : typed).endsWith(last) : !!found.cut)
-    return { draft: holds, composer, nativeDraft: holds ? 'pending' : there || end ? 'unreadable' : 'clear', box, pictures, ...exact }
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : there || end ? 'unreadable' : 'clear', box, pictures }
   }
 }

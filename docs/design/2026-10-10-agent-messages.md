@@ -338,6 +338,14 @@ unsent in the agent's input box (Enter in its pane sends it), the other as deliv
    until the turn ends, where the engine is typed into between turns only: one it has held 20 s is parked, given
    back to the hook and no longer writable. A restart, or a new core, gives every attempt in flight back to the hook.
 
+   **A restart between the paste and the Enter** (#6394). The words are in the box and no Enter follows. Whoever sent it, the
+   core looks before it types a message into a box that holds words: where they are that message, to the letter and all in
+   sight, and nothing went into the box since this daemon started, it presses their one Enter and types nothing. So a message
+   its sender, or its mailbox, gives again goes once. In any other case it waits for the box, as behind any draft: other
+   words, a label for a long paste, shell mode, a dialog, a Stop or a key since. A message the hook gave the agent meanwhile
+   is delivered and not given again: its words stay in the box, and the next ones wait until the person sends or clears them.
+   A blank at a row's end, or a line break exactly where the box wraps, is on no screen, so it is not told apart.
+
 The hook is the daemon's own command, apart from the core's `notify.mjs`, which stays free of model-visible output
 (#684, `coreIsolation.spec.ts`). The daemon writes its script into `~/.harness/agent-messages/hook.mjs` rather than
 shipping a second file beside `cli.js` (engines/kit/messagesHook.ts). The engines' hook contracts declare it for

@@ -77,7 +77,9 @@ export function composerRows(capture: string): { rows: string[]; under: string[]
   const footer = lines.findLastIndex((line, index) => index >= end && !line.trim() && STATUS_ROW.test(lines[index + 1] ?? ''))
   const under = shaded || (ruled && drawn >= 0) ? [] : lines.slice(end, ruled || footer < 0 ? lines.length : footer)
   const cut = lines.slice(end).every((line) => !line.trim() || RULE.test(line))
-  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end)], under, cut }
+  // The last row of its shade is no row of the words: Codex keeps one blank under them.
+  const words = shaded && end > composer + 1 && !lines[end - 1].trim() ? end - 1 : end
+  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, words)], under, cut }
 }
 
 export function composerState(capture: string): ComposerState {

@@ -109,8 +109,9 @@ export interface PromptSpan { start: number; end: number }
 
 export interface EngineSubmission {
   readonly policy: SubmissionPolicy
-  /** The pane after a paste, against the prompt typed into it. */
-  read(capture: string, prompt: string): SubmissionReading
+  /** The pane after a paste, against the prompt typed into it. [columns]: how wide the pane is, where whoever asks knows it: a
+   *  box that shows no width of its own is read to the letter over more than one row by that alone. */
+  read(capture: string, prompt: string, columns?: number): SubmissionReading
   /** A turn's prompt as the engine recorded it. */
   echo(recorded: string): PromptSpan
   /** The key to press now that [text] was typed and its Enter pressed, as [capture] shows the pane; null, none: unsure is none. */

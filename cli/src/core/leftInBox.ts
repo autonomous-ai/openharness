@@ -13,8 +13,9 @@ import { passingHold, type MessageHold } from '../lib/messageHolds.js'
 import type { SubmissionReading } from '../engines/facets/submission.js'
 import { fingerprint, LEFT_IN_BOX, LEFT_PART, LEFT_UNKNOWN, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
+import { submitContent } from '../lib/submitTiming.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
-import type { ProcessIdentity } from '../lib/terminalTypes.js'
+import { terminalActionNotStarted, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 
@@ -25,6 +26,9 @@ const DRAWN_WITHIN_MS = 4_000
 /** How long words that Harness cannot send hold up the next message: a day on they are more likely gone than there, and every
  *  message to the agent waits for them (#6058). */
 export const MARK_MAX_MS = 24 * 60 * 60 * 1000
+
+/** The oldest look at a box that the Enter of words already in it goes on ([LeftInBox.enterSame]). */
+const LOOK_FRESH_MS = 1_000
 
 interface Left {
   /** Null: typed before this daemon started, known by the row's mark alone, so never sent and never told from a person's. */
@@ -57,7 +61,7 @@ export interface LeftInBoxDeps {
   readScreen: ScreenReader
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
-  terminal: Pick<TerminalControl, 'captureTerminal' | 'keyTerminalAction'>
+  terminal: Pick<TerminalControl, 'captureTerminal' | 'captureSized' | 'keyTerminalAction'>
   /** Marks the agent's row, or with null takes its mark away (lib/registry.ts `setWordsInBox`). Never throws. */
   mark: (agentId: string, mark: WordsInBox | null) => void
 }
@@ -73,6 +77,8 @@ export class LeftInBox {
   /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). Of the last MAX_STOPS
    *  agents stopped, a closed one's too: a message may still be being typed for it. */
   private readonly stops = new Map<string, object>()
+  /** The agents into whose box something went since this daemon started ([touch]): an id each, never taken out. */
+  private readonly touched = new Set<string>()
   private over = false
   constructor(private readonly deps: LeftInBoxDeps) {}
 
@@ -89,7 +95,7 @@ export class LeftInBox {
   private mark(agentId: string, entry: Left): void {
     const now = this.deps.resolve(agentId)
     const process = now && launchBound(entry.session, now).processIdentity
-    if (process) this.deps.mark(agentId, { process, at: entry.typedAt })
+    if (process) this.deps.mark(agentId, { process, at: entry.typedAt, ...(entry.entered && { entered: true }) })
   }
 
   /** What is kept for [agentId]: in memory, or made from its row's mark, which a daemon before this one left there. */
@@ -98,7 +104,7 @@ export class LeftInBox {
     if (!entry) {
       const session = this.deps.resolve(agentId)
       if (!session?.wordsInBox) return undefined
-      entry = { text: null, typedAt: session.wordsInBox.at, session: structuredClone(session), stopped: false, entered: false, givenUp: false, back: false }
+      entry = { text: null, typedAt: session.wordsInBox.at, session: structuredClone(session), stopped: false, entered: session.wordsInBox.entered === true, givenUp: false, back: false }
       this.left.set(agentId, entry)
     }
     // Typed by a clock moved back since: its day starts now, on the row too, or each restart would start it again.
@@ -157,6 +163,10 @@ export class LeftInBox {
     if (entry && !entry.back) entry.stopped = true
   }
 
+  /** Something goes into [agentId]'s box: a key, a put or an arrow from the computer, or a message's paste. What it holds from
+   *  then on may not be what an earlier daemon left there ([enterSame]). */
+  touch(agentId: string): void { this.touched.add(agentId) }
+
   /** The daemon stops, and everyone was told what became of their message: nothing more goes in, on any engine (#6058). */
   end(): void { this.over = true }
 
@@ -193,9 +203,6 @@ export class LeftInBox {
 
   /** Whether words of Harness's may be in [agentId]'s box. */
   has(agentId: string): boolean { return this.entry(agentId) !== undefined }
-
-  /** Whether they are a teammate's that a Stop left there: a draft to no one, as the next message sends them. */
-  hasBack(agentId: string): boolean { return this.left.get(agentId)?.back === true }
 
   /** Whether [text] is the very message given up in [agentId]'s box: sent again, the one Enter sends it. */
   again(agentId: string, text: string): boolean {
@@ -270,6 +277,43 @@ export class LeftInBox {
     const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going() && enters?.() !== false)
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
     return this.ended(agentId, entry, { end: 'sent', result }, 'sent')
+  }
+
+  /**
+   * [text], asked to be sent, is what [session]'s box already holds, to the letter and all of it in sight, and nothing went into
+   * that box since this daemon started: one that went between its paste and its Enter left it there, and it is sent again
+   * (#6394). Its one Enter is pressed and nothing typed, so what goes is the message asked for, once; the row says first that it
+   * is, so no daemon after this one presses another. Null, nothing pressed: the box holds anything else, its Enter was pressed
+   * before, a Stop came, or it is not sure. The caller has the pane alone.
+   */
+  async enterSame(session: RegisteredSession, text: string, enters: () => boolean): Promise<TerminalActionResult | null> {
+    const { agentId } = session, entry = this.entry(agentId)
+    const sure = (): boolean => !this.touched.has(agentId) && !this.stops.has(agentId)
+    // Words this daemon typed itself are [look]'s.
+    if ((entry && (entry.text !== null || entry.entered)) || !sure() || !this.deps.submission.policy(session.engine)) return null
+    const lookedAt = performance.now()
+    const shown = await this.deps.terminal.captureSized(agentId)
+    const screen = shown && await this.deps.readScreen(session, shown.text)
+    if (!screen || screen.messageHold || (screen.teamHold && screen.teamHold !== 'team_waiting_draft')) return null
+    const reading = await this.deps.submission.read(session, shown.text, submitContent(text), shown.pane?.cols).catch(() => null)
+    // Not by a label for them, nor with a picture's mark among them.
+    if (reading?.box !== 'own' || !reading.exact || reading.pictures?.marks.length || this.left.get(agentId) !== entry) return null
+    const pressed: Left = { text: null, typedAt: Date.now(), session: structuredClone(session), stopped: false, givenUp: false, back: false, ...entry, entered: true, drawn: true }
+    this.left.set(agentId, pressed)
+    this.mark(agentId, pressed)
+    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === pressed && sure() && performance.now() - lookedAt < LOOK_FRESH_MS && enters())
+    if (result.dispatch === 'not_started') {
+      if (this.left.get(agentId) === pressed) {
+        if (entry) this.left.set(agentId, entry)
+        else this.left.delete(agentId)
+        if (entry) this.mark(agentId, entry)
+        else this.deps.mark(agentId, null)
+      }
+      return terminalActionNotStarted(LEFT_IN_BOX)
+    }
+    this.touch(agentId)
+    console.log(`[inject] ${sid(agentId)} left in box · sent again`)
+    return result
   }
 
   /** One capture of [now]'s pane: what holds its box from being read, and the box as its engine's code reads it against a text. */

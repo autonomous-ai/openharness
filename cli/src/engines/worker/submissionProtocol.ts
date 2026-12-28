@@ -3,7 +3,7 @@ import type { BoxPictures, PromptSpan, SubmissionReading } from '../facets/submi
 import { record } from './protocol.js'
 import { screenCapture } from './screenProtocol.js'
 
-export const SUBMISSION_VERSION = 3
+export const SUBMISSION_VERSION = 4
 export const SUBMISSION_CAPABILITIES = 'engine_submission_capabilities'
 /** The pane after a paste, against the prompt typed into it. */
 export const SUBMISSION_READ = 'engine_submission_read'
@@ -28,6 +28,8 @@ export function submissionText(value: unknown): value is string {
 const DRAFTS = ['pending', 'clear', 'unreadable']
 const BOXES = ['empty', 'own', 'maybe', 'other', 'unreadable']
 const whole = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
+/** The pane's width, or null where it is not known. */
+export const submissionColumns = (value: unknown): value is number | null => value === null || whole(value)
 /** Numbers and a hash alone: no word of a box in their place. */
 function boxPictures(value: unknown): value is BoxPictures {
   return record(value) && Object.keys(value).length === 2 && Array.isArray(value.marks) && value.marks.length <= 64 && value.marks.every(whole)
