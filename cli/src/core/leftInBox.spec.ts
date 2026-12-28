@@ -929,6 +929,16 @@ it('keeps nothing for an engine whose box is not read', () => {
   expect(left.has('a1')).toBe(false)
 })
 
+it('of the boxes something went into, past a bound only those of agents still here are kept (#6394)', () => {
+  const session = { agentId: 'here', engine: 'claude', sessionId: 's', runtimes: [] } as unknown as RegisteredSession
+  const left = new LeftInBox({ submission: inlineSubmission, resolve: (id: string) => id === 'here' ? session : undefined } as never)
+  left.touch('here')
+  for (let i = 1; i < MAX_STOPS; i++) left.touch(`gone ${i}`)
+  expect([left.opensToTeam('here'), left.opensToTeam('gone 1')]).toEqual([false, false])
+  left.touch('one more')
+  expect([left.opensToTeam('here'), left.opensToTeam('gone 1')]).toEqual([false, true])
+})
+
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
 const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a: ReturnType<typeof agent> = agent(engine), deliveries: object = {}) => {
   const said: string[] = [], events: string[] = [], outcomes: Array<{ messageId: string; state: string; message?: string }> = []
@@ -1551,6 +1561,42 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
       await written(r.write('a1', WORDS, undefined, undefined, { goes: () => goes, at: (step) => { steps.push(step) } }))
       expect([r.t.keys, steps]).toEqual(goes ? [['Enter'], ['entering']] : [[], []])
     }
+  })
+  it('something goes into the box as its sender is asked about: no Enter', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    const asked = r.left.enterSame(r.t.session, WORDS, { held: async () => { r.left.touch('a1'); return null }, pressing: () => {}, enters: () => true })
+    expect(await asked).toBe('unseen')
+    expect(r.t.keys).toEqual([])
+    expect(r.t.session.wordsInBox).toBeUndefined()
+  })
+  it('the box is seen empty as the key ends, or its mark is gone by then: the row is not marked again', async () => {
+    const seen = left(WORDS, true), key = seen.deps.terminal.keyTerminalAction
+    seen.deps.terminal.keyTerminalAction = async (...args) => { const result = await key(...args); await seen.left.glance('a1'); return result }
+    expect(await written(seen.write('a1', WORDS))).toEqual(ok)
+    expect(seen.t).toMatchObject({ box: '', sent: [WORDS], keys: ['Enter'] })
+    expect(seen.t.session.wordsInBox).toBeUndefined()
+    end(seen)
+    const gone = agent(engine)
+    gone.t.box = WORDS
+    gone.deps.terminal.keyTerminalAction = async () => { gone.left.pasting('a1'); return terminalActionNotStarted('lease') }
+    await written(gone.write('a1', WORDS))
+    expect(gone.t.keys).toEqual([])
+    expect(gone.t.session.wordsInBox).toBeUndefined()
+  })
+  it('the pane fails as it is looked at after the key: the message went, and the row keeps its mark', async () => {
+    const r = agent(engine), { keyTerminalAction } = r.deps.terminal, warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    r.t.box = WORDS
+    r.deps.terminal.keyTerminalAction = async (...args) => {
+      const result = await keyTerminalAction(...args)
+      r.deps.terminal.captureTerminal = async () => { throw new Error('gone') }
+      return result
+    }
+    expect(await written(r.write('a1', WORDS))).toEqual(ok)
+    expect(r.t).toMatchObject({ sent: [WORDS], keys: ['Enter'] })
+    expect(r.t.session.wordsInBox).toMatchObject({ entered: true })
+    expect(warned.mock.calls.flat().filter((line) => String(line).includes('not looked at again'))).toHaveLength(1)
+    warned.mockRestore()
   })
   it('a Stop as the key waits: not started, for that Stop', async () => {
     const r = agent(engine)
