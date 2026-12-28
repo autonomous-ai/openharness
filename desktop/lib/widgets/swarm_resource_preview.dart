@@ -1337,6 +1337,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             command: 'picker.resource_unlock',
           ),
         if (!machine.isLocalMachine &&
+            _devices?.isThisComputer(machine.machine.machineId) != true &&
+            _device?.self != true &&
             !machine.machine.isShared &&
             !machine.machine.isSharedMachine)
           _ResourceAction(
@@ -1845,10 +1847,33 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
       ..._internFacts(machine),
       ..._deviceFacts(_device),
+      ..._ownCodeFacts(row!.machineId!),
       ?app.machineListError,
       ?_messages[row!.id],
       ?_devices?.error,
     ], controls: true);
+  }
+
+  /// This computer's own code while its key is not on the account's list.
+  List<Object> _ownCodeFacts(String machineId) {
+    final code = _devices?.ownCodeOf(machineId);
+    if (code == null) return const [];
+    final list = _devices!.devices!;
+    return [
+      '',
+      ('Code', ''),
+      FingerprintText(
+        code,
+        large: false,
+        copyKey: const ValueKey('device-code-copy:own'),
+      ),
+      if (list.conflict != null)
+        'This device’s code. Another key holds its place on your account.'
+      else if (list.devices.isEmpty)
+        'This device’s code.'
+      else
+        'This device’s code. It isn’t on your account’s list.',
+    ];
   }
 
   /// What the account's device list says about [device]: when it joined and was last active, and

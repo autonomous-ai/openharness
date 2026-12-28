@@ -2,6 +2,8 @@
 // this computer's code, and a signed-in computer that has no machine record), then PHONES & APPS.
 // These moved here from Settings ▸ Your devices and Settings ▸ Profiles. The device list and every
 // write are canned (support/devices_app.dart), so nothing reaches a daemon.
+import 'dart:convert';
+
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,6 +11,7 @@ import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/e2ee/keys.dart' show fingerprint;
 import 'package:harness/measurement/product_measurement.dart'
     show AddPhoneOpening;
 import 'package:harness/screens/swarm_screen.dart';
@@ -36,6 +39,11 @@ const _remoteId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const _strayId = 'cccccccccccccccccccccccccccccccc';
 
 class _App extends FakeDevicesApp {
+  String? daemonId;
+
+  @override
+  String? get ownDaemonMachineId => daemonId ?? super.ownDaemonMachineId;
+
   final deletes = <String>[];
   String? deleteError;
 
@@ -247,6 +255,137 @@ void main() {
     expect(find.byKey(const ValueKey('device-code-copy:self')), findsOneWidget);
     // This computer is never removed from here.
     expect(pill('Remove'), findsNothing);
+  });
+
+  group('this computer, not on the account’s list', () {
+    const holderCode = '1111·2222·3333·4444';
+    final own = base64Encode(List.filled(32, 7));
+    AccountDevices listed({
+      required bool held,
+      bool told = true,
+      String? selfAt,
+    }) => AccountDevices.fromDaemon({
+      'self': own,
+      'members': [
+        if (held)
+          {
+            'pub': 'holder',
+            'label': 'Studio Mac',
+            'kind': 'machine',
+            'machineId': _localId,
+            'addedAt': 1,
+            'fingerprint': holderCode,
+            'self': false,
+            'pending': true,
+          },
+        if (selfAt != null)
+          {
+            'pub': own,
+            'label': 'Studio Mac',
+            'kind': 'machine',
+            'machineId': selfAt,
+            'addedAt': 1,
+            'fingerprint': fingerprint(base64Decode(own)),
+            'self': true,
+          },
+      ],
+      'pending': [if (held) 'holder'],
+      if (held && told)
+        'conflict': {
+          'pub': 'holder',
+          'label': 'Studio Mac',
+          'fingerprint': holderCode,
+          'addedAt': 1,
+          'afterJoin': false,
+        },
+    })!;
+
+    const heldLine =
+        'This device’s code. Another key holds its place on your account.';
+    for (final (name, list, local, daemon, line) in [
+      ('another key holds its place', listed(held: true), true, null, heldLine),
+      (
+        'another key holds its place, not connected yet',
+        listed(held: true),
+        false,
+        null,
+        heldLine,
+      ),
+      (
+        'another key in its place that the daemon has not told of',
+        listed(held: true, told: false),
+        false,
+        _localId,
+        'This device’s code. It isn’t on your account’s list.',
+      ),
+      ('no list yet', listed(held: false), true, null, 'This device’s code.'),
+      (
+        'its key listed under the id it had before, another in its place',
+        listed(held: true, told: false, selfAt: _strayId),
+        true,
+        null,
+        'This device’s code. Your other devices show the same code for it.',
+      ),
+    ]) {
+      testWidgets('$name: its row and page show its own code', (tester) async {
+        app.devices = list;
+        app.daemonId = daemon;
+        app.stateOf(_localId)!.localOnly = local;
+        final code = fingerprint(base64Decode(own));
+        await mount(tester);
+        await openPicker(tester);
+        final row = resourceSearch(tester).rows
+            .singleWhere((row) => row.title == 'Studio Mac');
+        expect(
+          row.detail,
+          contains('This computer · code ${code.split('·').first}…'),
+        );
+        expect(row.detail, isNot(contains('New')));
+        await selectResource(tester, 'machine:$_localId');
+        await tester.pumpAndSettle();
+        expect(find.text(code), findsOneWidget);
+        expect(find.text(holderCode), findsNothing);
+        expect(find.text(line), findsOneWidget);
+        // Nothing here vouches for the key that holds its place, or removes this computer.
+        expect(pill('It’s mine'), findsNothing);
+        expect(pill('Remove'), findsNothing);
+      });
+    }
+
+    testWidgets('the record it had before offers no Remove', (tester) async {
+      app.add(_strayId, 'Old record');
+      app.devices = listed(held: false, selfAt: _strayId);
+      app.daemonId = _localId;
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_strayId');
+      await tester.pumpAndSettle();
+      expect(pill('Remove'), findsNothing);
+    });
+
+    testWidgets('another computer keeps its own code', (tester) async {
+      app.devices = AccountDevices(
+        devices: [
+          _device(
+            'remote',
+            label: 'Build box',
+            kind: 'machine',
+            machineId: _remoteId,
+            fingerprint: holderCode,
+          ),
+        ],
+        ownCode: fingerprint(base64Decode(own)),
+      );
+      // The account's list gives it this computer's id by mistake; the daemon's own word counts.
+      app.daemonId = _localId;
+      app.stateOf(_remoteId)!.localOnly = true;
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+      expect(find.text(holderCode), findsOneWidget);
+      expect(find.text(fingerprint(base64Decode(own))), findsNothing);
+    });
   });
 
   testWidgets('a phone: its facts and code; Remove signs it out after asking', (

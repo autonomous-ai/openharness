@@ -7575,7 +7575,10 @@ class AppNotifier extends ChangeNotifier {
         'answered ${seconds.toStringAsFixed(1)}s after the first look (late start)',
       );
     }
+    final before = ownDaemonMachineId;
     _cliEndpoint = endpoint;
+    // Which row is this computer is known now: an open device list is read again.
+    if (ownDaemonMachineId != before) _devicesChanged();
     _noteDaemonGate(null);
     _noteBackendOnline(endpoint.backendOnline);
     _startDaemonSupervision(_discovery);
@@ -11524,10 +11527,12 @@ class AppNotifier extends ChangeNotifier {
   /// `isLocalMachine`, which follows a backend-supplied computer id. Every machine's frames reach the
   /// app through that daemon, but only its own `device_*` frames are the daemon's word; a relayed
   /// machine's are anyone's.
-  bool _isOwnDaemonMachine(String machineId) {
-    if (viewer != null) return false;
-    final own = _cliEndpoint?.machineId;
-    return own != null && own.isNotEmpty && own == machineId;
+  bool _isOwnDaemonMachine(String machineId) => machineId == ownDaemonMachineId;
+
+  /// The machine id this computer's own daemon gives itself; null in a viewer build or before it is found.
+  String? get ownDaemonMachineId {
+    final own = viewer == null ? _cliEndpoint?.machineId : null;
+    return own == null || own.isEmpty ? null : own;
   }
 
   /// Bumped whenever the account's devices may have changed; the Devices list re-reads on it.

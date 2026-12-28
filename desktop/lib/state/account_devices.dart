@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../core/relative_time.dart';
+import '../e2ee/keys.dart' show fingerprint;
 import '../viewer/device_log.dart';
 import '../viewer/device_log_sync.dart';
 
@@ -203,6 +206,7 @@ class AccountDevices {
     this.conflict,
     this.historyAvailable = true,
     this.registerError,
+    this.ownCode,
   });
 
   final List<AccountDevice> devices;
@@ -229,6 +233,9 @@ class AccountDevices {
   /// false until the "Already on your account" list was acknowledged.
   final bool baselineSeen;
   final DeviceConflict? conflict;
+
+  /// The code of this computer's own key, on the list or not; null when its daemon doesn't say.
+  final String? ownCode;
 
   /// Whether the history can be read from here: false for a daemon that predates it.
   final bool historyAvailable;
@@ -331,6 +338,7 @@ class AccountDevices {
     conflict: conflict,
     historyAvailable: historyAvailable,
     registerError: registerError,
+    ownCode: ownCode,
   );
 
   static AccountDevices? fromDaemon(Map<String, dynamic>? raw) {
@@ -369,7 +377,17 @@ class AccountDevices {
       registerError: raw['registerError'] is String
           ? raw['registerError'] as String
           : null,
+      ownCode: _codeOf(raw['self']),
     ).withLastSeen(parseLastSeen(raw['lastSeen']));
+  }
+
+  static String? _codeOf(Object? pub) {
+    if (pub is! String || pub.isEmpty) return null;
+    try {
+      return fingerprint(base64Decode(pub));
+    } on FormatException {
+      return null;
+    }
   }
 
   static AccountDevices fromListing(DeviceLogListing listing) => AccountDevices(

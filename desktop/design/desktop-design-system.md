@@ -1457,7 +1457,9 @@ whatever joins, leaves or is removed. Machines and its History say it, each
 until it is answered: `New` on a device's row until It's mine or Remove; in the
 History `Removed by a new device` in red with Review and Got it, and `Left
 before you looked` with Got it; a list that froze, or another key in this
-computer's place, as a line in Machines. What could not be read or saved is one
+computer's place, as a line in Machines. This computer's row and page always
+show its own code; while the list has other keys and not its own, the page says so under it.
+What could not be read or saved is one
 line there too, and what was on the page stays.
 A Remove nobody answered for is not told as failed: `Asked to remove Studio. Not
 confirmed yet.` in amber on the page it was pressed on, which stays with its

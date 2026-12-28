@@ -150,7 +150,7 @@ const kindOf = (row: Pick<DeviceRow, 'kind' | 'machineId'>): string => (row.kind
 export function formatDeviceList(
   listing: {
     members: DeviceRow[]; lastSeen?: Record<string, number>; pending?: string[]; suspended?: string[]
-    conflict?: Pick<DevLogConflict, 'label' | 'fingerprint' | 'addedAt' | 'afterJoin'> | null
+    conflict?: Pick<DevLogConflict, 'pub' | 'label' | 'fingerprint' | 'addedAt' | 'afterJoin'> | null
     departed?: Array<Pick<DevLogDeparted, 'label' | 'fingerprint' | 'removedBy' | 'removedByLabel' | 'selfRemoved' | 'toldBy'>>
     registerError?: string
   },
@@ -199,7 +199,7 @@ export function formatDeviceList(
   lines.push('  Devices on this account — each one trusts every other:', '')
   rows.forEach((m) => {
     const flag = m.self ? '  (this machine)' : m.suspended ? '  suspended' : isNewDevice(m, now) ? '  new' : ''
-    lines.push(`   ${String(numbers.get(m.pub)).padStart(2)}. ${nameOf(m)}  ${kindOf(m)}  ${m.fingerprint}  ${activityPhrase(listing.lastSeen?.[m.pub], m.addedAt, now)}${flag}`)
+    lines.push(`   ${String(numbers.get(m.pub)).padStart(2)}. ${nameOf(m)}  ${kindOf(m)}  ${m.fingerprint}  ${activityPhrase(listing.lastSeen?.[m.pub], m.addedAt, now)}${flag}${m.pub === c?.pub ? "  (another key, in this machine's place)" : ''}`)
   })
   // `remove` takes the key code here, not a number: a code names one device however the list moves.
   lines.push('', '  Details: harness devices show <#|fingerprint>   Not yours? harness devices remove <fingerprint>')
