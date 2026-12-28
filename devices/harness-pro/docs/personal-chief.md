@@ -56,6 +56,13 @@ and returns up to six masked results in 8 KiB. Offline sources and partial
 coverage stay explicit. A message receipt supplies evidence of coordination.
 A title does not establish authority.
 
+A direct “I’m going to bed” or “Good night” ends Talk silently. A request like
+“Turn it down, I’m going to sleep” saves both settings together. “Good morning”
+on the next Talk opens the top decision with the number of turns Chief saw
+finish while locked. A sleep phrase in a dictated reply stays in that reply.
+If a decision is resolved on another computer while speech is in flight, its
+late receipt can’t schedule another alert or create a stale feedback example.
+
 With the Pro unplugged, use `harness hardware list --json` to find the paired
 computer, then `harness hardware chief --machine ID --ask "What needs a decision?"`.
 An owned, online coordinator answers through the same read-only tools. Text
@@ -77,7 +84,11 @@ original permissions and clears recent conversation context.
 | Replies | Wait for wording or a request for a draft. | Read the opened question with a suggested reply. | Deliver only the explicit, exact dictation described above. |
 
 A priority like “Remember my priority is launch” also influences the offline
-order. “What do you remember about me?” recalls both local priorities and
+order. For an exact recurring notice, reuse its newest “too early” or “too late”
+correction before calling either model. This uses the saved comparison. It
+never hides a decision, breaks a tie between duplicate labels, or authorizes
+an action. Forget removes the comparison from this order immediately.
+“What do you remember about me?” recalls both local priorities and
 spoken preferences. A change while ranking discards that ranking.
 
 ## Personal training

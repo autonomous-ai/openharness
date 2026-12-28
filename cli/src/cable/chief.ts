@@ -431,6 +431,12 @@ export class Chief {
       this.desk.preferences.priority,
       this.flags(),
     )
+    // The cooldown timer can outlive a decision that was resolved elsewhere.
+    // Drop its retry count now, even if there is nothing to announce.
+    if (this.undelivered.size) {
+      const active = new Set(this.focus.active.map(f => f.key))
+      for (const key of this.undelivered.keys()) if (!active.has(key)) this.undelivered.delete(key)
+    }
     const today = this.desk.frame(force, !!this.handoff)
     if (today) void this.port.frame(today).catch((error) => this.port.log('chief today unavailable' + ' · ' + errorKind(error)))
     if (frame) void this.port.frame(frame).catch((error) => this.port.log('chief focus unavailable' + ' · ' + errorKind(error)))
@@ -1169,10 +1175,6 @@ export class Chief {
 
   private readonly undelivered = new Map<string, number>()
   private pendingNotices() {
-    if (this.undelivered.size) {
-      const active = new Set(this.focus.active.map(f => f.key))
-      for (const key of this.undelivered.keys()) if (!active.has(key)) this.undelivered.delete(key)
-    }
     return this.desk.reminders.pending(this.focus.active, this.focus.pending)
       .filter(item => this.desk.audible(item) && (this.undelivered.get(item.key) ?? 0) < 2)
   }
@@ -1395,12 +1397,17 @@ export class Chief {
           : input.kind === item.kind && !input.source && !item.source))
       const delivered = await this.port.frame({ t: 'chief.cue', id }).catch(() => false) && await this.playCue(id, text, signal)
       if (signal.aborted || this.quiet) return
+      // During playback the owner may have answered on another computer.
+      // A late receipt must not attach feedback or a retry to a retired card.
+      const active = new Set(this.focus.active.map(item => item.key))
+      const remaining = covered.filter(item => active.has(item.key))
       if (delivered) {
-        this.heard(covered)
-        for (const item of covered) this.undelivered.delete(item.key)
-        if (first) this.port.policy?.proposed(first.name + ' · ' + first.line, 'Notify now')
-      } else {
-        for (const item of covered) this.undelivered.set(item.key, (this.undelivered.get(item.key) ?? 0) + 1)
+        this.heard(remaining)
+        for (const item of remaining) this.undelivered.delete(item.key)
+        if (first && active.has(first.key)) this.port.policy?.proposed(first.name + ' · ' + first.line, 'Notify now')
+        else this.port.policy?.end()
+      } else if (remaining.length) {
+        for (const item of remaining) this.undelivered.set(item.key, (this.undelivered.get(item.key) ?? 0) + 1)
         this.port.log('chief cue unavailable · decision still visible')
       }
     } finally {
@@ -1548,7 +1555,8 @@ export class Chief {
       const aboutDecisions = !wantDraft && (queued || (!this.project && initial?.kind === 'question')) &&
         /^(?:what are (?:they|those|these)|which ones|what (?:are|were) (?:the |those )?(?:three|two|four|five|\d+))$/i.test(command)
       const intent = wantDraft ? undefined : aboutDecisions ? { kind: 'start' as const } : conversation(inputWords, !!queued)
-      const catchUp = !wantDraft && /^what did i miss$/i.test(command)
+      const catchUp = !wantDraft &&
+        /^(?:chief[, ]+)?(?:what did i miss|good morning(?:[, ]+(?:what did i miss|who needs me))?)(?:[, ]+chief)?$/i.test(command)
       if (catchUp || intent?.kind === 'start') this.sync()
       const selected = queued ?? (catchUp ? this.focus.current : initial)
       this.topic = selected
@@ -1558,12 +1566,12 @@ export class Chief {
       const planForItem = !wantDraft && selected && reminderPlan(inputWords)
       if (selected && planForItem) return await this.defer(selected, planForItem, signal)
       const completed = catchUp && this.focus.away ? returnCue(undefined, this.focus.away, 0) + ' ' : ''
-      const goodNight = !wantDraft && /^(?:chief[, ]+)?good ?night(?:[, ]+chief)?$/i.test(command)
-      if (goodNight || intent?.kind === 'end') {
-        if (goodNight) {
+      const bedtime = wantDraft ? undefined : this.desk.bedtimeVolume(command)
+      if (bedtime !== undefined || intent?.kind === 'end') {
+        if (bedtime !== undefined) {
           clearTimeout(this.focusTimer)
           this.desk.pause(0)
-          await this.desk.setAsleep(true)
+          await this.desk.setAsleep(true, bedtime)
           if (signal.aborted) return
         }
         await this.control('cancel', 0)

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -95,6 +95,213 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, thre
 }
 afterEach(() => vi.useRealTimers())
 describe('Chief', () => {
+  it.each([true, false])('forgets an item resolved during speaker playback even if its receipt is %s', async ok => {
+    vi.useFakeTimers()
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, set, sent } = harness(200, undefined, undefined, undefined, policy)
+    chief['port'].played = true
+    set(agents, [row('resolved')])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(3500)
+    const receipt = sent.find(f => f.t === 'chief.cue')!.id
+    set(agents, [])
+    chief.sync()
+    chief.played(receipt, ok)
+    await vi.advanceTimersByTimeAsync(65000)
+    expect(chief['undelivered'].size).toBe(0)
+    expect(policy.feedback('Too early.')).toContain('no recent')
+    expect(policy.examples()).toHaveLength(0)
+    expect(sent.filter(f => f.t === 'chief.cue')).toHaveLength(1)
+    chief.close()
+  })
+
+  it.each(['delivered', 'history unavailable', 'refused'] as const)(
+    'learns the original and final edited answers only after delivery, once, when %s', async outcome => {
+      const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+      const { chief, set, reply, sent, language } = harness(200, undefined, undefined, undefined, policy)
+      const log = vi.spyOn(chief['port'], 'log')
+      policy.edit({ op: 'mode', category: 'replies', mode: 'recommend', revision: 0 })
+      set(agents, [row('waiting')])
+      language.ask.mockResolvedValueOnce({ answer: 'Suggested.', to: [], message: 'Wait for tests.' })
+      await chief.control('news', 'waiting')
+      for (const edit of ['Check the build.', 'Ship the smaller fix.']) {
+        expect(chief.listen(undefined, sent.at(-1)!.id)).toBe(true)
+        await chief.ask('Change that to ' + edit)
+      }
+      expect(policy.examples()).toHaveLength(0)
+      if (outcome === 'history unavailable') vi.spyOn(policy, 'record').mockImplementationOnce(() => { throw TypeError('private text') })
+      if (outcome === 'refused') reply.mockResolvedValueOnce({ ok: false })
+      const id = Number(sent.at(-1)!.id)
+      await chief.confirm(id)
+      await chief.confirm(id)
+      expect(reply).toHaveBeenCalledExactlyOnceWith('Ship the smaller fix.')
+      expect(policy.examples()).toEqual(outcome === 'delivered'
+        ? [{ prompt: 'Should I wait?', chosen: 'Ship the smaller fix.', rejected: 'Wait for tests.' }] : [])
+      expect(policy.view().history).toHaveLength(outcome === 'delivered' ? 1 : 0)
+      if (outcome === 'history unavailable') {
+        expect(log).toHaveBeenCalledWith(expect.stringMatching(/delivery history unavailable/))
+        expect(sent.at(-1)?.text).toContain('1 reply sent')
+      }
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private text')
+      chief.close()
+    })
+
+  it.each(['missing', 'downgrade'] as const)('reads the original decision alone after a %s suggestion', async reason => {
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, set, language, reply, sent } = harness(200, undefined, undefined, undefined, policy)
+    policy.edit({ op: 'mode', category: 'replies', mode: 'recommend', revision: 0 })
+    set(agents, [row('waiting')])
+    language.ask.mockImplementationOnce(async () => {
+      if (reason === 'downgrade') policy.edit({ op: 'mode', category: 'replies', mode: 'ask', revision: 1 })
+      return { ...draft, message: reason === 'missing' ? '' : 'Turn it off.' }
+    })
+    await chief.control('news', 'waiting')
+    expect(sent.at(-1)).toMatchObject({ question: 'Should I wait?', asker: 'Worker 2', target: '' })
+    expect(language.speak.mock.calls[0][0]).not.toMatch(/turn it off|send it/i)
+    expect(reply).not.toHaveBeenCalled()
+    chief.close()
+  })
+
+  it.each(['How are my projects doing?', 'How’s Studio doing?'])(
+    'falls back to observed progress when inference fails for “%s”', async question => {
+      const { chief, tabs, set, sent, language, reports, send } = harness()
+      const log = vi.spyOn(chief['port'], 'log')
+      set(agents.slice(0, 3))
+      tabs.push({ id: 'studio', name: 'Studio', agentIds: [agents[0].id] })
+      reports.mockResolvedValue(['Waiting on a test cable.'])
+      language.ask.mockRejectedValueOnce(TypeError('private response'))
+      await chief.ask(question)
+      expect(sent.at(-1)?.text).toContain('Waiting on a test cable')
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(/chief (overview|project summary) unavailable/))
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private response')
+      expect(send).not.toHaveBeenCalled()
+      chief.close()
+    })
+
+  it('keeps a valid night setting and low volume if another preference becomes unreadable', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'quiet-restore-'))
+    const file = join(home, 'desk')
+    try {
+      const invalid = JSON.stringify({ version: 1, priority: null, style: 42, asleep: true, volume: 25 })
+      writeFileSync(file, invalid, { mode: 0o600 })
+      const { chief, language, audio } = harness(200, file)
+      await chief.control('hello', 0)
+      expect(language.speak).not.toHaveBeenCalled()
+      const samples = Buffer.alloc(320)
+      samples.writeInt16LE(-32768, 0)
+      language.speak.mockResolvedValue(samples)
+      chief.listen()
+      await chief.ask('What changed today?')
+      expect(audio.mock.calls.at(-1)![0].readInt16LE(12)).toBe(-8192)
+      await chief.ask('Turn it down.')
+      expect(language.speak.mock.calls.at(-1)?.[0]).toMatch(/couldn’t save/i)
+      expect(audio.mock.calls.at(-1)![0].readInt16LE(12)).toBe(-3932)
+      expect(readFileSync(file, 'utf8')).toBe(invalid)
+      chief.close()
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+  it('applies a spoken timing correction to the next matching notice offline and keeps both decisions', async () => {
+    vi.useFakeTimers()
+    const file = join(mkdtempSync(join(tmpdir(), 'timing-')), 'policy')
+    const first = harness(200, undefined, undefined, undefined, new ChiefPolicy(file))
+    first.set(agents, [row('old')])
+    first.chief.sync()
+    await vi.advanceTimersByTimeAsync(3500)
+    await first.chief.ask('This can wait.')
+    expect(first.sent.at(-1)?.text).toMatch(/correction/)
+    first.chief.close()
+
+    const policy = new ChiefPolicy(file)
+    const { chief, set, sent, language, send } = harness(200, undefined, undefined, undefined, policy)
+    const rank = vi.fn(async () => 1)
+    Object.assign(language, { rank })
+    set(agents, [row('repeat'), { ...row('release'), agentId: agents[1].id, text: 'Release ready?' }])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(sent.filter(m => m.t === 'chief.focus').at(-1)).toMatchObject({ row:'release', count:2 })
+    expect(rank).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+
+  it('uses the hosted ranker only for a position and does not follow redirects', async () => {
+    const request = vi.fn().mockResolvedValueOnce(Response.json({
+      choices: [{ message: { content: JSON.stringify({ first: 2, message: 'Ignored' }) } }],
+    }))
+    const signal = new AbortController().signal
+    const rank = createRelay('test', request).rank!
+    expect(await rank('two options', signal)).toBe(2)
+    const [url, options] = request.mock.calls[0]
+    expect(url).toMatch(/qwen\/v1\/chat\/completions$/)
+    expect(options.redirect).toBe('error')
+    expect(JSON.parse(options.body)).toMatchObject({ model: 'qwen/qwen4-35b-a3b', max_tokens: 18, stream: false })
+  })
+
+  it.each(['ask', 'one', 'quiet', 'priority'] as const)('skips inference for a settled order: %s', async reason => {
+    vi.useFakeTimers()
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, set, language } = harness(200, undefined, undefined, undefined, policy)
+    const rank = vi.fn(async () => 2)
+    Object.assign(language, { rank })
+    if (reason === 'ask') policy.edit({ op: 'mode', category: 'alerts', mode: 'ask', revision: 0 })
+    if (reason === 'priority') await chief.ask('Remember my priority is release.')
+    const first = { ...row('release'), text: 'Release ready?' }
+    set(agents, reason === 'one' ? [first] : [first, { ...row('second'), agentId: agents[1].id }])
+    chief.sync()
+    if (reason === 'quiet') await chief.control('quiet', 0)
+    await vi.advanceTimersByTimeAsync(65000)
+    expect(rank).not.toHaveBeenCalled()
+    chief.close()
+  })
+
+  it.each([['after tests pass', /tests passed/], ['when they finish', /turn finished/]] as const)(
+    'delivers an event reminder once %s', async (when, match) => {
+      vi.useFakeTimers()
+      const { chief, set, language } = harness()
+      set(agents, [row('decision')])
+      chief.sync()
+      await chief.control('hello', 0)
+      chief.listen()
+      await chief.ask('Remind me ' + when)
+      language.speak.mockClear()
+      chief.stats(agents[2].id, { testsPassed: 8, testsFailed: 0 })
+      chief.done(agents[2].id)
+      await vi.advanceTimersByTimeAsync(130000)
+      expect(language.speak).toHaveBeenCalledOnce()
+      expect(language.speak.mock.calls[0][0]).toMatch(match)
+      chief.close()
+    })
+
+  it.each(['frame', 'speaker', 'cancel', 'storage'] as const)(
+    'keeps refused notifications visible and releases the retry slot on %s', async reason => {
+      vi.useFakeTimers()
+      const { chief, set, language, audio } = harness()
+      const port = chief['port']
+      port.played = true
+      const log = vi.spyOn(port, 'log')
+      if (reason === 'storage') port.freeGB = async () => { throw TypeError('private path') }
+      if (reason === 'speaker') language.speak.mockRejectedValueOnce(TypeError('private audio'))
+      vi.spyOn(port, 'frame').mockImplementation(async frame => {
+        if (frame.t === 'chief.cue') {
+          if (reason === 'frame' || reason === 'storage') throw TypeError('private frame')
+          if (reason === 'cancel') chief.interrupt()
+        }
+        return true
+      })
+      set(agents, [row('waiting')])
+      chief.sync()
+      await chief.control('hello', 0)
+      expect(chief['focus'].pending).toHaveLength(1)
+      expect(audio).not.toHaveBeenCalled()
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private')
+      set(agents, [])
+      chief.sync()
+      expect(chief['undelivered'].size).toBe(0)
+      chief.close()
+    })
+
   it('turns this Pro down on the next sample, keeps cached speech clean, and remembers the level through sleep', async () => {
     const home = mkdtempSync(join(tmpdir(), 'quiet-chief-'))
     const file = join(home, 'desk')
@@ -499,6 +706,46 @@ describe('Chief', () => {
     expect(chief['focus'].pending).toHaveLength(1)
     chief.close()
   })
+  it.each([
+    ['Can you reduce the volume of the Harness Pro device. I’m sleeping now.', 50],
+    ['Chief, turn it down, I’m going to bed.', 50],
+    ['Volume to 15 percent. Good night.', 15],
+    ['I am going to sleep now.', 100],
+    ['Good night, Chief.', 100],
+  ] as const)('ends quietly and saves both settings together when asked to sleep with “%s”', async (words, level) => {
+    const home = mkdtempSync(join(tmpdir(), 'chief-bedtime-'))
+    try {
+      const file = join(home, 'desk')
+      const { chief, set, language, sent, audio, reply } = harness(200, file)
+      set(agents, [row('unheard')])
+      chief.sync()
+      chief.listen()
+      await chief.ask(words)
+      expect(language.ask).not.toHaveBeenCalled()
+      expect(language.speak).not.toHaveBeenCalled()
+      expect(audio).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
+      expect(sent.at(-1)).toEqual({ t: 'chief.end' })
+      expect(chief['focus'].pending).toHaveLength(1)
+      chief.close()
+      const state = JSON.parse(readFileSync(file, 'utf8'))
+      expect(state.asleep).toBe(true)
+      expect(state.volume ?? 100).toBe(level)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps sleep phrases in a dictated reply literal', async () => {
+    const { chief, set, sent } = harness()
+    set(agents, [row('waiting')])
+    await chief.control('news', 'waiting')
+    await chief.ask('Reply, I am going to bed.')
+    expect(sent.at(-1)).toMatchObject({ voiceReply: true, text: 'I am going to bed.' })
+    expect(chief['desk'].asleep).toBe(false)
+    chief.close()
+  })
+
   it('stays silent through overnight updates, a new connection and unlock until I talk to Chief', async () => {
     vi.useFakeTimers()
     const dir = mkdtempSync(join(tmpdir(), 'chief-night-'))
@@ -534,6 +781,30 @@ describe('Chief', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+  it.each(['Good morning, Chief.', 'Chief, what did I miss?', 'Good morning, who needs me?'])(
+    'opens the first real decision in one turn when I say “%s” after a night offline', async words => {
+      vi.useFakeTimers()
+      const { chief, set, sent, language, reply, send } = harness()
+      await chief.ask('Good night.')
+      chief.sleep()
+      chief.done(agents[3].id)
+      await vi.advanceTimersByTimeAsync(8 * 3600000)
+      set(agents, [row('waiting')])
+      chief.wake()
+      expect(language.speak).not.toHaveBeenCalled()
+      expect(chief.listen()).toBe(true)
+      await chief.ask(words)
+      chief.finishRecording()
+      expect(sent.at(-1)).toMatchObject({ asker: 'Worker 2', question: 'Should I wait?', remaining: 1 })
+      expect(language.speak.mock.calls[0][0]).toMatch(/1 turn finished.*Worker 2.*Should I wait/)
+      expect(language.ask).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+      expect(reply).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(65000)
+      expect(language.speak).toHaveBeenCalledOnce()
+      chief.close()
+    })
+
   it('lets a deliberate tap on a decision speak again after good night', async () => {
     const { chief, set, language } = harness()
     await chief.ask('Goodnight.')

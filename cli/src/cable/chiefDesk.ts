@@ -53,6 +53,10 @@ export class ChiefDesk {
     if (!file) return
     try {
       const record = JSON.parse(readPrivateStateFile(file, 48 * 1024))
+      // A bad style or priority must never turn the speaker back up or wake
+      // the room. The rest of an unreadable record stays untouched on disk.
+      this.night = record.asleep === true
+      if (Number.isInteger(record.volume) && record.volume >= 1 && record.volume <= 100) this.volume = record.volume
       if (
         record.version !== 1 ||
         typeof record.priority !== 'string' ||
@@ -65,8 +69,6 @@ export class ChiefDesk {
       this.keys.restore(record.keys)
       this.reports.restore(record.reports)
       this.reminders.restore(record.reminders)
-      this.night = record.asleep === true
-      if (Number.isInteger(record.volume) && record.volume >= 1 && record.volume <= 100) this.volume = record.volume
       this.choices = { priority: record.priority, style: record.style, tokenLimit: amount(record.tokenLimit) }
       if (record.today?.date === this.day.date) {
         for (const k of ['turns', 'commits', 'passed', 'tokens', 'failures', 'samples'] as const)
@@ -100,9 +102,20 @@ export class ChiefDesk {
   get asleep() {
     return this.night
   }
-  async setAsleep(value: boolean) {
-    if (value === this.night) return
+  // Only a direct bedtime request can end Talk. “Reply, I’m going to bed”
+  // belongs to the person waiting for an answer.
+  bedtimeVolume(command: string) {
+    const text = command.replace(/^chief[, ]+/i, '')
+    const sleep = /(?:^|[.,! ]+)(?:good ?night|i(?:['’]m| am) (?:going to (?:sleep|bed)|sleeping)(?: now)?)(?:[, ]+chief)?$/i.exec(text)
+    if (!sleep) return
+    if (!sleep.index) return this.volume
+    const level = this.volumeLevel(text.slice(0, sleep.index))
+    if (level !== undefined) return level >= 1 && level <= 100 ? level : this.volume
+  }
+  async setAsleep(value: boolean, volume = this.volume) {
+    if (value === this.night && volume === this.volume) return
     this.night = value
+    this.volume = volume
     await this.save()
     if (this.error) this.log('chief night state not saved')
   }
@@ -181,12 +194,17 @@ export class ChiefDesk {
     return ''
   }
   // Spoken preferences are separate from the timing learned from Later.
+  private volumeLevel(words: string) {
+    const text = words.replace(/^(?:(?:can|could) you )?(?:please )?/i, '')
+    const amount = /^(?:set )?(?:your |the )?volume (?:to )?([0-9]{1,3})(?: ?%| percent)?$/i.exec(text)
+    if (amount) return Number(amount[1])
+    if (/^(?:turn (?:it|the volume) down|speak (?:more quietly|softer)|quieter|(?:turn down|lower|reduce) (?:your|the) volume(?: of (?:the )?harness pro(?: device)?)?)$/i.test(text))
+      return Math.max(1, Math.floor(this.volume / 2))
+  }
   async command(words: string): Promise<string | undefined> {
     const text = words.replace(/[.?!]+$/, '').trim()
-    const amount = /^(?:please )?(?:set )?(?:your |the )?volume (?:to )?([0-9]{1,3})(?: ?%| percent)?$/i.exec(text)
-    const softer = /^(?:please )?(?:turn (?:it|the volume) down|speak (?:more quietly|softer)|quieter|lower (?:your|the) volume)$/i.test(text)
-    if (amount || softer) {
-      const level = amount ? Number(amount[1]) : Math.max(1, Math.floor(this.volume / 2))
+    const level = this.volumeLevel(text)
+    if (level !== undefined) {
       if (level < 1 || level > 100) return 'Pick 1 to 100 percent.'
       this.volume = level
       await this.save()

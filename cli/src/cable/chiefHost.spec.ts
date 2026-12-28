@@ -319,6 +319,22 @@ describe('DaemonCableHost.askChief', () => {
     expect(await host.askChief('After sign-in')).toBe('Ready.')
   })
 
+  it.each(['before', 'during'])('drops tool data if the owner signs out %s the lookup', async when => {
+    const { host, account } = setup()
+    vi.mocked(lookupSessions).mockImplementation(async () => {
+      account.signedIn = false
+      return 'Previous owner’s project status'
+    })
+    vi.mocked(askCodex).mockImplementationOnce(async (_key, _system, _input, _signal, lookup) => {
+      if (when === 'before') account.signedIn = false
+      expect(await lookup!('Builder')).toBe('')
+      return ready
+    })
+    expect(await host.askChief('Status?')).toBeUndefined()
+    expect(askCodex).toHaveBeenCalledOnce()
+    expect(lookupSessions).toHaveBeenCalledTimes(when === 'before' ? 0 : 1)
+  })
+
   it('stops an in-flight model from reading reports after sign-out', async () => {
     const recent = vi.fn(() => [{ text: 'After sign-out' }])
     const { host, account } = setup({ recent })

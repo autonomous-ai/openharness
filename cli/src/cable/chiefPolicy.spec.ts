@@ -117,3 +117,47 @@ it('separates a priority from notes, asks for missing text and lets the owner re
   expect(policy.feedback('What did you decide while I was away?')).toBe('Held a release')
   expect(policy.mode('followups')).toBe('ask')
 })
+
+it('uses a timing correction for the same notice after restart, without generalizing to another team or granting authority', async () => {
+  const { policy, file } = setup()
+  const release = 'Builder · Ship now?'
+  const budget = 'Budget · More credits?'
+  policy.proposed(release, 'Notify now')
+  policy.feedback('Too late.')
+  const again = new ChiefPolicy(file)
+  expect(await again.rank([budget, release])).toBe(2)
+  expect(await again.rank([budget, 'Another builder · Ship now?'])).toBeUndefined()
+  expect(await again.rank([release, release])).toBeUndefined()
+  expect(await again.rank(['unrelated'])).toBeUndefined()
+  again.proposed(release, 'Notify now')
+  again.feedback('This can wait.')
+  expect(await again.rank([release, budget])).toBe(2)
+  expect(await again.rank([budget, release])).toBe(1)
+  const latest = again.view()
+  again.edit({ op: 'forget', revision: latest.revision, id: latest.history[0].id })
+  expect(await again.rank([budget, release])).toBe(2)
+  again.clear()
+  expect(await again.rank([release, budget])).toBeUndefined()
+  expect(again.mode('replies')).toBe('ask')
+})
+
+it('keeps the natural order for ties and lets an uncorrected notice outrank deferred ones', async () => {
+  const { policy } = setup()
+  policy.record('Draft edit', { prompt:'Team', chosen:'Wait', rejected:'Go' })
+  policy.proposed('Team', 'Notify now')
+  policy.feedback('Good call.')
+  expect(await policy.rank(['Team','Engine'])).toBeUndefined()
+  for (const name of ['Team','Engine']) {
+    policy.proposed(name, 'Notify now')
+    policy.feedback('Too early.')
+  }
+  expect(await policy.rank(['Engine','Team'])).toBe(1)
+  expect(await policy.rank(['Engine','Team','Clock'])).toBe(3)
+})
+
+it('never interprets cancellation as a permanent preference', () => {
+  const { policy } = setup()
+  expect(policy.feedback('Never mind.')).toMatch(/cancel/i)
+  expect(policy.feedback('Nevermind.')).toMatch(/cancel/i)
+  expect(policy.view().preferences).toEqual([])
+})

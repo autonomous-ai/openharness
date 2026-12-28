@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { returnCue, speakFocus, type Focus } from './chiefFocus.js'
+import { ChiefFocus, returnCue, speakFocus, type Focus } from './chiefFocus.js'
 
 const shared: Focus = {
   key: 'failure',
@@ -9,6 +9,32 @@ const shared: Focus = {
   line: 'Checkout tests failed on Linux.',
   group: 3,
 }
+
+describe('the decision queue', () => {
+  const label = (s: string) => s
+  const card = (i: number, text = 'Ship it?') => ({
+    id: String(i), agentId: 'a' + i, text, engine: 'codex', where: 'Mac', kind: 'card', act: 'v', at: i, takes: true,
+  } as const)
+
+  it('keeps at most a thousand distinct outstanding decisions on the board and in walkthroughs', () => {
+    const focus = new ChiefFocus()
+    const rows = Array.from({ length: 1001 }, (_, i) => card(i))
+    focus.update([card(0), ...rows], label, label)
+    expect(focus.active).toHaveLength(1000)
+    expect(focus.active.at(-1)?.agent).toBe('a999')
+    expect(focus.questions(rows, label, label, '')).toHaveLength(1000)
+  })
+
+  it('keeps unassigned failures separate and a stated priority ahead of an older model choice', () => {
+    const focus = new ChiefFocus(() => [{ id: 'empty' }])
+    const rows = [card(1, 'Tests failed'), card(2, 'Tests failed'), card(3, 'Ship checkout?')]
+    focus.update(rows, label, label)
+    expect(focus.current?.group).toBe(1)
+    focus.prefer(focus.active[1].key)
+    focus.update(rows, label, label, true, 'checkout')
+    expect(focus.current?.agent).toBe('a3')
+  })
+})
 
 describe('shared check cue', () => {
   it('recommends a division of work without naming either worker or teaching commands', () => {

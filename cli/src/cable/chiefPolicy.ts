@@ -57,7 +57,22 @@ export class ChiefPolicy {
     learning?.changed(this.examples())
   }
   close() { this.learning?.close() }
-  rank(prompts: string[]) { return this.learning?.rank(prompts) }
+  rank(prompts: string[]) {
+    // The last explicit timing correction for this exact notice wins, even
+    // offline. A duplicate label cannot safely identify one decision.
+    const timing = new Map<string, number>()
+    for (const { pair } of this.data.history) {
+      if (pair?.rejected !== 'Notify now' || timing.has(pair.prompt)) continue
+      if (pair.chosen === 'Notify earlier') timing.set(pair.prompt, -1)
+      if (pair.chosen === 'Wait') timing.set(pair.prompt, 1)
+    }
+    if (timing.size && prompts.length > 1 && prompts.length <= 16) {
+      const order = prompts.map((prompt, i) =>
+        prompts.indexOf(prompt) === i && prompts.lastIndexOf(prompt) === i ? timing.get(prompt) ?? 0 : 0)
+      if (order.some(Boolean)) return Promise.resolve(order.indexOf(Math.min(...order)) + 1)
+    }
+    return this.learning?.rank(prompts)
+  }
   mode(key: z.infer<typeof category>) { return this.data.modes[key] }
   view() {
     const { revision, modes, preferences, history } = this.data
@@ -121,6 +136,10 @@ export class ChiefPolicy {
       if (!first) return 'No saved preference.'
       this.edit({ op: 'forget', id: first.id, revision: this.data.revision })
       return 'I removed that preference.'
+    }
+    if (/^never ?mind$/i.test(text)) {
+      this.end()
+      return 'Cancelled. Nothing sent.'
     }
     if (/^(?:only |just )?this time(?: only)?$/i.test(text)) {
       this.end()
