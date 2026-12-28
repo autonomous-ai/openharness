@@ -172,8 +172,7 @@ def read_parts(directory, version, recorded, address):
     files = {path.name for path in directory.glob("*.json")}
     if files != set(PARTS):
         raise ValueError(f"expected {len(PARTS)} platform manifests; missing={sorted(set(PARTS) - files)}, "
-                         f"extra={sorted(files - set(PARTS))}; nothing was published: start a new run; "
-                         "a release goes out as the next version")
+                         f"extra={sorted(files - set(PARTS))}; {AGAIN}")
     entries = {}
     for name, keys in PARTS.items():
         part = json.loads((directory / name).read_text())

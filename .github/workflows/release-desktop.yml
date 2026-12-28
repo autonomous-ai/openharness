@@ -468,6 +468,11 @@ jobs:
           python3 -I scripts/build-macos-variants.py "$VERSION" --only sign \
             --metadata-prefix "$METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
 
+      # Free on an ephemeral runner; the whole point the day this moves to a self-hosted Mac.
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN_PATH" || true
+
       # The sums upload-desktop.sh wrote when it packaged the four files, which its upload holds them to as well.
       - name: Record the four files
         id: record
@@ -498,11 +503,6 @@ jobs:
           path: desktop/build/macos-variants/timing.json
           if-no-files-found: ignore
           overwrite: true
-
-      # Free on an ephemeral runner; the whole point the day this moves to a self-hosted Mac.
-      - name: Remove the signing keychain
-        if: always()
-        run: security delete-keychain "$KEYCHAIN_PATH" || true
 
   # The bucket write and no certificate: what sign-macos packaged goes up create-only, then each variant's part.
   upload-macos:

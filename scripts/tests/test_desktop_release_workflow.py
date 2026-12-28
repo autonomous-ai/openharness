@@ -528,7 +528,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 subprocess.run(["tar", "-C", release, "-cf", tar, *os.listdir(release)], check=True, timeout=30)
                 shutil.rmtree(release)
                 sum = dotted(hashlib.sha256(tar.read_bytes()).hexdigest())
-                # As a person's Mac has it: the check must not read the links by the runner's language.
+                # Whatever the runner's language is, the check reads the links byte by byte.
                 done, _ = run_step(step, desktop, RECORDED=f"Harness.app.tar={sum}", LC_ALL="en_US.UTF-8")
                 self.assertEqual(done.returncode, 0 if taken else 1, done.stdout + done.stderr)
                 if not taken:
