@@ -60,7 +60,7 @@ import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
 import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
 import { NOTICE_OPEN_MAX, Notices, NOTICES_PENDING_MAX, type ReplyPin } from '../cable/notices.js'
 import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
-import { RING_SETTLE_MS } from '../cable/ringCounts.js'
+import { RINGS_KEPT, RING_SETTLE_MS } from '../cable/ringCounts.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { newestWrite, SUBAGENT_TIMEOUT_MS } from '../engines/kit/runningSubagents.js'
@@ -27247,6 +27247,42 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       port.observed(hook('turn-start'))
       await settle()
       expect(await day(port)).toMatchObject({ turns: 3, dials: {} })
+    })
+
+    it('counts a listed agent\'s turn at once under a dial, and one with no list to read again', async () => {
+      choose()
+      writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+      const { port, plug } = desk()
+      const turn = (to: DevicesPort) => to.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
+      plug(); turn(port)
+      expect(await day(port)).toMatchObject({ turns: 1 })
+      const { port: alone } = start({ faults: ['fleet'], core: fakeCore({ dataDir, machine: { id: () => 'rec-1' },
+        agents: { byAgent: vi.fn(() => ({ agentId: 'h1', registeredAt: 1, engine: 'claude' }) as RegisteredSession) } }) })
+      turn(alone)
+      await settle()
+      expect(await day(alone)).toMatchObject({ turns: 2 })
+    })
+
+    it('a system it has no name for is other', async () => {
+      choose()
+      const real = process.platform
+      Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      onTestFinished(() => { Object.defineProperty(process, 'platform', { value: real, configurable: true }) })
+      const { port, plug } = desk()
+      plug()
+      expect((await day(port)).system).toBe('other')
+    })
+
+    it('keeps the newest permissions alone: the oldest\'s answer is neither allowed nor denied', async () => {
+      choose()
+      const { port, plug } = desk()
+      plug()
+      asks(port, 'h1', 'r1', {})
+      for (let i = 0; i < RINGS_KEPT; i++) asks(port, `x${i}`, 'r1', {})
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      const [{ counts }] = Object.values((await day(port)).dials)
+      expect(counts).toMatchObject({ used: 1 })
+      expect(counts).not.toHaveProperty('press_allow')
     })
 
     it('a turn of an agent not listed yet waits for the list, which says whose it is', async () => {
