@@ -660,6 +660,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release
+    # The upload takes only the files the signing job recorded: `<name>=<sha256>` of each, on one line.
+    outputs:
+      signed: ${{ steps.write.outputs.signed }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     defaults:
@@ -732,8 +735,10 @@ jobs:
             if ($result.Signature.Status -ne 'Valid') { throw "$arch catalog signature: $($result.Signature.Status)" }
             Write-Host "$arch catalog valid: $($result.CatalogItems.Count) files, signed by $($result.Signature.SignerCertificate.Subject)"
           }
-      # The same entries package-windows.ps1 writes: files only, relative, with forward slashes.
+      # The same entries package-windows.ps1 writes: files only, relative, with forward slashes. The job's last change to
+      # any file, so the files are recorded here: no step after it may change one.
       - name: Write the signed zips
+        id: write
         env:
           INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
         run: |
@@ -754,9 +759,16 @@ jobs:
             } finally {
               $archive.Dispose()
             }
-            Write-Output "$zip $((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant())"
           }
           if ($env:INSTALLER_KEPT -ne 'true') { Move-Item -LiteralPath 'windows-sign/Tim-install.exe' -Destination 'windows-release/desktop-windows-x64/Tim-install.exe' }
+          $files = @('desktop-windows-x64/Tim-windows-x64.zip', 'desktop-windows-arm64/Tim-windows-arm64.zip')
+          if ($env:INSTALLER_KEPT -ne 'true') { $files += 'desktop-windows-x64/Tim-install.exe' }
+          $signed = foreach ($file in $files) {
+            $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$(Split-Path -Leaf $file)=$sha"
+          }
+          Write-Output $signed
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "signed=$($signed -join ' ')" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows-x64
@@ -806,11 +818,13 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
-      # A kept Tim-install.exe goes up only as the file windows-installer checked. Both are empty for a new one.
+      # The upload takes only the files the signing job recorded, and a kept Tim-install.exe only as the file
+      # windows-installer checked. INSTALLER_BUILT is empty for a new one, FILES_SHA256 only while signing is off.
       - name: Upload the Windows files and write their parts
         env:
+          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+          FILES_SHA256: ${{ needs.sign-windows.outputs.signed }}${{ needs.windows-installer.outputs.keep == 'true' && format(' Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
           INSTALLER_BUILT: ${{ needs.windows-installer.outputs.built }}
-          INSTALLER_SHA256: ${{ needs.windows-installer.outputs.sha256 }}
         run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release
 
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
