@@ -1,14 +1,22 @@
 import type { ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, readdirSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import { afterEach, expect, it, vi } from 'vitest'
+import { engineNearby } from '../lib/engineBin.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { askCodex } from './chiefCodex.js'
 
+vi.mock('node:fs/promises', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...fs, rm: vi.fn(fs.rm) }
+})
 vi.mock('../lib/engineProcess.js', () => ({ startEngine: vi.fn() }))
-vi.mock('../lib/engineBin.js', () => ({ engineNearby: () => 'codex' }))
+vi.mock('../lib/engineBin.js', () => ({ engineNearby: vi.fn(() => 'codex') }))
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllEnvs()
@@ -59,6 +67,62 @@ function server(read?: (query: string) => Promise<string>, ended: Promise<number
   return { open, begin, say, next, message, finish, result, cancel, kill, stdin, stdout, child }
 }
 
+it('rejects blank fields and counts combined UTF-8 input bytes before starting Codex', async () => {
+  for (const [key, system, input] of [
+    [' ', 'system', 'input'], ['key', '\n', 'input'], ['key', 'system', '\t'],
+    ['key', 'abc', '界'.repeat(43_690)],
+  ]) {
+    await expect(askCodex(key, system, input, new AbortController().signal)).rejects.toThrow(/^Chief Codex invalid input$/)
+  }
+  expect(engineNearby).not.toHaveBeenCalled()
+  expect(startEngine).not.toHaveBeenCalled()
+})
+
+it('removes the temporary home when cancelled while preparing it', async () => {
+  const s = server()
+  s.cancel.abort(Error('private reason'))
+  await expect(s.result).rejects.toMatchObject({ name: 'AbortError', message: 'Chief Codex cancelled' })
+  expect(startEngine).not.toHaveBeenCalled()
+  expect(rm).toHaveBeenCalledOnce()
+  expect(existsSync(vi.mocked(rm).mock.calls[0][0])).toBe(false)
+})
+
+it('hides a temporary directory error and never launches the engine', async () => {
+  const missing = join(tmpdir(), 'missing-private-directory')
+  vi.stubEnv('TMPDIR', missing)
+  vi.stubEnv('TEMP', missing)
+  await expect(server().result).rejects.toThrow(/^Chief Codex unavailable$/)
+  expect(startEngine).not.toHaveBeenCalled()
+  expect(rm).not.toHaveBeenCalled()
+})
+
+it('reports a missing executable and cleans up without spawning', async () => {
+  vi.mocked(engineNearby).mockReturnValueOnce(null)
+  await expect(server().result).rejects.toThrow(/^Chief Codex not installed$/)
+  expect(startEngine).not.toHaveBeenCalled()
+  expect(rm).toHaveBeenCalledOnce()
+})
+
+it('handles a launch without pipes even when the child has already disappeared', async () => {
+  const s = server()
+  Object.assign(s.child, { stdin: null, stdout: null })
+  s.kill.mockImplementationOnce(() => { throw Error('no such process') })
+  await expect(s.result).rejects.toThrow(/^Chief Codex unavailable$/)
+  expect(s.kill).toHaveBeenCalledOnce()
+  expect(rm).toHaveBeenCalledOnce()
+})
+
+it('reports a failed home removal without exposing its path or returning the answer', async () => {
+  const s = server()
+  const { start } = await s.begin()
+  vi.mocked(rm).mockRejectedValueOnce(Error('private directory busy'))
+  s.message(answer)
+  s.finish()
+  await expect(s.result).rejects.toThrow(/^Chief Codex cleanup failed$/)
+  expect(existsSync(start.cwd!)).toBe(true)
+  await rm(vi.mocked(rm).mock.calls[0][0], { recursive: true, force: true })
+})
+
 it('runs one private Responses turn and returns only its completed JSON answer', async () => {
   vi.stubEnv('OPENAI_API_KEY', 'other-key')
   vi.stubEnv('CODEX_HOME', '/other/home')
@@ -106,10 +170,36 @@ it('serves only the requested read, even when the server reuses a client request
   await expect(s.result).resolves.toBe(answer)
 })
 
+it('sends no instructions to a different home or an unrecognized initialization response', async () => {
+  for (const reply of [
+    { id: 1, result: { codexHome: '/other/home' } }, { id: 1, result: null }, { id: 2, result: {} },
+    { id: 1, error: { message: 'private reason' } },
+  ]) {
+    const s = server()
+    await s.next()
+    const writes = vi.spyOn(s.stdin, 'write')
+    s.say(reply)
+    await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+    expect(writes).not.toHaveBeenCalled()
+  }
+})
+
+it('stops before thread/start if cancelled at the initialization acknowledgement', async () => {
+  const s = server()
+  const { id } = await s.next()
+  const writes = vi.spyOn(s.stdin, 'write')
+  s.stdin.once('data', () => s.cancel.abort())
+  s.say({ id, result: { codexHome: vi.mocked(startEngine).mock.calls[0][0].env!.CODEX_HOME } })
+  await expect(s.result).rejects.toMatchObject({ name: 'AbortError' })
+  expect(writes).toHaveBeenCalledExactlyOnceWith('{"method":"initialized"}\n')
+})
+
 it.each([
   { isolatedDynamicTools: false }, { isolatedDynamicTools: undefined }, { approvalPolicy: 'on-request' },
   { sandbox: { type: 'readOnly', networkAccess: true } }, { model: 'other' }, { modelProvider: 'other' },
-  { thread: { id: 'one', ephemeral: false } },
+  { thread: { id: 'one', ephemeral: false } }, { thread: { ephemeral: true, id: '' } },
+  { thread: { id: 'one', ephemeral: true, environments: ['other'] } }, { instructionSources: ['AGENTS.md'] },
+  { cwd: '/other/work' }, { sandbox: { type: 'workspaceWrite', networkAccess: false } },
 ])('withholds the input when Codex changes the requested isolation or model (%j)', async change => {
   const s = server()
   const writes = vi.spyOn(s.stdin, 'write')
@@ -118,8 +208,22 @@ it.each([
   expect(JSON.stringify(writes.mock.calls)).not.toContain('private input')
 })
 
+it.each([{ id: 'two', status: 'failed' }, { id: 2, status: 'inProgress' }, { status: 'inProgress' }])(
+  'rejects an invalid turn/start result (%j)', async invalid => {
+    const s = server()
+    await s.open()
+    const { id } = await s.next()
+    s.say({ id, result: { turn: invalid } })
+    await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  },
+)
+
 it.each([
   { method: 'item/commandExecution/requestApproval', params: call },
+  { id: null, method: 'item/tool/call', params: call },
+  { method: 'item/tool/call', params: { ...call, callId: '' } },
+  { method: 'item/tool/call', params: { ...call, arguments: { query: '  ' } } },
+  { method: 'item/tool/call', params: { ...call, arguments: { query: 'notes\nnext' } } },
   { method: 'item/tool/call', params: { ...call, tool: 'shell' } },
   { method: 'item/tool/call', params: { ...call, namespace: 'other' } },
   { method: 'item/tool/call', params: { ...call, threadId: 'other' } },
@@ -135,6 +239,21 @@ it.each([
   expect(read).not.toHaveBeenCalled()
 })
 
+it('matches simultaneous lookup replies by request id even if the second finishes first', async () => {
+  let finishFirst!: (text: string) => void
+  const first = new Promise<string>(resolve => { finishFirst = resolve })
+  const s = server(async query => query === 'release notes' ? first : 'second result')
+  await s.begin()
+  s.say({ id: 7, method: 'item/tool/call', params: call })
+  s.say({ id: '7', method: 'item/tool/call', params: { ...call, callId: 'next', arguments: { query: 'build' } } })
+  expect(await s.next()).toMatchObject({ id: '7', result: { contentItems: [{ text: 'second result' }] } })
+  finishFirst('first result')
+  expect(await s.next()).toMatchObject({ id: 7, result: { contentItems: [{ text: 'first result' }] } })
+  s.message(answer)
+  s.finish()
+  await expect(s.result).resolves.toBe(answer)
+})
+
 it('bounds reads per turn', async () => {
   const read = vi.fn(async () => 'one match')
   const s = server(read)
@@ -145,6 +264,90 @@ it('bounds reads per turn', async () => {
   }
   await expect(s.result).rejects.toThrow(/Codex/)
   expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('refuses two outstanding lookups with one response id, even with distinct tool call ids', async () => {
+  const read = vi.fn(() => new Promise<string>(() => {}))
+  const s = server(read)
+  await s.begin()
+  s.say({ id: 'request', method: 'item/tool/call', params: call })
+  s.say({ id: 'request', method: 'item/tool/call', params: {
+    ...call, callId: 'other', arguments: { query: 'another project' },
+  } })
+  s.finish()
+  await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  expect(read).toHaveBeenCalledExactlyOnceWith('release notes')
+})
+
+it('rejects a completed turn that still owes a lookup result', async () => {
+  const s = server(() => new Promise<string>(() => {}))
+  await s.begin()
+  s.say({ id: 1, method: 'item/tool/call', params: call })
+  s.message(answer)
+  s.finish()
+  await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+})
+
+it('rejects a lookup result over the UTF-8 byte limit without writing it', async () => {
+  const s = server(async () => '界'.repeat(10_667))
+  await s.begin()
+  const writes = vi.spyOn(s.stdin, 'write')
+  s.say({ id: 7, method: 'item/tool/call', params: call })
+  await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  expect(writes).not.toHaveBeenCalled()
+})
+
+it('discards a stale answer after a lookup begins or a new answer is still streaming', async () => {
+  for (const item of [{ type: 'dynamicToolCall', tool: 'lookup' }, { type: 'agentMessage', text: '' }]) {
+    const s = server(vi.fn())
+    await s.begin()
+    s.message(answer)
+    s.say({ method: 'item/started', params: { ...turn, item } })
+    s.finish()
+    await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  }
+})
+
+it('rejects a failed lookup or an item from a different turn', async () => {
+  for (const params of [
+    { ...turn, item: { type: 'dynamicToolCall', tool: 'lookup', success: false } },
+    { ...turn, turnId: 'other', item: { type: 'agentMessage', text: answer } },
+  ]) {
+    const s = server(vi.fn())
+    await s.begin()
+    s.say({ method: 'item/completed', params })
+    await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  }
+})
+
+it('ignores additional requests buffered with a malformed frame', async () => {
+  const read = vi.fn()
+  const s = server(read)
+  await s.begin()
+  s.stdout.write('bad json\n' + JSON.stringify({ id: 7, method: 'item/tool/call', params: call }) + '\n')
+  await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  expect(read).not.toHaveBeenCalled()
+})
+
+it('keeps the completed answer if an already exited child closes in the same batch', async () => {
+  const s = server()
+  await s.begin()
+  s.message(answer)
+  s.finish()
+  Object.assign(s.child, { exitCode: 0 })
+  s.child.emit('close', 0)
+  await expect(s.result).resolves.toBe(answer)
+  expect(s.kill).not.toHaveBeenCalled()
+})
+
+it('accepts only a bounded JSON object as the final answer', async () => {
+  for (const text of ['null', '42', '[]', JSON.stringify({ answer: '界'.repeat(10_667) })]) {
+    const s = server()
+    await s.begin()
+    s.message(text)
+    s.finish()
+    await expect(s.result).rejects.toThrow(/^Chief Codex failed$/)
+  }
 })
 
 it.each(['failed', 'interrupted', 'invalid JSON', 'commentary', 'oversize', 'provider error', 'read error', 'no tool', 'unexpected item', 'closed'])(

@@ -99,7 +99,9 @@ function exchange(engine: EngineProcess, home: string, cwd: string, system: stri
   return new Promise<string>((resolve, reject) => {
     const lines = createInterface({ input: stdout })
     const calls = new Set<string>()
-    let expected = 1, bytes = 0, pending = 0
+    // A tool call has its own id, but only the request id goes back with the result.
+    const pending = new Set<number | string>()
+    let expected = 1, bytes = 0
     let threadId = '', turnId = '', answer = ''
     let done = false
     const timeout = setTimeout(() => finish('timed out'), TIMEOUT_MS)
@@ -160,15 +162,15 @@ function exchange(engine: EngineProcess, home: string, cwd: string, system: stri
           if (!read || method !== 'item/tool/call' || (!Number.isSafeInteger(id) && typeof id !== 'string') ||
               !turnId || params.threadId !== threadId || params.turnId !== turnId || params.namespace != null ||
               params.tool !== LOOKUP.name || !params.callId || typeof params.callId !== 'string' ||
-              calls.has(params.callId) || calls.size >= MAX_READS || typeof query !== 'string' ||
+              calls.has(params.callId) || pending.has(id) || calls.size >= MAX_READS || typeof query !== 'string' ||
               !query.trim() || query.length > MAX_QUERY || /[\x00-\x1f]/.test(query) || Object.keys(params.arguments).length !== 1) return fail()
           calls.add(params.callId)
-          pending++
+          pending.add(id)
           answer = ''
           void read(query.trim()).then(text => {
             if (done) return
             if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_TEXT_BYTES) return fail()
-            pending--
+            pending.delete(id)
             send({ id, result: { success: true, contentItems: [{ type: 'inputText', text }] } })
           }).catch(fail)
         } else if (method === 'item/started' || method === 'item/completed') {
@@ -183,7 +185,7 @@ function exchange(engine: EngineProcess, home: string, cwd: string, system: stri
             (item.phase == null || item.phase === 'final_answer') ? item.text.trim() : ''
         } else if (method === 'turn/completed') {
           if (!turnId || params.threadId !== threadId || params.turn.id !== turnId || params.turn.status !== 'completed' ||
-              params.turn.error || pending || !answer || Buffer.byteLength(answer) > MAX_TEXT_BYTES) return fail()
+              params.turn.error || pending.size || !answer || Buffer.byteLength(answer) > MAX_TEXT_BYTES) return fail()
           const parsed = JSON.parse(answer)
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fail()
           finish()

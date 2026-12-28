@@ -49,11 +49,12 @@ function addHit(hit: SearchHit, machine: string, online: Map<string, Candidate>,
 // Only delivery is observed. Neither a title nor the words in a message establish a reporting line.
 function contacts(message: Message & { statuses: DeliveryStatus[] }, machine: string, roster: Map<string, Candidate>) {
   const from = roster.get(message?.from?.agentId)
-  if (!from || from.agent.machineId !== message.from.machineId || message.from.accountId || message.keys ||
+  if (!from || typeof message.id !== 'string' || !message.id || from.agent.machineId !== message.from.machineId ||
+      message.from.accountId || message.keys ||
       !Array.isArray(message.statuses) || !Array.isArray(message.to)) return
   for (const status of message.statuses.slice(0, 8)) {
     const to = roster.get(status?.agentId)
-    if (!to || status.state !== 'delivered' || to.agent.machineId !== status.machineId ||
+    if (!to || status.messageId !== message.id || status.state !== 'delivered' || to.agent.machineId !== status.machineId ||
         (machine !== status.machineId && machine !== from.agent.machineId)) continue
     if (!message.to.slice(0, 8).some(peer => peer?.machineId === status.machineId && peer?.agentId === status.agentId)) continue
     from.sentTo.add(to.agent.name)
