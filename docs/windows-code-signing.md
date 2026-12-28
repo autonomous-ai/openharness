@@ -176,6 +176,9 @@ The remaining steps wait for the organisation's permission grant:
 
 **Turning it off.** Set `WINDOWS_SIGNING` to anything other than `required`, or delete it. Releases then ship
 unsigned again. Files already published stay validly signed, because each signature is timestamped.
+A Desktop release made while it is off publishes a new, unsigned `Tim-install.exe`. Before turning it on again, ask for a
+new one by hand ([desktop/RELEASE.md](../desktop/RELEASE.md#one-tim-installexe-over-releases)): the next release stops
+on an unsigned last file.
 
 ## Design
 

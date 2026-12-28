@@ -782,7 +782,8 @@ the app's. The manifest, the download address and the release page carry the app
 
 **An older installer never comes back.** All of ours are signed, so the signature does not say which is the last. The
 publish step takes a file an earlier release built only when its `built`, sha256 and size are those of the live
-manifest it is about to replace. A prepared candidate that kept a file is reused only while that file is the live one;
+manifest it is about to replace. If another release put out a new one meanwhile, publishing refuses and the release goes
+out as the next version. A prepared candidate that kept a file is reused only while that file is the live one;
 if not, the release builds afresh.
 
 **Dry run:** see what the next release would do. It runs that one job and builds, signs and publishes nothing:
