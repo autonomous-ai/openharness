@@ -86,6 +86,9 @@ pub fn menu(state: &AppState) -> Vec<MenuItem> {
         AppUpdate::Blocked(version) => items.push(MenuItem::Action(MenuAction::Update, format!("Update {version}…"))),
         AppUpdate::None => {}
     }
+    // About this computer, not the dial or the CLI: in every state. The check is what the system says.
+    let click = if state.starts_at_login { MenuAction::LoginOff } else { MenuAction::LoginOn };
+    items.push(MenuItem::Check(click, "Start at login".into(), state.starts_at_login));
     items.push(MenuItem::Separator);
     if state.desktop_installed {
         // The desktop app's name is Tim (#5407); MenuAction keeps its old name, an internal one.
@@ -226,6 +229,10 @@ mod tests {
         Text(label.into())
     }
 
+    fn starts() -> MenuItem {
+        Check(MenuAction::LoginOff, "Start at login".into(), true)
+    }
+
     fn act(action: MenuAction, label: &str) -> MenuItem {
         Action(action, label.into())
     }
@@ -237,6 +244,7 @@ mod tests {
             vec![
                 text("Device ready"),
                 text("Signed in"),
+                starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
@@ -363,7 +371,7 @@ mod tests {
         let unknown = menu(&AppState { signed_in: None, ..state() });
         assert!(!unknown.contains(&text("Signed in")));
         assert!(!unknown.contains(&act(MenuAction::SignIn, "Sign in…")));
-        assert_eq!(unknown[1], Separator);
+        assert_eq!(unknown[1..3], [starts(), Separator]);
     }
 
     #[test]
@@ -376,6 +384,7 @@ mod tests {
                 text("Device ready"),
                 text("Signed in"),
                 on.clone(),
+                starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
@@ -404,7 +413,8 @@ mod tests {
             absent.push(AppState { cli, dial: unmuted(), ..state() });
         }
         for state in absent {
-            assert!(!menu(&state).iter().any(|item| matches!(item, Check(..))), "{state:?}");
+            let sound = |item: &MenuItem| matches!(item, Check(_, label, _) if label == "Sound");
+            assert!(!menu(&state).iter().any(sound), "{state:?}");
         }
     }
 
@@ -422,14 +432,14 @@ mod tests {
         ];
         for (app_update, row) in rows {
             let items = menu(&AppState { app_update: app_update.clone(), ..state() });
-            assert_eq!(items[1..4], [text("Signed in"), row.clone(), Separator], "{app_update:?}");
+            assert_eq!(items[1..5], [text("Signed in"), row.clone(), starts(), Separator], "{app_update:?}");
             let with_sound = AppState { app_update: app_update.clone(), dial: Some(sound(Some(false))), ..state() };
             let on = Check(MenuAction::SoundOff, "Sound".into(), true);
-            assert_eq!(menu(&with_sound)[2..5], [on, row, Separator], "{app_update:?}");
+            assert_eq!(menu(&with_sound)[2..6], [on, row, starts(), Separator], "{app_update:?}");
         }
         assert_eq!(
             menu_log(&menu(&AppState { app_update: AppUpdate::Blocked("0.1.3".into()), ..state() })),
-            "Device ready | Signed in | Update 0.1.3… | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Update 0.1.3… | Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
     }
 
@@ -442,6 +452,7 @@ mod tests {
                 text("Signed in"),
                 Check(MenuAction::SoundOff, "Sound".into(), true),
                 notifications(true, false),
+                starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
@@ -491,6 +502,7 @@ mod tests {
                 Check(MenuAction::SoundOff, "Sound".into(), true),
                 notifications(true, false),
                 voices(Some(VoiceLang::Vi)),
+                starts(),
                 Separator,
                 act(MenuAction::OpenHarness, "Open Tim"),
                 act(MenuAction::ExportLogs, "Export logs"),
@@ -507,7 +519,7 @@ mod tests {
         assert_eq!(menu(&AppState { dial: Some(alone), ..state() })[2], voices(Some(VoiceLang::Vi)));
         let updating =
             AppState { dial: Some(voicing(Some(Some(VoiceLang::Vi)))), app_update: AppUpdate::Installing, ..state() };
-        assert_eq!(menu(&updating)[4..7], [voices(Some(VoiceLang::Vi)), text(UPDATING_APP), Separator]);
+        assert_eq!(menu(&updating)[4..8], [voices(Some(VoiceLang::Vi)), text(UPDATING_APP), starts(), Separator]);
     }
 
     #[test]
@@ -544,8 +556,8 @@ mod tests {
         assert!(!items.iter().any(|item| matches!(item, Submenu(label, _) if label == "Screen")), "{items:?}");
         assert_eq!(
             menu_log(&items),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: English | Open Tim | \
-             Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: English | Start at login ✓ | \
+             Open Tim | Export logs | About | Quit"
         );
     }
 
@@ -553,8 +565,9 @@ mod tests {
     fn open_harness_needs_the_desktop_app() {
         let items = menu(&AppState { desktop_installed: false, ..state() });
         assert_eq!(
-            items[items.len() - 4..],
+            items[items.len() - 5..],
             [
+                starts(),
                 Separator,
                 act(MenuAction::ExportLogs, "Export logs"),
                 act(MenuAction::About, "About"),
@@ -572,6 +585,7 @@ mod tests {
             vec![
                 text("Harness removed"),
                 act(MenuAction::Install, "Install"),
+                starts(),
                 Separator,
                 act(MenuAction::About, "About"),
                 act(MenuAction::Quit, "Quit")
@@ -612,39 +626,44 @@ mod tests {
 
     #[test]
     fn the_menu_as_a_log_line() {
-        assert_eq!(menu_log(&menu(&state())), "Device ready | Signed in | Open Tim | Export logs | About | Quit");
+        assert_eq!(
+            menu_log(&menu(&state())),
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Export logs | About | Quit"
+        );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(false))), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(sound(Some(true))), ..state() })),
-            "Device ready | Signed in | Sound | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Sound | Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::Full)), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Start at login ✓ | Open Tim | Export logs | \
+             About | Quit"
         );
         assert_eq!(
             menu_log(&menu(&AppState { dial: Some(notifying(NotifyMode::You)), ..state() })),
-            "Device ready | Signed in | Sound ✓ | Notifications: Needs you | Open Tim | Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: Needs you | Start at login ✓ | Open Tim | \
+             Export logs | About | Quit"
         );
         let voiced = |lang| menu_log(&menu(&AppState { dial: Some(voicing(lang)), ..state() }));
         assert_eq!(
             voiced(Some(Some(VoiceLang::Vi))),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: Tiếng Việt | Open Tim | \
-             Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: Tiếng Việt | \
+             Start at login ✓ | Open Tim | Export logs | About | Quit"
         );
         assert_eq!(
             voiced(Some(Some(VoiceLang::Ja))),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: 日本語 | Open Tim | \
-             Export logs | About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language: 日本語 | Start at login ✓ | \
+             Open Tim | Export logs | About | Quit"
         );
         // Shown with none checked: its label alone, so a support log tells it from absent.
         assert_eq!(
             voiced(Some(None)),
-            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language | Open Tim | Export logs | \
-             About | Quit"
+            "Device ready | Signed in | Sound ✓ | Notifications: All | Voice language | Start at login ✓ | \
+             Open Tim | Export logs | About | Quit"
         );
     }
 
@@ -712,6 +731,9 @@ mod tests {
     #[test]
     fn the_log_never_names_the_zip() {
         let items = exporting(LogsExport::Saved("/Volumes/Work/harness-logs-20261118-1030.zip".into()));
-        assert_eq!(menu_log(&items), "Device ready | Signed in | Open Tim | Export logs | Saved | About | Quit");
+        assert_eq!(
+            menu_log(&items),
+            "Device ready | Signed in | Start at login ✓ | Open Tim | Export logs | Saved | About | Quit"
+        );
     }
 }

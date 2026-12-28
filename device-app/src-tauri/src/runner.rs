@@ -287,7 +287,15 @@ impl Runner {
                 });
                 shared.answer(Event::LoginItem(registered.is_ok()));
             }
-            Effect::ReadLoginItem | Effect::SetLoginItem(_) => {}
+            // On the caller's thread, in order: a click's read says what its change left.
+            Effect::ReadLoginItem => shared.answer(Event::StartsAtLogin(shared.doors.login_item.is_on())),
+            Effect::SetLoginItem(on) => {
+                let did = shared.doors.login_item.set(on);
+                shared.doors.log.line(&match did {
+                    Ok(did) => format!("login item: {did}"),
+                    Err(error) => format!("login item: {error}"),
+                });
+            }
             // On the caller's thread, in order: a later save never lands before an earlier one.
             Effect::Save(saved) => {
                 if let Err(error) = shared.doors.state.save(&saved) {

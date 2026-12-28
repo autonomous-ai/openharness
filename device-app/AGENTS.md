@@ -83,6 +83,11 @@ plain TypeScript in `ui/`.
   At every launch from an AppImage it also writes the app-list entry `harness-device.desktop` and its icon, taken
   from inside the image, when the rule of `tests/fixtures/app-list-entry-vectors.json` says so, and logs
   `app list: entry written|kept|not written (…)` (`app_list.rs`). Written, never run by the app.
+- **The login item is the system's.** The app turns it on once, at its first start. The menu's Start at login shows what
+  the system says now, read at the start and as the pointer comes to the icon (Linux: every 5 s), and a click changes
+  it there: macOS's Login Items, Windows' Startup Apps switch, `Hidden=true` in Linux's `harnessd.desktop`. No launch
+  or update turns on one the person turned off. It starts the app after the person signs in to the computer: a Mac with
+  FileVault waits for its password after a power cut.
 - **Children start clean.** On Windows every child runs with no console, in a job of its own that the daemon leaves:
   the job ends what a child left behind when the child ends, and every child with the app. Its stdin sits behind a
   queue that never blocks the app (`child_windows.rs`, `stdin_queue.rs`). On Linux every child gets the person's

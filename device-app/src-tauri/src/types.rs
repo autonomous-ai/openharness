@@ -241,12 +241,12 @@ pub enum LoginEvent {
 
 /// What happened. WatchExit(None): it was killed. UpdateChecked(Some): a strictly newer release.
 /// UpdateDownloaded: that release is downloaded and its signature checked; nothing is replaced yet. InstallStep:
-/// `'static`, so only the step table's fixed copy can be one, never a line of the script's.
+/// `'static`, so only the step table's fixed copy can be one, never a line of the script's. PointerOver: over the tray
+/// icon, so the menu may open next. StartsAtLogin: what the system says of the login item, or why it could not be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     Tick { now: u64, desktop_running: bool },
     MenuOpened { now: u64, desktop_installed: bool },
-    /// The pointer came over the tray icon: the menu may open next.
     PointerOver,
     Cli(bool),
     WatchLine(DialStatus),
@@ -258,7 +258,6 @@ pub enum Event {
     CliVersion(Option<String>),
     Login(LoginEvent),
     LoginItem(bool),
-    /// Whether the system starts the app at login, or why it could not be read.
     StartsAtLogin(Result<bool, String>),
     Menu(MenuAction),
     Act(Action),

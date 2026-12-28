@@ -80,6 +80,8 @@ pub struct App {
     install_exits_app: bool,
     /// An update is downloaded where installing ends the app: it installs on the first tick with nothing running.
     install_held: bool,
+    /// Why the login item could not be read, last said: a read every 5 s (Linux) says it once.
+    login_unread: Option<String>,
 }
 
 impl App {
@@ -127,6 +129,7 @@ impl App {
             relaunch: false,
             install_exits_app,
             install_held: false,
+            login_unread: None,
         };
         let mut effects = Vec::new();
         // A CLI seen once and gone now was removed on purpose: it stays Removed, never installed on its own.
@@ -139,6 +142,7 @@ impl App {
         if !saved.login_item {
             effects.push(Effect::RegisterLoginItem);
         }
+        effects.push(Effect::ReadLoginItem);
         app.send_menu(&mut effects);
         (app, effects)
     }
@@ -232,6 +236,7 @@ impl App {
             Event::MenuOpened { now, desktop_installed } => {
                 self.now = now;
                 self.state.desktop_installed = desktop_installed;
+                effects.push(Effect::ReadLoginItem);
                 // abs_diff: a clock set back reads again too.
                 if self.state.cli == CliState::Found && now.abs_diff(self.last_read) >= READ_EVERY_SECS {
                     self.read(effects);
@@ -324,9 +329,19 @@ impl App {
                     self.remember(|saved| saved.login_item = true, effects);
                 }
             }
-            Event::PointerOver | Event::StartsAtLogin(_) => {}
+            Event::PointerOver => effects.push(Effect::ReadLoginItem),
+            Event::StartsAtLogin(Ok(on)) => {
+                self.login_unread = None;
+                self.state.starts_at_login = on;
+            }
+            // The row keeps what the system last said.
+            Event::StartsAtLogin(Err(why)) => {
+                if self.login_unread.as_ref() != Some(&why) {
+                    effects.push(Effect::Log(format!("login item: {why}")));
+                    self.login_unread = Some(why);
+                }
+            }
             Event::Menu(action) => match action {
-                MenuAction::LoginOn | MenuAction::LoginOff => {}
                 MenuAction::Install => self.install(effects),
                 MenuAction::SignIn => self.show(Some(self.view_of(Screen::SignIn)), effects),
                 MenuAction::SoundOn | MenuAction::SoundOff => {
@@ -344,6 +359,16 @@ impl App {
                 MenuAction::Voice(lang) => {
                     effects.push(Effect::SetVoice(lang));
                     // As Sound's: the check moves when the watch's next line says the language was saved.
+                    effects.push(Effect::Menu(self.menu.clone()));
+                }
+                MenuAction::LoginOn | MenuAction::LoginOff => {
+                    let on = action == MenuAction::LoginOn;
+                    // Their choice stands: a first registration that never worked is not tried again over it.
+                    if !on {
+                        self.remember(|saved| saved.login_item = true, effects);
+                    }
+                    effects.extend([Effect::SetLoginItem(on), Effect::ReadLoginItem]);
+                    // As Sound's: the check moves when the system says the item did.
                     effects.push(Effect::Menu(self.menu.clone()));
                 }
                 MenuAction::Update => effects.push(Effect::OpenUrl(DEVICE_PAGE.into())),
@@ -888,15 +913,18 @@ mod tests {
     #[test]
     fn a_cli_that_was_seen_and_is_gone_is_never_reinstalled() {
         let (app, effects) = App::new(SEEN, false, false, B, false);
-        assert!(effects.iter().all(|effect| matches!(effect, Effect::Menu(_) | Effect::Log(_))), "{effects:?}");
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert!(
+            effects.iter().all(|effect| matches!(effect, Effect::Menu(_) | Effect::Log(_) | Effect::ReadLoginItem)),
+            "{effects:?}"
+        );
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
         assert_eq!(app.view(), None);
 
         let mut app = found();
         let effects = app.handle(Event::Cli(false));
         assert!(has(&effects, &Effect::StopWatch));
         assert!(!has(&effects, &Effect::RunInstall));
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
     }
 
     #[test]
@@ -906,7 +934,7 @@ mod tests {
         let effects = app.handle(Event::Cli(false));
         assert!(has(&effects, &Effect::StopWatch));
         assert_eq!(shows(&effects), [None]);
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
 
         // The sign-in it was running is gone with it: a CLI that comes back can sign in again.
         app.handle(Event::Cli(true));
@@ -919,7 +947,7 @@ mod tests {
         let mut app = found();
         let mut effects = app.handle(Event::Cli(false));
         effects.extend(app.handle(Event::Auth(Some(true))));
-        assert_eq!(rows(&effects), ["Harness removed", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Harness removed", "Install", "Start at login", "About", "Quit"]);
     }
 
     #[test]
@@ -1237,8 +1265,11 @@ mod tests {
         assert_eq!(reads(&app.handle(opened(B + 70, false))), [false; 2]);
 
         let effects = app.handle(opened(B + 80, true));
-        assert_eq!(rows(&effects), ["Starting Harness", "Open Tim", "Export logs", "About", "Quit"]);
-        assert_eq!(rows(&app.handle(opened(B + 90, false))), ["Starting Harness", "Export logs", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Start at login", "Open Tim", "Export logs", "About", "Quit"]);
+        assert_eq!(
+            rows(&app.handle(opened(B + 90, false))),
+            ["Starting Harness", "Start at login", "Export logs", "About", "Quit"]
+        );
 
         assert_eq!(reads(&removed().handle(opened(B + 120, false))), [false; 2]);
     }
@@ -1478,14 +1509,20 @@ mod tests {
             })
         };
         let checks = |effects: &[Effect]| -> Vec<MenuItem> {
-            menu_of(effects).into_iter().filter(|item| matches!(item, MenuItem::Check(..))).collect()
+            menu_of(effects)
+                .into_iter()
+                .filter(|item| matches!(item, MenuItem::Check(_, label, _) if label == "Sound"))
+                .collect()
         };
         let on = MenuItem::Check(MenuAction::SoundOff, "Sound".into(), true);
         let off = MenuItem::Check(MenuAction::SoundOn, "Sound".into(), false);
 
         let effects = app.handle(line(false));
         assert_eq!(checks(&effects), vec![on.clone()]);
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Sound ✓ | Export logs | About | Quit".into())));
+        assert!(has(
+            &effects,
+            &Effect::Log("menu: Device ready | Sound ✓ | Start at login | Export logs | About | Quit".into())
+        ));
 
         // The click's own check flipped natively: the menu drawn again puts it back where the dial is.
         let effects = app.handle(Event::Menu(MenuAction::SoundOff));
@@ -1494,7 +1531,10 @@ mod tests {
 
         let effects = app.handle(line(true));
         assert_eq!(checks(&effects), [off]);
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Sound | Export logs | About | Quit".into())));
+        assert!(has(
+            &effects,
+            &Effect::Log("menu: Device ready | Sound | Start at login | Export logs | About | Quit".into())
+        ));
 
         assert!(checks(&app.handle(Event::WatchExit(Some(3)))).is_empty());
     }
@@ -1533,7 +1573,9 @@ mod tests {
         assert_eq!(submenus(&effects), [checked(Some(VoiceLang::En))]);
         assert!(has(
             &effects,
-            &Effect::Log("menu: Device ready | Voice language: English | Export logs | About | Quit".into())
+            &Effect::Log(
+                "menu: Device ready | Voice language: English | Start at login | Export logs | About | Quit".into()
+            )
         ));
 
         // The click's own check flipped natively: the menu drawn again puts it back where the dial is.
@@ -1545,13 +1587,18 @@ mod tests {
         assert_eq!(submenus(&effects), [checked(Some(VoiceLang::Vi))]);
         assert!(has(
             &effects,
-            &Effect::Log("menu: Device ready | Voice language: Tiếng Việt | Export logs | About | Quit".into())
+            &Effect::Log(
+                "menu: Device ready | Voice language: Tiếng Việt | Start at login | Export logs | About | Quit".into()
+            )
         ));
 
         // The dial holds a code outside the seven.
         let effects = app.handle(line(Some(None)));
         assert_eq!(submenus(&effects), [checked(None)]);
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Voice language | Export logs | About | Quit".into())));
+        assert!(has(
+            &effects,
+            &Effect::Log("menu: Device ready | Voice language | Start at login | Export logs | About | Quit".into())
+        ));
 
         assert!(submenus(&app.handle(Event::WatchExit(Some(3)))).is_empty());
     }
@@ -1603,7 +1650,9 @@ mod tests {
         assert_eq!(submenus(&effects), [checked(true, false)]);
         assert!(has(
             &effects,
-            &Effect::Log("menu: Device ready | Notifications: All | Export logs | About | Quit".into())
+            &Effect::Log(
+                "menu: Device ready | Notifications: All | Start at login | Export logs | About | Quit".into()
+            )
         ));
 
         // The click's own check flipped natively: the menu drawn again puts it back where the watch says.
@@ -1615,7 +1664,9 @@ mod tests {
         assert_eq!(submenus(&effects), [checked(false, true)]);
         assert!(has(
             &effects,
-            &Effect::Log("menu: Device ready | Notifications: Needs you | Export logs | About | Quit".into())
+            &Effect::Log(
+                "menu: Device ready | Notifications: Needs you | Start at login | Export logs | About | Quit".into()
+            )
         ));
 
         assert!(submenus(&app.handle(Event::WatchExit(Some(3)))).is_empty());
@@ -1637,7 +1688,7 @@ mod tests {
         };
         let effects = app.handle(Event::WatchLine(line.clone()));
         assert_eq!(rows(&effects)[0], "Device ready");
-        assert!(has(&effects, &Effect::Log("menu: Device ready | Export logs | About | Quit".into())));
+        assert!(has(&effects, &Effect::Log("menu: Device ready | Start at login | Export logs | About | Quit".into())));
         assert!(app.handle(Event::WatchLine(line)).is_empty());
 
         assert_eq!(rows(&app.handle(Event::WatchExit(Some(3))))[0], "Starting Harness");
@@ -1694,7 +1745,7 @@ mod tests {
         for effect in [Effect::SpawnWatch, Effect::ReadAuth, Effect::ReadVersion] {
             assert!(has(&effects, &effect), "{effect:?}");
         }
-        assert_eq!(rows(&effects), ["Starting Harness", "Export logs", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Start at login", "Export logs", "About", "Quit"]);
 
         // An install under way is not looked past.
         assert!(!has(&fresh().handle(tick(B + 5)), &Effect::FindCli));
@@ -1744,7 +1795,7 @@ mod tests {
         let mut app = fresh();
         assert_eq!(app.handle(Event::WindowClosed), [Effect::Show(None)]);
         let effects = app.handle(Event::InstallDone(Err(vec!["x".into()])));
-        assert_eq!(rows(&effects), ["Setting up Harness", "Install", "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Setting up Harness", "Install", "Start at login", "About", "Quit"]);
         assert!(shows(&effects).is_empty());
     }
 
@@ -1860,7 +1911,7 @@ mod tests {
         let menu = menu_of(&effects);
         let row = MenuItem::Text(UPDATING_APP.into());
         let at = menu.iter().position(|item| *item == row).expect("the row");
-        assert_eq!(menu[at + 1], MenuItem::Separator);
+        assert_eq!(menu[at + 1..at + 3], [login_off(), MenuItem::Separator]);
         assert_eq!(app.handle(Event::UpdateDownloaded), [Effect::InstallUpdate]);
         assert!(!has(&app.handle(tick(B + 5 + M1)), &Effect::CheckUpdate));
 
@@ -2286,7 +2337,7 @@ mod tests {
         let menu = menu_of(&effects);
         let row = MenuItem::Action(MenuAction::Update, "Update 0.1.3…".into());
         let at = menu.iter().position(|item| *item == row).expect("the row");
-        assert_eq!(menu[at + 1], MenuItem::Separator);
+        assert_eq!(menu[at + 1..at + 3], [login_off(), MenuItem::Separator]);
         // The fixed page, with nothing of the manifest in it.
         assert_eq!(
             app.handle(Event::Menu(MenuAction::Update)),
@@ -2353,7 +2404,7 @@ mod tests {
         let effects = app.handle(Event::LogsExported(Ok(exported())));
         assert!(has(&effects, &Effect::Reveal(exported().zip)));
         assert_eq!(logs(&effects), ["logs: exported"]);
-        assert_eq!(rows(&effects), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows(&effects), ["Starting Harness", "Start at login", "Export logs", SAVED_LINE, "About", "Quit"]);
         // The menu's own log line says Saved: the zip may be outside the home, and named whole.
         for effect in &effects {
             if let Effect::Log(line) = effect {
@@ -2375,7 +2426,14 @@ mod tests {
             let effects = app.handle(Event::LogsExported(Err(failure)));
             assert_eq!(
                 rows(&effects),
-                ["Starting Harness", "Export logs", &format!("Export failed: {reason}"), "About", "Quit"],
+                [
+                    "Starting Harness",
+                    "Start at login",
+                    "Export logs",
+                    &format!("Export failed: {reason}"),
+                    "About",
+                    "Quit"
+                ],
                 "{failure:?}"
             );
             assert_eq!(logs(&effects), [format!("logs: export failed: {reason}")]);
@@ -2390,16 +2448,16 @@ mod tests {
         app.handle(Event::LogsExported(Ok(exported())));
         app.handle(tick(B + 5));
         app.handle(Event::MenuOpened { now: B + 10, desktop_installed: false });
-        assert_eq!(rows_now(&app), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Starting Harness", "Start at login", "Export logs", SAVED_LINE, "About", "Quit"]);
 
         // A CLI that goes away takes the row, not the line.
         app.handle(Event::Cli(false));
-        assert_eq!(rows_now(&app), ["Harness removed", "Install", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Harness removed", "Install", "Start at login", SAVED_LINE, "About", "Quit"]);
 
         app.handle(Event::Cli(true));
-        assert_eq!(rows_now(&app), ["Starting Harness", "Export logs", SAVED_LINE, "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Starting Harness", "Start at login", "Export logs", SAVED_LINE, "About", "Quit"]);
         app.handle(Event::Menu(MenuAction::ExportLogs));
-        assert_eq!(rows_now(&app), ["Starting Harness", "Exporting logs…", "About", "Quit"]);
+        assert_eq!(rows_now(&app), ["Starting Harness", "Start at login", "Exporting logs…", "About", "Quit"]);
     }
 
     #[test]
@@ -2410,7 +2468,7 @@ mod tests {
         let effects = app.handle(Event::LogsExported(Err(ExportFailure::NoAnswer)));
         assert_eq!(
             rows(&effects),
-            ["Harness removed", "Install", "Export failed: Harness did not answer", "About", "Quit"]
+            ["Harness removed", "Install", "Start at login", "Export failed: Harness did not answer", "About", "Quit"]
         );
         assert_eq!(logs(&effects), ["logs: export failed: Harness did not answer"]);
     }

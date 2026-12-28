@@ -9,7 +9,7 @@
 
 use crate::app_list::write;
 #[cfg(target_os = "linux")]
-use crate::loginitem::{LoginItem, SystemLoginItem};
+use crate::loginitem::{LoginItem, SystemLoginItem, TURNED_OFF, TURNED_ON};
 use crate::types::APP_NAME;
 use std::ffi::OsStr;
 use std::fs;
@@ -157,21 +157,61 @@ fn is_off(line: &str) -> bool {
 }
 
 /// Whether the desktop session starts the app, or the daemon, from the entry.
-pub fn is_on(_existing: Option<&str>) -> bool {
-    false
+pub fn is_on(existing: Option<&str>) -> bool {
+    existing.is_some_and(|entry| !entry.lines().any(is_off))
 }
 
+/// The entry turned off: `Hidden=true`, which every desktop reads, in its `[Desktop Entry]` group and written as the
+/// installer looks for it, in place of any `Hidden` line it has.
 pub fn turned_off(existing: &str) -> String {
-    existing.into()
+    let hidden = |line: &&str| line.split_once('=').is_some_and(|(key, _)| key.trim() == "Hidden");
+    let mut entry = String::new();
+    let mut said = false;
+    for line in existing.split_inclusive('\n').filter(|line| !hidden(line)) {
+        entry.push_str(line);
+        if !line.ends_with('\n') {
+            entry.push('\n');
+        }
+        if !said && line.trim_end() == "[Desktop Entry]" {
+            entry.push_str("Hidden=true\n");
+            said = true;
+        }
+    }
+    if !said {
+        entry.push_str("Hidden=true\n");
+    }
+    entry
 }
 
-pub fn turned_on(existing: Option<&str>, _exec: &str) -> String {
-    existing.unwrap_or_default().into()
+/// The entry turned on: with no line that says off, and the app's own, as `change` makes one that is on.
+pub fn turned_on(existing: Option<&str>, exec: &str) -> String {
+    let on = existing.map(|entry| entry.split_inclusive('\n').filter(|line| !is_off(line)).collect::<String>());
+    match change(on.as_deref(), exec, true) {
+        Change::Write(entry) => entry,
+        Change::Leave => on.unwrap_or_default(),
+    }
 }
 
-/// The person's click on the menu's row.
-pub fn set(_entry: &Path, _appimage: Option<&Path>, _launcher: &Path, _on: bool) -> Result<(), String> {
-    Ok(())
+/// The person's click on the menu's row. Off with no entry is off already.
+pub fn set(entry: &Path, appimage: Option<&Path>, launcher: &Path, on: bool) -> Result<(), String> {
+    let existing = read(entry).map_err(|error| failed(&error))?;
+    let text = if on {
+        let exec = exec_line(appimage.ok_or(NOT_AN_APPIMAGE)?, launcher).ok_or(PATH_NOT_SUPPORTED)?;
+        turned_on(existing.as_deref(), &exec)
+    } else {
+        let Some(existing) = existing else { return Ok(()) };
+        turned_off(&existing)
+    };
+    write(entry, text.as_bytes()).map_err(|error| failed(&error))
+}
+
+/// The entry's text, None when there is no entry.
+fn read(entry: &Path) -> io::Result<Option<String>> {
+    match fs::read_to_string(entry) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Brings the entry at `entry` to what `change` says for this run's AppImage file, None outside one. Ok(true): it
@@ -179,11 +219,7 @@ pub fn set(_entry: &Path, _appimage: Option<&Path>, _launcher: &Path, _on: bool)
 pub fn apply(entry: &Path, appimage: Option<&Path>, launcher: &Path, first: bool) -> Result<bool, String> {
     let Some(appimage) = appimage else { return skipped(first, NOT_AN_APPIMAGE) };
     let Some(exec) = exec_line(appimage, launcher) else { return skipped(first, PATH_NOT_SUPPORTED) };
-    let existing = match fs::read_to_string(entry) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(failed(&error)),
-    };
+    let existing = read(entry).map_err(|error| failed(&error))?;
     match change(existing.as_deref(), &exec, first) {
         Change::Leave => Ok(false),
         Change::Write(text) => write(entry, text.as_bytes()).map(|()| true).map_err(|error| failed(&error)),
@@ -213,17 +249,31 @@ impl LoginItem for SystemLoginItem {
     fn refresh(&self) -> Result<bool, String> {
         system(false)
     }
+
+    fn is_on(&self) -> Result<bool, String> {
+        let Some((entry, _)) = paths() else { return Ok(false) };
+        read(&entry).map(|existing| is_on(existing.as_deref())).map_err(|error| failed(&error))
+    }
+
+    fn set(&self, on: bool) -> Result<&'static str, String> {
+        let (entry, launcher) = paths().ok_or(PATH_NOT_SUPPORTED)?;
+        set(&entry, this_appimage().as_ref().map(|run| run.file.as_path()), &launcher, on)?;
+        Ok(if on { TURNED_ON } else { TURNED_OFF })
+    }
+}
+
+/// The entry, and the launcher the installer puts in ~/.local/bin. None with a relative home, which would put the entry
+/// under the app's working folder.
+#[cfg(target_os = "linux")]
+fn paths() -> Option<(PathBuf, PathBuf)> {
+    let home = std::env::home_dir().filter(|home| home.is_absolute())?;
+    let entry = entry_path(std::env::var_os("XDG_CONFIG_HOME").as_deref(), &home);
+    Some((entry, home.join(".local").join("bin").join("harness")))
 }
 
 #[cfg(target_os = "linux")]
 fn system(first: bool) -> Result<bool, String> {
-    // A relative home would put the entry under the app's working folder.
-    let Some(home) = std::env::home_dir().filter(|home| home.is_absolute()) else {
-        return skipped(first, PATH_NOT_SUPPORTED);
-    };
-    let entry = entry_path(std::env::var_os("XDG_CONFIG_HOME").as_deref(), &home);
-    // The launcher the installer puts in ~/.local/bin.
-    let launcher = home.join(".local").join("bin").join("harness");
+    let Some((entry, launcher)) = paths() else { return skipped(first, PATH_NOT_SUPPORTED) };
     apply(&entry, this_appimage().as_ref().map(|run| run.file.as_path()), &launcher, first)
 }
 
@@ -470,7 +520,8 @@ mod tests {
     }
 
     /// The lines install.sh's login_entry_off looks for, whole (`grep -x`).
-    const INSTALLERS_OFF: [&str; 3] = ["Hidden=true", "X-GNOME-Autostart-enabled=false", "X-MATE-Autostart-enabled=false"];
+    const INSTALLERS_OFF: [&str; 3] =
+        ["Hidden=true", "X-GNOME-Autostart-enabled=false", "X-MATE-Autostart-enabled=false"];
 
     #[test]
     fn the_row_is_on_while_an_entry_is_there_and_not_off() {
@@ -548,7 +599,10 @@ mod tests {
         fs::remove_file(&entry).unwrap();
         fs::create_dir(&entry).unwrap();
         for on in [true, false] {
-            assert_eq!(set(&entry, Some(&file), launcher, on), Err(format!("Login item not set (error {}).", libc::EISDIR)));
+            assert_eq!(
+                set(&entry, Some(&file), launcher, on),
+                Err(format!("Login item not set (error {}).", libc::EISDIR))
+            );
         }
     }
 

@@ -2,7 +2,7 @@
 
 use crate::loginitem::Status;
 #[cfg(windows)]
-use crate::loginitem::{LoginItem, SystemLoginItem, register_from};
+use crate::loginitem::{LoginItem, SystemLoginItem, TURNED_OFF, TURNED_ON, register_from};
 use std::path::Path;
 #[cfg(windows)]
 use std::ptr;
@@ -10,12 +10,18 @@ use std::ptr;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 #[cfg(windows)]
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_ANY,
-    RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_BINARY, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RRF_NOEXPAND,
+    RRF_RT_ANY, RegCloseKey, RegCreateKeyExW, RegGetValueW, RegSetValueExW,
 };
 
 /// The Run value's name: the app's installed name, which the uninstaller removes too.
 pub const RUN_VALUE: &str = "Harness Device";
+
+/// Startup Apps' switch, on and off: the kind, then the time it was turned off, which only its own page reads.
+#[cfg(any(windows, test))]
+const ON: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+#[cfg(any(windows, test))]
+const OFF: [u8; 12] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// What Windows says of the app's login item. Startup Apps keeps its switch in a value of its own: an odd first byte
 /// (03, 07) is off and an even one (02, 06) on. Off holds with the Run value gone too, since a value written again
@@ -49,10 +55,8 @@ pub const SYSTEM: Keys = Keys {
 /// Writes the Run value for `exe` only when `register_from` says so. Ok(true): it wrote it.
 #[cfg(windows)]
 pub fn register_in(keys: &Keys, exe: &Path) -> Result<bool, String> {
-    let run = read(keys.run, RUN_VALUE).map_err(failed)?.map(|data| text(&data));
-    let approved = read(keys.approved, RUN_VALUE).map_err(failed)?;
     let mut wrote = false;
-    register_from(status(run.as_deref(), approved.as_deref()), || {
+    register_from(status_in(keys)?, || {
         write(keys.run, RUN_VALUE, REG_SZ, &sz(&run_data(exe))).map_err(failed)?;
         wrote = true;
         Ok(())
@@ -62,14 +66,23 @@ pub fn register_in(keys: &Keys, exe: &Path) -> Result<bool, String> {
 
 /// What Windows says now of the login item.
 #[cfg(windows)]
-pub fn status_in(_keys: &Keys) -> Result<Status, String> {
-    Ok(Status::NotRegistered)
+pub fn status_in(keys: &Keys) -> Result<Status, String> {
+    let run = read(keys.run, RUN_VALUE).map_err(failed)?.map(|data| text(&data));
+    let approved = read(keys.approved, RUN_VALUE).map_err(failed)?;
+    Ok(status(run.as_deref(), approved.as_deref()))
 }
 
 /// The person's click on the menu's row, kept where Startup Apps keeps its own switch, so each shows the other's.
 #[cfg(windows)]
-pub fn set_in(_keys: &Keys, _exe: &Path, _on: bool) -> Result<(), String> {
-    Ok(())
+pub fn set_in(keys: &Keys, exe: &Path, on: bool) -> Result<(), String> {
+    let switch = |to: &[u8]| write(keys.approved, RUN_VALUE, REG_BINARY, to).map_err(failed);
+    if !on {
+        return switch(&OFF);
+    }
+    if status_in(keys)? == Status::RequiresApproval {
+        switch(&ON)?;
+    }
+    register_in(keys, exe).map(|_| ())
 }
 
 /// The error code only, as on macOS.
@@ -78,7 +91,7 @@ fn failed(code: u32) -> String {
     format!("Login item not set (error {code}).")
 }
 
-/// Neither is called under `cargo test`: it would make the test binary a login item of the developer's account.
+/// None is called under `cargo test`: it would make the test binary a login item of the developer's account.
 #[cfg(windows)]
 impl LoginItem for SystemLoginItem {
     fn register(&self) -> Result<(), String> {
@@ -89,9 +102,22 @@ impl LoginItem for SystemLoginItem {
     /// that uninstalls first, while state.json keeps `loginItem`, so `register` never runs again. A value deleted by
     /// hand comes back too; one Startup Apps turned off stays off.
     fn refresh(&self) -> Result<bool, String> {
-        let exe = std::env::current_exe().map_err(|error| failed(error.raw_os_error().unwrap_or_default() as u32))?;
-        register_in(&SYSTEM, &exe)
+        register_in(&SYSTEM, &this_exe()?)
     }
+
+    fn is_on(&self) -> Result<bool, String> {
+        status_in(&SYSTEM).map(|status| status == Status::Enabled)
+    }
+
+    fn set(&self, on: bool) -> Result<&'static str, String> {
+        set_in(&SYSTEM, &this_exe()?, on)?;
+        Ok(if on { TURNED_ON } else { TURNED_OFF })
+    }
+}
+
+#[cfg(windows)]
+fn this_exe() -> Result<std::path::PathBuf, String> {
+    std::env::current_exe().map_err(|error| failed(error.raw_os_error().unwrap_or_default() as u32))
 }
 
 /// `text` NUL-terminated, for the W calls.
@@ -194,8 +220,6 @@ mod tests {
     use std::path::Path;
 
     const EXE: &str = r#""C:\Users\Nguyễn Văn A\AppData\Local\Harness Device\harness-device.exe""#;
-    const ON: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    const OFF: [u8; 12] = [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     #[test]
     fn only_a_missing_value_is_written_and_a_turned_off_one_stays_off() {
