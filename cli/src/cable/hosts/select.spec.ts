@@ -95,6 +95,25 @@ describe('DialRing', () => {
       expect(ids(ring.select([...held, working({ ...out, resting: undefined })]).rows)).toEqual([...ids(row(15)), 's2'])
     })
 
+    // Orca's chats rest too, and are followed while they work or wait.
+    it('one that waits on the person, or a new one mid-turn, enters as a running agent does, and shuts no other out', () => {
+      const chat = (state: HostAgent['state']): HostAgent => ({ ...rest(agent('c')), state })
+      const ring = new DialRing()
+      const held = row(16)
+      ring.select([...held, chat('idle')])
+      expect(ids(ring.select([...held, chat('needs-you'), agent('n')]).rows)).toEqual([...ids(row(14, 'a', 3)), 'c', 'n'])
+      const other = new DialRing()
+      other.select(held)
+      expect(ids(other.select([...held, chat('working')]).rows)).toEqual([...ids(row(15, 'a', 2)), 'c'])
+    })
+
+    it('one met before that starts a turn stays outside, as a running agent met before does', () => {
+      const ring = new DialRing()
+      const held = row(16)
+      ring.select([...held, rest(agent('c'))])
+      expect(ids(ring.select([...held, { ...rest(agent('c')), state: 'working' }]).rows)).toEqual(ids(held))
+    })
+
     it('the first ring takes the running agents before the resting ones', () => {
       const list = [...Array.from({ length: 10 }, (_, i) => rest(agent(`s${i}`, { lastActivityAt: 100 + i }))), ...row(10)]
       const held = ids(new DialRing().select(list).rows)
