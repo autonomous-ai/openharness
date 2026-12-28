@@ -375,6 +375,64 @@ void main() {
       },
     );
 
+    test(
+      'a sign-out not confirmed yet leaves the machine record alone',
+      () async {
+        await open();
+        app.removeError = 'UNCONFIRMED';
+        final said = await devices.removeComputer(
+          machineId: 'abcdef0123456789',
+          name: 'Old laptop',
+          device: devices.byPub('old')!,
+        );
+        // The page says it, for as long as the list leaves it open; FakeDevicesApp has no record to delete.
+        expect(said, isNull);
+        expect(devices.error, 'Asked to remove Old laptop. Not confirmed yet.');
+        app.removalsAsked.clear();
+        await devices.load();
+        expect(devices.error, isNull);
+      },
+    );
+
+    test('unused apps: stops at the first one not confirmed; a refusal before it is said first', () async {
+      final seen = DateTime.now().subtract(const Duration(days: 120));
+      await open(
+        AccountDevices(
+          devices: [
+            for (final pub in ['a', 'b', 'c'])
+              fakeDevice(pub, label: 'App $pub', seen: seen),
+          ],
+        ),
+      );
+      app.removeErrors['b'] = 'UNCONFIRMED';
+      await devices.removeUnused(_Confirm(true).call);
+      expect(app.removed, ['a', 'b']);
+      expect(devices.error, 'Asked to remove App b. Not confirmed yet.');
+      expect(devices.errorIsNotice, isTrue);
+      await devices.load();
+      expect(
+        devices.detail(devices.byPub('b')!),
+        endsWith('Removal not confirmed yet'),
+      );
+      expect(devices.detail(devices.byPub('c')!), isNot(contains('confirmed')));
+      app.removed.clear();
+      app.removeErrors
+        ..['b'] = 'NOT_ACTIVE'
+        ..['c'] = 'UNCONFIRMED';
+      await devices.removeUnused(_Confirm(true).call);
+      expect(app.removed, ['b', 'c']);
+      expect(devices.error, 'Couldn’t remove App b. Try again.');
+      expect(devices.errorIsNotice, isFalse);
+      // Settled by the list: what was said of it goes.
+      app.removeErrors.clear();
+      app.removeErrors['c'] = 'UNCONFIRMED';
+      await devices.remove(devices.byPub('c')!);
+      expect(devices.error, 'Asked to remove App c. Not confirmed yet.');
+      app.removalsAsked.clear();
+      await devices.load();
+      expect(devices.error, isNull);
+    });
+
     test('a refused sign-out leaves the machine record alone', () async {
       await open();
       app.removeError = 'OFFLINE';

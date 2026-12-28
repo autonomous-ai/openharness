@@ -138,6 +138,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for arch in ("x64", "arm64"):
             name, artifact = f"{arch.upper()}_SHA256", f"unsigned/device-windows-{arch}-unsigned"
             changes = [dict(change=lambda folder: (folder / artifact / "harness-device.exe").write_bytes(b"another")),
+                       dict(change=lambda folder: (folder / artifact / "harness-device.exe").unlink()),
                        # The artifact holds its exe alone.
                        dict(change=lambda folder: (folder / artifact / "another.dll").write_bytes(b""))]
             changes += [{name: sum} for sum in self.refused(hashlib.sha256(arch.encode()).hexdigest())]
@@ -170,16 +171,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
         cli = b"the Tauri CLI"
         right = hashlib.sha256(cli).hexdigest()
 
-        def take(sum):
-            done, path, _ = self.take_for_signing(TAURI_CLI_SHA256=sum)
+        def take(sum, change=lambda folder: None):
+            done, path, _ = self.take_for_signing(change, TAURI_CLI_SHA256=sum)
             return done, path
 
         done, path = take(dotted(right))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertTrue(path.endswith("/tauri\n"), path)
-        for sum in self.refused(right):
+        for sum, change in [(sum, lambda folder: None) for sum in self.refused(right)] + [
+                (dotted(right), lambda folder: (folder / "tauri/cargo-tauri.exe").unlink())]:
             with self.subTest(sum=sum):
-                done, path = take(sum)
+                done, path = take(sum, change)
                 self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
                 self.assertIn("::error::The tauri-cli-windows artifact is not the Tauri CLI that job made: Re-run all jobs\n",
                               done.stdout)
@@ -250,11 +252,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             done = self.check_parts(folder, right)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual({path.name for path in Path(folder, "out").iterdir()}, names)
-        for part in ("macos", "windows", "linux-x64", "linux-arm64"):
+        for part, job, _ in self.PARTS:
             with self.subTest(refused=part), tempfile.TemporaryDirectory() as folder:
                 self.make_parts(folder, sums)
                 done = self.check_parts(folder, right, REFUSED=part)
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn(f"::error::The {part} artifact's files are not the ones {job} recorded: Re-run all jobs\n",
+                              done.stdout)
                 self.assertEqual(list(Path(folder).glob("out/*")), [])
 
     def test_publish_never_moves_a_file_over_another(self):
@@ -370,7 +374,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # The folder holds that CLI alone, checked before it goes on PATH: any other program there would run in place
         # of one a later step names.
         for text in ('"$(ls -A tauri)" != cargo-tauri.exe', '-z "$TAURI_CLI_SHA256"',
-                     '"${sum%% *}" != "${TAURI_CLI_SHA256//./}"'):
+                     '''"$(sha256sum <tauri/cargo-tauri.exe | cut -d' ' -f1)" != "${TAURI_CLI_SHA256//./}"'''):
             with self.subTest(text=text):
                 self.assertLess(path.index(text), path.rindex("exit 1"))
         self.assertLess(path.rindex("exit 1"), path.index("GITHUB_PATH"))
@@ -389,8 +393,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn(f"      {name}_SUMS: ${{{{ needs.{output} }}}}\n", header(publish) + "\n")
         check = steps(publish)[self.step(publish, '--part "$part" --check')]
         compare = check.index('"$(sha256sum <"$folder/sums.json")" != "${sum//./}  -"')
-        self.assertLess(compare, check.rindex("exit 1"))
-        self.assertLess(check.rindex("exit 1"), check.index("--check"))
+        self.assertLess(check.index("exit 1", compare), check.index("--check"))
 
     def test_only_sign_update_holds_the_updater_key_on_windows(self):
         holders = []
@@ -526,8 +529,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn(f"name: {artifact}", self.job(name))
                 self.assertIn(sums, self.job(name))
-        self.assertIn(f"pattern: harness-device-{version}*", job)
         named = steps(job)
+        # The macOS artifact by its name: where platforms is macos it is the only one, and the only match of a pattern
+        # gets no folder of its own.
+        macos, others = (index for index, step in enumerate(named) if step.startswith("uses: actions/download-artifact@"))
+        self.assertIn(f"          name: harness-device-{version}\n          path: parts/harness-device-{version}\n", named[macos])
+        self.assertIn("        if: inputs.platforms == 'all'\n", named[others])
+        self.assertIn(f"          pattern: harness-device-{version}-*\n          path: parts\n", named[others])
         check = self.step(job, '--part "$part" --check')
         for part in ("windows", "linux-x64", "linux-arm64"):
             self.assertIn(part, named[check])

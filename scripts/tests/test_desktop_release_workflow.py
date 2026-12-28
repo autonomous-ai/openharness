@@ -369,28 +369,30 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         x64, arm64 = (f"{name}={dotted(hashlib.sha256(name.encode()).hexdigest())}" for name in self.LINUX)
         right = f"{x64} {arm64}"
 
-        def compared(recorded, other=None):
+        def compared(recorded, other=None, gone=None):
             with tempfile.TemporaryDirectory() as folder:
                 Path(folder, "linux-release").mkdir()
                 Path(folder, "scripts").symlink_to(ROOT / "scripts")
                 for name in self.LINUX:
-                    Path(folder, "linux-release", name).write_text("another file" if name == other else name)
+                    if name != gone:
+                        Path(folder, "linux-release", name).write_text("another file" if name == other else name)
                 return run_step(step, folder, RECORDED=recorded)
 
         done, output = compared(right)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(output, handed_on(right))
-        refused = [(right, name) for name in self.LINUX] + [(recorded, None) for recorded in (
+        refused = [(right, name, None) for name in self.LINUX] + [(right, None, name) for name in self.LINUX]
+        refused += [(recorded, None, None) for recorded in (
             # Plain sums, as sha256sum prints them.
             " ".join(f"{name}={hashlib.sha256(name.encode()).hexdigest()}" for name in self.LINUX),
             " ".join(f"{name}={dotted(hashlib.sha256(name.encode()).hexdigest().upper())}" for name in self.LINUX),
             f"{right} {x64}", f"{arm64} {x64}", f"{right}\n")]
-        for recorded, other in refused:
-            with self.subTest(recorded=recorded, other=other):
-                done, output = compared(recorded, other)
+        for recorded, other, gone in refused:
+            with self.subTest(recorded=recorded, other=other, gone=gone):
+                done, output = compared(recorded, other, gone)
                 self.assertEqual((done.returncode, output), (1, ""), done.stdout + done.stderr)
-                self.assertIn(f"::error::The files are not the ones {maker} recorded; nothing was {done_to}: "
-                              f"{self.AGAIN}\n", done.stdout)
+                why = f"{gone}, which {maker} recorded, is not there" if gone else f"The files are not the ones {maker} recorded"
+                self.assertIn(f"::error::{why}; nothing was {done_to}: {self.AGAIN}\n", done.stdout)
         for recorded, name in ((f" {arm64}", self.LINUX[0]), (f"{x64} ", self.LINUX[1]), (" ", self.LINUX[0]),
                                (f"{self.LINUX[0]}= {arm64}", self.LINUX[0])):
             with self.subTest(missing=recorded):
@@ -426,10 +428,12 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             "@('desktop-windows-x64/Tim-windows-x64.zip')", "+= 'desktop-windows-x64/Tim-install.exe'",
             "+= 'desktop-windows-arm64/Tim-windows-arm64.zip'",
             # A missing sum, named; then every file of the artifacts, and nothing beside them, against the whole line.
-            f'throw "build-windows handed on no sha256 of $name; nothing was signed: {self.AGAIN}"', "Get-FileHash ",
-            "Get-ChildItem -LiteralPath windows-release -Recurse -File -Force", ".Count -ne $files.Count",
-            "($taken -join ' ') -cne $env:RECORDED",
-            f"throw 'The artifacts are not the files build-windows recorded; nothing was signed: {self.AGAIN}'")]
+            f'throw "build-windows handed on no sha256 of $name; nothing was signed: {self.AGAIN}"',
+            # A file that isn't there is left out of the line, so the line differs.
+            "Test-Path -LiteralPath", "Get-FileHash ",
+            "Get-ChildItem -LiteralPath windows-release -Recurse -File -Force",
+            "if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { "
+            f"throw 'The artifacts are not the files build-windows recorded; nothing was signed: {self.AGAIN}' }}\n")]
         self.assertEqual(order, sorted(order))
         self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", step)
 

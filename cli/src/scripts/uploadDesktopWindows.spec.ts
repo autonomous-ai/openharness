@@ -177,9 +177,19 @@ with zipfile.ZipFile(src, 'w') as out:
     for (const signing of ['success', 'skipped']) {
       const result = run(w, [VERSION, w.out], { SIGN_RESULT: signing, FILES_SHA256: recorded(w, { [name]: other }) })
       expect(result.status, `signing '${signing}'`).toBe(1)
-      expect(result.stderr).toContain(`${name} has sha256 ${sha(join(w.out, name))}, not the recorded ${other}`)
-      expect(result.stderr).toContain('nothing was uploaded')
+      expect(result.stderr).toContain(`${name} has sha256 ${sha(join(w.out, name))}, not the recorded ${other}; nothing was uploaded: ${AGAIN}`)
     }
+    expect(calls(w.root)).toEqual([])
+  })
+
+  it.each(NAMES)('compares %s with its sum before it opens any file', name => {
+    const w = release()
+    const line = recorded(w)
+    writeFileSync(join(w.out, name), 'neither a zip nor a program')
+    const result = run(w, [VERSION, w.out], { SIGN_RESULT: 'success', FILES_SHA256: line })
+    expect(result.status).toBe(1)
+    expect(result.stderr.trim()).toBe(`error: ${name} has sha256 ${sha(join(w.out, name))}, not the recorded ` +
+      `${line.split(`${name}=`)[1].split(' ')[0].replaceAll('.', '')}; nothing was uploaded: ${AGAIN}.`)
     expect(calls(w.root)).toEqual([])
   })
 

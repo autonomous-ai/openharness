@@ -8,7 +8,8 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/fingerprint_text.dart';
 import '../state/account_devices.dart';
 import '../state/app_state.dart';
-import '../state/machine_devices.dart' show deviceUnsavedMessage;
+import '../state/machine_devices.dart'
+    show deviceUnsavedMessage, removalAskedMessage;
 import '../theme/app_theme.dart';
 
 /// What removing a device does, said in the confirm and nowhere else so the two entry points (the list
@@ -81,6 +82,10 @@ class _AccountDeviceDetail extends StatefulWidget {
 
 class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
   AccountDevice? _device;
+  AccountDevices? _list;
+
+  /// What it was called when it was last on the list.
+  String _name = 'this device';
   bool _loading = true, _failed = false, _saving = false;
   int _revision = 0;
   bool _removing = false;
@@ -118,7 +123,10 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       _loading = false;
       _failed = devices == null;
       if (devices != null) {
+        _list = devices;
         _device = devices.devices.where((d) => d.pub == widget.pub).firstOrNull;
+        final name = _device?.label.trim() ?? '';
+        if (name.isNotEmpty) _name = name;
       }
     });
   }
@@ -136,7 +144,10 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       _removing = true;
       _error = null;
     });
-    final error = await widget.app.removeDevice(widget.pub);
+    final error = await widget.app.removeDevice(
+      widget.pub,
+      machineId: _device?.machineId ?? '',
+    );
     if (!mounted) return;
     if (error == null) {
       Navigator.pop(context);
@@ -144,6 +155,8 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
     }
     setState(() {
       _removing = false;
+      // Said for as long as the list leaves it open.
+      if (error == AppNotifier.removalUnconfirmed) return;
       _error = 'Couldn’t remove $name ($error). Try again.';
     });
   }
@@ -188,6 +201,8 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       child: const Text('Close'),
     );
     if (device == null) {
+      final asked =
+          !_loading && !_failed && widget.app.removalAsked(widget.pub, _list);
       return AlertDialog(
         title: const Text('Device'),
         content: SizedBox(
@@ -197,9 +212,15 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
                 ? 'Loading…'
                 : _failed
                 ? 'Couldn’t load this device. Try again.'
+                : asked
+                ? removalAskedMessage(_name)
                 : 'This device is no longer on your account.',
             key: const Key('device-detail-gone'),
-            style: grid.AppType.body(color: grid.AppPalette.textSecondary),
+            style: grid.AppType.body(
+              color: asked
+                  ? grid.AppPalette.warn
+                  : grid.AppPalette.textSecondary,
+            ),
           ),
         ),
         actions: [
@@ -275,6 +296,16 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
                     color: grid.AppPalette.warn,
                     height: 1.4,
                   ),
+                ),
+              ],
+              if (_error == null &&
+                  !_removing &&
+                  widget.app.removalAsked(widget.pub, _list)) ...[
+                const SizedBox(height: 12),
+                Text(
+                  removalAskedMessage(name),
+                  key: const Key('device-detail-asked'),
+                  style: grid.AppType.body(color: grid.AppPalette.warn),
                 ),
               ],
               if (_error case final error?) ...[

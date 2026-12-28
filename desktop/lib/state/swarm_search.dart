@@ -24,7 +24,7 @@ import '../core/models.dart'
     show Agent, ConnectionStatus, GridModels, GridModel;
 import '../core/relative_time.dart';
 
-import 'account_devices.dart' show AccountDevice;
+import 'account_devices.dart' show AccountDevice, removalAskedRow;
 import 'app_state.dart';
 import 'harness_activity.dart';
 import '../core/first_task.dart';
@@ -2084,7 +2084,8 @@ class SwarmSearchController extends ChangeNotifier {
     DateTime now,
   ) {
     final device = devices.forMachine(row.machineId!);
-    if (device == null) return row;
+    final asked = devices.computerRemovalAsked(row.machineId!);
+    if (device == null && !asked) return row;
     final cached = _decoratedMachines[row.id];
     if (cached != null &&
         identical(cached.$1, row) &&
@@ -2092,8 +2093,9 @@ class SwarmSearchController extends ChangeNotifier {
       return cached.$3;
     }
     final local =
-        device.self || app.stateOf(row.machineId!)?.isLocalMachine == true;
-    final code = device.fingerprint.split('·').first;
+        device?.self == true ||
+        app.stateOf(row.machineId!)?.isLocalMachine == true;
+    final code = device?.fingerprint.split('·').first ?? '';
     final decorated = SwarmDestination(
       id: row.id,
       title: row.title,
@@ -2102,19 +2104,29 @@ class SwarmSearchController extends ChangeNotifier {
         if (local) ...[
           'This computer',
           if (code.isNotEmpty) 'code $code…',
-        ] else
+        ] else if (device == null || devices.removalAsked(device))
+          removalAskedRow
+        else
           activityPhrase(
             lastSeen: device.lastSeen,
             addedAt: device.addedAt,
             now: now,
           ),
-        if (device.suspended) 'Suspended' else if (devices.isNew(device)) 'New',
+        if (device != null)
+          if (device.suspended)
+            'Suspended'
+          else if (devices.isNew(device))
+            'New',
       ].join(' · '),
       machineId: row.machineId,
       swarmId: row.swarmId,
       current: row.current,
       members: row.members,
-      searchFields: [...row.fields.skip(1), device.fingerprint, device.label],
+      searchFields: [
+        ...row.fields.skip(1),
+        ?device?.fingerprint,
+        ?device?.label,
+      ],
     );
     _decoratedMachines[row.id] = (row, devices.stamp, decorated);
     return decorated;

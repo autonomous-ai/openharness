@@ -15,6 +15,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/notify/system_notifications.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/machine_devices.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 
@@ -50,6 +51,9 @@ class _Daemon extends ApiClient {
   /// Marking a device seen fails.
   bool readOnly = false;
   int _seq = 0;
+
+  /// What a removal answers instead of being done.
+  String? removal;
 
   void add(
     String pub, {
@@ -140,6 +144,7 @@ class _Daemon extends ApiClient {
               {...m, if (!noHistory) 'pending': pending.contains(m['pub'])},
           ],
           if (!noHistory) 'pending': [...pending],
+          'head': {'seq': _seq, 'hash': 'h$_seq'},
           'departed': [...departed],
           'conflict': conflict,
           'frozen': frozen,
@@ -186,6 +191,7 @@ class _Daemon extends ApiClient {
 
   @override
   Future<String?> daemonRemoveDevice(String pub) async {
+    if (removal case final answer?) return answer;
     take(pub, by: 'me');
     return null;
   }
@@ -549,6 +555,177 @@ void main() {
       expect(marks('Pixel signed out'), isEmpty);
     },
   );
+
+  testWidgets(
+    'a removal not confirmed yet: said on its row until the list settles it',
+    (tester) async {
+      daemon
+        ..add('iPad', isNew: false)
+        ..add('Pixel', isNew: false);
+      final app = await open(tester);
+      await openMachines(tester);
+      bool asked(String pub) =>
+          resourceSearch(tester).rows
+              .firstWhere((row) => row.devicePub == pub)
+              .detail ==
+          'App · Removal not confirmed yet';
+      Future<void> press() async {
+        await selectResource(tester, 'device:iPad');
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(DesktopPill, 'Remove'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('account-device-confirm')));
+        await tester.pumpAndSettle();
+      }
+
+      final said = find.text('Asked to remove iPad. Not confirmed yet.');
+      daemon.removal = 'UNCONFIRMED';
+      await press();
+      // Under the list, and in the row's own preview.
+      expect(said, findsWidgets);
+      expect(find.textContaining('Try again'), findsNothing);
+      expect(asked('iPad'), isTrue);
+      expect(asked('Pixel'), isFalse);
+
+      // Another change of the list, and the iPad still on it: that removal can't be taken any more.
+      await join(tester, app, 'Tab');
+      expect(asked('iPad'), isFalse);
+      expect(said, findsNothing);
+
+      // Taken after all, though its answer was lost: the list says so, and nothing is left to ask.
+      await press();
+      expect(asked('iPad'), isTrue);
+      await remove(tester, app, 'iPad', by: 'me');
+      expect(
+        resourceSearch(tester).rows.any((row) => row.devicePub == 'iPad'),
+        isFalse,
+      );
+      expect(said, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a removal nobody answered holds from the next list read, until another change or a sign-out',
+    (tester) async {
+      daemon.add('iPad', isNew: false);
+      final app = await open(tester);
+      final before = (await app.loadDevices())!;
+      daemon
+        ..removal = 'UNCONFIRMED'
+        ..answers = false;
+      expect(await app.removeDevice('iPad'), 'UNCONFIRMED');
+      // The list can't be read, and the page still has the one from before: it holds there.
+      expect(app.removalAsked('iPad', before), isTrue);
+      // Its first read since is another than the page's.
+      daemon
+        ..answers = true
+        ..add('Pixel', isNew: false);
+      final since = (await app.loadDevices())!;
+      expect(since.head, isNot(before.head));
+      expect(app.removalAsked('iPad', since), isTrue);
+      daemon.add('Tab', isNew: false);
+      expect(app.removalAsked('iPad', (await app.loadDevices())!), isFalse);
+
+      // The answer is its own: a list of another account's is no proof that it is done.
+      daemon.members.clear();
+      expect(await app.removeDevice('iPad'), 'UNCONFIRMED');
+      daemon.add('iPad', isNew: false);
+      expect(await app.removeDevice('iPad'), 'UNCONFIRMED');
+      final head = (await app.loadDevices())!;
+      expect(app.removalAsked('iPad', head), isTrue);
+      app.clearDeviceNoticeStateForTest();
+      expect(app.removalAsked('iPad', head), isFalse);
+
+      // A second press that reached nobody says nothing of the first; one refused does.
+      expect(await app.removeDevice('iPad'), 'UNCONFIRMED');
+      daemon.removal = 'UNAVAILABLE';
+      expect(await app.removeDevice('iPad'), 'UNAVAILABLE');
+      expect(app.removalAsked('iPad', head), isTrue);
+      daemon.removal = 'NOT_ACTIVE';
+      expect(await app.removeDevice('iPad'), 'NOT_ACTIVE');
+      expect(app.removalAsked('iPad', head), isFalse);
+
+      // Answered after a sign-out: nothing of it is the next account's.
+      daemon.removal = 'UNCONFIRMED';
+      final late = app.removeDevice('iPad');
+      app.clearDeviceNoticeStateForTest();
+      await late;
+      expect(app.removalAsked('iPad', head), isFalse);
+
+      // A list that never had it proves nothing.
+      daemon.removal = 'NOT_IN_LOG';
+      expect(await app.removeDevice('iPad'), 'NOT_IN_LOG');
+      daemon.removal = 'NOT_ACTIVE';
+      expect(await app.removeDevice('iPad'), 'NOT_ACTIVE');
+    },
+  );
+
+  testWidgets(
+    'a removal not confirmed yet: a frozen list without the device settles nothing',
+    (tester) async {
+      daemon.add('iPad', isNew: false);
+      final app = await open(tester);
+      await openMachines(tester);
+      daemon.removal = 'UNCONFIRMED';
+      await selectResource(tester, 'device:iPad');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(DesktopPill, 'Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pumpAndSettle();
+      final said = find.text('Asked to remove iPad. Not confirmed yet.');
+      expect(said, findsWidgets);
+      daemon
+        ..members.clear()
+        ..frozen = {'reason': 'fork'};
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(said, findsWidgets);
+      daemon.frozen = null;
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(said, findsNothing);
+    },
+  );
+
+  test('a computer’s record waits for a list that proves its removal, wherever that was asked', () async {
+    const machineId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    daemon
+      ..add('Book', isNew: false, kind: 'machine', machineId: machineId)
+      ..removal = 'UNCONFIRMED';
+    final app = _App(
+      disk,
+      SystemNotifications(
+        store: DesktopNotificationStore(storage: MemoryKeyValueStore()),
+        notifier: posted,
+      ),
+    )..api = daemon;
+    addTearDown(app.dispose);
+    // As its page in the History asks.
+    expect(await app.removeDevice('Book', machineId: machineId), 'UNCONFIRMED');
+    await app.loadDevices();
+    Future<bool> waits() async {
+      final page = MachineDevices(app);
+      await page.load();
+      final waits = page.computerRemovalAsked(machineId);
+      page.dispose();
+      return waits;
+    }
+
+    // The page opened again: before its list is read, while it can't be, and on a frozen one.
+    expect(MachineDevices(app).computerRemovalAsked(machineId), isTrue);
+    daemon.answers = false;
+    expect(await waits(), isTrue);
+    daemon
+      ..answers = true
+      ..members.clear()
+      ..frozen = {'reason': 'fork'};
+    expect(await waits(), isTrue);
+    daemon.frozen = null;
+    expect(await waits(), isFalse);
+  });
 
   testWidgets('a new one removed here did not leave before anyone looked', (
     tester,

@@ -73,7 +73,7 @@ RUNTIME_METADATA_URL="${HARNESS_RUNTIME_METADATA_URL:-https://storage.googleapis
 # Published by release-tmux-runtime.yml (`make upload-tmux-runtime`): macOS tmux built against static
 # libevent/ncurses, its own manifest because the Node one already has a "darwin-arm64" key.
 TMUX_METADATA_URL="${HARNESS_TMUX_METADATA_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/tmux/metadata.json}"
-# Published by release-grid-runtime.yml: the grid CLI at the version this harness release PINS, in its
+# The grid CLI, at the version its manifest PINS: no longer released, what was published stays. Its
 # own manifest for the reason tmux has one. This installer lays the first one down (step 3b); the
 # daemon follows the pin on every start after that (ensureManagedGrid, cli/src/lib/runtimeInstall.ts).
 GRID_METADATA_URL="${HARNESS_GRID_METADATA_URL:-https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/runtime/grid/metadata.json}"

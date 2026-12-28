@@ -569,7 +569,7 @@ class ApiClient {
   }
 
   /// `POST /api/devices/remove` — out of the account, signed by this computer. Null when done,
-  /// else the reason.
+  /// else the reason: `UNCONFIRMED` when it was asked for and nobody said it is done.
   Future<String?> daemonRemoveDevice(String pub) async {
     try {
       final res = await _dio.post(
@@ -579,9 +579,12 @@ class ApiClient {
       );
       if (res.statusCode == 200) return null;
       final data = res.data;
-      return data is Map && data['error'] is String
-          ? data['error'] as String
-          : 'HTTP_${res.statusCode}';
+      final error = data is Map ? data['error'] : null;
+      // The daemon's own gateway did not answer it in time.
+      if (error == 'GATEWAY_UNAVAILABLE') return 'UNCONFIRMED';
+      return error is String ? error : 'HTTP_${res.statusCode}';
+    } on DioException catch (error) {
+      return neverReachedDaemon(error) ? 'UNAVAILABLE' : 'UNCONFIRMED';
     } catch (_) {
       return 'UNAVAILABLE';
     }
