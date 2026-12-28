@@ -9,8 +9,8 @@ import 'package:harness_mobile/terminal/terminal_session.dart' show UploadEnd;
 
 /// One agent's pictures and files, with each upload ended by the test.
 class _Box {
-  _Box() {
-    box = BoxAttachments(() => changes++);
+  _Box(DateTime Function() now) {
+    box = BoxAttachments(() => changes++, now: now);
   }
 
   late final BoxAttachments box;
@@ -42,8 +42,9 @@ class _Box {
 }
 
 void main() {
-  void inTime(void Function(FakeAsync async, _Box box) body) =>
-      fakeAsync((async) => body(async, _Box()));
+  void inTime(void Function(FakeAsync async, _Box box) body) => fakeAsync(
+    (async) => body(async, _Box(async.getClock(DateTime(2026, 12, 29)).now)),
+  );
 
   test('one at a time, in their order, a second apart where the agent may '
       'still read the clipboard', () {
@@ -462,6 +463,62 @@ void main() {
         },
       );
     }
+
+    test('takes back a Send that waits, when the prompt loses one meanwhile: '
+        'the words never go without it', () {
+      inTime((async, box) {
+        box.add('a');
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.add('b');
+        async.flushMicrotasks();
+        bool? goes;
+        box.box.there(#one).then((there) => goes = there);
+        async.flushMicrotasks();
+        box.box.promptGone();
+        async.flushMicrotasks();
+        expect(goes, isFalse);
+        box.end(async, 'b', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        expect(box.states, {'a': AttachedState.kept, 'b': AttachedState.there});
+      });
+    });
+
+    test('of a restart asked at a time: one pasted after it may be in the new '
+        'prompt, and is never put in twice', () {
+      inTime((async, box) {
+        box.add('before');
+        async.flushMicrotasks();
+        box.end(async, 'before', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        final asked = DateTime(2026, 12, 29).add(async.elapsed);
+        async.elapse(const Duration(seconds: 1));
+        box.add('after');
+        async.flushMicrotasks();
+        box.end(async, 'after', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.box.promptGone(asked: asked);
+        expect(box.states, {
+          'before': AttachedState.kept,
+          'after': AttachedState.unknown,
+        });
+      });
+    });
+
+    test('one kept may be taken off: it is in no prompt', () {
+      inTime((async, box) {
+        box.add('a');
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.box
+          ..promptGone()
+          ..remove(box.item('a'));
+        expect(box.states, isEmpty);
+        expect(box.box.inPrompt, isEmpty);
+      });
+    });
 
     test('takes no Send back that waits for what stays', () {
       inTime((async, box) {

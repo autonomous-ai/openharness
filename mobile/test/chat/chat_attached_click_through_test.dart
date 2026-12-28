@@ -1182,6 +1182,59 @@ void main() {
         });
       }
 
+      testWidgets('$what while Send waits for another: the press is taken '
+          'back, and the next Send takes both', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere('a.png');
+        await tester.pump(const Duration(seconds: 1));
+        await phone.pickPicture('b.png');
+        await tester.pump(const Duration(seconds: 1));
+        await phone.begins(2);
+        await phone.type(_words);
+        await phone.tapSend();
+        await act(phone);
+        await tester.pump();
+        expect(phone.sendTurns, findsNothing);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.messages, isEmpty, reason: 'never without a.png');
+        expect(phone.boxText, _words);
+        expect(phone.shown, [there, there]);
+        await phone.tapSend();
+        await phone.begins(3);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.sentTexts, [_words]);
+        await phone.close();
+      });
+
+      testWidgets('$what: one kept is drawn as one there, and its cross takes '
+          'it off, as it is in no prompt', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await act(phone);
+        await tester.pump();
+        final faces = find.descendant(
+          of: phone.item(there),
+          matching: find.byType(Opacity),
+        );
+        expect(tester.widget<Opacity>(faces.first).opacity, 1);
+        await tester.tap(phone.remove);
+        await tester.pump();
+        expect(phone.shown, isEmpty);
+        await phone.type(_words);
+        await phone.tapSend();
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.sentTexts, [_words]);
+        expect(phone.uploads, hasLength(1));
+        await phone.close();
+      });
+
       testWidgets('$what: one nobody can say of is never put in twice: it '
           'stays failed for the person to decide', (tester) async {
         final phone = await open(tester);
