@@ -1342,10 +1342,10 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
   })
 
   // Folded to a label, or with other blanks, they may be this message: never typed behind it, nor sent for it.
+  const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1} of the long one`).join('\n')
   it('shown as a label, or with other blanks: the message waits, its sender told, and goes when the box is empty', async () => {
-    const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1} of the long one`).join('\n')
-    const label = engine === 'claude' ? '[Pasted text #1 +11 lines]' : engine === 'codex' ? `[Pasted Content ${lines.length} chars]` : '[Pasted text #1 +12 lines]'
-    for (const [box, text] of [[label, lines], ['fix the  login page', WORDS]] as const) {
+    const label = engine === 'codex' ? `[Pasted Content ${lines.length} chars]` : '[Pasted text #1 +12 lines]'
+    for (const [box, text] of [...engine === 'claude' ? [] : [[label, lines]], ['fix the  login page', WORDS]] as const) {
       const r = left(box)
       const sent = await r.ask(text, true)
       await pass(5_000)
@@ -1357,6 +1357,35 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
       expect(r.t.sent).toEqual([text])
       end(r)
     }
+  })
+
+  // Claude Code opens its label at the same paste (pasted-lines-again-2.1.358), so the message typed again is there once.
+  it.runIf(engine === 'claude')('shown as Claude Code\'s label: it is typed again, which opens the label, and goes once', async () => {
+    const label = '[Pasted text #1 +11 lines]', r = left(label), { submitTerminalAction } = r.deps.terminal
+    r.deps.terminal.submitTerminalAction = async (...args) => { if (r.t.box === label) r.t.box = ''; return submitTerminalAction(...args) }
+    await r.ask(lines, true)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [lines], keys: [] })
+    end(r)
+    // Told by its row that words may be there, a Stop's say, it waits as before.
+    const marked = left(label, true), told = await marked.ask(lines, true)
+    await pass(5_000)
+    expect(marked.t).toMatchObject({ box: label, sent: [], keys: [] })
+    expect(told.told()).toEqual([['waiting', wordsBehindText(engine)]])
+    end(marked)
+  })
+  // Letters that the message happens to hold are a person's draft: with nobody at the computer it waited for ever.
+  it.each(['fix', 'a', 'the login'])('a draft of "%s", a part of the message: it is typed behind it as ever, a teammate\'s waits', async (draft) => {
+    const r = left(draft)
+    await r.ask(WORDS, true)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [`${draft}${WORDS}`], keys: [] })
+    end(r)
+    const team = left(draft)
+    send(team)
+    await pass(5_000)
+    expect(team.t).toMatchObject({ box: draft, sent: [], keys: [] })
+    end(team)
   })
 
   it.each(['process', 'conversation'] as const)('another %s in the pane by the time the key has its turn: no Enter', async (what) => {
