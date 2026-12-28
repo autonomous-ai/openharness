@@ -10,6 +10,10 @@
  * a row that left the file stays until its agent has had time to run: the dial keeps an agent's place only while its id
  * is listed (select.ts DialRing). A file that cannot be read is one that names nobody: its rows stay that long too.
  *
+ * The folder's watch alone would miss that very write: as a session ends or starts, a watch on its transcript closes or
+ * opens, and what is made while macOS builds the process's watches anew is told to none, but looked at 5 s later
+ * (folderWatch.ts). So the file is read as an agent of CTerm ends or goes, too: by then CTerm has written it.
+ *
  * The file is outside text: bounded, each session held to its form here and again right before its link opens (appLink.ts),
  * each name cleaned as every outside agent's is. A log line says only fixed words and counts.
  */
@@ -38,8 +42,8 @@ export interface CtermSleepingDeps {
   watch(folders: readonly string[], changed: (file?: string) => void): () => void
   /** A timer; its cancel is returned. */
   after(ms: number, run: () => void): () => void
-  /** The running copy of that agent while the observed source lists it. */
-  awake(agentId: string): HostAgent | undefined
+  /** The observed source's agents: the running copies. */
+  observed(): readonly HostAgent[]
   /** A tap on that session, as the devices route it. */
   focus(session: string, agentId: string): Promise<boolean>
   canShow(session: string): boolean
@@ -85,7 +89,10 @@ export class CtermSleepingSource implements HostSource {
   private readonly listeners = new Set<() => void>()
   /** By agent id, in the order they came: CTerm writes the same agents in another order from one write to the next. */
   private readonly rows = new Map<string, Row>()
+  private started = false
   private unwatch: (() => void) | undefined
+  /** CTerm's agents that ran at the last look. */
+  private running = new Set<string>()
   /** The line last said, so the same is not said again. */
   private said: string | undefined
 
@@ -93,15 +100,32 @@ export class CtermSleepingSource implements HostSource {
 
   /** Its rows are listed as it returns, so a dial's first list holds them. A Mac without CTerm's folder watches nothing. */
   start(): void {
-    if (this.unwatch || !existsSync(this.deps.folder)) return
-    // Held before the read, so a file written between the two is still heard.
-    this.unwatch = this.deps.watch([this.deps.folder], (file) => {
-      if (this.unwatch && (file === undefined || file === FILE)) this.read()
-    })
+    if (this.started) return
+    this.started = true
+    this.open()
+  }
+
+  /** The observed source's list changed: one of CTerm's agents that ended or went may have fallen asleep. */
+  look(): void {
+    const running = new Set(this.deps.observed().filter(({ app, ended }) => app === 'cterm' && !ended).map(({ id }) => id))
+    const left = [...this.running].some((id) => !running.has(id))
+    this.running = running
+    if (left && this.started) this.open()
+  }
+
+  /** The watch held, on a folder that is there, and the file read. */
+  private open(): void {
+    if (!this.unwatch && existsSync(this.deps.folder)) {
+      // Held before the read, so a file written between the two is still heard.
+      this.unwatch = this.deps.watch([this.deps.folder], (file) => {
+        if (this.unwatch && (file === undefined || file === FILE)) this.read()
+      })
+    }
     this.read()
   }
 
   stop(): void {
+    this.started = false
     this.unwatch?.()
     this.unwatch = undefined
     this.said = undefined
@@ -148,6 +172,7 @@ export class CtermSleepingSource implements HostSource {
     const read = sleepersOf(join(this.deps.folder, FILE))
     const sleepers = typeof read === 'string' ? new Map<string, string>() : read
     this.say(typeof read === 'string' ? read : String(sleepers.size))
+    const awake = new Map(this.deps.observed().map((agent) => [agent.id, agent]))
     let changed = false
     const named = new Set<string>()
     for (const [session, name] of sleepers) {
@@ -155,7 +180,7 @@ export class CtermSleepingSource implements HostSource {
       named.add(id)
       const was = this.rows.get(id)
       was?.leaving?.()
-      const ran = this.deps.awake(id) ?? was?.ran
+      const ran = awake.get(id) ?? was?.ran
       const agent = this.agentOf(id, session, name, ran)
       if (agent.name !== was?.agent.name || agent.cwd !== was.agent.cwd) changed = true
       if (was) Object.assign(was, { agent, ran, leaving: undefined })

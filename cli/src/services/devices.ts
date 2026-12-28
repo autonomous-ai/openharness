@@ -1560,7 +1560,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     folder: join(accountHome(), 'Library', 'Application Support', 'CTerm'),
     watch: deps.watchStore ?? watchNearest,
     after: timerIn('cterm'),
-    awake: (agentId) => observed.list().find(({ id }) => id === agentId),
+    observed: () => observed.list(),
     // Through the opener, as a hooked agent's tap. The noted adapter notes the dial's move, once.
     focus: (session, agentId) => opener.open(agentId, { bundle: APP_BUNDLES.cterm, pane: ctermConversation(session) }),
     canShow: (session) => ctermNoted.canShow!(ctermConversation(session)),
@@ -3902,6 +3902,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (heard.some((orcaId) => !asked.has(orcaId) && chats.worktreeOf(orcaId) === undefined)) readChats(chats)
   }
   if (observed && orcaChats) observed.onChange(() => part.call('orca-chat', () => heardChats(observed, orcaChats)))
+  // Before the dial's look, so an agent CTerm put to sleep has its resting row as its running copy ends.
+  if (ctermSleeping) observed?.onChange(() => part.call('cterm', () => ctermSleeping.look()))
   observed?.onChange(() => part.call('dial', outsideTurn))
   herdr?.onChange(() => part.call('dial', outsideTurn))
   // A hook or the scan listing a process the dialog look holds, or herdr naming its agent's session, closes its row at
