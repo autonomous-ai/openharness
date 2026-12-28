@@ -112,6 +112,52 @@ export type DialNeedsQuestionKind = typeof DIAL_NEEDS_QUESTION_KINDS[number]
 export const DIAL_REMOTE_ROW_KINDS = ['wait', 'question', 'dialog', 'menu', 'quota', 'stopped'] as const
 export type DialRemoteRowKind = typeof DIAL_REMOTE_ROW_KINDS[number]
 
+/** A dial's day kept by account (#6375): one row for an account, a computer and a UTC day, in names of its own, beside the
+ *  totals above, which stay. Same rules: fixed names and numbers, never an address, serial, title, path or text. */
+export const ACCOUNT_DIAL_BOARDS = ['round', 'pro', 'max', 'other'] as const
+/** 1 or absent, never a sum. */
+export const ACCOUNT_DIAL_FLAGS = ['connected', 'used'] as const
+/** A voice message's length: under 5 s, 5 to 20 s, longer. */
+export const ACCOUNT_VOICE_LENGTHS = ['short', 'middle', 'long'] as const
+export const ACCOUNT_DIAL_BUTTONS = ['reply', 'clarify', 'dismiss', 'allow', 'deny'] as const
+/** What is counted for each dial. Each number only grows within its day. */
+export const ACCOUNT_DIAL_COUNTS = [
+  ...ACCOUNT_DIAL_FLAGS, 'disconnects',
+  ...DIAL_VOICE_OUTCOMES.map(o => `voice_${o}` as const),
+  ...DIAL_VOICE_FAILURES.map(f => `voice_failed_${f}` as const),
+  ...ACCOUNT_VOICE_LENGTHS.map(l => `voice_${l}` as const),
+  'rings',
+  ...DIAL_WAIT_BUCKETS.map(b => `answered_dial_${b}` as const),
+  ...DIAL_WAIT_BUCKETS.map(b => `answered_elsewhere_${b}` as const),
+  'answered_none',
+  ...ACCOUNT_DIAL_BUTTONS.map(b => `press_${b}` as const),
+  'open_ok', 'open_failed',
+] as const
+/** The computer's turns that day as a range, sent and kept as its place in this list: 0, 1 to 9, 10 to 49, 50 or more. */
+export const ACCOUNT_TURN_RANGES = ['none', '1_9', '10_49', '50_up'] as const
+export const ACCOUNT_USAGE_DIALS_MAX = 4
+/** A day is taken until it is this old, so a computer that was away loses nothing. */
+export const ACCOUNT_USAGE_DAYS = 14
+export type AccountDialBoard = typeof ACCOUNT_DIAL_BOARDS[number]
+export type AccountDialCount = typeof ACCOUNT_DIAL_COUNTS[number]
+/** One dial's part of a day, under an id the computer made up for this account, 16 hex digits. */
+export interface AccountDialDay {
+  board: AccountDialBoard
+  firmware: string
+  /** The computer had this dial before the account's start day, so its first day here is not its first ever. */
+  earlier?: true
+  counts: Partial<Record<AccountDialCount, number>>
+}
+export interface AccountUsageDay {
+  day: string
+  system: 'macos' | 'linux' | 'windows' | 'other'
+  cli: string
+  turns: number
+  dials: Record<string, AccountDialDay>
+  engines: Partial<Record<DialUsageEngine, number>>
+  apps: Partial<Record<DialUsageHost, number>>
+}
+
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
 export const DIAL_USAGE_DAYS = 35
