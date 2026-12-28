@@ -324,7 +324,8 @@ void main() {
       await page.frame({...choiceState, 'show': 'moving'});
       expect(page.shown, 'Switching to Work…');
       await page.frame({...choiceState, 'show': 'moved', 'stoppedTurn': true});
-      expect(page.shown, 'On Work · stopped its turn to switch');
+      // Also as an older computer still sends it: there is nothing to say of it (#6380).
+      expect(page.shown, '');
       // Harness types nothing for the person after a Now.
       expect(
         page.conn.frames
@@ -367,10 +368,45 @@ void main() {
         'commands': 2,
         'survivors': 2,
       });
-      expect(
-        page.shown,
-        "On Work · stopped its turn to switch · 2 commands didn't stop",
-      );
+      expect(page.shown, "On Work · 2 commands didn't stop | Close");
+      await page.tap('Close');
+      expect(page.sent.last, {
+        'agentId': 'b',
+        'stop': choiceState['stop'],
+        'action': 'dismiss',
+      });
+      await page.frame(null);
+      expect(page.shown, '');
+      await page.close();
+    },
+  );
+
+  testWidgets(
+    "the line of a command that didn't stop closes where an older computer keeps its row",
+    (tester) async {
+      final page = _Page(tester);
+      const moved = {
+        'show': 'moved',
+        'from': 'id-from',
+        'to': 'id-to',
+        'stoppedTurn': true,
+        'commands': 1,
+        'survivors': 1,
+      };
+      await loadPictureFonts(tester);
+      await page.open(choiceState);
+      await page.frame(moved);
+      expect(page.shown, endsWith("1 command didn't stop | Close"));
+      await takePicture(tester, 'account-command-left');
+      page.answer = const {'error': 'NOT_FOUND'};
+      await page.tap('Close');
+      expect(page.sent.single, {'agentId': 'b', 'action': 'cancel'});
+      expect(page.shown, '');
+      // The same row said again brings nothing back; the next switch has its own.
+      await page.frame(moved);
+      expect(page.shown, '');
+      await page.frame({...choiceState, 'show': 'waiting'});
+      expect(page.shown, endsWith('| Now | Cancel'));
       await page.close();
     },
   );

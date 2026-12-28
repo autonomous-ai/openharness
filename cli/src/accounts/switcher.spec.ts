@@ -4114,6 +4114,22 @@ describe('Now: a switch that waits for a turn stops it', () => {
     expect(logged).toContain('[accounts] claude switch · survivors · 1')
   })
 
+  // Closed is only its count: what comes of the first turn there is still told, as its refusal by the lab.
+  it('closed, it no longer says that command, and a first turn the lab refuses is told all the same', async () => {
+    commands.set('agent-1', 1)
+    surviving = 1
+    const { ended } = await parked()
+    await switcher.hurry('agent-1', 1)
+    expect(await ended).toBe('done')
+    changed = []
+    expect(switcher.dismiss('agent-1')).toBe(true)
+    expect([switcher.state('agent-1'), changed]).toEqual([{ ...MOVED(), commands: 1 }, ['agent-1']])
+    expect(switcher.dismiss('agent-1')).toBe(false)
+    write(`${asked(MESSAGE, now)}${notAllowed(now + 1)}`)
+    switcher.turnEnded(rowOf(), true)
+    await until(() => switcher.state('agent-1')?.why === 'lab_refused')
+  })
+
   it('keeps its row through the end of the turn it stopped, and takes it off at the next', async () => {
     const { ended } = await parked()
     await switcher.hurry('agent-1', 0)

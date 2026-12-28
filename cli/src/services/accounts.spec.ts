@@ -2831,8 +2831,8 @@ describe('a Codex with two background commands', () => {
     await pick({ to: spareId() })
     await soon(() => expect(last()).toMatchObject({ show: 'waiting', uncounted: true }))
     expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ ok: true })
-    await soon(() => expect(last()).toMatchObject({ show: 'moved', stoppedTurn: true }))
-    expect([pressed, restarts.length]).toEqual([1, 1])
+    await soon(() => expect(logged).toContain('[accounts] codex switch · tap · done'))
+    expect([pressed, restarts.length, last()]).toEqual([1, 1, undefined])
   })
 })
 
@@ -3983,13 +3983,25 @@ describe('an agent that stops at its limit', () => {
       })
 
       // Told to go on, and which commands stopped (#5926).
-      it('its turn is stopped, it moves, and it is told to go on and which commands stopped: the row says so', async () => {
+      it('its turn is stopped, it moves, and it is told to go on and which commands stopped: the row says nothing of it (#6380)', async () => {
         await waits()
         expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ ok: true })
-        await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2 }))
+        await isMoved()
         await soon(() => expect(said).toHaveLength(1))
+        expect(service.published.some(([, { accountState }]) => accountState?.show === 'moved')).toBe(false)
         expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], [`${said1} ${stoppedLine('`a`, `b`')}`]])
         expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ error: 'NOT_FOUND' })
+      })
+
+      it("a command that didn't stop is on the row until the person closes it or the next switch", async () => {
+        const left = { show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2, survivors: 1 }
+        const outlived = { background: async () => ({ count: 2, lines: ['a', 'b'], left: async () => [true, false] }) }
+        await waits(outlived)
+        await pick({ action: 'now', mayEnd: 2 })
+        await soon(() => expect(last()).toEqual(left))
+        expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+        expect(service.published.at(-1)).toEqual(['one', {}])
+        expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
       })
 
       it("and an agent's --now as well switch it once", async () => {

@@ -680,7 +680,8 @@ void main() {
         'to': 'work',
         'stoppedTurn': true,
       });
-      expect(pane.shown, 'On Work · stopped its turn to switch');
+      // Also as an older computer still sends it: there is nothing to say of it (#6380).
+      expect(pane.line, isNull);
       expect(pane.working, isFalse);
       // Harness types nothing for the person after a Now.
       expect(pane.typed, isEmpty);
@@ -720,10 +721,46 @@ void main() {
         'commands': 2,
         'survivors': 1,
       });
-      expect(
-        pane.shown,
-        "On Work · stopped its turn to switch · 1 command didn't stop",
-      );
+      expect(pane.shown, "On Work · 1 command didn't stop | Close");
+      await pane.tap('Close');
+      expect(pane.computer.switches.last, {
+        'agentId': 'a1',
+        'action': 'cancel',
+      });
+      await pane.frame(null);
+      expect(pane.line, isNull);
+    },
+  );
+
+  testWidgets(
+    "the line of a command that didn't stop closes at a limit too, and where an older computer keeps its row",
+    (tester) async {
+      final pane = _Pane(tester);
+      const moved = {
+        'show': 'moved',
+        'from': 'default',
+        'to': 'work',
+        'stoppedTurn': true,
+        'commands': 1,
+        'survivors': 1,
+      };
+      await pane.open({...moved, 'stop': 'stop-1'});
+      await pane.tap('Close');
+      expect(pane.computer.switches.single, {
+        'agentId': 'a1',
+        'stop': 'stop-1',
+        'action': 'dismiss',
+      });
+      await pane.frame(null);
+      await pane.frame(moved);
+      pane.computer.answer = const {'error': 'NOT_FOUND'};
+      await pane.tap('Close');
+      expect(pane.line, isNull);
+      // The same row said again brings nothing back; the next switch has its own.
+      await pane.frame(moved);
+      expect(pane.line, isNull);
+      await pane.frame({'show': 'waiting', 'from': 'work', 'to': 'default'});
+      expect(pane.buttons, ['Now', 'Cancel']);
     },
   );
 
