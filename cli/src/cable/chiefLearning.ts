@@ -151,7 +151,7 @@ export class ChiefLearning {
     const margin = scores.map(([now, wait]) => now - wait)
     return margin.indexOf(Math.max(...margin)) + 1
   }
-  async choose(prompt: string, actions: string[]): Promise<number> {
+  async choose(prompt: string, actions: string[], scored?: () => void): Promise<number> {
     // As with alert ranking, let a cold worker finish warming after our deadline.
     let timer: NodeJS.Timeout | undefined
     try {
@@ -161,7 +161,9 @@ export class ChiefLearning {
           resolve(undefined)
         }, 200)
       })])
-      return scores ? scores[0].indexOf(Math.max(...scores[0])) : 0
+      if (!scores) return 0
+      scored?.()
+      return scores[0].indexOf(Math.max(...scores[0]))
     } finally { clearTimeout(timer) }
   }
   private async score(rows: Row[]) {

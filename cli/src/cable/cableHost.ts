@@ -370,6 +370,10 @@ export class DaemonCableHost implements CableHost {
   }
   readonly chiefSubscriptions = () => this.personal?.peers.coverage()
   chiefSession() { return this.personal?.thread }
+  chiefTrace() {
+    if (this.personal && this.wiring.signedIn?.() && this.personal.owner === this.wiring.machineId())
+      return this.personal.supervisor.trace
+  }
   closeChief() {
     this.readingChief?.abort()
     this.personal?.peers.close()

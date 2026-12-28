@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { ChiefTrace } from './chiefTrace.js'
 import { errorKind } from '../lib/log.js'
 import { type SendOutcome } from './cableSession.js'
 import { actions, cancelledBooking, changedRelation, confirmsResolution, manage, references, sharedWork, usageStop, type Issue, type Work } from './chiefManager.js'
@@ -27,7 +28,7 @@ interface Port {
   policy: ChiefPolicy
   log(line: string): void
 }
-type Card = { row: NeedRow; stale?: boolean; delivered?: boolean; pin?: ReplyPin; sending?: boolean; gone?: boolean; peer?: Slot; issue: Issue['kind']; escalated?: boolean; followup?: { suite: string; message: string } }
+type Card = { batch:number; index:number; row: NeedRow; stale?: boolean; delivered?: boolean; pin?: ReplyPin; sending?: boolean; gone?: boolean; peer?: Slot; issue: Issue['kind']; escalated?: boolean; followup?: { suite: string; message: string } }
 type Slot = {
   machine: string; session: string; agent: string; engine: string; seen: Set<string>; events: ChiefSignal[]
   references?: ReturnType<typeof references>
@@ -93,6 +94,8 @@ function revise(slot: Slot, e: ChiefSignal) {
 // A single host watches the entire roster. There is no periodic model call. A first change
 // arms one deadline, and an urgent event can only bring it forward. Review one batch at a time.
 export class ChiefSupervisor {
+  readonly trace = new ChiefTrace()
+  private batchNumber = 0
   private readonly slots = new Map<string, Slot>()
   private readonly cards = new Map<string, Slot>()
   private readonly controller = new AbortController()
@@ -103,6 +106,7 @@ export class ChiefSupervisor {
   constructor(private readonly port: Port) {}
 
   close() {
+    this.trace.close()
     this.controller.abort()
     clearTimeout(this.timer)
     this.slots.clear()
@@ -114,6 +118,7 @@ export class ChiefSupervisor {
   private finish(slot: Slot, outcome: string) {
     const card = slot.card
     if (!card) return
+    this.trace.step(card.batch, {stage:'outcome', row:card.index, action:outcome})
     this.cards.delete(card.row.id)
     slot.card = undefined
     if (!card.gone) this.port.changed()
@@ -179,6 +184,7 @@ export class ChiefSupervisor {
       if (e.kind === 'answered' || superseded) this.finish(slot, 'Question closed')
       this.slots.delete(id)
       this.slots.set(id, slot)
+      this.trace.receive(slot, e, slot.due!)
       this.arm(slot.due!)
     }
   }
@@ -296,6 +302,7 @@ export class ChiefSupervisor {
         timer = setTimeout(() => reject(Error('timeout')), 4500).unref()
       })])
     } catch (error) {
+      this.trace.step(0, {stage:'skipped', reason:'Roster unavailable'})
       for (const slot of slots) this.retry(slot)
       throw error
     } finally { clearTimeout(timer) }
@@ -306,7 +313,10 @@ export class ChiefSupervisor {
       const agent = agents.get(slot.agent)
       if (!agent || agent.machineId !== slot.machine || slot.engine !== agent.engine ||
           agent.status === 'offline' || !this.port.bound(agent, slot.session)) {
-        if (changed) this.retry(slot)
+        if (changed) {
+          this.trace.step(0, {stage:'skipped', reason:'Session unavailable or changed'})
+          this.retry(slot)
+        }
         return
       }
       const events = slot.events.slice()
@@ -334,14 +344,22 @@ export class ChiefSupervisor {
 
     rows.sort((a,b) => a.agent.id.localeCompare(b.agent.id))
     for (const row of rows) row.slot.reviewed = row.version
-    const result = await manage(rows.map(r => r.work), this.port.ask, this.controller.signal)
+    const batch = this.batchNumber = this.trace.start(rows)
+    const result = await manage(rows.map(r => r.work), this.port.ask, this.controller.signal,
+      step => this.trace.step(batch, step))
     if (!this.current()) return
+    this.trace.step(batch, {stage:'assessment', issues:result.issues.map(issue => ({
+      ...issue, source: result.proposed.has(issue.row) ? 'model' : 'local',
+    }))})
     const issues = new Map(result.issues.map(i => [i.row, i]))
     for (const [i, row] of rows.entries()) {
       const { slot } = row
       const problem = issues.get(i + 1)
       const related = problem?.related ? rows[problem.related - 1] : undefined
-      if (!this.fresh(row) || related && !this.fresh(related)) continue
+      if (!this.fresh(row) || related && !this.fresh(related)) {
+        this.trace.step(batch, {stage:'action', row:i+1, action:'Newer evidence arrived. Discarded.'})
+        continue
+      }
       const before = slot.card
       if (!affected.has(slot) && !(before?.peer && affected.has(before.peer)) && !(related && affected.has(related.slot))) continue
       if (before?.delivered && before.followup) {
@@ -389,6 +407,7 @@ export class ChiefSupervisor {
       await this.offer(row, problem, related, result.proposed.has(i + 1))
     }
     const { sessions, changes, context } = result.stats
+    this.trace.step(batch, {stage:'done', ...result.stats, model:result.model, ms:Date.now()-start})
     this.port.log('chief review sessions=' + sessions + ' issues=' + issues.size +
       ' model=' + Number(result.model) + ' ms=' + (Date.now() - start) + ' changes=' + changes + ' context=' + context)
   }
@@ -424,8 +443,15 @@ export class ChiefSupervisor {
     const facts = context(kind, review.work, repeat)
     const prompt = rerun ? 'The check is still failing after a follow-up.'
       : facts.prompt + (pass ? ' A matching run passed with different settings.' : '')
-    const pick = rerun ? problem.options.indexOf('owner') : await policy.choose(prompt, options)
-    if (!this.fresh(review) || related && !this.fresh(related)) return
+    const batch = this.batchNumber
+    let source = rerun ? 'rerun' : 'default'
+    const pick = rerun ? problem.options.indexOf('owner') : await policy.choose(prompt, options, origin => {source = origin})
+    const action = (action:string) => this.trace.step(batch, {stage:'action', row:problem.row, action})
+    if (!this.fresh(review) || related && !this.fresh(related)) {
+      action('Evidence changed while choosing. Discarded.')
+      return
+    }
+    this.trace.step(batch, {stage:'policy', row:problem.row, pick, options, source, evidence:prompt, mode:policy.mode('testHelp')})
     this.finish(slot, 'A newer decision replaced this one')
     const id = 'c_' + randomBytes(6).toString('hex')
     const last = slot.events.findLast(e => e.kind === 'progress' && urgent(e))
@@ -439,10 +465,10 @@ export class ChiefSupervisor {
     const row: NeedRow = { id, agentId: agent.id, engine: agent.engine, kind: 'card', at: Date.now(),
       text, full: text, where: 'Chief', takes: true, act: ['codex','claude'].includes(agent.engine) ? 'v' : '' }
     policy.predicted(id, prompt, options, pick)
-    const card: Card = { row, issue: kind, peer: related?.slot, escalated: rerun }
+    const card: Card = { batch, index:problem.row, row, issue: kind, peer: related?.slot, escalated: rerun }
     this.cards.set(id, slot)
     slot.card = card
-    if (this.covered(agent.id)) return
+    if (this.covered(agent.id)) { action('Existing question covers this worker'); return }
     // Only fixed messages are eligible. No generated text or raw test output
     // crosses from one session into another.
     if (row.act && problem.options[pick] === 'check' && repeat?.check && !slot.gap && !facts.approval && model &&
@@ -452,10 +478,14 @@ export class ChiefSupervisor {
         : progressRequest
       card.followup = { suite: suiteOf(repeat.check), message }
       const result = await this.dispatch(slot, card, message)
-      if (!result.ok) card.followup = undefined
+      if (!result.ok) {
+        card.followup = undefined
+        action('Delivery unconfirmed')
+      }
       if (result.ok || !this.fresh(review)) return
     }
     this.port.changed()
+    action('Sent to Decisions')
   }
 
   rows() {
@@ -473,6 +503,7 @@ export class ChiefSupervisor {
     const slot = this.cards.get(id)
     if (!this.current() || !slot?.card || slot.card.gone || slot.card.sending) return false
     slot.card.gone = true
+    this.trace.step(slot.card.batch, {stage:'outcome', row:slot.card.index, action:'Dismissed'})
     this.port.policy.outcome(id, 'Dismissed')
     this.port.changed()
     return true
@@ -513,6 +544,8 @@ export class ChiefSupervisor {
           card.peer = undefined
           this.port.policy.delivered(card.row.id, agent, !!sent.queued)
         } else this.port.policy.outcome(card.row.id, sent.queued ? 'Queued' : 'Delivered, awaiting result')
+        this.trace.step(card.batch, {stage:'outcome', row:card.index,
+          action:(card.pin ? 'Owner reply' : 'Test help') + (sent.queued ? ' queued' : ' delivered')})
         this.port.changed()
       }
       return sent

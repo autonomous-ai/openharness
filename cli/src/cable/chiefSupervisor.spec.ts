@@ -2,6 +2,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chiefTraceHandler } from './chiefTrace.js'
+import { REFUSED, type ListenerStream } from '../services/devicesListener.js'
 import { ChiefSupervisor } from './chiefSupervisor.js'
 import { ChiefPolicy } from './chiefPolicy.js'
 import { NeedsDial, type NeedRow } from './needs.js'
@@ -957,4 +959,82 @@ it('reserves at most 15 quiet rows for a fresh request, even with many candidate
   expect(rows).toHaveLength(16)
   expect(rows.filter((r: {history?: unknown[]}) => r.history)).toHaveLength(1)
   supervisor.close()
+})
+
+it('streams one real review to the local monitor without leaking the source text or changing the decision', async () => {
+  const { supervisor, feed, event, ask, send, log } = rig()
+  const lines: Record<string, any>[] = []
+  const ended = new AbortController()
+  let ready = () => {}
+  const finish = vi.fn()
+  supervisor.trace.open({ write: line => { lines.push(JSON.parse(JSON.stringify(line))); return true },
+    onWritable: run => { ready = run }, ended: ended.signal, finish })
+  ready()
+  const change = event({ text: 'I am blocked on privateOrchid.' })
+  const issue = { row:1, kind:'blocked', options:['owner','check'] }
+  ask.mockResolvedValueOnce(JSON.stringify({issues:[issue]}))
+  feed(change, change)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(lines.map(l => l.stage)).toEqual(['connected','event','batch','input','output','assessment','policy','action','done'])
+  const input = lines[3]
+  expect(input.task).toBe(ask.mock.calls[0][0])
+  expect(input.data).toBe(ask.mock.calls[0][1])
+  expect(lines[4].issues).toEqual([issue])
+  expect(lines[5].issues[0]).toMatchObject({kind:'blocked',source:'model'})
+  expect(lines[6]).toMatchObject({pick:0,mode:'ask',source:'default'})
+  expect(lines[7]).toMatchObject({action:'Sent to Decisions'})
+  expect(lines[8]).toMatchObject({changes:1, model:true})
+  expect(lines.slice(2).every(l => l.batch === 1)).toBe(true)
+  expect(lines[2].workers[0].changes[0].excerpt).toContain('privateOrchid')
+  expect(input.data).not.toContain('privateOrchid')
+  expect(JSON.stringify(lines)).not.toContain('source-a1')
+  expect(JSON.stringify(log.mock.calls)).not.toContain('Display')
+  expect(send).not.toHaveBeenCalled()
+  expect(supervisor.rows()).toHaveLength(1)
+  feed(event({text:'Resolved.'}))
+  await vi.advanceTimersByTimeAsync(31000)
+  expect(lines.some(l => l.stage === 'outcome' && l.batch === 1)).toBe(true)
+  const n = lines.length
+  ended.abort()
+  feed(event())
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(lines.length).toBe(n)
+  supervisor.close()
+})
+
+
+it('closes the private trace with the coordinator, reports backpressure and never forwards an invalid model reply', async () => {
+  const {supervisor,feed,event,ask} = rig()
+  let drain = () => {}
+  const queue: Array<Record<string,unknown>> = []
+  let blocked = true
+  const stream: ListenerStream = {
+    ended:new AbortController().signal, finish:vi.fn(),
+    onWritable: run => { drain = run },
+    write: line => {
+      if (blocked) return false
+      queue.push(line as Record<string,unknown>)
+      return true
+    },
+  }
+  const handler = chiefTraceHandler(() => supervisor.trace)
+  const request = {type:'chiefTrace',standby:true}
+  expect(chiefTraceHandler(() => undefined).open(request,stream)).toBe(REFUSED)
+  expect(handler.open({type:'chiefTrace'},stream)).toBe(REFUSED)
+  expect(handler.open({...request,session:'other'},stream)).toBe(REFUSED)
+  handler.open(request,stream)
+  supervisor.trace.tray(7,7)
+  for(let i=0;i<45;i++)supervisor.trace.tray(i,0)
+  blocked = false
+  for(let i=0;i<50;i++)drain()
+  expect(queue.at(-1)).toMatchObject({stage:'gap',missed:15})
+  ask.mockResolvedValueOnce('private provider error')
+  feed(event({text:'I am blocked on a password reset.'}))
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(JSON.stringify(queue)).not.toMatch(/password|private provider/)
+  expect(queue.find(e=>e.stage==='output')).toMatchObject({failure:'invalid'})
+  expect(queue.at(-1)).toMatchObject({stage:'done',model:false})
+  expect(supervisor.rows()).toHaveLength(1)
+  supervisor.close()
+  expect(stream.finish).toHaveBeenCalledWith({stage:'closed'})
 })

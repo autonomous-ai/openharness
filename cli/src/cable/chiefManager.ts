@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ModelStep } from './chiefTrace.js'
 import { matchingPass, suiteOf } from './chiefTestRuns.js'
 import { factFields } from './chiefFacts.js'
 import type { ChiefSignal } from './chiefSignal.js'
@@ -223,7 +224,7 @@ function supported(proposal: Issue, rows: Row[], required = 1) {
   return !peer && current.state === kind
 }
 
-export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Promise<{ model: boolean; issues: Issue[]; proposed: Set<number>; stats: { sessions: number; changes: number; context: number } }> {
+export async function manage(batch: Work[], ask: Ask, signal: AbortSignal, trace?: (step:ModelStep) => void): Promise<{ model: boolean; issues: Issue[]; proposed: Set<number>; stats: { sessions: number; changes: number; context: number } }> {
   const work = batch.slice(0, 16)
   const rows = describe(work)
   const passes = rows.map((row,i) => row.state === 'repeated' && row.history.some(h=>h.fresh)
@@ -234,6 +235,8 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
   const changes = rows.filter(r => r.history.some(h => h.fresh))
   const stats = { sessions: changes.length, changes: 0, context: 0 }
   if (changes.length && !signal.aborted) {
+    let received = false
+    let started = Date.now()
     try {
       // Compare new changes with the local evidence, but never play the old stream back.
       // Only attach a quiet peer when it can explain a current stop or resource collision.
@@ -255,7 +258,11 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
         if (match) stats.context++
         return [{ ...r, history, matchingPass: match?.passed }]
       })
-      const raw = await ask(instructions, JSON.stringify({ rows: show }), signal)
+      const data = JSON.stringify({ rows: show })
+      trace?.({ stage:'input', task:instructions, data })
+      started = Date.now()
+      const raw = await ask(instructions, data, signal)
+      received = true
       const { issues } = answer.parse(JSON.parse(raw))
       if (issues.some(p => p.options[0] === p.options[1])) throw Error('duplicate option')
       for (const p of issues) {
@@ -266,7 +273,11 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
         }
       }
       model = true
-    } catch { /* An explicit stop still goes to Decisions during provider loss. */ }
+      trace?.({ stage:'output', issues:issues.map(i => ({ ...i })), ms:Date.now()-started })
+    } catch {
+      // Invalid provider text and provider errors never reach the monitor.
+      trace?.({ stage:'output', failure:received ? 'invalid' : 'unavailable', ms:Date.now()-started })
+    }
   }
   if (signal.aborted) return { model: false, issues: [], proposed: new Set(), stats }
   for (const row of rows) {

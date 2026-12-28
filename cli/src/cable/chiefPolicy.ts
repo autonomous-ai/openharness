@@ -94,20 +94,26 @@ export class ChiefPolicy {
     this.learning?.close()
   }
   // An index only. The caller must still check the live permission and recipient.
-  async choose(prompt: string, options: string[]): Promise<number> {
+  async choose(prompt: string, options: string[], source?: (origin: 'correction' | 'trained') => void): Promise<number> {
     if (this.closed || !safeOptions(prompt, options)) return 0
     const { history, revision } = this.data
     const latest = history.find(h => h.pair?.prompt === prompt && (h.prediction || h.pair.rejected !== 'Notify now'))
     if (latest?.pair) {
       const index = options.map(lower).indexOf(lower(latest.pair.chosen))
-      if (index >= 0) return index
+      if (index >= 0) {
+        source?.('correction')
+        return index
+      }
     }
     const learning = this.learning
     if (!learning) return 0
     const offered = [...options]
-    const selected = await learning.choose(prompt, offered)
-    return !this.closed && learning === this.learning && revision === this.data.revision &&
-      options.length === offered.length && offered.every((s, i) => options[i] === s) ? selected : 0
+    let scored = false
+    const selected = await learning.choose(prompt, offered, () => { scored = true })
+    if (this.closed || learning !== this.learning || revision !== this.data.revision ||
+      options.length !== offered.length || offered.some((s, i) => options[i] !== s)) return 0
+    if (scored) source?.('trained')
+    return selected
   }
   rank(prompts: string[]) {
     // The last explicit timing correction for this exact notice wins, even

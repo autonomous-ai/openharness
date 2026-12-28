@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chief · Live reviews</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7f8;color:#182331;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--edge:#dce2e6;--muted:#5b6978;--green:#02755b;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+button,input,select{font:inherit;color:inherit;border-radius:8px;border:1px solid #cfd7db;background:white;padding:7px 12px}button,summary,select{cursor:pointer}button:hover,button:focus-visible,summary:hover{color:var(--green);background:#f2f9f7}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #298578}button[aria-pressed=true]{background:#0b6857;color:white;border-color:#0b6857}
+header,.bar,.metrics,section h3,.stamp{display:flex;align-items:center;gap:12px}header{height:72px;background:#fff;border-bottom:1px solid var(--edge);padding:0 clamp(20px,4vw,82px)}h1,h2,h3,p{margin:0}h1{font-size:21px;letter-spacing:-.7px}.mark{width:30px;height:30px;border-radius:100%;background:radial-gradient(circle,#fff 31%,#a5ede0 37%,#1b987f 55%,#045244 70%);box-shadow:0 0 0 3px #e6f6f3}
+.grow{flex:1}small,.muted,time,summary{color:var(--muted);font-size:13px}#status{font-size:13px;font-weight:550;color:#925412}#status:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:8px}#status.on{color:var(--green)}
+main{max-width:1630px;margin:auto;padding:22px clamp(16px,4vw,84px)}.metrics{margin:0 0 16px;gap:0;flex-wrap:wrap}.metric{padding-right:28px;margin-right:28px;border-right:1px solid #d6dfe3}.metric:last-child{border:0;margin:0;padding:0}.metric b{font-size:23px;font-weight:550;letter-spacing:-.6px;display:block;line-height:1.3;font-variant-numeric:tabular-nums}.metrics small{display:block}
+#pulse{font:12px/1.6 var(--mono);color:var(--muted);min-height:24px}#warn{color:#925412}#warn:not(:empty){margin:6px 0;padding:10px 16px;background:#fff5dd;border-radius:8px}
+.layout{margin-top:12px;display:grid;grid-template-columns:minmax(290px,29%) minmax(0,1fr);gap:18px;align-items:start}aside,article{background:white;border:1px solid var(--edge);border-radius:14px;overflow:hidden}aside{position:sticky;top:10px}.toolbar{padding:16px;border-bottom:1px solid var(--edge)}h2{font-size:18px;font-weight:620;letter-spacing:-.3px}#find{width:100%;margin:12px 0 0;background:#f8fafb}#filter{font-size:13px;padding:5px 6px}.list{max-height:calc(100vh - 360px);overflow:auto;min-height:155px}.item{width:100%;border:none;border-bottom:1px solid #ecf0f1;border-radius:0;text-align:left;display:block;padding:15px 16px}.item.active{background:#eaf7f3;box-shadow:inset 3px 0 #168670}.stamp{gap:7px}.stamp time,time{font:12px var(--mono)}.name{font-weight:600;margin:5px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:12px;border-radius:5px;color:#405469;background:#edf2f7;padding:2px 7px;display:inline-block;font-weight:550}.tag.yes{background:#ddf4ec;color:#066353}.tag.note{color:#965007;background:#fff0d4}.tag.active{color:#3557a1;background:#eaf0ff}
+article{padding:22px 26px;overflow-wrap:anywhere}.hero{border-bottom:1px solid var(--edge);padding-bottom:16px;margin-bottom:4px}.hero h2{font-size:22px;line-height:1.35;margin:5px 0}section{position:relative;padding:17px 0 15px 44px}section:before{content:"";position:absolute;top:47px;bottom:-15px;left:13px;width:1px;background:#d8e1e4}section:last-child:before{display:none}section h3{font-size:16px;letter-spacing:-.25px;margin:0 0 9px}section h3:before{content:attr(data-step);position:absolute;left:0;font:600 13px/28px var(--mono);text-align:center;color:#fff;background:#22473f;width:28px;height:28px;border-radius:100%}section.wait h3:before{background:#edf1f4;color:#778490}section time{margin-left:auto;font-weight:400;letter-spacing:0}section p{margin:5px 0}section .meta{font-size:12px;color:#617181;font-family:var(--mono)}
+.block{background:#f5f7f9;border-radius:9px;padding:10px 14px;margin:8px 0}.block.choice{background:#ecf7f3}.block b{display:block}.line{white-space:pre-wrap;font-size:14px;margin-top:4px}.facts{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+summary{padding:6px 0;width:fit-content}details{margin-top:4px}pre{margin:3px 0;max-height:390px;overflow:auto;background:#142333;color:#d4eae6;border-radius:8px;padding:14px;font:12px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.empty{padding:38px 20px;text-align:center;color:var(--muted)}footer{font-size:12px;color:var(--muted);padding:18px 0}
+@media(max-width:840px){header{height:auto;padding:13px;flex-wrap:wrap;gap:8px}h1{font-size:18px}.metric{border:0;margin:4px 12px 4px 0;padding:0 8px 0 0}.layout{grid-template-columns:1fr}aside{position:static}.list{max-height:235px}.metric b{font-size:19px}article{padding:16px}section{padding-left:36px}.desktop{display:none}}
+</style></head>
+<body><header><div class="mark"></div><h1>Chief <span class="muted">/ Live reviews</span></h1><span class="grow"></span><span id="status" role="status">Connecting</span><button id="follow" aria-pressed="true">Following latest</button><button id="clear">Clear view</button></header>
+<main>
+<div class="metrics">
+<div class="metric"><small>New events</small><b id="events">0</b></div>
+<div class="metric"><small>Reviews</small><b id="reviews">0</b></div>
+<div class="metric"><small>Qwen replies</small><b id="models">0</b></div>
+<div class="metric"><small>Local fallback</small><b id="fallback">0</b></div>
+<div class="metric"><small>Open decisions</small><b id="open">—</b></div>
+<div class="metric"><small>Sent to Pro</small><b id="tray">—</b></div>
+</div>
+<div id="pulse">Waiting for the local devices service</div><div id="warn" role="status"></div>
+<div class="layout"><aside><div class="toolbar"><div class="bar"><h2 class="grow">Timeline</h2><select id="filter" aria-label="Filter reviews"><option value="all">All reviews</option><option value="issue">With issues</option><option value="local">Fallback</option></select></div><input id="find" type="search" placeholder="Find a worker or event" aria-label="Find a worker or event"></div><div class="list" id="list"></div></aside>
+<article id="detail"></article></div>
+<footer>On this Mac only · Totals since connection · Last 80 reviews in this tab · No stored trace</footer>
+</main>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const auth = location.hash.slice(1) || sessionStorage.getItem('viewer')
+history.replaceState(null,'','/')
+if(auth) sessionStorage.setItem('viewer',auth)
+const clock = t => new Date(t).toLocaleTimeString([], {hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'})
+const duration = t => t<1000 ? t+' ms' : (t/1000).toFixed(1)+' s'
+const word = (n,s) => n+' '+s+(n===1?'':'s')
+function el(parent,tag,text='',cls='') {
+ const child=document.createElement(tag)
+ if(cls)child.className=cls
+ child.textContent=text
+ parent.append(child)
+ return child
+}
+function pill(parent,label,cls=''){return el(parent,'span',label,'tag '+cls)}
+function raw(parent,title,data) {
+ const box=el(parent,'details')
+ el(box,'summary',title)
+ box.open=opened.has(title)
+ box.ontoggle=()=>{if(box.isConnected){if(box.open)opened.add(title);else opened.delete(title)}}
+ el(box,'pre',typeof data==='string'?data:JSON.stringify(data,null,2))
+}
+const opened=new Set(), groups=new Map()
+const reasons={question:'A worker needs an answer',limit:'A worker hit a usage limit',blocked:'A worker is blocked',repeated:'The same check failed again',dependency:'Another worker may have a needed result',conflict:'Two workers need the same resource at overlapping times'}
+const options={owner:'Ask the owner',check:'Check progress',protectDemo:'Protect the demo',protectTest:'Protect the test'}
+let base,selected,live=true,last,scheduled=false,shown,version,waiting=0
+const increment=id=>$(id).textContent=Number($(id).textContent)+1
+function clear() {
+ groups.clear();opened.clear();selected=shown=last=undefined;waiting=0
+ for(const id of ['events','reviews','models','fallback'])$(id).textContent='0'
+ $('open').textContent=$('tray').textContent='—'
+ $('warn').textContent=''
+ $('pulse').textContent='Listening for changes'
+ follow(true)
+}
+function follow(value) {
+ live=value;$('follow').setAttribute('aria-pressed',String(live))
+ $('follow').textContent=live?'Following latest':'Follow latest'
+ if(live)$('list').scrollTop=0
+ render()
+}
+function receive(e){
+ if(e.stage==='connected'){clear();base=e;$('status').textContent='Live on this Mac';$('status').className='on';return}
+ if(e.stage==='offline'){if(e.reason===409)$('warn').textContent='Another viewer is connected.';return}
+ if(e.stage==='closed'){clear();return}
+ if(e.stage==='gap'){$('warn').textContent=e.missed+' samples missed while the viewer was busy.';return}
+ if(e.stage==='tray'){$('open').textContent=e.open;$('tray').textContent=e.transmitted;return}
+ if(e.stage==='event'){
+  increment('events');last=e;waiting++
+ } else if(e.stage==='skipped'){
+  $('warn').textContent=clock(e.at)+' · '+e.reason
+ } else {
+  if(e.stage==='batch'){
+   increment('reviews')
+   groups.set(e.batch,{batch:e.batch,start:e.at,workers:e.workers,actions:[],decisions:[],version:0})
+   while(groups.size>80)groups.delete(groups.keys().next().value)
+   waiting=0
+  }
+  const g=groups.get(e.batch)
+  if(!g)return
+  g.version++
+  if(e.stage==='policy')g.decisions.push(e)
+  else if(e.stage==='action'||e.stage==='outcome'){g.actions.push(e);if(g.actions.length>64)g.actions.shift()}
+  else if(e.stage!=='batch')g[e.stage]=e
+  if(e.stage==='output')increment(e.failure?'fallback':'models')
+ }
+ if(!scheduled){scheduled=true;requestAnimationFrame(()=>{scheduled=false;render()})}
+}
+function state(g){
+ if(!g.done)return ['Reviewing','active']
+ if(g.output?.failure)return ['Fallback','note']
+ if(g.assessment?.issues.length)return ['Needs help','note']
+ return [g.input?'Reviewed':'Local check','yes']
+}
+function title(g){return g.workers.filter(w=>w.changes.length).map(w=>w.name||'Worker '+w.worker).join(' · ')}
+function render(){
+ const term=$('find').value.trim().toLowerCase(),filter=$('filter').value
+ const entries=Array.from(groups.values()).reverse().filter(g=>
+   (filter==='all'||(filter==='issue'?g.assessment?.issues.length:g.output?.failure)) &&
+   (!term||[title(g),JSON.stringify(g.workers),JSON.stringify(g.assessment),'#'+g.batch].join(' ').toLowerCase().includes(term)))
+ if(live||!entries.some(g=>g.batch===selected)) selected=entries[0]?.batch
+ const list=$('list'),pos=list.scrollTop
+ list.replaceChildren()
+ for(const g of entries){
+  const b=el(list,'button','','item'+(selected===g.batch?' active':''))
+  const top=el(b,'div','','stamp')
+  el(top,'time',clock(g.start));el(top,'small','#'+g.batch,'grow');pill(top,...state(g))
+  el(b,'div',title(g),'name')
+  el(b,'small',word(g.workers.reduce((n,w)=>n+w.changes.length,0),'event')+' · '+(g.actions.at(-1)?.action||(g.done?duration(g.done.ms):'In progress')))
+  b.onclick=()=>{selected=g.batch;follow(false)}
+ }
+ if(!entries.length)el(list,'p',groups.size?'No matches':'Listening for a review','empty')
+ list.scrollTop=live?0:pos
+ const g=groups.get(selected)
+ if(g&&shown===selected&&version===g.version)return
+ if(shown!==selected)opened.clear()
+ shown=selected;version=g?.version
+ const page=$('detail');page.replaceChildren()
+ if(!g){
+  el(page,'h2',groups.size?'No matching review':'Waiting for new work')
+  el(page,'p','The timeline updates as changes arrive. Quiet sessions do not trigger model calls.','muted')
+  return
+ }
+ const hero=el(page,'div','','hero'),top=el(hero,'div','','stamp')
+ el(top,'time',clock(g.start)+' · Review #'+g.batch,'grow');pill(top,...state(g))
+ el(hero,'h2',title(g))
+ el(hero,'p',word(g.workers.length,'worker')+' in context'+(g.done?' · '+duration(g.done.ms)+' total':''),'muted')
+ function step(number,title,at){
+  const s=el(page,'section','',at?'':'wait')
+  const h=el(s,'h3',title);h.dataset.step=number
+  if(at)el(h,'time',clock(at))
+  return s
+ }
+ const input=step(1,'Input',g.start)
+ for(const w of g.workers){
+  const box=el(input,'div','','block')
+  el(box,'b','Row '+w.row+' · '+w.name+' · '+w.engine)
+  el(box,'p','Worker '+w.worker+(w.gap?' · Missing history':'')+(w.changes.length?'':' · Related context only'),'meta')
+  for(const e of w.changes){
+   el(box,'div',[clock(e.at),e.kind,e.passed!=null?e.passed+' passed':'',e.failed!=null?e.failed+' failed':'',e.error?'error':''].filter(Boolean).join(' · '),'meta')
+   if(e.excerpt)el(box,'div',e.excerpt,'line')
+  }
+ }
+ if(g.input){
+  el(input,'p','Worker labels and excerpts stay here. Chief sends numbered facts for this review.','muted')
+  const rows=JSON.parse(g.input.data).rows
+  const refs=el(input,'div','','facts')
+  for(const r of rows){
+   const labels=[...new Set([r.state,...(r.history||[]).flatMap(h=>[h.kind,...h.tags]),...(r.memory||[]).map(m=>m.kind)].filter(Boolean))]
+   pill(refs,'Row '+r.row+' · '+(labels.join(' · ')||'context'))
+  }
+  raw(input,'Exact Codex turn',JSON.stringify({task:g.input.task,data:g.input.data}))
+  raw(input,'Qwen input and memory', {instructions:base?.instructions,task:g.input.task,rows})
+ }
+ const review=step(2,'Codex + Qwen assessment',g.input?.at||g.done?.at)
+ el(review,'p',(base?.model||'Qwen4')+(g.output?' · '+duration(g.output.ms):''),'meta')
+ if(g.output?.failure)el(review,'p',g.output.failure==='invalid'?'The reply failed validation. Chief used local checks.':'No usable reply arrived. Chief used local checks.')
+ else if(g.output){
+  el(review,'p',g.output.issues.length?word(g.output.issues.length,'finding')+' returned for evidence checks.':'Qwen reported no issue.')
+  raw(review,'Validated model reply',{issues:g.output.issues})
+ }else el(review,'p',g.done?'No new evidence needed a model call.':g.input?'Waiting for the model…':'Preparing the changed rows…')
+ const out=step(3,'Output',g.assessment?.at)
+ if(g.assessment){
+  if(!g.assessment.issues.length)el(out,'p','No supported issue in this batch.')
+  for(const i of g.assessment.issues){
+   const box=el(out,'div','','block')
+   el(box,'b','Row '+i.row+' · '+reasons[i.kind])
+   el(box,'p',(i.source==='model'?'Qwen + evidence check':'Local evidence')+(i.related?' · Related row '+i.related:''),'meta')
+   el(box,'p',i.options.map(o=>options[o]).join('  /  '))
+  }
+  raw(out,'Checked findings',g.assessment.issues)
+ }
+ const dec=step(4,'Decision and follow-through',g.decisions[0]?.at||g.actions[0]?.at||g.done?.at)
+ for(const d of g.decisions){
+  const box=el(dec,'div','','block choice')
+  el(box,'b','Row '+d.row+' · '+d.options[d.pick])
+  el(box,'p',d.evidence)
+  el(box,'p','Test help · '+d.mode+' · '+({default:'default choice',trained:'trained policy',correction:'owner correction',rerun:'failed rerun'})[d.source],'meta')
+  el(box,'p','Other option · '+d.options[1-d.pick],'muted')
+ }
+ for(const a of g.actions)el(dec,'p',clock(a.at)+' · Row '+a.row+' · '+a.action)
+ if(!g.actions.length&&g.done)el(dec,'p',g.assessment?.issues.length?'No new action. Existing decisions stay in place.':'Keep watching. No new action.')
+ if(g.decisions.length)raw(dec,'Policy and actions',{policy:g.decisions,actions:g.actions})
+}
+$('follow').onclick=()=>follow(!live)
+$('clear').onclick=()=>clear()
+$('filter').onchange=$('find').oninput=render
+setInterval(()=>{
+ if(!last)return
+ const left=Math.max(0,Math.ceil((last.due-Date.now())/1000))
+ $('pulse').textContent='Last event · '+clock(last.at)+' · Worker '+last.worker+' · '+last.kind+(last.gap?' · Gap':'')+(waiting&&left?' · Due in '+left+'s':'')+' · '+Math.max(0,Math.floor((Date.now()-last.at)/1000))+'s ago'
+},1000)
+async function connect(){
+ if(!auth){$('status').textContent='Open from the local launcher';return}
+ try{
+  const r=await fetch('/live',{method:'POST',headers:{Authorization:'Bearer '+auth},cache:'no-store'})
+  if(!r.ok){$('status').textContent='Access unavailable';return}
+  const reader=r.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer=''
+  while(true){
+   const part=await reader.read()
+   if(part.done)break
+   buffer+=part.value
+   const lines=buffer.split('\n');buffer=lines.pop()
+   if(buffer.length>1024*1024)throw Error()
+   for(const line of lines)if(line)receive(JSON.parse(line))
+  }
+ }catch{}
+ $('status').className='';$('status').textContent='Reconnecting'
+ setTimeout(connect,3000)
+}
+render();connect()
+</script></body></html>

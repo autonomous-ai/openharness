@@ -614,6 +614,7 @@ export interface CableHost {
   chiefDelivery?: import('./chiefProjects.js').ProjectAccess['delivery']
   chiefSession?(): import('./chiefCodex.js').ChiefCodex | undefined
   chiefPolicy?(): import('./chiefPolicy.js').ChiefPolicy | undefined
+  chiefTrace?(): import('./chiefTrace.js').ChiefTrace | undefined
   chiefRead?: typeof import('./chiefLive.js').readTeam
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
@@ -4462,6 +4463,13 @@ export class CableSession {
       let whole = true
       for (const part of needsFrames(frame, this.needsList)) whole = await this.send(part) && whole
       if (!whole) return
+      // "take" controls interruptions. Quiet waiting cards still count on the Decisions page.
+      const trace = this.pairedV2 && this.host.chiefTrace?.()
+      if (trace) {
+        const sent = new Set(frame.items.map(item => (item as {id:string}).id))
+        const open = this.host.needRows!('walk').filter(r => r.takes && r.pick !== false)
+        trace.tray(open.length, open.filter(r => sent.has(r.id)).length)
+      }
       this.chief?.sync()
       // A pane request's row that rang is kept by its request's id, as its question frame is: no other row is.
       const requests = new Map(this.questionInbox.open().map(({ id }) => [questionRowId(id), id]))

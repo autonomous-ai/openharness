@@ -236,6 +236,18 @@ In the two-worker simulation the text answer was “I asked Wake to compare sett
 
 Receipts share the existing private policy history. They survive a host restart and do not count as feedback. Live verification still needs the original session binding. An unfinished check can remain unverified across a restart.
 
+### Design for the live review page
+
+Run `npx tsx scripts/chief-live.ts` from `cli/` on a Mac with the updated host. It opens a private browser tab. Every review has four steps. **Input** shows what changed and what the model actually received. **Assessment** shows the model response and timing. **Output** shows supported issues and options. **Decision** shows the personal policy and the effect. Click a review to keep it still while new events arrive. Select **Follow latest** to resume. The page covers management reviews. Talk and its project lookups use a different path.
+
+Open the monitor on the Mac that runs Chief. It is a local debugging tool. The existing account-only devices socket carries a read-only stream while the signed-in owner is watching. The local viewer binds only to loopback, checks a random tab credential, sets no cookies and loads no outside resources. It never calls the model, changes a preference or sends an instruction. No transcript, voice recording, session ID, provider error or credential is written to logs or saved by the page.
+
+- Show each newly accepted event, its engine, a local worker number, the time the review becomes due and any gap. Replays do not start reviews.
+- Keep the masked worker name and safe, visible progress excerpts beside the batch for the local viewer only. Human requests and tool output stay out of this view. Show the exact management task and data submitted to Codex, including the numbered topics, grouped changes, memory, matching tests and quiet peers that survived selection. The worker label stays out of the model input.
+- Show when Codex starts the Qwen4 request and how long it takes. Show the returned structured assessment once validated. Show which findings the evidence supports and which came from local checks. The model returns options and issue types. It supplies no private reasoning transcript.
+- Show the policy options, selected action, source, permission, actual delivery status and verified outcome. Identify superseded reviews, outages and skipped actions. The count of open questions can differ from the number that fits on the Pro. Show the full and transmitted counts separately.
+- Bound the pending stream and browser history. Mark missing samples explicitly. The browser retains up to 80 reviews in memory. Closing the page stops capture. A disconnect ends the subscription. Clear old data when the coordinator changes.
+
 ### How to inspect a review
 
 Each review logs counts and timing only. `sessions` counts changed workers, `changes` counts their fresh observations and `context` counts extra references. An unchanged peer may supply a matching result or a dependency. It does not start a review. The model has 15 seconds including any wait in the Codex queue. A timeout can still lead to a locally verified owner decision. It cannot authorize automatic help. Duplicate delivery, account changes and a late model response cannot authorize a new message.

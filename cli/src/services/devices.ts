@@ -34,6 +34,7 @@ import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { ChiefFeed } from '../cable/chiefFeed.js'
+import { chiefTraceHandler } from '../cable/chiefTrace.js'
 import { chiefSignalHandler } from '../cable/chiefSignal.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
 import { coreWords, dialCommandCard } from '../cable/dialCommand.js'
@@ -5202,7 +5203,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // Desktop that the computer unlocked, which wakes each Pro's glass, or locked, which turns it off: the core never hears
   // any of them. Another message type is another key here. A rejection's text is not logged: it can hold the socket's
   // path, and a path the account's name.
+  let traceLocked = false
   const listening = deps.listen?.({
+    chiefTrace: chiefTraceHandler(() => traceLocked ? undefined : cableHost.chiefTrace()),
     chiefSignal: chiefSignalHandler(events => {
       if (!core.account.signedIn()) return
       // Use this machine's registry, never a route or owner supplied in a worker event.
@@ -5237,8 +5240,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }),
     limits: limitsHandler(() => { void limits.read() }),
     quota: quotaHandler((who, stop) => part.call('notices', () => quotaReported(who, stop))),
-    unlock: unlockHandler(() => part.call('dial', () => cable.wake())),
-    lock: lockHandler(() => part.call('dial', () => cable.sleep())),
+    unlock: unlockHandler(() => {
+      traceLocked = false
+      part.call('dial', () => cable.wake())
+    }),
+    lock: lockHandler(() => {
+      traceLocked = true
+      cableHost.chiefTrace()?.close()
+      part.call('dial', () => cable.sleep())
+    }),
     // `harness eye`'s `eyeAsk` and `eyeShow`: the Eye's module is made whenever there is a listener to give them to.
     ...eye?.handlers,
     ...vscode.handlers,
