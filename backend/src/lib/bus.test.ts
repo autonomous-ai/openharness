@@ -431,7 +431,7 @@ describe('revoked computers', () => {
 // Against a real Redis, so the scripts are what is tested: REDIS_TEST_URL (CI's Redis service), skipped without one,
 // which CI's redis-tests-ran step refuses. The bus's own commands reach it through this file's fake connection.
 const redisUrl = process.env.REDIS_TEST_URL
-describe.skipIf(!redisUrl)('device keys over a real Redis', () => {
+describe.skipIf(!redisUrl)('keys over a real Redis', () => {
   const run = randomUUID()
   const [d1, d2] = [`${run}-d1`, `${run}-d2`]
   const commands = ['get', 'set', 'mget', 'eval', 'exists', 'del'] as const
@@ -448,7 +448,7 @@ describe.skipIf(!redisUrl)('device keys over a real Redis', () => {
   beforeEach(() => { for (const cmd of commands) pub[cmd].mockClear() })
   afterAll(async () => {
     for (const cmd of commands) pub[cmd].mockReset()
-    const used = await redis.keys(`device:${run}-*`)
+    const used = await redis.keys(`*:${run}-*`)
     if (used.length) await redis.del(...used)
     redis.disconnect()
   })
@@ -465,6 +465,16 @@ describe.skipIf(!redisUrl)('device keys over a real Redis', () => {
     expect(await redis.get(`device:${d1}:conn`)).toBe('t1')
     expect(await bus.readDeviceDials([d1, d2])).toEqual(new Map([[d1, 2]]))
     expect(pub.mget).toHaveBeenCalledOnce()
+  })
+
+  it('gives a write\'s key to one of two processes, until it expires or is let go', async () => {
+    expect([await bus.takeWriteKey(d1, 300), await bus.takeWriteKey(d1, 300)]).toEqual([true, false])
+    expect(await redis.pttl(`write:${d1}`)).toBeGreaterThan(299_000)
+    await bus.keepWriteKey(d1, 3_600)
+    expect(await redis.pttl(`write:${d1}`)).toBeGreaterThan(3_599_000)
+    await bus.dropWriteKey([d1, d2])
+    await bus.keepWriteKey(d1, 3_600) // let go while its write was under way: it stays gone
+    expect(await bus.takeWriteKey(d1, 300)).toBe(true)
   })
 
   it('clears dials only for the socket that wrote them', async () => {

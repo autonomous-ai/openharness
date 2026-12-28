@@ -11,11 +11,11 @@ vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./
   authenticateAccessToken: async () => ({ sub: 'owner', email: 'owner@example.com', role: 'user', autonomousEnv: 'prod' }) }))
 vi.mock('./wsServer.js', async original => ({ ...await original<typeof import('./wsServer.js')>(), createWss: () => ({ handleUpgrade: m.upgrade }) }))
 vi.mock('../services/MachineService.js', () => ({ machineService: { resolveOrCreateForComputer: async () => ({ machine: { ...m.row }, created: false }) } }))
-vi.mock('./prisma.js', () => ({ prisma: { machine: { update: m.update }, user: { findUnique: async () => ({ gridName: null }) } } }))
+vi.mock('./prisma.js', () => ({ prisma: { $runCommandRaw: m.update, user: { findUnique: async () => ({ gridName: null }) } } }))
 vi.mock('./bus.js', () => ({
   publishUp: m.publishUp, claimMachineOwner: vi.fn(async () => true), releaseMachineOwner: m.release,
   publishDeviceE2eePair: vi.fn(), publishTerminalUp: vi.fn(), subscribeTerminalDown: vi.fn(async () => () => {}),
-  setMachineAppState: vi.fn(), clearMachineAppState: vi.fn(), setAgentPresence: m.online, clearAgentPresence: m.clear,
+  setMachineAppState: vi.fn(), clearMachineAppState: vi.fn(), setAgentPresence: m.online, clearAgentPresence: m.clear, takeWriteKey: vi.fn(async () => true), keepWriteKey: vi.fn(async () => {}),
   subscribeDown: vi.fn(async () => { await m.subscribeGate; m.listeners++; return () => { m.listeners-- } }),
 }))
 vi.mock('./adapterAccountPushes.js', () => ({ relayAccountPushes: vi.fn(async () => () => {}) }))
@@ -29,6 +29,7 @@ vi.mock('./hub.js', () => ({
 }))
 
 import { handleAdapterUpgrade } from './adapterWs.js'
+import { forgetWritesForTests } from './writeOnce.js'
 
 const COMPUTER = 'a'.repeat(32), MIN = 60_000
 const flush = async () => { for (let i = 0; i < 400; i++) await Promise.resolve() }
@@ -64,7 +65,8 @@ beforeEach(() => {
   m.listeners = 0; m.subscribeGate = null
   m.row = { machineId: 'mac-1', userId: 'owner', name: 'mac', billingStatus: 'not_required', sessionKind: 'computer', hostname: 'mac',
     clientVersion: '1.0.0', computerId: COMPUTER, lastSeenAt: new Date() }
-  m.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => { Object.assign(m.row, data); return {} })
+  m.update.mockImplementation(async () => { m.row.lastSeenAt = new Date(); return { ok: 1, value: { lastSeenAt: { $date: new Date().toISOString() } } } })
+  forgetWritesForTests()
 })
 afterEach(async () => { last?.gone(1000); last = undefined; await flush(); vi.useRealTimers() })
 

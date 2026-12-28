@@ -588,6 +588,22 @@ export async function clearAgentPresence(machineId: string): Promise<void> {
   }
 }
 
+// ── one writer per fact and time (lib/writeOnce.ts) ───────────────────────────────────────────────
+const writeKey = (fact: string): string => `write:${fact}`
+
+/** Takes the key of `fact` for `seconds`; false when somebody holds it. Throws when Redis cannot say. */
+export async function takeWriteKey(fact: string, seconds: number): Promise<boolean> {
+  return await pub.set(writeKey(fact), '1', 'EX', seconds, 'NX') === 'OK'
+}
+/** Best effort, both: without Redis the process's own memory decides. */
+export async function keepWriteKey(fact: string, seconds: number): Promise<void> {
+  // Only a key that is still there: one let go meanwhile (the person's marks were deleted) stays gone.
+  try { await pub.set(writeKey(fact), '1', 'EX', seconds, 'XX') } catch { /* its first time stands */ }
+}
+export async function dropWriteKey(facts: string[]): Promise<void> {
+  if (facts.length) try { await pub.del(...facts.map(writeKey)) } catch { /* it expires by itself */ }
+}
+
 // ── one-computer-per-machine ownership ────────────────────────────────────────────────────────────
 // A SEPARATE key from presence (which stays `machine:{id}:mgr` = 'remote' for the online/status path):
 // `machine:{id}:owner` = the connecting COMPUTER's stable id. Atomic compare-and-set so a SECOND
