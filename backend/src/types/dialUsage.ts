@@ -319,6 +319,8 @@ export const DIAL_DERIVED_METRICS = [
   ...DIAL_WAIT_BUCKETS.map(b => `dial_wait_unused_day_elsewhere_${b}` as const),
   'dial_wait_unused_day_none',
   'dial_file_unreadable_installation_days',
+  // Each send of the days by account (#6375) that failed.
+  'dial_account_send_failed',
   // The active funnel's returns and new dials (docs/plans/2026-12-17-dial-active-funnel-design.md).
   ...RETURN_DAYS.map(d => `dial_active_d${d}_returning_installations` as const),
   'dial_new_installations', 'dial_new_active_installations',

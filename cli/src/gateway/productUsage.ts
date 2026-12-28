@@ -124,6 +124,8 @@ export interface ProductUsageDeps {
   write?(file: string, value: string): Promise<void>
   /** The devices' dial-usage.json, read at each tick once sharing is on; without it, nothing of the dial is read. */
   dialFile?: string
+  /** The counts by account (gateway/accountUsage.ts): told each choice as it is read, and of each tick, sharing on or off. */
+  account?: { choice(value: ProductUsageChoice): void; tick(): Promise<void> }
 }
 
 /** Presence only (lib/engineAccount.ts: a credential file stat'ed or parsed for a token, a Keychain item looked up
@@ -409,6 +411,7 @@ export function createProductUsage(deps: ProductUsageDeps) {
         if (response.status !== 200 || typeof body?.enabled !== 'boolean'
             || !Number.isSafeInteger(body.revision) || body.revision < 0) { enabled = false; forget(); health.clearObservations(); return }
         await choice(body)
+        deps.account?.choice(body)
         settingsAt = now() + SETTINGS_EVERY_MS
         if (!choiceKnown) {
           // Counted only now that sharing is known to be on; discarded when it is off.
@@ -509,7 +512,9 @@ export function createProductUsage(deps: ProductUsageDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const schedule = (ms: number): void => {
     if (stopped) return
-    timer = setTimeout(() => { void tick().finally(() => schedule(between(TICK_MS))) }, ms)
+    timer = setTimeout(() => {
+      void tick().then(() => { if (!stopped) void deps.account?.tick() }).finally(() => schedule(between(TICK_MS)))
+    }, ms)
     timer.unref?.()
   }
   schedule(between(FIRST_REPORT_MS))
@@ -539,6 +544,7 @@ export function createProductUsage(deps: ProductUsageDeps) {
   return {
     sync,
     choiceChanged,
+    accountSendFailed(): void { if (enabled && !stopped) add('dial_account_send_failed') },
     counter(metric: ProductUsageMetric): void {
       if (stopped || !metricSet.has(metric)) return
       if (isTuiMetric(metric)) {
