@@ -1079,10 +1079,6 @@ void main() {
             phone.hears('turn_started', {'userMessage': '[Image #1] look'}),
       ),
       (
-        'the agent has a new engine',
-        (phone) async => phone.app.sentMessages.engineGone('m', 'a'),
-      ),
-      (
         'Enter was pressed in the terminal',
         (phone) async => phone.session().terminal.keyInput(TerminalKey.enter),
       ),
@@ -1115,6 +1111,127 @@ void main() {
         expect(phone.sentTexts, [_words]);
         await phone.close();
       });
+    }
+
+    // A restart or a switch asked on this phone, a stopped agent, a row that says starting, or another conversation:
+    // what the old prompt had is in no prompt now (#6162).
+    for (final (what, act) in <(String, _Step)>[
+      (
+        'the agent has a new engine',
+        (phone) async => phone.app.sentMessages.engineGone('m', 'a'),
+      ),
+      (
+        'the agent is in another conversation',
+        (phone) async =>
+            phone.app.sentMessages.inSession('m', 'a', 'session-a2'),
+      ),
+    ]) {
+      for (final isPicture in [true, false]) {
+        final one = isPicture ? 'picture' : 'file';
+        Future<AttachPhone> put(WidgetTester tester) async {
+          final phone = await open(tester);
+          if (isPicture) {
+            await phone.putThere();
+          } else {
+            await phone.pickFile('a.md');
+            await tester.pump(const Duration(seconds: 1));
+            await phone.begins(1);
+            await phone.accepts();
+            await phone.pastes();
+          }
+          await tester.pump(const Duration(seconds: 1));
+          await phone.type(_words);
+          await act(phone);
+          await tester.pump();
+          return phone;
+        }
+
+        testWidgets('$what: the $one stays in the box, and goes in again '
+            'before the words at Send, which shows the wait', (tester) async {
+          final phone = await put(tester);
+          final was = phone.shown;
+          expect(was, hasLength(1));
+          expect(phone.uploads, hasLength(1));
+          await phone.tapSend();
+          await phone.begins(2);
+          expect(phone.messages, isEmpty, reason: 'never without the $one');
+          expect(phone.sendTurns, findsOneWidget);
+          expect(phone.boxText, _words);
+          await phone.accepts();
+          await phone.pastes();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump();
+          expect(phone.sentTexts, [_words]);
+          expect(phone.shown, isEmpty);
+          await phone.close();
+        });
+
+        testWidgets('$what: the $one that does not go in again sends nothing, '
+            'and all stays in the box', (tester) async {
+          final phone = await put(tester);
+          await phone.tapSend();
+          await phone.begins(2);
+          await phone.refuses();
+          await tester.pump(const Duration(seconds: 2));
+          await tester.pump();
+          expect(phone.messages, isEmpty);
+          expect(phone.sendTurns, findsNothing);
+          expect(phone.boxText, _words);
+          expect(phone.shown, [isPicture ? notSent : _fileNotSent]);
+          await phone.close();
+        });
+      }
+
+      testWidgets('$what: one nobody can say of is never put in twice: it '
+          'stays failed for the person to decide', (tester) async {
+        final phone = await open(tester);
+        await phone.putUnknown();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.type(_words);
+        await act(phone);
+        await tester.pump();
+        expect(phone.shown, [unknown]);
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(1);
+        await phone.close();
+      });
+
+      testWidgets('$what: one its message took before is never put in '
+          'twice', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.type(_words);
+        await phone.tapSend();
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.sentTexts, [_words]);
+        await act(phone);
+        await tester.pump();
+        expect(phone.shown, isEmpty);
+        await phone.type('And the footer');
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(1);
+        expect(phone.sentTexts, [_words, 'And the footer']);
+        await phone.close();
+      });
+
+      testWidgets(
+        '$what: one somebody else\'s line may have taken from the old '
+        'prompt is never put in twice',
+        (tester) async {
+          final phone = await open(tester);
+          await phone.putThere();
+          await tester.pump(const Duration(seconds: 1));
+          await phone.type(_words);
+          await act(phone);
+          await phone.hears('turn_started', {'userMessage': '[Image #1] look'});
+          await tester.pump();
+          expect(phone.shown, [unknown]);
+          await phone.tapSend();
+          await phone.beginsNoMoreThan(1);
+          await phone.close();
+        },
+      );
     }
 
     testWidgets('the cross of one that failed before does not take it back: '

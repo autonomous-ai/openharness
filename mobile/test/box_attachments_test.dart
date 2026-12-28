@@ -319,8 +319,8 @@ void main() {
   });
 
   group('a new conversation', () {
-    test('has nothing of what was in the prompt, and one first known or not '
-        'known has it still', () {
+    test('has nothing of what was in the prompt, which the box keeps to go in '
+        'again at Send; one first known or not known has it still', () {
       inTime((async, box) {
         box.add('a');
         async.flushMicrotasks();
@@ -330,9 +330,81 @@ void main() {
           ..follow('one')
           ..follow('one')
           ..follow(null);
-        expect(box.states, hasLength(1));
+        expect(box.states, {'a': AttachedState.there});
         box.box.follow('two');
-        expect(box.states, isEmpty);
+        expect(box.states, {'a': AttachedState.kept});
+        expect(box.box.inPrompt, isEmpty);
+        expect(box.box.kept, [box.item('a')]);
+      });
+    });
+
+    test('nor has a new engine: what its prompt had is kept the same way, and '
+        'one the person took off is gone', () {
+      inTime((async, box) {
+        ['a', 'b'].forEach(box.add);
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.end(async, 'b', UploadEnd.unknown);
+        async.elapse(const Duration(seconds: 1));
+        box.box
+          ..remove(box.item('b'))
+          ..promptGone();
+        expect(box.states, {'a': AttachedState.kept});
+        expect(box.box.inPrompt, isEmpty);
+      });
+    });
+
+    test('what it keeps holds no Send, and goes in again one at a time, a '
+        'second apart, when Send asks for it', () {
+      inTime((async, box) {
+        ['a', 'b'].forEach(box.add);
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.end(async, 'b', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.box.promptGone();
+        expect(box.box.busy, isFalse);
+        expect(box.begun, ['a', 'b']);
+
+        for (final item in box.box.kept) {
+          box.box.again(item, box.paste(item.name));
+        }
+        bool? goes;
+        box.box.there(#one).then((there) => goes = there);
+        async.flushMicrotasks();
+        expect(box.begun, ['a', 'b', 'a']);
+        expect(box.states, {
+          'a': AttachedState.onItsWay,
+          'b': AttachedState.onItsWay,
+        });
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        expect(box.begun, ['a', 'b', 'a', 'b']);
+        expect(goes, isNull);
+        box.end(async, 'b', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        expect(goes, isTrue);
+        expect(box.box.inPrompt, box.box.items);
+      });
+    });
+
+    test('one kept that does not go in again takes the Send back, and stays '
+        'in the box to be tried again', () {
+      inTime((async, box) {
+        box.add('a');
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.pasted);
+        async.elapse(const Duration(seconds: 1));
+        box.box.promptGone();
+        box.box.again(box.item('a'), box.paste('a'));
+        bool? goes;
+        box.box.there(#one).then((there) => goes = there);
+        async.flushMicrotasks();
+        box.end(async, 'a', UploadEnd.notSent);
+        expect(goes, isFalse);
+        expect(box.states, {'a': AttachedState.notSent});
       });
     });
 
@@ -348,6 +420,9 @@ void main() {
         box.end(async, 'not sent', UploadEnd.notSent);
         box.box.follow('two');
         expect(box.states, {
+          'there': AttachedState.kept,
+          // Never twice: it may have gone with the old prompt, and only the person can say.
+          'unknown': AttachedState.unknown,
           'not sent': AttachedState.notSent,
           'going': AttachedState.onItsWay,
           'next': AttachedState.onItsWay,
@@ -358,6 +433,35 @@ void main() {
         expect(box.states['going'], AttachedState.there);
       });
     });
+
+    for (final (line, takes) in [
+      ('[Image #1] look', true),
+      ('/home/x/drops/0a1b2c3d-my_notes.md read it', true),
+      ('look at the image', false),
+    ]) {
+      test(
+        '$line, somebody else\'s, heard after: ${takes ? 'what it kept may '
+                  'have gone with the old prompt, and is not sure to go again' : 'keeps them'}',
+        () {
+          inTime((async, box) {
+            box.add('a');
+            async.flushMicrotasks();
+            box.end(async, 'a', UploadEnd.pasted);
+            async.elapse(const Duration(seconds: 1));
+            box.add('my/notes.md', what: Attached.file);
+            async.flushMicrotasks();
+            box.end(async, 'my/notes.md', UploadEnd.pasted);
+            async.elapse(const Duration(seconds: 1));
+            box.box
+              ..promptGone()
+              ..takenBy(line);
+            final was = takes ? AttachedState.unknown : AttachedState.kept;
+            expect(box.states, {'a': was, 'my/notes.md': was});
+            expect(box.box.kept, takes ? isEmpty : hasLength(2));
+          });
+        },
+      );
+    }
 
     test('takes no Send back that waits for what stays', () {
       inTime((async, box) {
