@@ -42,6 +42,8 @@ export class FakeTurn {
   refused = 0
   /** Allocations made, over the server's life. */
   allocated = 0
+  /** How long the peers' data is on its way through the server: none, unless a test says so. */
+  delayMs = 0
   /** Bytes of the peers' data handed from one allocation to another. */
   relayedBytes = 0
 
@@ -116,7 +118,9 @@ export class FakeTurn {
       const header = Buffer.alloc(4)
       header.writeUInt16BE(channel, 0)
       header.writeUInt16BE(data.length, 2)
-      this.send(Buffer.concat([header, data]), to.client)
+      const bytes = Buffer.concat([header, data])
+      if (this.delayMs > 0) setTimeout(() => this.send(bytes, to.client), this.delayMs)
+      else this.send(bytes, to.client)
       return
     }
     const indication = new Message(methods.DATA, classes.INDICATION)
