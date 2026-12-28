@@ -31,6 +31,8 @@ RECEIPT_STEP = "Require local validation receipts"
 # The Codex hook trust job names this step with the CLI ref it built; a step's name, unlike a job's, can carry a step output.
 CLI_STEP = "Build the CLI at "
 TRUST_JOB = "Codex hook trust"
+# A checkout's second try, after the first failed or was ended by its limit (#6389); it is skipped in every other job.
+CHECKOUT_AGAIN = "Check out again"
 
 
 class Reads:
@@ -203,7 +205,7 @@ def measure(reads, workflow, limit_of, now):
     sampled = sorted(now_pass, key=lambda r: r["created_at"], reverse=True)[:JOB_RUNS[workflow]]
     red = sorted([r for r in runs if r["conclusion"] in {"failure", "timed_out"}],
                  key=lambda r: r["created_at"], reverse=True)[:RED_RUNS]
-    spreads, waits, near, cut, unknown, groups, large = {}, [], {}, {}, set(), {}, 0
+    spreads, waits, near, cut, unknown, groups, large, again = {}, [], {}, {}, set(), {}, 0, 0
     for run, is_red in [(r, False) for r in sampled] + [(r, True) for r in red]:
         jobs = jobs_of(reads, run["id"])
         if jobs is None:
@@ -216,6 +218,8 @@ def measure(reads, workflow, limit_of, now):
         for job in jobs:
             if job["conclusion"] == "skipped" or not job.get("started_at") or not job.get("completed_at"):
                 continue
+            again += sum(step["name"] == CHECKOUT_AGAIN and step.get("conclusion") not in {None, "skipped"}
+                         for step in job.get("steps", []))
             used = minutes(job["started_at"], job["completed_at"])
             waits.append(minutes(job["created_at"], job["started_at"]))
             base = job["name"] if job["name"] in limit_of else job["name"].split(" (")[0]
@@ -255,6 +259,7 @@ def measure(reads, workflow, limit_of, now):
                                     this=f"{p90(waits):.1f} min", before="", limit=f"{WAIT_P90_MIN} min"))
     if large:
         out["notes"].append(f"{name}: {large} run{'s' if large > 1 else ''} of over 200 jobs not read")
+    out["checkouts_again"] = dict(count=again, runs=len(sampled) + len(red) - large)
     out.update(red_read=len(red), red_runs=sum(r["conclusion"] in {"failure", "timed_out"} for r in runs),
                red_groups=groups, unknown_limits=len(unknown))
     return out
@@ -302,6 +307,8 @@ def text_of(now, measured, trust, nightly, findings):
         groups = " · ".join(f"{k} {m['red_groups'].get(k, 0)}" for k in ("draft", "receipt only", "real failure"))
         lines.append(f"{m['workflow']}: {m['runs']} runs{' (newest ' + str(m['read']) + ' read)' if m['capped'] else ''}, "
                      f"{m['red_runs']} red" + (f" ({m['red_read']} read: {groups})" if m["workflow"] == "CI" else "") + ".")
+        lines.append(f"{m['workflow']}: {m['checkouts_again']['count']} checkouts tried again in the "
+                     f"{m['checkouts_again']['runs']} runs read.")
         lines += [note + "." for note in m["notes"]]
     lines.append("Codex hook trust: " + (f"{plain(trust['conclusion'])}, {ago(trust['days'])}, CLI "
                  f"{plain(trust['cli']) if trust['cli'] else 'not recorded'}." if trust else "no scheduled run yet."))
