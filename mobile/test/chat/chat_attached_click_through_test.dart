@@ -37,7 +37,24 @@ import 'chat_fixture.dart'
 
 const _words = 'Fix the button';
 const _refused = 'Claude Code is asking for permission. Answer it first.';
-const _answerFirst = 'The agent is asking you something. Answer it first.';
+const _answerFirst = "Answer the agent's question first.";
+
+/// [phone]'s agent `a` asks; the returned call answers it.
+VoidCallback _asks(AttachPhone phone) {
+  final blocked = phone.app.stateOf('m')!.blockedAgents;
+  blocked['a'] = PendingQuestion(
+    machineId: 'm',
+    agentId: 'a',
+    requestId: 'q',
+    answerKey: 'q',
+    prompt: 'Proceed?',
+    options: const [],
+    multi: false,
+    since: DateTime.now(),
+  );
+  return () => blocked.remove('a');
+}
+
 const _fileNotSent = 'a.md. Not sent, try again';
 
 typedef _Step = Future<void> Function(AttachPhone phone);
@@ -1294,17 +1311,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         await phone.type(_words);
         await act(phone);
-        final blocked = phone.app.stateOf('m')!.blockedAgents;
-        blocked['a'] = PendingQuestion(
-          machineId: 'm',
-          agentId: 'a',
-          requestId: 'q',
-          answerKey: 'q',
-          prompt: 'Proceed?',
-          options: const [],
-          multi: false,
-          since: DateTime.now(),
-        );
+        final answered = _asks(phone);
         await phone.tapSend();
         await phone.beginsNoMoreThan(1);
         expect(phone.messages, isEmpty);
@@ -1312,7 +1319,7 @@ void main() {
         expect(phone.shown, [there]);
         expect(find.text(_answerFirst), findsOneWidget);
 
-        blocked.remove('a');
+        answered();
         // The person swipes the words away from over the Send.
         ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
             .hideCurrentSnackBar();
@@ -1378,6 +1385,58 @@ void main() {
         },
       );
     }
+
+    // A picture never goes in while the agent is asking (#6162): it is kept, and goes at the next Send.
+    for (final isPicture in [true, false]) {
+      final one = isPicture ? 'picture' : 'file';
+      testWidgets('a $one picked while the agent asks is kept in the box, and '
+          'goes in at the next Send once it is answered', (tester) async {
+        final phone = await open(tester);
+        final answered = _asks(phone);
+        await (isPicture ? phone.pickPicture() : phone.pickFile('a.md'));
+        await phone.beginsNoMoreThan(0);
+        expect(phone.shown, hasLength(1));
+        expect(phone.remove, findsOneWidget);
+        await phone.type(_words);
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(0);
+        expect(phone.messages, isEmpty);
+        answered();
+        ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
+            .hideCurrentSnackBar();
+        await frames(tester);
+        await phone.tapSend();
+        await phone.begins(1);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.sentTexts, [_words]);
+        await phone.close();
+      });
+    }
+
+    testWidgets('a second try while the agent asks keeps it in the box, and it '
+        'goes in at the next Send', (tester) async {
+      final phone = await open(tester);
+      await phone.putNotSent();
+      await tester.pump(const Duration(seconds: 1));
+      final answered = _asks(phone);
+      await tester.tap(phone.tryAgain);
+      await tester.pump();
+      await phone.beginsNoMoreThan(1);
+      expect(phone.shown, [there]);
+      answered();
+      await phone.type(_words);
+      await phone.tapSend();
+      await phone.begins(2);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(phone.sentTexts, [_words]);
+      await phone.close();
+    });
 
     testWidgets('the cross of one that failed before does not take it back: '
         'that one was not going with the words', (tester) async {
