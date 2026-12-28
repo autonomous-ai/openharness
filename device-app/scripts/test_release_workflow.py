@@ -122,8 +122,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn("::error::The tauri-cli-windows artifact is not the Tauri CLI that job made\n", done.stdout)
         done, path = take("")
         self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
-        self.assertIn("::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows, "
-                      "then sign-windows\n", done.stdout)
+        self.assertIn("::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows; "
+                      "the jobs after it follow\n", done.stdout)
 
     def test_publish_reads_back_the_sum_sign_windows_wrote(self):
         sums = '{"a file": "its sum"}'
@@ -154,8 +154,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertIn("::error::The Windows artifact's sums are not the ones sign-windows recorded\n", done.stdout)
         done = check("")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("::error::sign-windows handed on no sha256 of its sums: rerun the job sign-windows, then publish\n",
-                      done.stdout)
+        self.assertIn("::error::sign-windows handed on no sha256 of its sums: rerun the job sign-windows; "
+                      "the jobs after it follow\n", done.stdout)
         # macOS alone: there is no Windows part to check.
         self.assertEqual(check("", platforms="macos").returncode, 0)
 

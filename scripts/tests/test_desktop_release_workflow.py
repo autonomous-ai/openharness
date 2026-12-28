@@ -331,7 +331,9 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(passed("false", signed=new, sha256="d" * 64), new)
         # Signing off: nothing was signed, and nothing is kept.
         self.assertEqual(passed("false"), "")
-        self.assertIn("          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}\n", upload)
+        # Whether the line may be empty comes from the job that writes it.
+        self.assertIn("          SIGN_RESULT: ${{ needs.sign-windows.result }}\n", upload)
+        self.assertNotIn("WINDOWS_SIGNING", upload)
         self.assertNotIn("${{", upload.split("        run: ", 1)[1])
 
     def test_upload_windows_takes_the_kept_file_and_the_release_that_built_it(self):
@@ -343,7 +345,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         upload = self.step(job, 'upload-desktop-windows.sh "$VERSION"')
         self.assertLess(self.step(job, "pattern: desktop-windows-*"), kept)
         self.assertLess(kept, upload)
-        self.assertIn("INSTALLER_BUILT: ${{ needs.windows-installer.outputs.built }}\n", steps(job)[upload])
+        for name, output in (("KEPT", "keep"), ("BUILT", "built")):
+            self.assertIn(f"INSTALLER_{name}: ${{{{ needs.windows-installer.outputs.{output} }}}}\n", steps(job)[upload])
         # FILES_SHA256 says every file's hash, the kept one's too.
         self.assertNotIn("INSTALLER_SHA256", job)
 
