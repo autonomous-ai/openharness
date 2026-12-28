@@ -490,6 +490,33 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                 # A signing job that handed on nothing is a missing sum, never the unsigned files'.
                 self.assertEqual(self.recorded(name, text, **{**built, "sign-windows.outputs.signed": ""}), first)
 
+    # promote writes a file's address from its destination; the uploads and publish take it from the same two outputs.
+    def test_publish_takes_the_address_promote_and_the_uploads_write(self):
+        publish = self.job("publish")
+        step = steps(publish)[self.step(publish, "--parts parts")]
+        base, prefix = (f"${{{{ needs.version.outputs.{name} }}}}" for name in ("artifact_base_url", "artifact_prefix"))
+        self.assertIn(f"          ADDRESS: {base}/{prefix}\n", step)
+        self.assertRegex(step, r'publish-desktop-manifest\.py "\$VERSION" \\\n +"[^"\n]+" --parts parts --address "\$ADDRESS" "\$\{args\[@\]\}"\n')
+        self.assertIn(f"          DESTINATION: {prefix}\n", self.job("preflight"))
+        for name in ("build-macos", "upload-linux", "upload-windows"):
+            for line in (f"CDN_ASSET_BASE_URL: {base}\n", f"ARTIFACT_PREFIX: {prefix}\n"):
+                self.assertIn(line, header(self.job(name)), name)
+        version = self.job("version")
+        resolve = steps(version)[self.step(version, "id: resolve")]
+        run = dict(REF_NAME="v1.2.3_desktop", INPUT_VERSION="", GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1", GCS_BUCKET="bucket")
+        for case, inputs, expected in (
+                ("a release", {}, "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("another manifest", dict(INPUT_METADATA_PATH="harness/desktop/.ci/metadata.json"), "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("the promotion check", dict(TEST_REUSE="true"),
+                 "https://storage.googleapis.com/bucket/harness/desktop/.candidate-check/7-1/artifacts")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                done, output = run_step(resolve, folder, **{**run, "INPUT_METADATA_PATH": "", "PREPARE_ONLY": "false",
+                                                            "TEST_REUSE": "false",
+                                                            "GITHUB_STEP_SUMMARY": os.devnull, **inputs})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                said = dict(line.partition("=")[::2] for line in output.splitlines())
+                self.assertEqual(f"{said['artifact_base_url']}/{said['artifact_prefix']}", expected)
+
     def test_a_reused_candidates_sums_come_from_its_receipt(self):
         preflight = self.job("preflight")
         self.assertIn("      recorded: ${{ steps.candidate.outputs.recorded }}", header(preflight))
@@ -645,8 +672,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
     def test_upload_windows_checks_out_every_script_its_upload_runs(self):
         # A file left out of the sparse checkout fails the upload with "can't open file".
         upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
-        ran = {f"desktop/scripts/{name}" for name in re.findall(r'"\$REPO/desktop/scripts/([\w.-]+)"', upload)}
-        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py"})
+        ran = set(re.findall(r'"\$REPO/([\w./-]+)"', upload))
+        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py", "scripts/gcs_put_once.py", "scripts/verify-desktop-release.py"})
         self.assertLessEqual(ran, checkout(self.job("upload-windows")))
 
     def test_build_windows_names_tims_files_and_signing_keeps_them(self):
@@ -676,6 +703,16 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
 
     def test_no_other_job_names_the_signing_key(self):
         self.assertEqual({name for name, job in self.jobs.items() if "TAURI_SIGNING" in job}, {"sign-linux"})
+
+    def test_preflight_outlasts_the_wait_for_a_candidate_and_the_check_of_its_files(self):
+        candidate = (ROOT / "scripts/desktop-release-candidate.py").read_text()
+        wait = int(re.search(r"(?m)^MAX_AGE_SECONDS = (\d+)$", candidate).group(1))
+        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)", self.job("preflight")).group(1))
+        # Nine files, three at a time, 90 s each at most; and the job's own steps before.
+        self.assertGreaterEqual(minutes * 60, wait + 3 * 90 + 120)
+
+    def test_preflight_has_the_key_a_reused_candidates_linux_signatures_are_checked_against(self):
+        self.assertIn("            /device-app/src-tauri/tauri.conf.json\n", self.job("preflight"))
 
     def test_publish_candidate_and_cleanup_wait_for_the_linux_upload(self):
         for name in ("publish", "candidate"):

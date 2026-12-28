@@ -214,7 +214,7 @@ jobs:
   preflight:
     needs: [version, windows-installer]
     runs-on: ubuntu-latest
-    timeout-minutes: 24  # follows an existing candidate for at most its 20-minute budget
+    timeout-minutes: 30  # follows an existing candidate for at most its 20-minute budget, then checks its nine files
     outputs:
       reused: ${{ steps.candidate.outputs.reused }}
       candidate_prefix: ${{ steps.candidate.outputs.candidate_prefix }}
@@ -222,11 +222,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # tauri.conf.json: the key a reused candidate's Linux signatures are checked against, the one the apps pin.
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
             /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
+            /device-app/src-tauri/tauri.conf.json
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/gcs_put_once.py
@@ -893,6 +895,7 @@ jobs:
             /desktop/scripts/check-windows-zip.py
             /desktop/scripts/upload-desktop-windows.sh
             /scripts/gcs_put_once.py
+            /scripts/verify-desktop-release.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -960,8 +963,10 @@ jobs:
 
       # FILES_SHA256: what the job that made each file recorded, which the parts are held to. A reused candidate has no
       # build jobs in this run: its receipt's sums come from preflight.
+      # ADDRESS: where promote and every upload of this run wrote the files.
       - name: Merge every platform's key into the manifest in one write
         env:
+          ADDRESS: ${{ needs.version.outputs.artifact_base_url }}/${{ needs.version.outputs.artifact_prefix }}
           FILES_SHA256: >-
             ${{ needs.preflight.outputs.recorded }}
             ${{ needs.build-macos.outputs.recorded }}
@@ -978,7 +983,7 @@ jobs:
             args+=(--allow-initialize)
           fi
           python3 -I scripts/publish-desktop-manifest.py "$VERSION" \
-            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts "${args[@]}"
+            "gs://${GCS_BUCKET}/${METADATA_PATH}" --parts parts --address "$ADDRESS" "${args[@]}"
           echo "Published to \`${METADATA_PATH}\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Same worker and publication lock: no extra runner startup and no chance
