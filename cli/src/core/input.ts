@@ -174,7 +174,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }
     // The same words, left there by a daemon before this one, get their Enter; seen after that look alone, a draft is not typed behind.
-    const same = left && !typing?.pictures ? await left.enterSame(session, text, {
+    const same = left ? await left.enterSame(session, text, {
       held: async (screen, capture) => (await hold?.(session, screen, capture)) ?? null,
       pressing: (screen, capture) => { promptTyped?.(session, capture, screen) },
       enters: () => !stopped() && (!typing || entersOf({ goes: typing.goes, at })()),
@@ -192,7 +192,11 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (!screen) return terminalActionNotStarted((await hold?.(session, null, capture)) ?? 'screen_unreadable')
     const reason = (await hold?.(session, screen, capture)) ?? screen.messageHold
     if (reason) return terminalActionNotStarted(reason)
-    if (same && screen.pane.draft) return terminalActionNotStarted(same === 'waits' ? LEFT_UNKNOWN : LEFT_IN_BOX)
+    if (same === 'waits') return terminalActionNotStarted(LEFT_UNKNOWN)
+    // Not seen then: a draft, and what the engine's code reads as this message though no prompt row shows one, a box cut above it say.
+    if (same && (screen.pane.draft || /^(?:own|maybe)$/.test((await submission.read(session, capture!, text).catch(() => null))?.box ?? ''))) {
+      return terminalActionNotStarted('screen_unreadable')
+    }
     promptTyped?.(session, capture, screen)
     const policy = submission.policy(session.engine)
     // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
@@ -561,7 +565,6 @@ export function sessionInputDeps(
     left: {
       look: (agentId, enters) => deviceInput().legacyWrite(agentId, () => left.look(agentId, enters)),
       touch: (agentId) => left.touch(agentId),
-      taken: (agentId) => left.taken(agentId),
       has: (agentId) => left.has(agentId),
       keep: (agentId, text, typedInto, entered) => left.keep(agentId, text, typedInto, entered),
       stop: (agentId) => left.stop(agentId),

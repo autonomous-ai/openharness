@@ -10,7 +10,7 @@ import type { AgentEngine } from '../types.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
 import { screenLines } from './composer.js'
 import { claudeCappedRule, hasPlaceholderSgr, inspectPane, pastIdeLabels } from './pane.js'
-import { ANY_PICTURE, composerHolds, composerShown, picturesBehind, splitPictures, visibleTerminal } from './submission.js'
+import { ANY_PICTURE, DRAWN_LABEL, composerHolds, composerShown, picturesBehind, splitPictures, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
  *  whole, and the prompt is compared as typed. */
@@ -242,8 +242,8 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box, pictures: null }
     const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const pictures = boxPictures(engine, box, found)
-    // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint.
-    const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
+    // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint, or whose words are what a box draws for others.
+    const exact = pictures && !DRAWN_LABEL.test(prompt) && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
       && !hinted(capture, found.rows.length) ? { exact: true as const } : {}
     if (box === 'own' && pictures) return { draft: true, composer, nativeDraft: 'pending', box, pictures, ...exact }
     const there = box === 'empty' ? null : holdsPrompt(engine, held, prompt), holds = there === 'held'

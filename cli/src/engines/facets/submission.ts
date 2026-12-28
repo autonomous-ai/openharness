@@ -98,7 +98,8 @@ export interface SubmissionReading {
    *  `unreadable`, no box on screen. */
   box: 'empty' | 'own' | 'maybe' | 'other' | 'unreadable'
   /** The box's rows are the prompt to the letter, every space and line break where it was typed: what a box is cleared on
-   *  (#6252). [box] leaves spaces out, as rows wrap anywhere, so a wrapped prompt is never read so. Absent: not read so. */
+   *  (#6252), and words left there are sent again on (#6394). [box] leaves spaces out, as rows wrap anywhere; a wrap is read so where
+   *  the box's width is known. Never of a prompt that holds a label an engine draws for what it folds. Absent: not read so. */
   exact?: true
   /** The pictures in it. Null with no box, with one that shows only part of what it holds, and for an engine that takes none. */
   pictures?: BoxPictures | null

@@ -7,7 +7,7 @@
  * only key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or sent.
  */
 import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
-import { sid } from '../lib/log.js'
+import { errorKind, sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import { passingHold, type MessageHold } from '../lib/messageHolds.js'
 import type { ScreenReading } from '../engines/facets/screen.js'
@@ -16,7 +16,7 @@ import { BOX_NOT_EMPTY, fingerprint, LEFT_IN_BOX, LEFT_PART, LEFT_UNKNOWN, LEFT_
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import { submitContent } from '../lib/submitTiming.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
-import { terminalActionNotStarted, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 
@@ -73,10 +73,9 @@ const sameProcess = ({ processIdentity: a }: RegisteredSession, { processIdentit
 
 /** The agents whose last Stop is kept: many more than have a message being typed at once. */
 export const MAX_STOPS = 500
-
-/** What a box draws in place of what it holds: a fold's label, a picture's mark, the name of a file open in an editor. In a message
- *  they are letters alone, and in the box nothing says which, so words with one are never told to be the same. */
-const DRAWN_FOR = /\[(?:pasted|image|\.\.\.|⧉)/i
+/** How often, and how many times, the box is looked at to see that [LeftInBox.enterSame]'s Enter took its words. */
+const TAKEN_LOOK_MS = 100
+const TAKEN_LOOKS = 20
 
 export class LeftInBox {
   private readonly left = new Map<string, Left>()
@@ -86,8 +85,8 @@ export class LeftInBox {
   /** The agents into whose box something went since this daemon started ([touch]): an id each, past MAX_STOPS of them only those
    *  still here. */
   private readonly touched = new Set<string>()
-  /** The agents whose row says that an Enter of [enterSame] was pressed, until its turn begins or the next message is typed: the
-   *  mark is for the daemon after this one alone. */
+  /** The agents whose row says that an Enter of [enterSame] was pressed, until the box is seen empty or the next message is typed:
+   *  the mark is for the daemon after this one alone. */
   private readonly sentAgain = new Set<string>()
   private over = false
   constructor(private readonly deps: LeftInBoxDeps) {}
@@ -190,8 +189,8 @@ export class LeftInBox {
     this.taken(agentId)
   }
 
-  /** The words of [enterSame]'s Enter were taken, by their own turn or as a box read empty: the row says nothing more of them. */
-  taken(agentId: string): void { if (this.sentAgain.delete(agentId)) this.deps.mark(agentId, null) }
+  /** The words of [enterSame]'s Enter are in the box no more: the row says nothing more of them. */
+  private taken(agentId: string): void { if (this.sentAgain.delete(agentId)) this.deps.mark(agentId, null) }
 
   /** The daemon stops, and everyone was told what became of their message: nothing more goes in, on any engine (#6058). */
   end(): void { this.over = true }
@@ -207,7 +206,6 @@ export class LeftInBox {
    *  it was taken. Another's says nothing: it may have been queued before. Words put [back] are over with that, unread: an engine
    *  that runs its queue itself has them in a turn, whose own Stop may put them in the box again, the person's by then. */
   async turnStarted(agentId: string, prompt: string): Promise<void> {
-    this.taken(agentId)
     const entry = this.left.get(agentId)
     if (!entry || entry.text === null) return
     const left = fingerprint(entry.text)
@@ -328,28 +326,43 @@ export class LeftInBox {
     const lookedAt = performance.now()
     const shown = await this.deps.terminal.captureSized(agentId)
     const screen = shown && await this.deps.readScreen(session, shown.text)
-    if (!screen || screen.messageHold || !(screen.pane.draft || entry)) return 'unseen'
+    if (!screen || screen.messageHold) return 'unseen'
     const reading = await this.deps.submission.read(session, shown.text, submitContent(text), shown.pane?.cols).catch(() => null)
     if (reading?.box === 'other') return null
     if (reading?.box !== 'own' && reading?.box !== 'maybe') return 'unseen'
-    if (!reading.exact || DRAWN_FOR.test(text)) return 'waits'
+    if (!reading.exact || reading.pictures?.marks.length) return 'waits'
     const why = await held(screen, shown.text)
-    // Refused but for what the box holds, which is this very message.
-    if (why && why !== BOX_NOT_EMPTY && why !== 'team_waiting_draft') return { result: terminalActionNotStarted(why) }
+    // Refused but for what the box holds, which is this very message; where that hides the wait for a limit's reset, for that.
+    if (why && (screen.limitWait || (why !== BOX_NOT_EMPTY && why !== 'team_waiting_draft'))) return { result: terminalActionNotStarted(why) }
     if (!sure()) return 'unseen'
     this.sentAgain.add(agentId)
     this.deps.mark(agentId, { process, at: Date.now(), entered: true })
     pressing(screen, shown.text)
     const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => sure() && performance.now() - lookedAt < LOOK_FRESH_MS && enters())
-    if (result.dispatch === 'not_started') {
+    if (result.dispatch === 'not_started' || result.dispatch === 'rejected') {
       if (this.sentAgain.delete(agentId)) entry ? this.mark(agentId, entry) : this.deps.mark(agentId, null)
-      return { result: terminalActionNotStarted(LEFT_IN_BOX) }
+      // Asked again in a moment, as a paste refused its lease is, and for no longer.
+      return { result: result.dispatch === 'rejected' ? result : terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }
     }
     this.touch(agentId)
     // From here on it is a message this daemon sent, as one it typed.
     if (this.left.get(agentId) === entry) this.left.delete(agentId)
     console.log(`[inject] ${sid(agentId)} left in box · sent again`)
+    void this.seeTaken(session)
     return { result, idle: screen.pane.idle }
+  }
+
+  /** Looks until [enterSame]'s words have left the box, beside the message's own way on, which waits for none of it. Never seen,
+   *  their mark stays until the next message is typed. */
+  private async seeTaken(session: RegisteredSession): Promise<void> {
+    const { agentId } = session
+    try {
+      for (let look = 0; look < TAKEN_LOOKS && this.sentAgain.has(agentId) && !this.over; look++) {
+        const { hold, read } = await this.box(session)
+        if (!hold && (await read(''))?.box === 'empty') return this.taken(agentId)
+        await new Promise((settle) => setTimeout(settle, TAKEN_LOOK_MS))
+      }
+    } catch (error) { console.warn(`[inject] ${sid(agentId)} left in box · not looked at again · ${errorKind(error)}`) }
   }
 
   /** One capture of [now]'s pane: what holds its box from being read, and the box as its engine's code reads it against a text. */

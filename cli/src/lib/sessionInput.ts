@@ -163,8 +163,8 @@ export const BOX_NOT_EMPTY = 'box_not_empty'
  * until they are sent or gone. [LEFT_UNSURE]: they cannot be proved Harness's own, or the person stopped the agent since, so
  * only the person can send or clear them. [LEFT_UNREAD]: the box cannot be read now; after PANE_WAIT_MAX_MS of that the
  * message is refused instead ([LEFT_UNREADABLE]), since nothing may ever come to say the words are gone. [LEFT_PART]: part of a
- * message with pictures (#6162), never sent. [LEFT_UNKNOWN]: words a daemon before this one left there, whose text nobody has.
- * Neither is sent by Harness, and the message behind them is never told to press Enter on them.
+ * message with pictures (#6162), never sent. [LEFT_UNKNOWN]: words a daemon before this one left there, whose text nobody has;
+ * sent by Harness only as the message that waits, where the box shows it whole. Neither is sent for another, and the message behind them is never told to press Enter on them.
  */
 export const LEFT_IN_BOX = 'left_in_box'
 export const LEFT_UNSURE = 'left_in_box_unsure'
@@ -627,8 +627,6 @@ export interface SessionInputDeps {
     look: (agentId: string, enters?: () => boolean) => Promise<LeftEnd>
     /** Something of the computer's goes into the box (core/leftInBox.ts `touch`). */
     touch: (agentId: string) => void
-    /** The turn of the message sent last began (core/leftInBox.ts `taken`). */
-    taken: (agentId: string) => void
     has: (agentId: string) => boolean
     keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null, entered?: boolean) => void
     stop: (agentId: string) => void
@@ -1877,11 +1875,7 @@ export class SessionInputController {
         receipt?.('prompt_mismatch')
       }
       const began = (typed: string | null): void => {
-        if (typed === expected || picturesTurn(userMessage, content, pictures)) {
-          if (session) this.deps.left?.taken(session.agentId)
-          receipt?.('started')
-          return
-        }
+        if (typed === expected || picturesTurn(userMessage, content, pictures)) { receipt?.('started'); return }
         console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
         // Typed alone, or into the turn of the one ahead of it, or its box already held a picture or a draft, sent with it.
         if (alone || (typed !== null && ahead.includes(typed)) || sentBehind(userMessage, content, pictures)) behind(true)

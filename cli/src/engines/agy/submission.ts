@@ -2,6 +2,7 @@ import { cellAdvance } from '../../lib/cellAdvance.js'
 import { submitContent } from '../../lib/submitTiming.js'
 import type { EngineSubmission, SubmissionReading } from '../facets/submission.js'
 import { screenLines } from '../kit/composer.js'
+import { DRAWN_LABEL } from '../kit/submission.js'
 import { AGY_SUBMISSION } from './contract.js'
 import { agyBox, typedRows, type AgyBox, type AgyQueued, type AgyTall } from './pane.js'
 
@@ -107,10 +108,10 @@ function boxHolds({ text, tall }: AgyBox, message: string): SubmissionReading['b
 }
 
 /** Whether [rows], those of agy's box, are [message] to the letter, each line of it wrapped as agy wraps one in a pane of
- *  [columns]; not known, on one row each. */
+ *  [columns]; not known, on one row each. Never of words that are what a box draws for others, a picture's mark too. */
 function exactly(rows: string[] | null, message: string, columns = Infinity): boolean {
   const ours = message.split('\n').map((line) => wrapped(line, columns - 3))
-  return !!rows && !ours.includes(null) && ours.flat().map((row) => row!.trimEnd()).join('\n') === rows.join('\n')
+  return !!rows && !DRAWN_LABEL.test(message) && !/\[image/i.test(message) && !ours.includes(null) && ours.flat().map((row) => row!.trimEnd()).join('\n') === rows.join('\n')
 }
 
 const NATIVE_DRAFT = { own: 'pending', maybe: 'unreadable', empty: 'clear', other: 'clear', unreadable: 'unreadable' } as const
