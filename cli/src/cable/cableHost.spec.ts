@@ -4812,7 +4812,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     describe('bringAgent', () => {
       /** Every door a tap, a pick, a rest, a turn or a voice tells. */
       const DOORS = ['tapped', 'tappedUnlisted', 'openEnded', 'opened', 'focused', 'swiped', 'turned', 'appPicked', 'appBrought',
-        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded'] as const
+        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded', 'voiceOpen'] as const
       /** The host with its source's agents o1 and o2, whose open reads till `read`, then acts if it is still the latest. */
       function bringing(source: Partial<HostSource> = {}) {
         const opened: string[] = []

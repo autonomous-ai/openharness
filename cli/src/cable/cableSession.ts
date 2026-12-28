@@ -37,6 +37,7 @@ import { PortAccessError } from './portAccess.js'
 import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrary.js'
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
+import { VOICE_MAX_MS } from '../lib/voiceOpen.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt, picksPastLimitMenu } from './limitMenu.js'
 import { NeedsDial, needsFrames, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
@@ -246,11 +247,10 @@ const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
  *  leaves about 300 ms of the 1.5 s a service has to stop. */
 const LAST_WRITE_MS = 100
 
-/** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
- *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
- *  bounds a stuck dial. */
-const VOICE_MAX_MS = (10 * 60 + 15) * 1_000
-/** The same turn in audio: 16 kHz mono 16-bit ≈ 32 KB/s. */
+/** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
+const DRAFT_WAIT_MS = 10 * 60_000
+
+/** The longest voice turn (VOICE_MAX_MS) in audio: 16 kHz mono 16-bit ≈ 32 KB/s. */
 const VOICE_MAX_BYTES = VOICE_MAX_MS * 32
 
 /** What a `swarms` item's `members` says about one member id (see CableSession.memberMeta). */
@@ -650,6 +650,10 @@ export interface CableHost {
    *  sent, failed by code, cancelled, or other (a draft, a form field, a search). A reviewed draft's send is told too,
    *  apart from its recording's `other`. */
   voiceEnded?(end: VoiceEnd): void
+  /** This dial's voice message may be open for [forMs] more, 0 once it is not: from its begin until its words reached
+   *  their agent, or it ended without them, and while a draft of it waits. An update waits for it (lib/voiceOpen.ts).
+   *  `dial` is the session that says so, which is how a host tells two dials apart. */
+  voiceOpen?(dial: object, forMs: number): void
   /** The person's words from the dial reached that agent, by a send that answered ok or by the window's route: they are
    *  the person's prompt to it, which closes its other notice card. Never for a question's answer, a form, a search or a
    *  draft's edit. Told after the words' voiceEnded and before the dial is told of them: one that says `needs` is sent its
@@ -1386,6 +1390,22 @@ export class CableSession {
     else if (turn && !this.holdsStep2(now)) this.splitAt = null
     if (turn) this.voiceOpenedAt = now
     this.voiceTurn = turn
+    this.sayVoiceOpen()
+  }
+  /** The recordings whose voice.end is being answered, and until when the dial waits for the last of them. */
+  private voiceAnswers = 0
+  private voiceAnswerBy = 0
+  /** Until when the voice was last told to be open, 0 for not, by performance.now(). */
+  private voiceOpenUntil = 0
+  /** Tells the host when that changed (CableHost.voiceOpen). */
+  private sayVoiceOpen(): void {
+    const draftAt = this.voiceDraft.waitingSince()
+    const until = Math.max(this.voice ? this.voiceOpenedAt + VOICE_MAX_MS : 0, this.voiceAnswers > 0 ? this.voiceAnswerBy : 0,
+      draftAt === undefined ? 0 : draftAt + DRAFT_WAIT_MS)
+    if (until === this.voiceOpenUntil) return
+    this.voiceOpenUntil = until
+    try { this.host.voiceOpen?.(this, Math.max(0, until - performance.now())) }
+    catch (error) { this.log(`cable: voice open not told · ${errorKind(error)}`) }
   }
   private voiceTurn: VoiceTurn | null = null
   /** When the dial's voice last opened and last closed, by performance.now(). Never, at first. */
@@ -1400,7 +1420,7 @@ export class CableSession {
     // The single ring, like the voice turn's candidates: a carry must not hang on the app in front.
     name: async id => (await this.host.listAgents()).find(a => a.id === id)?.name ?? 'Harness',
   })
-  private readonly voiceDraft = new VoiceDraft()
+  private readonly voiceDraft = new VoiceDraft(() => this.sayVoiceOpen())
   private voiceDraftCreation?: { uploadId: string; id: string }
   private readonly questionInbox = new QuestionInbox()
   private voiceGeneration = 0
@@ -3464,6 +3484,8 @@ export class CableSession {
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
     }
+    this.voiceAnswers++
+    this.voiceAnswerBy = performance.now() + VOICE_WAIT_MS
     try {
       await this.answerVoice(segments, review, end)
     } catch (error) {
@@ -3471,6 +3493,8 @@ export class CableSession {
       end({ outcome: 'failed', code: 'unlisted', agentId: turn?.agentId })
       throw error
     } finally {
+      this.voiceAnswers--
+      this.sayVoiceOpen()
       // Every way out that did not use the transcript stops the uploads; once finish() has settled this does nothing.
       segments?.abort()
       if (this.voiceSegments === segments) this.voiceSegments = undefined

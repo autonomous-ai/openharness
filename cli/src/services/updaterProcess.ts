@@ -13,6 +13,8 @@
  * Once it has staged a build it exits with `SERVICE_EXIT_RESTART`, and the master starts it again at once:
  * a staging is the updater's last act on the bundle it runs, and the next check is the new build's.
  *
+ * A build waits, checked and not staged, while a person speaks to a dial (lib/voiceOpen.ts, #6367), 30 minutes at most.
+ *
  * On Windows it checks the terminal host's payload too (lib/windows/ptyUpdate.ts), under a master that judges one
  * (`HARNESSD_JUDGES_PTY`). A host alone is staged and told as `ptyVersion`; a host and a build found at one check go
  * in one lock hold and one message, the host first. Either staging ends this process the same way, and the next run
@@ -34,7 +36,8 @@ import { installedPtyProtocol, startPtyUpdater, sweepPtyLeftovers, takeBackPty, 
 import { startTuiUpdater } from '../tui/update.js'
 import { VERSION } from '../version.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
-import { dirname } from 'node:path'
+import { VOICE_OPEN_FILE, VoiceWait, voiceMessageOpen } from '../lib/voiceOpen.js'
+import { dirname, join } from 'node:path'
 import type { ServiceProcess } from './process.js'
 
 export interface UpdaterServiceDeps {
@@ -57,6 +60,8 @@ export interface UpdaterServiceDeps {
   /** Windows: the protocol of the installed host, which a CLI build must not need more than (lib/selfUpdate.ts
    *  `installedPtyProtocol`). Left out elsewhere. */
   installedPtyProtocol?: () => number | null
+  /** Whether a dial's voice message is open: what the devices' process said last (lib/voiceOpen.ts) when left out. */
+  voiceOpen?: () => boolean
 }
 
 /** [cliDir]: the CLI folder the retirement looks at, this user's own unless a test names one of its own. */
@@ -105,7 +110,11 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
       deps.exit(SERVICE_EXIT_RESTART)
     })
   })
-  const pty = startPty(deps, harnessd, installed, limits, withLock, handOver)
+  // Either restart would cut a message being spoken to a dial: a build and a host wait for it, in one wait (#6367).
+  const voice = new VoiceWait({ open: deps.voiceOpen ?? (() => voiceMessageOpen(join(env.ADAPTER_DATA_DIR, VOICE_OPEN_FILE))),
+    clock: Date.now, log: deps.log })
+  const holdStage = (what: string): boolean => voice.holds(what)
+  const pty = startPty(deps, harnessd, installed, limits, withLock, handOver, holdStage)
   // Windows: what installs leave in bin\ and runtime\pty\ is swept at every start, under the lock; the poller does
   // that itself before its first check, and without one (a master from before, an unusable manifest URL) it is done
   // here. A bin file missing whose aside file holds its bytes is put back first, and while one is not, nothing goes.
@@ -141,6 +150,7 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
         } else if (taken !== null) await handOver({ ptyVersion: taken.version })
       }
     }),
+    holdStage,
     // A paired host (one of a protocol above this build's) goes in only for the build that needs it: the poller is told
     // which protocol that is, and the CLI's protocol rule hears what is ready to go in first.
     ...(pty ? {
@@ -186,6 +196,7 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
 function startPty(
   deps: UpdaterServiceDeps, harnessd: NodeJS.ProcessEnv, installed: string, limits: typeof DOWNLOAD_LIMITS,
   withLock: <T>(fn: () => Promise<T>) => Promise<T>, handOver: (staged: StagedUpdate) => Promise<void>,
+  holdStage: (what: string) => boolean,
 ): ReturnType<typeof startPtyUpdater> | null {
   if (!deps.startPty || deps.ptyRootDir === undefined) return null
   // Under a master from before, a host staged would be told to no one who rolls it back: it waits for the master to
@@ -207,6 +218,7 @@ function startPty(
     installedCli: () => deps.installedVersion?.() ?? installed,
     withLock,
     onStaged: (ptyVersion) => handOver({ ptyVersion }),
+    holdStage,
     deps: { prepare: (entry, runtimeDir, verified) => preparePtyPayload(entry, runtimeDir, { download: (ref) => downloadVerified(ref, limits) }, verified) },
   })
 }

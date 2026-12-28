@@ -197,6 +197,8 @@ export interface CableHostWiring {
   /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). A
    *  reviewed draft's send is told too, apart from its recording's `other`. */
   voiceEnded?: (end: VoiceEnd) => void
+  /** A dial's voice message may be open for that long, 0 once it is not: an update waits for it (lib/voiceOpen.ts). */
+  voiceOpen?: (dial: object, forMs: number) => void
   /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
   spoke?: (agentId: string) => void
   /** Words go to that session, by its id in the observed source, from another source (ObservedSource.wordsOut). Absent, they
@@ -1065,6 +1067,10 @@ export class DaemonCableHost implements CableHost {
 
   voiceEnded(end: VoiceEnd): void {
     this.wiring.voiceEnded?.(end)
+  }
+
+  voiceOpen(dial: object, forMs: number): void {
+    this.wiring.voiceOpen?.(dial, forMs)
   }
 
   spoke(agentId: string): void {
