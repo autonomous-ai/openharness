@@ -41,6 +41,9 @@ permissions:
 env:
   CLI_NODE_VERSION: 24.22.3
   CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  # A git fetch that stands still for a minute fails instead of holding the job; checkout then tries again.
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
 
 # Supersede individual PR jobs, not the whole workflow: an always-running final
 # gate on an obsolete revision must not hold the next revision's scheduling lock.
