@@ -660,7 +660,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     environment: release
-    # The upload takes only the files the signing job recorded: `<name>=<sha256>` of each, on one line.
+    # The upload takes only the files the signing job recorded: `<name>=<sha256>` of each, on one line. A dot follows
+    # each character of a sum: GitHub may drop an output that contains a masked value.
     outputs:
       signed: ${{ steps.write.outputs.signed }}
     env:
@@ -764,7 +765,7 @@ jobs:
           $files = @('desktop-windows-x64/Tim-windows-x64.zip', 'desktop-windows-arm64/Tim-windows-arm64.zip')
           if ($env:INSTALLER_KEPT -ne 'true') { $files += 'desktop-windows-x64/Tim-install.exe' }
           $signed = foreach ($file in $files) {
-            $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sha = (Get-FileHash -LiteralPath "windows-release/$file" -Algorithm SHA256).Hash.ToLowerInvariant() -replace '.', '$0.'
             "$(Split-Path -Leaf $file)=$sha"
           }
           Write-Output $signed

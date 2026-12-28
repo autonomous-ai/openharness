@@ -9,7 +9,8 @@
 # prefix, or the disposable promotion check's), SCRATCH_PREFIX (harness/desktop/.ci/<run>-<attempt>),
 # CDN_ASSET_BASE_URL and GCS_BUCKET. WINDOWS_SIGNING, the repository variable, and FILES_SHA256: the upload takes only
 # the files the signing job recorded, `<name>=<sha-256>` for the three in the order above with one space between, a
-# kept Tim-install.exe's from the windows-installer job (#6363). It may be empty only while signing is not `required`.
+# kept Tim-install.exe's from the windows-installer job (#6363). A dot follows each character of a sum: GitHub may drop
+# an output that contains a masked value. The line may be empty only while signing is not `required`.
 # INSTALLER_BUILT, when Tim-install.exe is the last release's (#6348): the release that built it.
 set -euo pipefail
 set +x
@@ -40,13 +41,22 @@ if [[ ! "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/[1-9][0-9]*-[1-9][0-9]*$ ]]; 
   echo "error: SCRATCH_PREFIX '$SCRATCH_PREFIX' is not harness/desktop/.ci/<run>-<attempt>; nothing was uploaded." >&2
   exit 2
 fi
-RECORDED='^Tim-windows-x64\.zip=[0-9a-f]{64} Tim-windows-arm64\.zip=[0-9a-f]{64} Tim-install\.exe=[0-9a-f]{64}$'
-if [ "${WINDOWS_SIGNING:-}" = required ] || [ -n "$FILES_SHA256" ]; then
-  if [[ ! "$FILES_SHA256" =~ $RECORDED ]]; then
-    echo "error: FILES_SHA256 '$FILES_SHA256' does not name Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe" \
-      "in this order, once each, as <name>=<64 lower-case hex>; nothing was uploaded." >&2
-    exit 2
-  fi
+# The signing job cannot run again: it signed its own input, and cleanup has taken the other platforms' parts away.
+if [ "${WINDOWS_SIGNING:-}" = required ]; then
+  for name in Tim-windows-x64.zip Tim-windows-arm64.zip Tim-install.exe; do
+    if [[ " $FILES_SHA256" != *" $name="* ]]; then
+      echo "error: sign-windows handed on no sha256 of $name: release again as the next version;" \
+        "nothing was uploaded." >&2
+      exit 2
+    fi
+  done
+fi
+SUM='([0-9a-f]\.){64}'
+if [ -n "$FILES_SHA256" ] &&
+  [[ ! "$FILES_SHA256" =~ ^Tim-windows-x64\.zip=$SUM\ Tim-windows-arm64\.zip=$SUM\ Tim-install\.exe=$SUM$ ]]; then
+  echo "error: FILES_SHA256 '$FILES_SHA256' does not name Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe" \
+    "in this order, once each, as <name>=<64 lower-case hex, a dot after each>; nothing was uploaded." >&2
+  exit 2
 fi
 if [ -n "$INSTALLER_BUILT" ] && { [[ ! "$INSTALLER_BUILT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ -z "$FILES_SHA256" ]; }; then
   echo "error: a kept Tim-install.exe needs INSTALLER_BUILT (X.Y.Z) and its sha256 in FILES_SHA256; nothing was uploaded." >&2
@@ -86,7 +96,7 @@ import sys
 
 work, version, base, built, recorded, *paths = sys.argv[1:]
 files = {pathlib.Path(path).name: pathlib.Path(path) for path in paths}
-recorded = dict(item.split("=") for item in recorded.split())
+recorded = {name: dotted.replace(".", "") for name, dotted in (item.split("=") for item in recorded.split())}
 
 
 def entry(name):
