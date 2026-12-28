@@ -433,7 +433,7 @@ describe('revoked computers', () => {
 const redisUrl = process.env.REDIS_TEST_URL
 describe.skipIf(!redisUrl)('keys over a real Redis', () => {
   const run = randomUUID()
-  const [d1, d2] = [`${run}-d1`, `${run}-d2`]
+  const [d1, d2] = [`${run}-d1`, `${run}-d2`], m1 = `${run}-m1`
   const commands = ['get', 'set', 'mget', 'eval', 'exists', 'del'] as const
   let redis: Redis
   beforeAll(async () => {
@@ -465,6 +465,41 @@ describe.skipIf(!redisUrl)('keys over a real Redis', () => {
     expect(await redis.get(`device:${d1}:conn`)).toBe('t1')
     expect(await bus.readDeviceDials([d1, d2])).toEqual(new Map([[d1, 2]]))
     expect(pub.mget).toHaveBeenCalledOnce()
+  })
+
+  // A computer's connections `old` and `new`, on two processes of this release.
+  const presence = (id: string) => redis.get(`machine:${id}:mgr`)
+  it('keeps a computer online when an older connection on another process closes late', async () => {
+    await bus.setAgentPresence(m1, 'remote:old')
+    await bus.setAgentPresence(m1, 'remote:new')
+    await bus.refreshAgentPresence(m1, 'remote:old') // half open: its timer still runs
+    expect(await presence(m1)).toBe('remote:new')
+    expect(await bus.releaseAgentPresence(m1, 'remote:old')).toBe(false)
+    expect(await presence(m1)).toBe('remote:new')
+    expect(await bus.releaseAgentPresence(m1, 'remote:new')).toBe(true)
+    expect(await presence(m1)).toBeNull()
+  })
+
+  it('comes back at a refresh when the entry has gone, and says it was the last when nobody holds it', async () => {
+    await bus.refreshAgentPresence(m1, 'remote:new')
+    expect(await presence(m1)).toBe('remote:new')
+    expect(await redis.pttl(`machine:${m1}:mgr`)).toBeGreaterThan(29_000)
+    await redis.del(`machine:${m1}:mgr`)
+    expect(await bus.releaseAgentPresence(m1, 'remote:new')).toBe(true)
+  })
+
+  // The release before writes a plain `remote`, on every connect and tick, and deletes whatever is there at a close.
+  it('next to a process of the release before: its entry is taken over, and what it deletes comes back at the next refresh', async () => {
+    await bus.setAgentPresence(m1, 'remote:new')
+    await bus.setAgentPresence(m1, 'remote') // the other release's tick
+    await bus.refreshAgentPresence(m1, 'remote:new')
+    expect(await presence(m1)).toBe('remote:new')
+    await bus.clearAgentPresence(m1) // the other release's close
+    await bus.refreshAgentPresence(m1, 'remote:new')
+    expect(await bus.getAgentPresence(m1)).toBe('remote:new')
+    await bus.setAgentPresence(m1, 'remote')
+    expect(await bus.releaseAgentPresence(m1, 'remote:new')).toBe(true) // it cannot be told whose it is: as that release does
+    expect(await presence(m1)).toBeNull()
   })
 
   it('gives a write\'s key to one of two processes, until it expires or is let go', async () => {

@@ -448,6 +448,34 @@ export async function setAgentPresence(machineId: string, managerId: string, ttl
   }
 }
 
+/** The 15 s refresh of a computer's own connection, whose entry is `remote:<connection>`: writes only while the entry is gone
+ *  or still its own, so an older connection on another process never takes it back from a newer one. A plain `remote` is an
+ *  entry the release before wrote (it goes with that release's last process); it is taken over. */
+export async function refreshAgentPresence(machineId: string, holder: string, ttlSec = 30): Promise<void> {
+  try {
+    await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if not v or v == ARGV[1] or v == 'remote' then return redis.call('set', KEYS[1], ARGV[1], 'EX', ARGV[2]) end return 0",
+      1, presenceKey(machineId), holder, String(ttlSec),
+    )
+  } catch (err) {
+    logger.error('[bus] refreshAgentPresence failed', err, { machineId })
+  }
+}
+
+/** Clears the entry unless another connection holds it now: false then, and the computer is online there. True when this was
+ *  the last one, or when Redis cannot say: this connection saw the computer until now. */
+export async function releaseAgentPresence(machineId: string, holder: string): Promise<boolean> {
+  try {
+    return await pub.eval(
+      "local v = redis.call('get', KEYS[1]) if v and v ~= ARGV[1] and v ~= 'remote' then return 0 end redis.call('del', KEYS[1]) return 1",
+      1, presenceKey(machineId), holder,
+    ) === 1
+  } catch (err) {
+    logger.error('[bus] releaseAgentPresence failed', err, { machineId })
+    return true
+  }
+}
+
 export async function getAgentPresence(machineId: string): Promise<string | null> {
   return (await presenceValue(machineId)) ?? null
 }
@@ -605,7 +633,7 @@ export async function dropWriteKey(facts: string[]): Promise<void> {
 }
 
 // ── one-computer-per-machine ownership ────────────────────────────────────────────────────────────
-// A SEPARATE key from presence (which stays `machine:{id}:mgr` = 'remote' for the online/status path):
+// A SEPARATE key from presence (`machine:{id}:mgr`, which names the connection, for the online/status path):
 // `machine:{id}:owner` = the connecting COMPUTER's stable id. Atomic compare-and-set so a SECOND
 // computer (different computerId) is rejected while the first holds the machine, but the SAME computer
 // reconnecting after a blip/restart (its 30s key may still be alive) always reclaims. The value is the

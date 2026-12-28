@@ -6,7 +6,7 @@
  * plays for a docker node:
  *   - down:{machineId} (client chat/RPC)  → forwarded to the adapter socket
  *   - adapter `up` frames (normalized claude events + `<x>_result` RPC replies) → publishUp(machineId)
- *   - presence key machine:{machineId}:mgr = 'remote' while connected → drives web node_status
+ *   - presence key machine:{machineId}:mgr = 'remote:<connection>' while connected → drives web node_status
  *
  * Auth: the first WebSocket subprotocol is the user's SSO access token. The stable `computer` query
  * parameter selects (or creates) that user's Remote machine; a managed machine never gains a second
@@ -312,10 +312,10 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   // The connect's changed facts until a write has carried them, and when they may be tried again after one that failed.
   let pendingChanges: MachineConnectChanges = {}
   let changesAfter = 0
-  const touchMachinePresence = (kind: 'connect' | 'heartbeat' | 'close', changes?: MachineConnectChanges): void => {
+  const touchMachinePresence = (kind: 'connect' | 'heartbeat' | 'close', changes?: MachineConnectChanges, now = new Date()): void => {
     if (kind === 'heartbeat' && writing) return // two 15 s sources: the node role's interval and the app's ping
     if (changes) pendingChanges = changes
-    const now = new Date(), carried = pendingChanges, floor = kind === 'close' ? CLOSE_STAMP : STAMP
+    const carried = pendingChanges, floor = kind === 'close' ? CLOSE_STAMP : STAMP
     const owed = Object.keys(carried).length > 0 && now.getTime() >= changesAfter
     const due = now.getTime() - stampedAt >= floor.everySec * 1000
     if (kind !== 'connect' && !owed && !due) return
@@ -376,6 +376,7 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   const role = await attachNodeRole({
     machineId,
     owner: 'remote',
+    isCurrent: () => owners.get(machineId) === ws && ws.readyState === WebSocket.OPEN,
     offlineReason: 'remote computer offline',
     deliver: (msg) => {
       if (ws.readyState !== WebSocket.OPEN) return
@@ -631,13 +632,17 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
     if (owners.get(machineId) === ws) {
       owners.delete(machineId)
       roles.delete(machineId)
-      void role.detach()
-      if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
-      // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},
-      // and every row builder omits the app keys when offline, so the device converges on that frame;
-      // this delete is what stops a reconnect from briefly re-reading the dead value.
-      void clearMachineAppState(machineId)
-      touchMachinePresence('close') // lastSeenAt at disconnect, floored (CLOSE_STAMP); a superseded socket must not stamp it
+      const closedAt = new Date()
+      void role.detach().then((last) => {
+        // Not the last: a newer connection, on another process or here since, speaks for the computer.
+        if (!last || owners.has(machineId)) return
+        if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
+        // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},
+        // and every row builder omits the app keys when offline, so the device converges on that frame;
+        // this delete is what stops a reconnect from briefly re-reading the dead value.
+        void clearMachineAppState(machineId)
+        touchMachinePresence('close', undefined, closedAt) // lastSeenAt at disconnect, floored (CLOSE_STAMP); a replaced socket must not stamp it
+      })
     }
   }
   ws.on('close', cleanup)

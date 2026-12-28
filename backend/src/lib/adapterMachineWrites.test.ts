@@ -84,7 +84,7 @@ beforeEach(() => {
   forgetWritesForTests()
   m.record.mockResolvedValue(undefined)
   m.userFindUnique.mockResolvedValue({ gridName: null })
-  m.nodeRole.mockResolvedValue({ touch: vi.fn(), release: vi.fn(), detach: vi.fn(async () => {}) })
+  m.nodeRole.mockResolvedValue({ touch: vi.fn(), release: vi.fn(), detach: vi.fn(async () => true) })
   m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: row, created: false })
 })
 afterEach(() => { ws?.close(); vi.useRealTimers() })
