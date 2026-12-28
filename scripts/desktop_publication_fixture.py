@@ -38,6 +38,8 @@ def make_parts(directory, version, base_url, signer):
                              size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
             if file_name := publisher.verification.SIGNED.get(key):
                 part[key]["signature"] = signer.sign(payload, desktop_comment(file_name, version))
+            if key == publisher.INSTALLER:
+                part[key]["built"] = version
             (directory / key).write_bytes(payload)
         (directory / name).write_text(json.dumps(part))
         entries.update(part)
