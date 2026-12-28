@@ -252,7 +252,7 @@ const DRAFT_WAIT_MS = 10 * 60_000
 /** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
  *  (windowRoute.ts, 62 s) and the pane's answer (paneDelivery.ts PANE_WAIT_MS), and a little. The dial gives up after
  *  VOICE_WAIT_MS, but the words still go. */
-const VOICE_ANSWER_MAX_MS = 4 * 60_000
+const VOICE_SEND_MAX_MS = 4 * 60_000
 
 /** The longest voice turn (VOICE_MAX_MS) in audio: 16 kHz mono 16-bit ≈ 32 KB/s. */
 const VOICE_MAX_BYTES = VOICE_MAX_MS * 32
@@ -1396,16 +1396,30 @@ export class CableSession {
     this.voiceTurn = turn
     this.sayVoiceOpen()
   }
-  /** The recordings whose voice.end is being answered, and until when the last of them may take. */
-  private voiceAnswers = 0
-  private voiceAnswerBy = 0
+  /** The recordings being answered, and the reviewed words being sent; and until when the last of them may take. */
+  private voiceSends = 0
+  private voiceSendBy = 0
+  /** Runs [send], which counts as an open voice message until it settles: also after the dial was pulled out, as the
+   *  words still go. */
+  private async whileSending<T>(send: () => Promise<T>): Promise<T> {
+    this.voiceSends++
+    this.voiceSendBy = performance.now() + VOICE_SEND_MAX_MS
+    this.sayVoiceOpen()
+    try {
+      return await send()
+    } finally {
+      this.voiceSends--
+      this.sayVoiceOpen()
+    }
+  }
   /** Until when the voice was last told to be open, 0 for not, by performance.now(). */
   private voiceOpenUntil = 0
   /** Tells the host when that changed (CableHost.voiceOpen). */
   private sayVoiceOpen(): void {
     const draftAt = Math.max(this.voiceDraft.waitingSince() ?? 0, this.questionInbox.waitingSince() ?? 0)
-    const until = this.stopped ? 0 : Math.max(this.voice ? this.voiceOpenedAt + VOICE_MAX_MS : 0,
-      this.voiceAnswers > 0 ? this.voiceAnswerBy : 0, draftAt > 0 ? draftAt + DRAFT_WAIT_MS : 0)
+    const sending = this.voiceSends > 0 ? this.voiceSendBy : 0
+    const until = this.stopped ? sending : Math.max(sending, this.voice ? this.voiceOpenedAt + VOICE_MAX_MS : 0,
+      draftAt > 0 ? draftAt + DRAFT_WAIT_MS : 0)
     if (until === this.voiceOpenUntil) return
     this.voiceOpenUntil = until
     try { this.host.voiceOpen?.(this, Math.max(0, until - performance.now())) }
@@ -2613,7 +2627,7 @@ export class CableSession {
               : saysYesInApp(answer)
               ? (this.log('cable: answer refused · command past the dial'),
                 Promise.resolve({ ok: false, error: `Allow it in ${this.hostName(agentId)}.`, unsent: true }))
-              : this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
+              : this.whileSending(async () => await this.host.answerReviewed?.(answer) ?? { ok: false,
                 error: 'Update Harness to answer this question.' }), msg.drafts)
         if (this.link === link) await this.send({ t: 'answer.receipt', agentId, token, requestId, ...receipt })
         return
@@ -3489,17 +3503,13 @@ export class CableSession {
       ended = true
       this.voiceEnded(other ? { outcome: 'other' } : decided)
     }
-    this.voiceAnswers++
-    this.voiceAnswerBy = performance.now() + VOICE_ANSWER_MAX_MS
     try {
-      await this.answerVoice(segments, review, end)
+      await this.whileSending(() => this.answerVoice(segments, review, end))
     } catch (error) {
       // This daemon's own error, not the person's cancel.
       end({ outcome: 'failed', code: 'unlisted', agentId: turn?.agentId })
       throw error
     } finally {
-      this.voiceAnswers--
-      this.sayVoiceOpen()
       // Every way out that did not use the transcript stops the uploads; once finish() has settled this does nothing.
       segments?.abort()
       if (this.voiceSegments === segments) this.voiceSegments = undefined
@@ -3782,7 +3792,7 @@ export class CableSession {
       const state = this.voiceDraft.create({ agentId: recipient, name: agentName || 'Harness', text: transcript,
         context: carried ? `With text from ${carried.sourceName}` : selection?.ok && selection.text ? 'With selected text' : '',
         carryId: carried?.id,
-        submit: async words => {
+        submit: words => this.whileSending(async () => {
           const edited = turn.cmd ? `/${turn.cmd} ${words}` : words
           const text = carried ? withCarriedPassage(edited, carried)
             : selection?.ok && selection.text ? withSelectedPassage(edited, selection.text) : edited
@@ -3797,7 +3807,7 @@ export class CableSession {
           if (turn.reply) await this.rowsFirst()
           else if (this.wantsNeeds) await this.rowsFirst(false)
           return { ok: true }
-        } })
+        }) })
       if (!state.ok) { await reply({ t: 'voice.error', message: state.error }); return }
       this.voiceDraftCreation = { uploadId, id: state.id }
       await reply({ t: 'voice.draft', ...state }); return

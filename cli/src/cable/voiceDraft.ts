@@ -11,7 +11,7 @@ type Span = { start: number; end: number }
 type Receipt = { ok: true } | { ok: false; error: string }
 type Entry = {
   id: string; revision: number; agentId: string; name: string; context: string; text: string; index: number
-  /** When its last words were recorded, or its send began, by performance.now(). */
+  /** When its last words were recorded, by performance.now(). */
   at: number
   carryId?: string; undo?: { text: string; index: number }; error?: string
   sent?: boolean; settled?: boolean; receipt?: Promise<DraftState>; submit: (text: string) => Promise<Receipt>
@@ -42,11 +42,11 @@ function valid(text: string): boolean {
 export class VoiceDraft {
   private entry?: Entry
 
-  /** [changed]: a draft came, took more words, is being sent, was sent or went. */
+  /** [changed]: a draft came, took more words, was sent or went. */
   constructor(private readonly changed: () => void = () => {}) {}
 
-  /** Since when its words wait to be sent, or are being sent; undefined with none, or once that send is over: a failed one
-   *  is never sent again. */
+  /** Since when its words wait to be sent; undefined with none, or once their send is over: a failed one is never sent
+   *  again. */
   waitingSince(): number | undefined { return this.entry && !this.entry.settled ? this.entry.at : undefined }
   clear(): void { this.entry = undefined; this.changed() }
   cancelCreation(id: string): void {
@@ -118,8 +118,6 @@ export class VoiceDraft {
           this.changed()
         }
       })
-      e.at = performance.now()
-      this.changed()
       return e.receipt
     } else return this.fail('Choose an available draft action.')
     e.error = undefined

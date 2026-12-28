@@ -33,8 +33,8 @@ type Entry = {
   original: ReviewQuestion[]
   drafts: Map<number, Draft>
   submitted?: Promise<AnswerReceipt>
-  /** When its answer began to be handed on, by performance.now(), and 0 once that is over. */
-  submittedAt?: number
+  /** Its answer was handed on: no spoken one waits any more. */
+  answered?: boolean
   /** The dial holds this question now, as a row. */
   asked?: boolean
   /** The dial has had this question since it last lost everything, by a ring or as a drawer row: a person who could
@@ -87,14 +87,12 @@ export class QuestionInbox {
   /** The questions each agent asked last, as they came (JSON), reviewable or not: the dial's answer is read against them. */
   private readonly latest = new Map<string, { id: string; json?: string }>()
 
-  /** [changed]: a spoken answer came, is being sent, was sent, or went with its question. */
+  /** [changed]: a spoken answer came, was sent, or went with its question. */
   constructor(private readonly changed: () => void = () => {}) {}
 
-  /** Since when a spoken answer waits to be submitted, or is being handed on; undefined with none. */
+  /** When the last spoken answer still waiting to be submitted was recorded; undefined with none. */
   waitingSince(): number | undefined {
-    const since = [...this.entries.values()].filter(({ drafts }) => drafts.size > 0)
-      .map(({ drafts, submittedAt }) => submittedAt ?? Math.max(...[...drafts.values()].map(({ at }) => at)))
-      .filter((at) => at > 0)
+    const since = [...this.entries.values()].flatMap(({ drafts, answered }) => answered ? [] : [...drafts.values()].map(({ at }) => at))
     return since.length > 0 ? Math.max(...since) : undefined
   }
 
@@ -288,18 +286,17 @@ export class QuestionInbox {
       : { ok: false as const, error: 'This question changed. Open it again.' })
       .catch(() => ({ ok: false as const, error: 'Could not confirm the answer. Check the terminal.' }))
       .then((receipt: AnswerReceipt): AnswerReceipt => {
-        const unsent = !receipt.ok && !!receipt.unsent
-        entry.submittedAt = unsent ? undefined : 0
-        this.changed()
-        if (receipt.ok || !unsent) return receipt
+        if (receipt.ok || !receipt.unsent) {
+          entry.answered = true
+          this.changed()
+          return receipt
+        }
         // Refused before anything was sent (its machine could not be reached): no answer, so none is kept, and the
         // dial answers the same question again once the machine is back (#5598). The dial is told the words alone.
         if (entry.submitted === submitted) entry.submitted = undefined
         return { ok: false, error: receipt.error }
       })
     entry.submitted = submitted
-    entry.submittedAt = performance.now()
-    this.changed()
     return submitted
   }
 }
