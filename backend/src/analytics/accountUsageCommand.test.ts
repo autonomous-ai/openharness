@@ -32,7 +32,7 @@ beforeEach(async () => {
 afterEach(async () => { server.closeAllConnections(); await new Promise(done => server.close(done)) })
 /** The browser: it follows the sign-in page back to the command. */
 const run = (args: string[], open: (address: string) => void = address => void fetch(address).then(page => page.text())) =>
-  accountUsageCommand(args, { backend: url, open, print: line => out.push(line), say: line => said.push(line), waitMs: 5_000 })
+  accountUsageCommand(args, { backend: url, open, print: line => out.push(line), say: line => said.push(line), waitMs: 5_000, stop: new AbortController().signal })
 
 it('signs in as the reader, reads the list a line for each account, and signs out', async () => {
   expect(await run(['--reason', WHY, '--stopped'])).toBe(0)
@@ -41,7 +41,7 @@ it('signs in as the reader, reads the list a line for each account, and signs ou
   expect(calls[2]).toMatchObject({ authorization: 'Bearer SECRET-access', body: { reason: WHY, order: 'stopped' } })
   expect(calls[3]!.body).toEqual({ refreshToken: 'SECRET-refresh' })
   expect(out.map(line => JSON.parse(line))).toEqual([{ account: WHO, daysUsed: 3 }, { account: WHO, daysUsed: 1 }])
-  expect(said.join('\n')).toContain(`--after 2026-12-01:${WHO}`)
+  expect(said.join('\n')).toContain(`--stopped --after 2026-12-01:${WHO}`)
   expect([...out, ...said].join('\n')).not.toContain('SECRET')
 })
 
@@ -62,20 +62,20 @@ it('says why it read nothing, and still signs out', async () => {
   expect(calls.at(-1)!.path).toBe('/api/auth/revoke')
 })
 
-it.each([[['--account', WHO]], [['--reason', WHY, '--email', 'x@example.com']], [['--reason', WHY, '--account', WHO, '--stopped']], [['--reason', WHY, 'more']]])('asks nothing for %j', async args => {
+it.each([[['--account', WHO]], [['--reason', WHY, '--account', '']], [['--reason', WHY, '--after', '']], [['--reason', 'because']], [['--reason', 'one@example.com stopped']], [['--reason', WHY, '--email', 'x@example.com']], [['--reason', WHY, '--account', WHO, '--stopped']], [['--reason', WHY, 'more']]])('asks nothing for %j', async args => {
   expect(await run(args)).toBe(2)
   expect(calls).toEqual([])
   expect(said.join('\n')).toContain('usage:accounts')
 })
 
 it('sends no sign-in to a backend over plain http, but for this computer\'s own', async () => {
-  expect(await accountUsageCommand(['--reason', WHY], { backend: 'http://example.com', open: () => {}, print: line => out.push(line), say: line => said.push(line), waitMs: 50 })).toBe(2)
+  expect(await accountUsageCommand(['--reason', WHY], { backend: 'http://example.com', open: () => {}, print: line => out.push(line), say: line => said.push(line), waitMs: 50, stop: new AbortController().signal })).toBe(2)
   expect(said.join('\n')).toContain('https')
 })
 
 it('ends when nobody signs in', async () => {
   answers['/api/auth/authorize-native'] = () => ok({ authorizeUrl: 'https://example.com/sign-in', tx: 'three' })
-  expect(await accountUsageCommand(['--reason', WHY], { backend: url, open: () => {}, print: line => out.push(line), say: line => said.push(line), waitMs: 50 })).toBe(1)
+  expect(await accountUsageCommand(['--reason', WHY], { backend: url, open: () => {}, print: line => out.push(line), say: line => said.push(line), waitMs: 50, stop: new AbortController().signal })).toBe(1)
   expect(calls.map(call => call.path)).toEqual(['/api/auth/authorize-native'])
 })
 
@@ -84,4 +84,46 @@ it('opens no page that is not https or this computer\'s', async () => {
   const opened: string[] = []
   expect(await run(['--reason', WHY], address => opened.push(address))).toBe(1)
   expect(opened).toEqual([])
+})
+
+it('ends at once when the sign-in is cancelled in the browser', async () => {
+  const cancel = (address: string) => void fetch(address.replace('code=one', 'error=access_denied')).then(page => page.text())
+  expect(await run(['--reason', WHY], cancel)).toBe(1)
+  expect(said.join('\n')).toContain('cancelled')
+  expect(calls).toHaveLength(1)
+})
+
+it('takes no one else\'s call for the browser\'s', async () => {
+  const strangers = async (address: string) => {
+    const { origin } = new URL(address)
+    for (const path of ['//', '/callback', '/callback?code=other&state=other', '/?code=one&state=two']) expect((await fetch(origin + path)).status).toBe(400)
+    await (await fetch(address)).text()
+  }
+  expect(await run(['--reason', WHY], address => void strangers(address))).toBe(0)
+  expect(calls[1]!.body).toMatchObject({ code: 'one', state: 'two' })
+})
+
+it('reads nothing with a sign-in it could not end', async () => {
+  answers['/api/auth/exchange'] = () => ok({ token: 'SECRET-sso', refreshToken: 'SECRET-sso-refresh' })
+  expect(await run(['--reason', WHY])).toBe(1)
+  expect(calls.map(call => call.path)).toEqual(['/api/auth/authorize-native', '/api/auth/exchange'])
+  expect(said.join('\n')).not.toContain('SECRET')
+})
+
+it.each(['/api/auth/exchange', '/api/product-usage/accounts'])('stopped during %s, it still signs out', async path => {
+  const stop = new AbortController(), real = answers[path]!
+  answers[path] = body => { stop.abort(); return real(body) }
+  expect(await accountUsageCommand(['--reason', WHY], { backend: url, open: address => void fetch(address).then(page => page.text()), print: line => out.push(line), say: line => said.push(line), waitMs: 5_000, stop: stop.signal })).toBe(1)
+  expect(out).toEqual([])
+  expect(calls.at(-1)).toMatchObject({ path: '/api/auth/revoke', body: { refreshToken: 'SECRET-refresh' } })
+})
+
+it('shows a backend\'s words without what a terminal would obey, and an answer that is none', async () => {
+  answers['/api/product-usage/accounts'] = () => ({ status: 403, body: { success: false, error: { message: 'No\u001b[2J way' } } })
+  await run(['--reason', WHY])
+  expect(said.join('\n')).toContain('No')
+  expect(said.join('\n')).not.toContain('\u001b')
+  answers['/api/auth/authorize-native'] = () => ({ status: 502, body: [] })
+  expect(await run(['--reason', WHY])).toBe(1)
+  expect(said.at(-1)).toContain('502')
 })

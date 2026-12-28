@@ -17,7 +17,7 @@ beforeEach(async () => {
   accountReadLimiter.reset()
   app = Fastify({ logger: false })
   // Everybody here is an admin: that alone reads nothing.
-  app.addHook('onRequest', async (req: FastifyRequest) => { if (req.headers.authorization) req.user = { sub: req.headers.authorization, role: 'admin' } as typeof req.user })
+  app.addHook('onRequest', async (req: FastifyRequest) => { if (req.headers.authorization) req.user = { sub: req.headers.authorization, role: 'admin', harnessSessionKind: req.headers['x-kind'] ?? 'viewer' } as typeof req.user })
   await app.register(productUsageRoutes)
   methods.readAccount.mockResolvedValue({ days: [], dials: [], more: false })
   methods.readAccountList.mockResolvedValue({ accounts: [], next: null })
@@ -32,6 +32,12 @@ it('answers a named reader alone: not signed in, an admin off the list and an em
   settings.ACCOUNT_USAGE_READERS = new Set()
   expect((await ask({ reason, account: WHO }, READER)).statusCode).toBe(403)
   expect((await ask({ reason, order: 'recent' }, READER)).statusCode).toBe(403)
+  untouched()
+})
+
+it('refuses the sign-in a reader\'s computer keeps: a reading needs one of its own', async () => {
+  const kept = await app.inject({ method: 'POST', url: '/api/product-usage/accounts', headers: { authorization: READER, 'x-kind': 'computer' }, payload: { reason, account: WHO } })
+  expect([kept.statusCode, kept.json().error.code]).toEqual([403, 'SIGN_IN_TO_READ'])
   untouched()
 })
 
@@ -57,9 +63,13 @@ it.each([
 })
 
 it('sends a reader who asks too often back, and names no error', async () => {
+  const said = vi.spyOn(console, 'error').mockImplementation(() => {})
   methods.readAccount.mockRejectedValueOnce(new Error('CANARY'))
   const down = await ask({ reason, account: WHO }, READER)
   expect([down.statusCode, down.body.includes('CANARY')]).toEqual([503, false])
+  expect(said.mock.calls.flat().join()).toMatch(/\[account-usage\] a reading by account failed/)
+  expect(said.mock.calls.flat().join()).not.toContain('CANARY')
+  said.mockRestore()
   for (let i = 1; i < 30; i++) expect((await ask({ reason, account: WHO }, READER)).statusCode).toBe(200)
   expect((await ask({ reason, account: WHO }, READER)).statusCode).toBe(429)
 })

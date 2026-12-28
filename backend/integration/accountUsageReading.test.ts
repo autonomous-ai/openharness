@@ -38,6 +38,11 @@ async function account(email = `p${++made}@example.com`) {
   await prisma.productUsagePreference.create({ data: { userId: id, enabled: true, revision: 0, accountUsageFrom: date(70) } })
   return id
 }
+const many = async (n: number) => {
+  const ids = Array.from({ length: n }, (_, i) => i.toString(16).padStart(24, '0'))
+  await prisma.user.createMany({ data: ids.map(id => ({ id, externalId: id, email: `${id}@example.com`, autonomousEnv: 'prod' })) })
+  return ids
+}
 const dial = (userId: string, first: number, last: number, more: object = {}) =>
   prisma.accountUsageDial.create({ data: { userId, dial: `${++made}`.padStart(16, '0'), board: 'pro', firstDay: date(first), lastDay: date(last), earlier: false, expiresAt: LATER, ...more } })
 const row = (userId: string, ago: number, counts: Record<string, number> = { connected: 1, used: 1 }, more: object = {}) =>
@@ -65,8 +70,7 @@ it('lists a dial nobody used, and says so with zeros', async () => {
 })
 
 it('goes on in pages of 200, each account once, those who stopped first when asked', async () => {
-  const ids: string[] = []
-  for (let i = 0; i < 450; i++) ids.push(i.toString(16).padStart(24, '0'))
+  const ids = await many(450)
   await prisma.productUsagePreference.createMany({ data: ids.map(userId => ({ userId, enabled: true, revision: 0, accountUsageFrom: date(70) })) })
   await prisma.accountUsageDial.createMany({ data: ids.map((userId, i) => ({ userId, dial: '0'.repeat(16), board: 'pro', firstDay: date(60), lastDay: date(i % 7), earlier: false, expiresAt: LATER })) })
   for (const order of ['recent', 'stopped'] as const) {
@@ -91,13 +95,28 @@ it('shows no account with sharing off, one that has not started, or one that is 
   for (const who of [off, waiting, gone, kept]) { await dial(who, 9, 1); await row(who, 1) }
   await prisma.productUsagePreference.update({ where: { userId: off }, data: { enabled: false } })
   await prisma.productUsagePreference.update({ where: { userId: waiting }, data: { accountUsageFrom: null } })
+  // Its rows and its choice wait for the daily pass.
   await prisma.user.delete({ where: { id: gone } })
-  await prisma.productUsagePreference.delete({ where: { userId: gone } })
   expect((await list()).accounts.map(one => one.account)).toEqual([kept])
   // Off and on again: what is from before the new start day.
   await prisma.productUsagePreference.update({ where: { userId: off }, data: { enabled: true, accountUsageFrom: date(-1) } })
   expect((await list()).accounts.map(one => one.account)).toEqual([kept])
   for (const who of [off, waiting, gone]) expect(await reads.readAccount(READER, { reason: WHY, account: who }, NOW)).toEqual({ days: [], dials: [], more: false })
+})
+
+it('lists nothing from before the start day of an account that turned sharing off and on, though it was left behind', async () => {
+  const who = await account()
+  await prisma.productUsagePreference.update({ where: { userId: who }, data: { accountUsageFrom: date(5) } })
+  await dial(who, 20, 6, { board: 'max', earlier: true }); await dial(who, 5, 1)
+  await row(who, 6, { used: 1, voice_delivered: 50 }); await row(who, 5, { used: 1, voice_delivered: 2 })
+  expect((await list()).accounts).toMatchObject([{ boards: ['pro'], firstDay: day(5), lastDay: day(1), hadBefore: false, daysUsed: 1, voice: { delivered: 2 } }])
+})
+
+it('adds up two dials of one row', async () => {
+  const who = await account()
+  await dial(who, 9, 1)
+  await row(who, 1, {}, { dials: { a: { board: 'pro', used: 1, voice_delivered: 1 }, b: { board: 'max', voice_delivered: 2 } } })
+  expect((await list()).accounts).toMatchObject([{ daysUsed: 1, voice: { delivered: 3 } }])
 })
 
 it('answers one account as its rows are kept, without those from before its start day', async () => {
@@ -141,7 +160,7 @@ it('changes no row: its one write is the log', async () => {
 })
 
 it('reads by an index, and only the days it sums', async () => {
-  const ids = Array.from({ length: 400 }, (_, i) => i.toString(16).padStart(24, '0'))
+  const ids = await many(400)
   await prisma.productUsagePreference.createMany({ data: ids.map(userId => ({ userId, enabled: true, revision: 0, accountUsageFrom: date(70) })) })
   await prisma.accountUsageDial.createMany({ data: ids.map(userId => ({ userId, dial: '0'.repeat(16), board: 'pro', firstDay: date(60), lastDay: date(1), earlier: false, expiresAt: LATER })) })
   await prisma.accountUsageDay.createMany({ data: ids.flatMap(userId => [1, 2, 40, 50, 60].map(ago => ({ userId, computer: 'c', dayUtc: date(ago), system: 'macos', cli: '0.9.0', turns: 0, dials: {}, agents: {}, expiresAt: LATER }))) })
@@ -150,5 +169,7 @@ it('reads by an index, and only the days it sums', async () => {
   expect(days).toHaveLength(1)
   expect(days[0]!.plan).toMatch(/^IXSCAN \{ userId: 1, dayUtc: 1 \}/)
   expect(days[0]!.docsExamined).toBe(400) // 200 accounts, 2 days each in the 28
-  for (const entry of await of(() => list(), 'account_usage_dials')) expect(entry.plan, JSON.stringify(entry)).toMatch(/^IXSCAN \{ userId: 1, dial: 1 \}/)
+  const records = await of(() => list(), 'account_usage_dials')
+  expect(records).toHaveLength(1)
+  for (const entry of records) expect(entry.plan, JSON.stringify(entry)).toMatch(/^IXSCAN \{ userId: 1, dial: 1 \}/)
 })
