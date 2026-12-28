@@ -233,7 +233,7 @@ export function chiefProvision(mac?: string): { key: string; training?: boolean 
       typeof settings.mac !== 'string' ||
       !/^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(settings.mac) ||
       (mac !== undefined && settings.mac.toLowerCase() !== mac.toLowerCase()) ||
-      !/^Lamp_[a-zA-Z0-9_-]{20,160}$/.test(settings.key)
+      typeof settings.key !== 'string' || !/^Lamp_[a-zA-Z0-9_-]{20,160}$/.test(settings.key)
     )
       return
     return { key: settings.key, training: settings.training === true }
@@ -242,8 +242,12 @@ export function chiefProvision(mac?: string): { key: string; training?: boolean 
 
 // Text clients have a read-only turn. Model output never crosses a delivery boundary.
 export async function askChiefQuestion(key: string, text: string, policy: ChiefPolicy, agents: PlayerSession[],
-  access: ProjectAccess, needs: NeedRow[], signal: AbortSignal) {
-  const relay = createRelay(key, fetch, query => lookupSessions(query, agents, access, undefined, clean, signal))
+  access: ProjectAccess, needs: NeedRow[], signal: AbortSignal, current = () => !signal.aborted) {
+  const relay = createRelay(key, fetch, async query => {
+    if (!current()) return ''
+    const result = await lookupSessions(query, agents, access, undefined, clean, signal)
+    return current() ? result : ''
+  })
   const input = JSON.stringify({
     user: clean(text, 1600), personal: policy.context(), workspace: chiefContext(agents, needs, new Map()),
   })

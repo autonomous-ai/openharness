@@ -41,11 +41,18 @@ const privateText = /\[(?:secret|private|redacted|masked)|\b(?:token|password|pr
 export class ChiefPolicy {
   private data: State
   private last?: { prompt: string; action: string; until: number }
-  constructor(private readonly file: string, private readonly learning?: ChiefLearning) {
+  private learning?: ChiefLearning
+  constructor(private readonly file: string, learning?: ChiefLearning) {
     this.data = requireState(file, text => {
       if (Buffer.byteLength(text) > 512 * 1024) throw Error('Oversize policy')
       return saved.parse(JSON.parse(text))
     }) ?? { version: 1, revision: 0, modes: { ...defaults }, history: [], preferences: [] }
+    this.setLearning(learning)
+  }
+  // Desktop can disable training while the paired Pro still holds this policy.
+  setLearning(learning?: ChiefLearning) {
+    this.learning?.close()
+    this.learning = learning
     learning?.restore(this.data.training ?? {}, training => this.write({ ...this.data, training }))
     learning?.changed(this.examples())
   }

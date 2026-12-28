@@ -354,41 +354,57 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
-  private personal?: { owner: string; policy: ChiefPolicy }
-  readonly chiefPolicy = () => {
-    const owner = this.wiring.machineId()
-    const provision = chiefProvision()
-    if (!owner || !this.wiring.signedIn?.() || !provision) {
+  private personal?: { owner: string; policy: ChiefPolicy; training: boolean }
+  private readingChief?: AbortController
+  readonly chiefPolicy = () => this.openChief(chiefProvision())
+  private openChief(provision: ReturnType<typeof chiefProvision>) {
+    const owner = this.wiring.signedIn?.() && this.wiring.machineId()
+    if (!owner || !provision || this.personal?.owner !== owner) {
+      this.readingChief?.abort()
       this.personal?.policy.close()
       this.personal = undefined
-      return
     }
-    if (this.personal?.owner !== owner) {
-      this.personal?.policy.close()
-      const worker = provision.training ? rewardWorker() : undefined
-      const learning = worker && new ChiefLearning(owner, worker.run, line => this.wiring.log(line), worker.close)
-      this.personal = { owner, policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner), learning) }
+    if (!owner || !provision) return
+    this.personal ??= { owner, training: false,
+      policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner)) }
+    const training = provision.training === true
+    if (this.personal.training !== training) {
+      const worker = training ? rewardWorker() : undefined
+      this.personal.policy.setLearning(worker && new ChiefLearning(owner, async job => {
+        // A scheduled job can be the first activity since the owner opted out.
+        if (this.wiring.machineId() !== owner || !this.wiring.signedIn?.() || !chiefProvision()?.training) {
+          worker.close()
+          return { ok: false }
+        }
+        return worker.run(job)
+      }, line => this.wiring.log(line), worker.close))
+      this.personal.training = training
     }
     return this.personal.policy
   }
-  private readingChief = false
   readonly askChief = async (text: string) => {
     const provision = chiefProvision()
-    const policy = this.chiefPolicy()
-    if (this.readingChief || !policy || !provision) return
-    this.readingChief = true
-    const signal = AbortSignal.timeout(10500)
+    const policy = this.openChief(provision)
+    if (!provision || !policy || this.readingChief) return
+    const read = this.readingChief = new AbortController()
+    const signal = AbortSignal.any([read.signal, AbortSignal.timeout(10500)])
+    const current = () => !signal.aborted && policy === this.chiefPolicy()
+    const expired = new Promise<undefined>(resolve => signal.addEventListener('abort', () => resolve(undefined), { once: true }))
     try {
-      const agents = await this.playerLibrary('chief')
-      if (signal.aborted || policy !== this.chiefPolicy()) return
-      const answer = await askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
+      // A roster refresh may be waiting on another computer. It cannot hold
+      // the next question hostage or ask the model once this turn is over.
+      const agents = await Promise.race([this.playerLibrary('chief'), expired])
+      if (!agents || !current()) return
+      const turn = askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
         read: projectEvidence, selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
         update: async id => (await this.activitySnapshot(id))?.action,
         reports: id => this.recentSummaries(id),
-      }, this.needRows('walk').slice(0, 1000), signal)
-      if (!signal.aborted && policy === this.chiefPolicy()) return answer
+      }, this.needRows('walk').slice(0, 1000), signal, current)
+      const answer = await Promise.race([turn, expired])
+      if (current()) return answer
     } finally {
-      this.readingChief = false
+      read.abort()
+      this.readingChief = undefined
     }
   }
   readonly chiefRead = readTeam

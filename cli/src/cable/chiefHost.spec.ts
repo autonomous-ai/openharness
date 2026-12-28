@@ -1,0 +1,410 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { RegisteredSession } from '../lib/registry.js'
+import { DaemonCableHost, type CableHostWiring } from './cableHost.js'
+import { chiefProvision, configuredChief } from './chief.js'
+import { askCodex } from './chiefCodex.js'
+import { rewardWorker } from './chiefLearning.js'
+import { lookupSessions } from './chiefLookup.js'
+import { openProject, readThread } from './chiefThreads.js'
+import { HostRegistry } from './hosts/registry.js'
+import type { HostAgent } from './hosts/types.js'
+import type { NeedRow } from './needs.js'
+
+// Keep the real policy, relay parser and host callbacks. No engine, daemon lookup or training process.
+vi.mock('./chiefCodex.js', () => ({ askCodex: vi.fn() }))
+vi.mock('./chiefLookup.js', () => ({ lookupSessions: vi.fn() }))
+// The paired Pro also starts background thread reads when it gets a roster.
+vi.mock('./chiefThreads.js', async original => ({
+  ...await original<typeof import('./chiefThreads.js')>(), readThread: vi.fn(), openProject: vi.fn(),
+}))
+vi.mock('./chiefLearning.js', async original => ({
+  ...await original<typeof import('./chiefLearning.js')>(), rewardWorker: vi.fn(),
+}))
+
+const mac = '02:00:00:00:00:ab'
+const key = 'Lamp_' + 'x'.repeat(32)
+const ready = JSON.stringify({ answer: 'Ready.' })
+let home: string
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'chief-host-'))
+  vi.stubEnv('HOME', home)
+  vi.stubEnv('USERPROFILE', home)
+  expect(homedir()).toBe(home)
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('unexpected network request'))
+})
+
+afterEach(() => {
+  try {
+    expect(fetch).not.toHaveBeenCalled()
+    expect(openProject).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.resetAllMocks()
+    vi.unstubAllEnvs()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+function provision(overrides: Record<string, unknown> = {}) {
+  const root = join(home, '.config', 'harness')
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  writeFileSync(join(root, 'pro-relay.key'), JSON.stringify({ mac, key, ...overrides }), { mode: 0o600 })
+}
+
+function session(agentId = 'worker'): RegisteredSession {
+  return {
+    schemaVersion: 2, active: true, agentId, sessionId: 'session-' + agentId, engine: 'codex',
+    boundAt: 1, transcriptPath: null, projectDir: home, cwd: home, runtimes: [], primaryRuntimeKey: '',
+    tmuxPane: '', source: null, title: 'Builder', model: null, cliVersion: null, processIdentity: null,
+    registeredAt: 1, touchedAt: 1, lastHookAt: 42, lastTranscriptAt: 0,
+  }
+}
+
+function setup(overrides: Partial<CableHostWiring> = {}) {
+  const account = { id: 'first', signedIn: true }
+  const wiring: CableHostWiring = {
+    sessions: () => [session()], displayName: s => s.title ?? s.agentId,
+    machineId: () => account.id, machineName: () => 'Desk', computerId: () => 'desk',
+    signedIn: () => account.signedIn, log: vi.fn(), recent: () => [], recentAsks: () => [],
+    sendTurn: vi.fn(), answer: vi.fn(), stopTurn: vi.fn(), ...overrides,
+  }
+  return { host: new DaemonCableHost(wiring), account, wiring }
+}
+
+function stalledRoster() {
+  let release!: () => void
+  const loading = new Promise<void>(resolve => { release = resolve })
+  const refresh = vi.fn(async () => {}).mockReturnValueOnce(loading)
+  return { ...setup({ refresh }), refresh, release }
+}
+
+const app = (id: string, fields: Partial<HostAgent> = {}): HostAgent => ({
+  id, name: 'Designer', engine: 'claude', host: 'ghostty', app: 'ghostty', state: 'needs-you',
+  lastActivityAt: 89, unseenDone: false, ...fields,
+})
+
+function attach(host: DaemonCableHost, agents: HostAgent[]) {
+  host.setRegistry(new HostRegistry([host.harness, {
+    id: 'observed', list: () => agents,
+    capabilities: () => ({ status: true, voice: false, focus: false, answer: false }),
+  }]))
+}
+
+const question = (id: string): NeedRow => ({
+  id, agentId: 'app', engine: 'claude', kind: 'card', act: 'v', text: 'Which color?',
+  where: 'Desk', takes: true, at: Date.now(),
+})
+
+describe('DaemonCableHost.chiefPolicy', () => {
+  it('requires a valid provision, a machine and a positive sign-in before reading sessions', async () => {
+    const sessions = vi.fn(() => [session()])
+    const { host, account } = setup({ sessions })
+    expect(await host.askChief('Missing provision')).toBeUndefined()
+    for (const invalid of [{ mac: null }, { mac: 'unpaired' }, { key: 'short' }, { key: 'x'.repeat(1024) }]) {
+      provision(invalid)
+      expect(host.chiefPolicy()).toBeUndefined()
+    }
+    provision({ training: 'true' })
+    expect(chiefProvision()).toEqual({ key, training: false })
+    expect(setup({ signedIn: undefined }).host.chiefPolicy()).toBeUndefined()
+    account.signedIn = false
+    expect(await host.askChief('Signed out')).toBeUndefined()
+    account.signedIn = true
+    account.id = ''
+    expect(await host.askChief('No owner')).toBeUndefined()
+    expect(sessions).not.toHaveBeenCalled()
+    expect(askCodex).not.toHaveBeenCalled()
+    expect(rewardWorker).not.toHaveBeenCalled()
+  })
+
+  it('rejects a key wrapped in an array even when it coerces to a valid string', () => {
+    provision({ key: [key] })
+    expect(chiefProvision()).toBeUndefined()
+  })
+
+  it('reuses one policy per sign-in, closes each departing worker and restores only its owner’s preferences', () => {
+    provision({ training: true })
+    const first = { run: vi.fn(), close: vi.fn() }, second = { run: vi.fn(), close: vi.fn() }
+    vi.mocked(rewardWorker).mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const { host, account } = setup()
+    const policy = host.chiefPolicy()!
+    policy.feedback('Remember that I prefer blue.')
+    expect(host.chiefPolicy()).toBe(policy)
+    expect(first.close).not.toHaveBeenCalled()
+    account.id = 'second'
+    expect(host.chiefPolicy()!.context().preferences).toEqual([])
+    expect(first.close).toHaveBeenCalledOnce()
+    account.signedIn = false
+    expect(host.chiefPolicy()).toBeUndefined()
+    expect(second.close).toHaveBeenCalledOnce()
+    account.id = 'first'
+    account.signedIn = true
+    provision()
+    const restored = host.chiefPolicy()!
+    expect(restored).not.toBe(policy)
+    expect(restored.context().preferences).toEqual(['I prefer blue'])
+    expect(rewardWorker).toHaveBeenCalledTimes(2)
+  })
+
+  it('stops training after opt-out even when the signed-in owner stays the same', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 0, 2, 1, 59))
+    provision({ training: true })
+    const run = vi.fn<ReturnType<typeof rewardWorker>['run']>().mockResolvedValue({ ok: true, promoted: true })
+    vi.mocked(rewardWorker).mockReturnValue({ run, close: vi.fn() })
+    const { host } = setup()
+    host.chiefPolicy()
+    expect(rewardWorker).toHaveBeenCalledOnce()
+    provision({ training: false })
+    expect(chiefProvision()?.training).toBe(false)
+    const policy = host.chiefPolicy()!
+    try {
+      for (let i = 0; i < 12; i++) {
+        policy.record('Correction', { prompt: 'Choice ' + i, chosen: 'Blue', rejected: 'Green' })
+      }
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(run.mock.calls.map(([job]) => job.op)).toEqual([])
+    } finally { policy.close() }
+  })
+
+  it.each(['sign-out', 'different owner', 'disabled'] as const)(
+    'checks training consent at 2 a.m. even without another request after %s', async change => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(2026, 0, 2, 1, 59))
+      provision({ training: true })
+      const run = vi.fn(), close = vi.fn()
+      vi.mocked(rewardWorker).mockReturnValueOnce({ run, close })
+      const { host, account } = setup()
+      const policy = host.chiefPolicy()!
+      try {
+        for (let i = 0; i < 12; i++)
+          policy.record('Correction', { prompt: 'Choice ' + i, chosen: 'Blue', rejected: 'Green' })
+        if (change === 'sign-out') account.signedIn = false
+        if (change === 'different owner') account.id = 'second'
+        if (change === 'disabled') provision({ training: false })
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(run).not.toHaveBeenCalled()
+        expect(close).toHaveBeenCalledOnce()
+      } finally { policy.close() }
+    })
+
+  it('reports a failed purge without its private details and closes the worker when provisioning is lost', async () => {
+    vi.useFakeTimers()
+    provision({ training: true })
+    const run = vi.fn().mockRejectedValue(Error('private details')), close = vi.fn()
+    vi.mocked(rewardWorker).mockReturnValue({ run, close })
+    const { host, wiring } = setup()
+    const policy = host.chiefPolicy()!
+    policy.record('Correction', { prompt: 'When?', chosen: 'Now', rejected: 'Later' })
+    policy.clear()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledExactlyOnceWith({ op: 'forget', owner: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    expect(wiring.log).toHaveBeenCalledExactlyOnceWith('chief model removal pending · Error')
+    provision({ key: 'removed' })
+    expect(host.chiefPolicy()).toBeUndefined()
+    expect(close).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('pairs the Pro by MAC regardless of case and gives its lookup the live roster', async () => {
+    provision()
+    const { host } = setup()
+    const port = {
+      agents: () => host.playerLibrary('chief'), needs: () => [], freeGB: async () => 100,
+      send: vi.fn(), frame: vi.fn(async () => false), audio: vi.fn(), log: vi.fn(),
+    }
+    expect(configuredChief('02:00:00:00:00:ac', port)).toBeUndefined()
+    const chief = configuredChief(mac.toUpperCase(), port)!
+    try {
+      vi.mocked(readThread).mockResolvedValue([{ role: 'agent', text: 'Blue.' }])
+      vi.mocked(lookupSessions).mockImplementation(async (_query, agents, _access, threads) =>
+        threads!.forWorker(agents[0])[0].text)
+      vi.mocked(askCodex).mockImplementation(async (_key, _system, _input, _signal, lookup) =>
+        JSON.stringify({ answer: await lookup!('Builder') }))
+      await chief.ask('Which color did we pick?')
+      expect(vi.mocked(lookupSessions).mock.calls[0][1]).toMatchObject([{ id: 'worker', name: 'Builder' }])
+      expect(port.frame).toHaveBeenCalledWith(expect.objectContaining({ t: 'chief.answer', text: 'Blue.' }))
+      expect(port.send).not.toHaveBeenCalled()
+    } finally { chief.close() }
+  })
+})
+
+describe('DaemonCableHost.askChief', () => {
+  beforeEach(() => {
+    provision()
+    vi.mocked(askCodex).mockResolvedValue(ready)
+  })
+
+  it('answers from the selected tab, current action, reports and a live app question outside the player', async () => {
+    const { host } = setup({
+      needRows: scope => scope === 'walk' ? [question('one')] : [],
+      activitySnapshot: async id => id === 'worker' ? { text: 'Running', action: 'Checking colors' } : null,
+      recent: id => id === 'worker' ? [{ text: 'Palette ready' }] : [],
+    })
+    host.chiefPolicy()!.feedback('Remember that I prefer blue.')
+    host.harness.noteCard('worker', 'processing')
+    host.harness.update([{ id: 'stale', name: 'Old tile', machineId: 'first' }], 'first', new Map())
+    host.setSwarms({ active: 'design', tiles: [], swarms: [
+      { id: 'other', name: 'Other', agentIds: [], panes: 0 },
+      { id: 'design', name: 'Design', agentIds: ['worker'], panes: 1 },
+    ] })
+    attach(host, [
+      app('copy', { sessionId: 'session-worker', engine: 'codex' }),
+      app('gone', { ended: true }), app('shell', { engine: 'PwSh' }), app('app'),
+    ])
+    expect((await host.playerLibrary()).map(a => a.id)).toEqual(['worker'])
+    vi.mocked(askCodex).mockImplementation(async (credential, _system, input, signal, lookup) => {
+      expect(credential).toBe(key)
+      expect(JSON.parse(input)).toMatchObject({
+        user: 'What changed? [private]', personal: { preferences: ['I prefer blue'] },
+        workspace: {
+          visible: 2, working: 1, waiting: [{ from: 'Designer', question: 'Which color?' }],
+          team: [[1, 'Builder', 'working', 'codex', 1], [2, 'Designer', 'question', 'claude', 1]],
+        },
+      })
+      const answer = await lookup!('this tab')
+      expect(vi.mocked(lookupSessions).mock.calls[0][5]).toBe(signal)
+      return JSON.stringify({ answer })
+    })
+    vi.mocked(lookupSessions).mockImplementation(async (query, agents, access, threads) => {
+      expect(query).toBe('this tab')
+      expect(threads).toBeUndefined()
+      expect(agents[1]).toMatchObject({ id: 'app', machineId: 'first', lastActivityAt: 89 })
+      const selected = access!.tabs().find(tab => tab.id === access!.selected())!
+      const id = selected.agentIds![0]
+      expect(await access!.update('missing')).toBeUndefined()
+      const report = (await access!.reports(id))[0]
+      return [selected.name, await access!.update(id), report.text].join('. ')
+    })
+    expect(await host.askChief('What changed?\n' + key)).toBe('Design. Checking colors. Palette ready')
+    expect(rewardWorker).not.toHaveBeenCalled()
+  })
+
+  it.each([{ message: 'Go ahead' }, { to: [1] }, { watch: [1] }])('refuses a model action %j on a text turn', async action => {
+    const { host, wiring } = setup()
+    vi.mocked(askCodex).mockResolvedValue(JSON.stringify({ answer: 'Done.', ...action }))
+    expect(await host.askChief('Status?')).toBe('Use the Pro to review and send.')
+    expect(wiring.sendTurn).not.toHaveBeenCalled()
+    expect(wiring.answer).not.toHaveBeenCalled()
+    expect(host.chiefPolicy()!.view().history).toEqual([])
+  })
+
+  it('refuses overlap and discards a roster that spanned an owner switch before asking Codex', async () => {
+    const { host, account, refresh, release } = stalledRoster()
+    const pending = host.askChief('First')
+    expect(await host.askChief('Concurrent')).toBeUndefined()
+    expect(refresh).toHaveBeenCalledOnce()
+    account.id = 'second'
+    release()
+    expect(await pending).toBeUndefined()
+    expect(askCodex).not.toHaveBeenCalled()
+    expect(await host.askChief('New owner')).toBe('Ready.')
+  })
+
+  it('drops an answer on sign-out while Codex is working, then accepts a fresh turn', async () => {
+    const { host, account } = setup()
+    const original = host.chiefPolicy()
+    vi.mocked(askCodex).mockImplementationOnce(async () => {
+      account.signedIn = false
+      return ready
+    })
+    expect(await host.askChief('First')).toBeUndefined()
+    account.signedIn = true
+    expect(host.chiefPolicy()).not.toBe(original)
+    expect(await host.askChief('After sign-in')).toBe('Ready.')
+  })
+
+  it('stops an in-flight model from reading reports after sign-out', async () => {
+    const recent = vi.fn(() => [{ text: 'After sign-out' }])
+    const { host, account } = setup({ recent })
+    vi.mocked(lookupSessions).mockImplementation(async (_query, agents, access, _threads, _clean, signal) => {
+      if (signal.aborted) return ''
+      return (await access!.reports(agents[0].id))[0]?.text ?? ''
+    })
+    vi.mocked(askCodex).mockImplementationOnce(async (_key, _system, _input, signal, lookup) => {
+      account.signedIn = false
+      expect(host.chiefPolicy()).toBeUndefined()
+      if (!signal.aborted) await lookup!('Builder')
+      return ready
+    })
+    expect(await host.askChief('Status?')).toBeUndefined()
+    expect(recent).not.toHaveBeenCalled()
+  })
+
+  it('expires a stalled roster read and admits the next question before the old read finishes', async () => {
+    vi.useFakeTimers()
+    const { host, release } = stalledRoster()
+    // Node's native AbortSignal.timeout runs outside the fake clock.
+    vi.spyOn(AbortSignal, 'timeout').mockImplementationOnce(ms => {
+      const deadline = new AbortController()
+      setTimeout(() => deadline.abort(new DOMException('Timed out', 'TimeoutError')), ms)
+      return deadline.signal
+    })
+    let first: string | undefined = 'pending'
+    const pending = host.askChief('First').then(answer => { first = answer })
+    try {
+      await vi.advanceTimersByTimeAsync(10_499)
+      expect(first).toBe('pending')
+      await vi.advanceTimersByTimeAsync(1)
+      const second = await host.askChief('Second')
+      expect({ first, second }).toEqual({ first: undefined, second: 'Ready.' })
+    } finally {
+      release()
+      await pending
+    }
+    expect(askCodex).toHaveBeenCalledOnce()
+  })
+
+  it('checks the same deadline after loading the library and after a late model reply', async () => {
+    const { host } = setup()
+    const loading = new AbortController(), answering = new AbortController()
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(loading.signal).mockReturnValueOnce(answering.signal)
+    const pending = host.askChief('Loading')
+    loading.abort()
+    expect(await pending).toBeUndefined()
+    expect(askCodex).not.toHaveBeenCalled()
+    vi.mocked(askCodex).mockImplementationOnce(async (_key, _system, _input, signal) => {
+      answering.abort()
+      expect(signal.aborted).toBe(true)
+      return ready
+    })
+    expect(await host.askChief('Answering')).toBeUndefined()
+    expect(timeout.mock.calls).toEqual([[10_500], [10_500]])
+    expect(await host.askChief('On time')).toBe('Ready.')
+  })
+
+  it('releases the next question even when the model fails', async () => {
+    const { host } = setup()
+    vi.mocked(askCodex).mockRejectedValueOnce(Error('Chief Codex failed'))
+    await expect(host.askChief('First')).rejects.toThrow('Chief Codex failed')
+    expect(await host.askChief('Second')).toBe('Ready.')
+  })
+
+  it('keeps fleet entries first and stops adding app sessions at 1,000', async () => {
+    const { host } = setup()
+    const fleet = Array.from({ length: 999 }, (_, i) => ({ id: 'tile-' + i, name: 'Tile ' + i }))
+    vi.spyOn(host, 'listAgentsFlat').mockResolvedValue(fleet)
+    attach(host, [app('tile-0'), app('last'), app('overflow')])
+    const rows = await host.playerLibrary('chief')
+    expect(rows).toHaveLength(1000)
+    expect(rows[0]).toMatchObject({ id: 'tile-0', engine: '', machineId: '' })
+    expect(rows.at(-1)?.id).toBe('last')
+    host.setRegistry(null)
+    expect(await host.playerLibrary('chief')).toHaveLength(999)
+  })
+
+  it('bounds both the roster and outstanding questions even when Harness alone exceeds the limit', async () => {
+    const { host } = setup({
+      sessions: () => Array.from({ length: 1001 }, (_, i) => session('worker-' + i)),
+      needRows: () => Array.from({ length: 1001 }, (_, i) => question('question-' + i)),
+    })
+    expect(await host.askChief('How many?')).toBe('Ready.')
+    const input = JSON.parse(vi.mocked(askCodex).mock.calls[0][2])
+    expect(input.workspace).toMatchObject({ visible: 1000, waitingTotal: 1000 })
+  })
+})
