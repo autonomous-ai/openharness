@@ -13,9 +13,9 @@ The first coordinator is the machine provisioned for the Pro relay.
 | Decisions | Keep at most 128 short, masked observations and explicit corrections. Show the last 20. | Remove on forget, reset or eviction. Skips and silence contribute no training label. |
 | Authority | One value per category. Only an owner settings request can increase authority. | Missing or invalid state never grants an action. Downgrade takes effect before the next dispatch. |
 | Session evidence | The player library and tabs identify sessions. On demand, read bounded reports and public messages from their own daemon. | Access loss, disconnect or lock cancels live reads. No transcript copy in policy state. |
-| Watch | Keep a bounded, owner-scoped queue of masked events and outstanding reviews in the private SQLite file beside the policy. Key by source machine, registered agent, conversation and stable event id. Keep the latest 32 observations per binding and at most 1,000 bindings. | Commit before scheduling a review. Retire on replacement, purge or reset. A source gap invalidates action and calls for a fresh read. An unavailable machine cannot receive a command. |
-| Management review | The coordinator combines observations and related local evidence. Background inference uses only row numbers, categories, numeric ranges and opaque within-batch references. Build card copy from grounded local evidence. | A newer observation supersedes a pending result. Ignore malformed, late or ungrounded options. Never trust model text as a command. |
-| Decisions in the tray | Store one current decision per binding in the same database. Publish through Needs when the result changes, independent of Talk. No ring or takeover during Good Night. Keep the proposal separate from its permission. | An answer pins its exact version. Check ownership and the live recipient before dispatch. Record the dispatch first. Never retry an uncertain delivery. Remove the card on a verified resolution or withdrawal. |
+| Watch | The stream pushes masked changes. Keep recent events in a bounded working queue on the connected Mac. Trust the source machine and binding verified by Harness. | Discard a replaced binding. On a gap, check the source through Harness. A missing source remains unknown. |
+| Management review | The same Codex conversation receives each batch and the owner's follow-ups. Qwen4 evaluates the changes. Ground the card in evidence from the work. | Resume the thread on restart. Ignore obsolete results. Reject invented references. Never execute model text as a command. |
+| Decisions in the tray | Push an open choice through the existing Needs path independently of Talk. Keep it quiet during Good Night. | Pin the exact question revision and recipient. Verify delivery and the result separately. Remove the card on resolution or withdrawal. |
 | Follow-up in Ask mode | Keep one named session and its computer in memory for the next utterance. | Clear on interrupt, lock, disconnect or after two minutes. Only an explicit “Say, …” makes a preview. Check the same recipient again before Send. |
 | Ranks | One bounded set of outstanding notices, keyed to the actual question revision. | Discard on revision, expiry, cancellation or disconnect. A timeout uses the local order. |
 | Training | Explicit comparisons only, isolated by owner. Keep candidate weights separate until evaluated. | A removed example invalidates derived weights. Do not pool owners or download raw transcripts. |
@@ -50,35 +50,28 @@ The first coordinator is the machine provisioned for the Pro relay.
 10. The host and Flutter client target macOS, Linux and Windows. A paired USB Pro handles
     voice. The isolated TRL job runs on Linux with CUDA. No change to the phone or web.
 
-### Persistent project memory
+### One Chief on the connected Mac
 
-Read the [product agreement](chief-roadmap.md) before extending Chief. The owner’s existing
-per-machine search index still owns the source turns. The devices process stores a separate
-private SQLite projection beside the owner’s Chief preferences. The account’s machine ID
-selects the file. Use the existing SQLite binding and private state checks. A missing or
-incompatible binding, unsafe path or corrupt file disables this projection with a named
-diagnostic. It cannot prevent reading the live roster or the operation of the Pro.
+The [architecture diagram](chief-roadmap.md#architecture) is the product agreement. Each
+computer streams its agent events. The Mac connected to the Pro runs one continuing Codex
+thread for management and owner questions. Use a private Codex home tied to the signed-in
+account. Validate the thread, model and permitted tools when starting or resuming it.
+On sign-out close the old session and discard its buffers before accepting another account.
 
-| Record | Write, bound and reuse | Removal and failure |
-| --- | --- | --- |
-| Session | Key by machine, engine and stable agent. Store the verified source session and last indexed turn when known, latest observation and a digest for replay. Bound the active roster at 1,000. | On a different binding, replace the old record. A lower turn number alone never advances it. Only an explicitly offline machine may supply a dated saved answer when its worker has disappeared. |
-| Evidence | Keep up to 48 short masked facts per session, with role, turn when known, source digest, kind and observation time. Keep the first visible goal when newer instructions arrive. | Never store whole messages, tools, file paths from the index, credentials or model text as proof. A newer fact does not turn the older one into a live blocker. |
-| Project | Keep membership for up to 128 tabs and named families. Derive the current project from the joined facts in SQLite so a change cannot leave a second summary stale. | Replace membership for refreshed sessions. Delete associated facts and links with the session. |
-| Verification | Retain checked branch and commit evidence with the observation time and exact source. | A different checkout, unknown remote state or expired observation cannot confirm delivery. |
+The original conversations remain with the agents. The existing Harness index supports
+targeted lookups for missing context. A session can contribute to several projects or none.
+Keep uncertain information with its source. Use the existing reminder, question, delivery
+and policy records. No separate Chief memory database is planned.
 
-Use a single writer on the coordinator. Publish facts, membership and the cursor in one
-transaction. A stale read after a newer write, lock, reset or sign-out cannot publish.
-On a replay, reuse source fingerprints. Local rules run without inference. A model can
-label masked source excerpts only, with a reference checked against the same input.
-An owner question receives bounded, masked evidence and never raw session or account IDs.
-On disconnect clear live buffers. On sign-out deny all reads and close the previous owner.
-A forget or purge removes the projection before another answer. Keep only counts and
-elapsed times in logs. A rollback ignores the new file. No core or backend schema change.
+A timer is useful when a promised check becomes due without a new event. A send receipt
+prevents a blind retry. Proof of the requested result is a separate check. Neither is
+required for receiving the live stream.
 
 ## Running a decision
 
-On a named request, Codex starts with a private temporary home and the existing
-Qwen4 relay. Its only optional tool searches Harness. It can ask twice. A lookup
+The deployed host currently starts a temporary Codex thread for each request.
+The target above keeps one thread running. The existing Qwen4 relay provides inference.
+The only optional read tool searches Harness. It can ask twice. A lookup
 considers up to 1,000 registered sessions and searches relevant computers three
 at a time. All computers share 750 ms for discovery and 2.2 s for the full
 lookup. The reply contains at most six masked results in 8 KiB and counts

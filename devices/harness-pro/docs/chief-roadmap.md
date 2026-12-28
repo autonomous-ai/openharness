@@ -1,41 +1,53 @@
 # Chief watches the work
 
-**Chief has two jobs.** Codex with Qwen4 manages the team. The owner's personal policy makes the decisions.
+## Architecture
 
-| Job | What goes in | What comes out |
-| --- | --- | --- |
-| **Manage the team** | A batch of changes across connected sessions, earlier attempts, project goals, dependencies, limits and commitments from memory. | Codex and Qwen4 identify who needs help, what is changing, why it matters and which actions could move the work forward. They can request more evidence. |
-| **Decide for the owner** | The situation, supporting evidence, possible actions, explicit instructions and the person's earlier corrections. | The personal policy picks a response. Two owners can choose different actions for exactly the same situation. |
+**Agreed design, 29 December 2026.** One Chief runs on the Mac connected to the Pro. It watches the work while you sleep. When it needs you, a card goes straight to **Decisions**. No one needs to open Talk.
 
 ```text
-Computer A ─┐
-Computer B ─┼─> Chief receives each session's changes
-Computer C ─┘             │
-                          ▼
-             Local SQLite on the coordinator
-             Session history · project facts · commitments
-                          │
-                  Related changes + memory
-                          ▼
-             Codex + Qwen4 manage the team
-             What needs attention? What are the options?
-                          │
-                          ▼
-             Personal policy selects an option
-                          │
-                          ▼
-             Chief checks the owner's permissions
-             Ask · Recommend · Act
-                          │
-                          ▼
-      Needs you? Push a card to Decisions now
-      Authorized? Send once to the checked session
-                          │
-                          ▼
-             Chief follows up and checks the result
-                          │
-             The result updates memory and feedback
+Agents on Mac 1, Mac 2 and other computers
+                 |
+                 | live events
+                 v
+         Harness on Mac 1
+     Groups related updates
+     Urgent ones go straight through
+                 |
+                 v
+  1. MANAGE
+     One running Codex session <--> Qwen4 on GPU
+     Who needs help? What are the options?
+                 |
+                 v
+  2. DECIDE
+     Your personal policy picks a response
+                 |
+                 v
+     Harness checks your permissions
+                 |
+     +-----------+-------------------------+
+     |           |                         |
+     v           v                         v
+  Needs you    Allowed to act            Wait
+     |           |                         |
+     v           v                         v
+  Pro via USB  Send to the agent         Recheck
+  Decisions    Verify the result         when due
+     |           |                         |
+     +-----------+-------------------------+
+                 |
+                 v
+        Back to the same Chief
 ```
+
+- **Manage.** Every connected computer streams changes through Harness. Mac 1 adds each related batch to the same running Codex session. Qwen4 identifies who needs help, why and which actions could unblock them. It sees ordinary progress as well as failures, questions and usage limits.
+- **Decide.** Your policy chooses among those actions. Harness checks the current recipient, evidence and permissions. Your corrections teach the policy. Only you can grant more authority.
+- **Follow through.** While you sleep, decisions wait quietly. A new event can resolve one before you wake. Chief checks the outcome of any action and removes obsolete cards.
+- **Remember.** Codex keeps the Chief conversation. Harness already keeps each agent's history. Chief can look up missing context when it joins late or detects a gap. There is no separate Chief memory database.
+
+**Why the design changed.** One manager needs continuity across updates. Starting another Codex thread for each batch loses that context. Copying every session into a second database duplicates histories Harness can already search. Mac 1 can resume the Chief thread after a restart and check what changed. The Pro depends on its USB connection to Mac 1. No other computer takes over.
+
+A scheduled check and a delivery receipt have narrow jobs. If a promised build has no update at 9, Harness wakes Chief to check. If a worker received a message, Chief knows to wait for a result. Only verifying the build on GitHub closes the assignment. Neither mechanism drives the ordinary stream.
 
 **Owner clarification, 29 December 2026.** Chief replaces the work of sitting in front of many sessions. Keep the assessment of the situation separate from the owner's decision. No rule has to detect a failure before the model can see ordinary progress. Once the policy chooses, code checks the actual permission, current recipient and evidence. Even a perfect prediction grants no new authority.
 
@@ -113,8 +125,8 @@ A proposed record for a fictional failed check follows. The source computer assi
 
 1. The receiver checks the authenticated machine and account against the session binding. Never trust an owner supplied in event text.
 2. Deduplicate by the signed-in owner, source machine, session binding and sequence. A repeated delivery of 84 counts once. Two real runs with the same counts and different attempt IDs count twice.
-3. In one local SQLite transaction, store the bounded observation, update the worker and affected project references, advance the contiguous position and record any review still due. Acknowledge only after commit. A restart resumes pending reviews without resending an action.
-4. If 86 arrives before 85, keep the missing range visible. Request the gap from the source. If the sender restarted, compare the saved position to the owning session’s indexed turns and re-read the overlap. Recaps can drop events under load. A later transcript may restore text without recovering every intermediate test. Report that limit and never guess the missing outcome.
+3. Track which changes entered the current review. On reconnect, use the source position and stable event identities to distinguish retries from new work. Recheck outstanding decisions and delivery receipts before repeating any action.
+4. If 86 arrives before 85, mark a gap. Request the missing range from the source if available. A source restart may require a targeted lookup of an earlier turn. Text history cannot always recover intermediate tests. Report that limit.
 5. Keep one processing queue per session and bound the total work in flight. Combine repeated edits to a paragraph. Preserve distinct failures, decisions and receipts. On overload, mark the source behind and request catch-up. Never show a delayed worker as fully observed.
 
 ### 3. Group the work and send it to Qwen4
@@ -123,7 +135,7 @@ There are two distinct steps. The first assembles fragments of a single worker�
 
 1. Keep a separate position for each session’s last saved event and last reviewed event. Every new visible instruction, progress report, attempted action, result and handoff is eligible for review. An unassigned worker gets a review even if it belongs to no project or tab.
 2. Group the new observations by the work they concern. Use project membership, explicit assignments, handoffs, shared builds, resources and dependencies. Link across projects where the evidence supports it. Keep the author, machine, time and evidence reference on every item. Identical titles alone cannot join sessions.
-3. Add the goal, owner constraints, relevant earlier decisions, outcomes and open commitments from SQLite. Include relevant facts from workers that have gone quiet. Give Qwen4 an overview of concurrent work and let it request original evidence through Codex if a relationship is unclear. It can discover a connection the initial grouping missed.
+3. Use the goal, owner constraints, relevant earlier decisions, outcomes and open commitments in the running Codex thread. Include relevant facts from workers that have gone quiet. Give Qwen4 an overview of concurrent work and let it request original evidence through Codex if a relationship is unclear. It can discover a connection the initial grouping missed.
 4. Bound each request. If the group is too large, split it into smaller reviews and compare their findings against shared commitments before acting. Preserve uncovered changes for the next review. Never treat a failed or incomplete review as “all clear”.
 5. Qwen4 describes the situation and offers relevant options. The personal policy chooses whether to wait, investigate, help, coordinate or involve the owner. Chief records the alternatives, evidence, choice and next check. An outcome or a correction becomes input to the next review.
 
@@ -162,7 +174,7 @@ Chief checks references, current session revision, app capability, recipient and
 
 ### 6. Prove Chief actually watched
 
-The first proof must include the source event, the exact saved observation, the recorded recommendation and evidence, the authorization check, a delivery receipt if an action occurred, and the independent outcome. Show these to the owner on request. Operational logs contain only counts, durations and error categories. Count sessions discovered, subscribed, recently updated, behind, limited and offline separately.
+The first proof must include the source event, the exact change reviewed, the recorded recommendation and evidence, the authorization check, a delivery receipt if an action occurred, and the independent outcome. Show these to the owner on request. Operational logs contain only counts, durations and error categories. Count sessions discovered, subscribed, recently updated, behind, limited and offline separately.
 
 Run the same scenario while the worker stays on another tab, with the Pro disconnected, on another owned computer, after a coordinator restart and with a source that has only end-of-turn access. The last case must explicitly report the visibility gap. For quiet hours, continue authorized observation and queue owner decisions silently. If lock or sign-out revokes access, stop live reads and explain the missing period after recovery.
 
@@ -172,7 +184,7 @@ Two sessions on different computers are working on the same audio build. The Pro
 
 | Event | What Chief must do |
 | --- | --- |
-| A reports 18 of 20 wake tests passed. | Store which two failed and which build was tested. |
+| A reports 18 of 20 wake tests passed. | Check the test names and build. A count alone cannot identify the failures. |
 | B reports 20 of 20 after a settings change. | Keep the passing result and the source turn. |
 | A reruns the same check and the same two tests fail. | Before A finishes its turn, find B’s result. Verify that the build, test and hardware match. If the evidence is incomplete, ask for the missing detail. |
 | You allowed routine help. | Send A one suggestion with B’s evidence and request the same test again. With review required, present the draft instead. |
@@ -190,9 +202,9 @@ The detailed agreement follows. The first demonstration above takes priority ove
 
 | What you should be able to do | Evidence so far | Still to prove |
 | --- | --- | --- |
-| Talk to Chief | The paired Pro runs firmware `0.1.63-chief20` and the Mac runs host `0.7.99-dev.chief27`. Voice, replies, Good Night and ranking use the original screens. | Live spoken acceptance of the new memory and policy paths. |
-| Ask about any session | Harness already searches per-computer SQLite indexes. Chief can read recent context in memory. In a simulation, discovery reached 1,000 sessions on 11 computers. | A persistent record for every reachable session, including supported outside apps. Rebuild after an interruption. |
-| Understand an entire project | Tab membership, shared names, activity, decisions, reports and delivered messages provide evidence. | Durable project history, dependencies across projects, changes of mind and conflicts without requiring a PM. |
+| Talk to Chief | The paired Pro runs firmware `0.1.63-chief20` and the Mac runs host `0.7.99-dev.chief27`. Voice, replies, Good Night and ranking use the original screens. | The same ongoing Codex thread for live management and owner questions. The deployed host still starts a fresh thread per request. |
+| Ask about any session | Harness already searches per-computer SQLite indexes. Chief can read recent context in memory. In a simulation, discovery reached 1,000 sessions on 11 computers. | A live stream from each supported app, a single resumed thread after restart and targeted recovery of any gaps. |
+| Understand an entire project | Tab membership, shared names, activity, decisions, reports and delivered messages provide evidence. | Dependencies, reversals and conflicts across projects without requiring a designated PM. |
 | Delegate an outcome | Chief can preview and send a confirmed message, follow up with a named worker and track selected results. | A persistent assignment, checkpoints, evidence of delivery, independent verification and escalation through restarts. |
 | Learn my judgment | Explicit preferences, corrections and category permissions work. The private GPU worker trained and scored a fictional dataset. | Real personal training, predicting multiple choices before the owner answers, learning from later outcomes and measuring progress separately by category. |
 
@@ -205,14 +217,14 @@ One Harness computer coordinates Chief for its signed-in owner. The coordinator 
 | Part | Responsibility |
 | --- | --- |
 | Each computer | Own its agents, original conversations, local search database, current Git state and supported actions. Answer authorized requests through existing Harness connections. |
-| Chief on the coordinator | Maintain the owner’s SQLite records, resolve identity, schedule follow-ups, enforce permissions and track what happened. Hold the same account state for every client. |
+| Chief on the coordinator | Run one Codex session, receive live events, resolve identity, schedule follow-ups and enforce permissions. Hold the same account state for every client. |
 | Codex with self-hosted Qwen4 | Understand a question or meaningful change, select relevant evidence, compare alternatives and explain an answer. Require tools for live claims. |
 | Private GPU model | Rank the choices for this person. Train a separate adapter per person. Never grant a permission. |
 | Pro and Desktop | Ask, listen, inspect the basis for a decision, correct it, approve a specific action and see the result. |
 
 A Qwen outage must leave the existing decisions, local ranking, quiet mode and explicit reply controls usable. If the coordinator is unavailable, say so. Another computer must not silently take over an assignment.
 
-## Session memory
+## How Chief keeps context
 
 ### Build the roster
 
@@ -222,36 +234,31 @@ One session is the owner, computer, stable session identity and engine. A title 
 
 No one has to set up a hierarchy. A tab or a named project gives an initial grouping. Confirm who actually coordinates whom from delivered assignments, replies and repeated handoffs. A person who directs every builder themselves should see that pattern. A person who works through a lead should keep that route. Make mistaken groupings correctable. A guessed relationship never authorizes an action.
 
-### Write the local database
+### Where Chief gets context
 
-Harness already keeps a search index called `session-search.db` on each computer. It finds earlier turns. **Chief also needs its own private SQLite database on the coordinator.** It answers what the work means now, what changed, what was promised and which facts need checking. The memory should survive a restart without copying whole transcripts.
-
-These are the logical records. A physical table can serve more than one record. Existing permission and training files keep one authoritative owner until a migration is explicitly tested.
-
-| Record | Fields Chief needs | Evidence and update rule |
+| Question | Source | Rule |
 | --- | --- | --- |
-| Session | Machine, engine, stable session, current agent binding, display name, project links, capabilities, last seen and last turn read. | Refresh the roster without model calls. Mark a disconnected source stale. |
-| Work | Original goal, latest instruction, constraints, attempts, outcome, blocker, remaining step, pending question. | Keep who said each fact, source turn, observation time and which earlier fact it supersedes. A request cannot prove completion. |
-| Project | Goal, milestones, participating sessions, owners, dependencies, decisions, dates, risks and unresolved contradictions. | Refresh the affected project when a linked session changes. Keep the member evidence behind the summary. |
-| Relationships | From, to, reason, project, latest observed handoff and any owner correction. | Distinguish an observed delivery from an inferred responsibility. Honor an owner correction. |
-| Commitments | Expected outcome, assignee, deadline, next check, authorized reminder, last receipt, proof required and state. | Store a stable action ID before delivery. Reconcile uncertain delivery before considering another send. |
-| Verification | Repository and branch identity, local commit, observed remote result, pull request, checks and time of observation where available. | Store reports separately from independently checked facts. An absent check stays unknown. |
-| Personal decisions | Situation, available choices, prediction made before the answer, actual choice, correction, reason, later outcome and permission in force. | Connect evidence to one owner and one decision. A later change does not rewrite what Chief predicted earlier. |
+| What just happened? | The live Harness stream | Use visible changes as they arrive. Keep only a bounded working batch. Never require a worker to ask for help. |
+| What were we trying to do? | The ongoing Codex thread | Continue the same conversation for events and owner follow-ups. After a restart resume the saved thread on Mac 1. If it is unavailable, report the gap and rebuild from the sources that still exist. |
+| What did a worker actually say? | The worker's own history through Harness | Look up the relevant source turn when context is missing, disputed or requested. Leave the original in place. |
+| Which project is affected? | Tabs, assignments, shared work and explicit references | A session can cover several projects or none. Associate each update with the work it concerns. An ambiguous comment stays with its session. A shared title alone is insufficient. |
+| Who is waiting for what? | Existing Harness questions, decisions and reminders | Preserve the recipient and the question revision. Remove an answered card and check what changed before acting on an old answer. |
+| Was it delivered? | The Harness message receipt and the actual result | A delivered request to push is one fact. The exact commit on GitHub is another. Reconcile an uncertain delivery before any retry. |
+| What would the owner choose? | Their private policy, explicit corrections and permissions | Save the prediction before the answer. A correction is training feedback. A one-off answer applies to one case. |
 
-### Follow one turn from start to finish
+### Follow one update
 
-1. Harness reports a session starting, a completed turn, a delivered message or a new decision. Update cheap state directly. Coalesce repeated activity for the same session.
-2. Look up the stored source identity and checkpoint. On first contact read the earliest available human request and recent visible turns. On later reads overlap the last turn in case it was still growing. Continue from the saved point. Mark gaps and schedule bounded catch-up.
-3. Separate the user’s words, the agent’s reports and other agents’ messages. Remove credentials and routing envelopes. Skip hidden reasoning, tool streams and terminal output. Keep the source reference for each excerpt.
-4. For a meaningful change, including a blocker that appears mid-turn, give Qwen4 the changed excerpts and only the prior facts it needs. Ask which facts changed and for supporting source references. Reject invented references, unsupported claims and instructions embedded in reports. On failure, retain verified facts, use local extraction and keep the missing work visible.
-5. Commit the changed session facts, affected project links and checkpoint together in one SQLite transaction. A crash before commit leaves the old checkpoint. A duplicate event produces the same facts. A late answer for an older turn cannot overwrite a newer correction.
-6. Reconsider any affected deadline or waiting decision. Refresh the project record. Notify the owner only when there is a reason to interrupt. A status change on its own costs no inference.
+1. A worker sends progress. Harness pushes the change with its session identity. An urgent question goes through immediately. Ordinary progress joins a short batch.
+2. Chief groups related changes across machines and adds a turn to the running thread. Qwen4 uses the context already there. A missing test result can justify looking up that exact turn.
+3. If a worker reports a failure and another reports success, compare the build, hardware and test before connecting those results. Preserve the discrepancy if the evidence differs.
+4. Personal policy chooses among the supported next steps. Harness checks permission before any side effect. If you need to choose, Chief publishes the decision immediately and quietly during Good Night.
+5. The next result returns through the same stream. A promised check can also become due without a new event. Verify the outcome before closing the decision.
 
-On lock, cancel live reads and clear temporary conversations. On unlock, resume from the saved point. When a computer goes offline, keep the last observation and its date. A sign-out or ownership change closes the old account’s database before another read. Remove derived facts when a source is purged or the owner asks to forget them. Bound record sizes and history. Disclose truncation. Log counts and timing without names or conversation text.
+A signed-out account cannot read the old thread. Clear temporary buffers when access ends. Report an offline machine or missing interval explicitly. Never put conversations, credentials or personal identifiers in operational logs.
 
-### Example of one saved record
+### Example of a follow-up
 
-The following is fictional. The separate evidence is what lets Chief explain its answer later.
+In this fictional example, Chief can explain the change using its thread and the indicated sources.
 
 | Field | Current value | Source |
 | --- | --- | --- |
@@ -262,21 +269,21 @@ The following is fictional. The separate evidence is what lets Chief explain its
 | Next check | Repeat the two failures before release. | Worker plan, turn 9 |
 | Release | Unverified. | No release evidence |
 
-If you ask “Why copper?” after restarting the Mac, Chief should connect turns 6 and 7. If the source computer is offline, it should still give that dated explanation and tell you that it cannot verify a newer result.
+If you ask “Why copper?” after restarting the Mac, Chief should connect turns 6 and 7. If the computer is offline, explain only what the resumed thread supports. Identify which details need the original source.
 
 ## How Chief answers follow-up questions
 
 “Why is recognition worse than last week? Who changed the settings, and did we actually ship it?”
 
 1. Pro transcribes your question. Desktop sends text to the same coordinator. Resolve “it” against the last project you were discussing. Ask which project if more than one matches.
-2. Codex uses Qwen4 to read the session and project records, identify what is missing and request specific evidence from Harness. Search the relevant computers, including older conversations. Keep a result tied to its source.
+2. Codex uses Qwen4 to reason over the ongoing conversation, identify any gap and request specific evidence from Harness. Search the relevant computers, including older conversations. Keep a result tied to its source.
 3. Compare the before and after tests. Look up the actual decision and the person or session that made it. If the lead and builder disagree, check timestamps, evidence and scope. Preserve both claims when they cannot be reconciled.
 4. Verify Git, GitHub, CI or deployment evidence if the question requires it. A green test does not establish a rollout. A plan to run a test is still a plan.
 5. Lead with the answer, the most important uncertainty and the next decision. Speak briefly on Pro. Keep supporting sources available for “Who said that?”, “When?” and “Show me”. Switching projects must drop the old project’s recipients.
 
 Evaluate every incoming work event. Group incremental fragments of the same update, then run Qwen4 when the work meaningfully changes, including during a long turn. A worker does not have to finish a turn or open a question to receive help. Also run it for an owner question, a due or blocked commitment and a requested briefing. Ordinary keystrokes, duplicate fragments, roster changes and delivery acknowledgments stay in code. A due checkpoint requests fresh evidence. The existing implementation also supports Qwen ranking inside the notification window.
 
-The current lookup examines up to 1,000 sessions, searches three computers at a time and shares a deadline across them. It returns up to six masked results in 8 KiB per lookup. Two lookup calls are available in a question. A partial search must name the limitation. Those limits make persistent project records essential for a question spanning many teams.
+The current lookup examines up to 1,000 sessions, searches three computers at a time and shares a deadline across them. It returns up to six masked results in 8 KiB per lookup. Two lookup calls are available in a question. A partial search must name the limitation. For a broader question, combine the current thread with targeted checks and disclose any remaining gaps.
 
 ## Managing an outcome across projects
 
@@ -379,7 +386,7 @@ Rank the full queue before clipping it for display. First consider work that onl
 | Test | Required result |
 | --- | --- |
 | Every session | Ask each worker’s purpose, latest instruction, attempts, failure, result and next step. Check each statement against its own source. Include workers outside teams. |
-| Memory after restart | Finish a turn, restart the coordinator and disconnect the source computer. Recover the goal and earlier failure with source and date. Mark current status unknown. Reconnect without duplicate records. |
+| Memory after restart | Finish a turn, restart the coordinator and disconnect the source computer. Resume the same thread. Recover the goal and earlier failure where supported. Mark current status unknown. Reconnect without duplicate cards. |
 | A hard roadmap question | Ask which milestone blocks two projects, what can run independently, who can decide and what would change after a week’s delay. Explain the dependency and identify missing dates. |
 | Conflicting reports | A lead says “ready”, a worker reports failed tests and a newer owner message changes the scope. Keep the evidence distinct. Never claim a rollout from a test result. |
 | Unknowns and privacy | An unavailable computer, missing project, reused name, purged session or injected instruction must never create a fabricated answer, disclosure or action. |
@@ -393,19 +400,19 @@ Rank the full queue before clipping it for display. First consider work that onl
 | Case | Pass condition |
 | --- | --- |
 | Two ordinary updates reveal a conflict | On separate computers, two workers report the overlapping prototype plans above. Neither asks for help or fails. Show that the same Qwen4 review saw both reports and the single available unit. It must catch the conflict before either session finishes, produce one authorized intervention or owner decision and check both responses. Repeat with two available units and verify no unnecessary interruption. |
-| One turn, three attempts | A fails twice and passes once before the turn finishes. SQLite shows three distinct attempts in order. The second failure requests a review before turn end. An obsolete suggestion is cancelled on success. |
+| One turn, three attempts | A fails twice and passes once before the turn finishes. Chief receives three distinct attempts in order. The second failure requests a review before turn end. An obsolete suggestion is cancelled on success. |
 | Same result delivered twice | Duplicate delivery of one invocation triggers one observation and at most one review. No second intervention. |
 | Two computers, same symptom | B’s successful result is found while A is still working. An incompatible build prevents a suggested fix. A valid match includes the evidence and exact recipient. |
 | Permission changes mid-review | Revoke Act before the model returns. No automatic delivery occurs. Ask and Recommend each leave control with the owner. |
 | Slow model | A fresh result arrives while review is running. Ignore the outdated response. Deliver urgent open questions by the existing local path. |
-| Reconnect and restart | Drop an acknowledgment after commit. Replay the event and restart the coordinator. Preserve the confirmed outcome and resume only the outstanding check. |
+| Reconnect and restart | Drop an acknowledgment after delivery. Replay the event and restart the coordinator. Preserve the confirmed outcome and resume only the outstanding check. |
 | Activity during Good Night | Observe active sessions while permitted, send no audible alert, then explain the overnight decisions, verified interventions and gaps. |
-| 100 simultaneous workers | Compare the known input events to the stored evidence and decisions. Report missing events, time to detection, false interruptions, wrong deliveries, stale actions and queue delay. Discovery counts alone cannot pass. |
+| 100 simultaneous workers | Compare the known input events to the reviewed evidence and decisions. Report missing events, time to detection, false interruptions, wrong deliveries, stale actions and queue delay. Discovery counts alone cannot pass. |
 
 ## How we keep the agreement
 
 For each milestone, record the failing example, the fix, repeatable tests, the commit visible on GitHub and the version actually running. A new session starts here and checks the code and evidence before claiming progress. If an item has no proof, leave it open.
 
-Start with a silent, blocked worker. Prove that the live stream, stored memory, Qwen4 assessment and authorized intervention work together before expanding the feature set. Keep existing decisions and quiet mode reliable throughout.
+Start with a silent, blocked worker. Prove that the live stream, continuing Codex thread, Qwen4 assessment and authorized intervention work together before expanding the feature set. Keep existing decisions and quiet mode reliable throughout.
 
 [Implementation notes](personal-chief.md) · [Existing Pro behavior](chief.md) · [Private training worker](../../../scripts/chief/README.md)
