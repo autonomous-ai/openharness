@@ -117,6 +117,8 @@ it('nine terminals on another computer keep their link through three TURN creden
       await print()
       await sleep(3_000)
     }
+    // One ask a renewal, no more (no retry happened), once a renewal under way just now has ended.
+    await until('as many moves as asks', () => said('[p2p-renew] moved ·').length === backend.policyAsks, 20_000)
     const moves = said('[p2p-renew] moved ·')
     expect(moves.length).toBeGreaterThanOrEqual(3)
     expect(moves.every(line => line.includes('via=turn'))).toBe(true)
@@ -126,8 +128,6 @@ it('nine terminals on another computer keep their link through three TURN creden
     expect(view.frames.filter(f => f.type === 'terminal_link_mode' && f.payload?.mode !== 'turn')).toEqual([])
     expect(turn.refused).toBe(0)
     expect(view.frames.filter(f => f.type === 'terminal_closed' || f.type === 'terminal_error')).toEqual([])
-    // One ask a renewal, no more (no retry happened).
-    expect(backend.policyAsks).toBe(moves.length)
 
     // Every byte once. A terminal's frames (output, screens, syncs) carry one count: each number once, in order,
     // none missing, across every move.

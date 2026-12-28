@@ -51,9 +51,9 @@ describe('the frames a link has not had confirmed', () => {
 
   it('at its bound in bytes too, and with none of the first kind left the oldest of the other goes', () => {
     const sent = new SentFrames('binary')
-    const big = 'x'.repeat(SENT_FRAMES_MAX_BYTES.binary / 4)
+    const big = 'x'.repeat(SENT_FRAMES_MAX_BYTES / 4)
     for (let n = 1; n <= 5; n++) sent.add(`${n}${big}`, true, n)
-    expect(sent.bytes).toBeLessThanOrEqual(SENT_FRAMES_MAX_BYTES.binary)
+    expect(sent.bytes).toBeLessThanOrEqual(SENT_FRAMES_MAX_BYTES)
     expect(texts(sent.take(5).frames).map((text) => text[0])).toEqual(['3', '4', '5'])
   })
 

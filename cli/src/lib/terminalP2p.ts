@@ -289,9 +289,11 @@ export function describePair(local: string, remote?: string): string {
   return `${type(local)}→${type(remote)} (${isRelayedPair(local, remote) ? 'TURN' : 'direct'})`
 }
 
-function channelCanSend(channel: RTCDataChannel | null): channel is RTCDataChannel {
+/** [handed]: the bytes a moved link's traffic brought at once, on top of what this link holds itself. Without that room
+ *  the first word after a move from a full link is refused, and the new link given up with all it was handed. */
+function channelCanSend(channel: RTCDataChannel | null, handed = 0): channel is RTCDataChannel {
   return channel?.readyState === 'open'
-    && channel.bufferedAmount < TERMINAL_P2P_MAX_BUFFERED_BYTES
+    && channel.bufferedAmount < TERMINAL_P2P_MAX_BUFFERED_BYTES + handed
 }
 
 /**
@@ -342,8 +344,10 @@ export class TerminalP2pInitiator {
   private readonly sent = new SentFrames('words')
   /** The link this one was moved onto: what is still handed to this one goes there. */
   private movedTo: TerminalP2pInitiator | null = null
-  /** The frames waiting here for room, in their order: a move sends them at once (`sendWithBackpressureRetry`). */
-  private readonly waitingForRoom = new Set<() => void>()
+  /** Bytes taken over from the link before this one, until they are gone (`channelCanSend`). */
+  private handed = 0
+  /** The frames waiting here for room, in their order (`sendWithBackpressureRetry`): a move takes them along. */
+  private readonly waitingForRoom = new Set<{ data: TerminalP2pData; again: boolean; answer: (sent: boolean) => void }>()
   private readonly probe: LinkProbe
 
   constructor(private readonly deps: TerminalP2pInitiatorDeps) {
@@ -382,7 +386,7 @@ export class TerminalP2pInitiator {
     this.deps.onStep?.(label, this.now() - this.startedAt)
   }
 
-  get isReady(): boolean { return this.ready && channelCanSend(this.channel) }
+  get isReady(): boolean { return this.ready && channelCanSend(this.channel, this.handed) }
 
   /**
    * Which path ICE actually nominated, once the channel is open. 'relay' means the bytes are going
@@ -521,7 +525,8 @@ export class TerminalP2pInitiator {
   send(data: TerminalP2pData, again = true): boolean {
     if (this.movedTo) return again && this.movedTo.send(data)
     const channel = this.channel
-    if (!this.isReady || !channelCanSend(channel)) return false
+    if (channel?.bufferedAmount === 0) this.handed = 0
+    if (!this.isReady || !channelCanSend(channel, this.handed)) return false
     try {
       channel.send(data)
       this.noteSent(data, again)
@@ -538,8 +543,15 @@ export class TerminalP2pInitiator {
    *  in its order (sentFrames.ts), then what waits here for room. Says how many went again and how many could not. */
   moveTo(next: TerminalP2pInitiator): { again: number; leftOut: number } {
     this.movedTo = next
-    const sent = sendAgain(this.sent.take(unconfirmedMessages(this.pc, this.channel?.id)), (data) => next.send(data))
-    for (const sendNow of [...this.waitingForRoom]) sendNow()
+    const sent = sendAgain(this.sent.take(unconfirmedMessages(this.pc, this.channel?.id)), (data) => next.takeOver(data))
+    for (const { data, again, answer } of [...this.waitingForRoom]) answer(again && next.takeOver(data))
+    return sent
+  }
+
+  /** A frame the link before this one had in hand as it was moved here. */
+  private takeOver(data: TerminalP2pData): boolean {
+    const sent = this.send(data)
+    if (sent) this.handed += data.length
     return sent
   }
 
@@ -557,13 +569,11 @@ export class TerminalP2pInitiator {
     const channel = this.channel
     if (!channel || channel.readyState !== 'open') return false
     return new Promise<boolean>((resolve) => {
-      const sendNow = (): void => { this.waitingForRoom.delete(sendNow); resolve(this.send(data, again)) }
-      this.waitingForRoom.add(sendNow)
+      const waiting = { data, again, answer: (sent: boolean): void => { this.waitingForRoom.delete(waiting); resolve(sent) } }
+      this.waitingForRoom.add(waiting)
       void waitForBufferedAmountLow(channel, drainTimeoutMs).then((room) => {
-        if (!this.waitingForRoom.has(sendNow)) return // sent by the move
-        if (room) { sendNow(); return }
-        this.waitingForRoom.delete(sendNow)
-        resolve(false)
+        // Not there any more: the move took it along.
+        if (this.waitingForRoom.has(waiting)) waiting.answer(room && this.send(data, again))
       })
     })
   }
@@ -679,6 +689,8 @@ interface ResponderEntry {
   pc: RTCPeerConnection
   channel: RTCDataChannel | null
   sent: SentFrames
+  /** As the initiator's `handed`. */
+  handed: number
   ready: boolean
   timeout: ReturnType<typeof setTimeout>
   disconnectGraceTimer: ReturnType<typeof setTimeout> | null
@@ -762,7 +774,8 @@ export class TerminalP2pResponderPool {
   send(connId: string, data: TerminalP2pData, again = true): boolean {
     const entry = this.entries.get(connId)
     const channel = entry?.channel ?? null
-    if (!entry?.ready || !channelCanSend(channel)) return false
+    if (entry && channel?.bufferedAmount === 0) entry.handed = 0
+    if (!entry?.ready || !channelCanSend(channel, entry.handed)) return false
     try {
       channel.send(data)
       entry.sent.add(data, again, unconfirmedMessages(entry.pc, channel.id))
@@ -904,6 +917,7 @@ export class TerminalP2pResponderPool {
       pc,
       channel: null,
       sent: new SentFrames('binary'),
+      handed: 0,
       ready: false,
       closing: false,
       disconnectGraceTimer: null,
@@ -1037,7 +1051,11 @@ export class TerminalP2pResponderPool {
     this.entries.set(connId, shadow)
     // The old link closes now: what it has not had confirmed goes first on the new one.
     if (old && !old.closing) {
-      const { again, leftOut } = sendAgain(old.sent.take(unconfirmedMessages(old.pc, old.channel?.id)), (data) => this.send(connId, data))
+      const { again, leftOut } = sendAgain(old.sent.take(unconfirmedMessages(old.pc, old.channel?.id)), (data) => {
+        const sent = this.send(connId, data)
+        if (sent) shadow.handed += data.length
+        return sent
+      })
       if (again || leftOut) console.log(`[terminal-p2p] conn=${connId.slice(0, 8)} moved, sent again ${again}, left out ${leftOut}`)
     }
     // notifyPeer:false — the initiator closes its own old side once OUR ack reaches it, so an abort

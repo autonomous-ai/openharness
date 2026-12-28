@@ -47,7 +47,8 @@ describe('a live link moved onto a second one', () => {
     } }
   }
 
-  async function twoLinks() {
+  /** [onDrained]: what a person does as the old link answers the drain, right before the move. An open terminal then. */
+  async function twoLinks(onDrained?: (old: TerminalP2pInitiator) => void) {
     const viewer = opened()
     const machine = opened()
     const links: TerminalP2pInitiator[] = []
@@ -56,7 +57,13 @@ describe('a live link moved onto a second one', () => {
         if (type === 'p2p_promote_ack') entry.upgradeWaitResolve?.()
         else for (const link of links) void link.handleSignal(type, payload)
       },
-      onData: (_connId, data) => machine.take(data),
+      onData: (_connId, data) => {
+        if (typeof data !== 'string') { machine.take(data); return }
+        if (entry.upgradeDraining.size === 0) return
+        entry.upgradeDraining.clear()
+        onDrained?.(old.link)
+        entry.upgradeWaitResolve?.()
+      },
     })
     const signal = (type: string, payload: unknown) => { void responder.handleSignal('viewer', type, payload) }
     const connect = async (upgrade: boolean) => {
@@ -74,7 +81,7 @@ describe('a live link moved onto a second one', () => {
       ws: { send: (raw: string) => { const frame = JSON.parse(raw); signal(frame.type, frame.payload) } },
       crypto: { wrapOutgoing: (frame: unknown) => frame },
       p2p: null as TerminalP2pInitiator | null, upgradeShadow: null as TerminalP2pInitiator | null,
-      p2pStreams: new Set<string>(), browserStreams: new Map(), browserOpens: new Map(), upgradeDraining: new Map(),
+      p2pStreams: new Set<string>(onDrained ? [STREAM] : []), browserStreams: new Map(), browserOpens: new Map(), upgradeDraining: new Map(),
       upgradeWaitResolve: null as (() => void) | null, upgradeOrphan: null, upgradeAttempts: 0, upgradeDone: true,
     }
     closers.push(async () => { for (const link of links) await link.stop('test_complete', false); await responder.stop() })
@@ -87,7 +94,7 @@ describe('a live link moved onto a second one', () => {
       { pub: new Uint8Array(), priv: new Uint8Array() } as never, { pin: () => {}, get: () => null } as never,
     ) as unknown as { entries: Map<string, unknown>; promoteShadow: (id: string, entry: unknown, shadow: unknown) => Promise<void> }
     pool.entries.set('machine-1', entry)
-    return { responder, viewer, machine, old, next, move: () => pool.promoteShadow('machine-1', entry, next.link) }
+    return { responder, viewer, machine, old, next, entry, move: () => pool.promoteShadow('machine-1', entry, next.link) }
   }
   const soon = (check: () => void) => vi.waitFor(check, { timeout: 3_000, interval: 20 })
 
@@ -205,6 +212,23 @@ describe('a live link moved onto a second one', () => {
     await move()
     await vi.waitFor(() => expect(machine.numbers).toHaveLength(count), { timeout: 10_000, interval: 50 })
     expect(machine.numbers).toEqual(Array.from({ length: count }, (_, number) => number))
+  }, 30_000)
+
+  it('an upload that fills the old link, with an open terminal: all of it arrives and the new link stays', async () => {
+    const chunks = 45 // of 60 KB: a full link and some waiting for room on it
+    const chunk = (number: number) => Buffer.from(sealTerminalBinary(KEY, number,
+      { kind: TerminalBinaryKind.input, streamId: STREAM, seq: number, compressed: false, bytes: Buffer.from(String(number).padStart(60_000, '0')) })!)
+    let waiting: Array<Promise<boolean>> = []
+    const { machine, next, entry, move } = await twoLinks((link) => {
+      turn.hold('user-1') // the old link's credential
+      waiting = Array.from({ length: chunks }, (_, number) => link.sendWithBackpressureRetry(chunk(number)))
+    })
+    await move()
+    expect(await Promise.all(waiting)).toEqual(Array(chunks).fill(true))
+    expect(entry.p2p).toBe(next.link)
+    expect(next.link.isReady).toBe(true)
+    await vi.waitFor(() => expect(machine.numbers).toHaveLength(chunks), { timeout: 10_000, interval: 50 })
+    expect(machine.numbers).toEqual(Array.from({ length: chunks }, (_, number) => number))
   }, 30_000)
 
   it('an agent browser\'s bytes are not sent again: its stream ended with the old link', async () => {
