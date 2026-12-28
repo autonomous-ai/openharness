@@ -4301,7 +4301,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     vi.mocked(fleet.answerReviewed).mockImplementation(async (_answer, handing) => { handing?.(); return { ok: true, pending: true } })
     expect(host.answer('r1', 'q1', { k: 'v' })).toBe(true)
     expect(await reviewed()).toEqual({ ok: true, pending: true })
-    expect(answered.mock.calls).toEqual([['r1', 'q1'], ['r1', 'q2']])
+    expect(answered.mock.calls).toEqual([['r1', 'q1', ['v']], ['r1', 'q2', []]])
   })
 
   // An answer the router placed only after asking the core again is counted as it comes back, as one placed at once.
@@ -4313,7 +4313,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(answered).not.toHaveBeenCalled()
     vi.mocked(fleet.answer).mockResolvedValue(true)
     expect(await host.answer('r1', 'q1', { k: 'v' })).toBe(true)
-    expect(answered.mock.calls).toEqual([['r1', 'q1']])
+    expect(answered.mock.calls).toEqual([['r1', 'q1', ['v']]])
   })
 
   // #5598 review: the fleet's router told it was handing the answer on, then failed, and this host's own router handed it
@@ -4331,7 +4331,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     expect(await host.answerReviewed({ agentId: 'local-1', requestId: 'q', questions: [], answers: {}, selections: {} }))
       .toEqual({ ok: true })
     expect(w.answerReviewed).toHaveBeenCalledTimes(1)
-    expect(answered.mock.calls).toEqual([['local-1', 'q']])
+    expect(answered.mock.calls).toEqual([['local-1', 'q', []]])
   })
 
   it('an answer told that throws changes nothing the dial does', async () => {

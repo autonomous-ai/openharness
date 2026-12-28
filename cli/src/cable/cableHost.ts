@@ -212,8 +212,9 @@ export interface CableHostWiring {
    *  is a Pro's swipe, however its open ends. */
   openEnded?: (agentId: string, end: DialOpenEnd) => void
   /** The dial answered a Harness agent's question, told once it is handed on, for the same counts: with the fleet
-   *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. */
-  answered?: (agentId: string, requestId: string) => void
+   *  on, the answer goes through the fleet's router and never through `answer` or `answerReviewed` here. [rows]: those
+   *  picked, in the words asked. */
+  answered?: (agentId: string, requestId: string, rows: string[]) => void
   notificationRead?: (machineId: string, agentId: string, readToken: string) => void
   /** A fork the dial asked for is open: the window puts it beside its source and focuses it. */
   forked?: (machineId: string, agentId: string, sourceAgentId: string) => void
@@ -1651,7 +1652,7 @@ export class DaemonCableHost implements CableHost {
     return this.viaFleet((r) => r.answerReviewed(answer, () => {
       if (counted) return
       counted = true
-      this.answered(answer.agentId, answer.requestId)
+      this.answered(answer.agentId, answer.requestId, Object.values(answer.selections ?? {}).flat())
     }))
   }
 
@@ -1660,15 +1661,15 @@ export class DaemonCableHost implements CableHost {
     if (this.outside(agentId)) return true
     const answers = coreAnswer(agentId, requestId, given)
     return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
-      if (sent) this.answered(agentId, requestId)
+      if (sent) this.answered(agentId, requestId, Object.values(answers))
       return sent
     })
   }
 
   /** An answer on the dial, for the dial's usage counts, once it goes: a refused send is not an answer, and with the
    *  dial answering again it would count one answer twice (#5598). A count never changes where the answer goes. */
-  private answered(agentId: string, requestId: string): void {
-    try { this.wiring.answered?.(agentId, requestId) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
+  private answered(agentId: string, requestId: string, rows: string[]): void {
+    try { this.wiring.answered?.(agentId, requestId, rows) } catch (error) { this.wiring.log(`cable: answer not counted (${errorKind(error)})`) }
   }
 
 
@@ -2237,7 +2238,7 @@ export function cableEventFor(
  */
 export function cableQuestionFor(
   frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown; permission?: unknown } },
-): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
+): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true; permission?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
@@ -2247,7 +2248,8 @@ export function cableQuestionFor(
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
   if (dialog === undefined) return { agentId: frame.agentId, requestId, questions: dialCommandCard(frame.agentId, requestId, questions, frame.payload?.permission),
-    ...(frame.payload?.queued === true && { queued: true as const }) }
+    ...(frame.payload?.queued === true && { queued: true as const }),
+    ...(frame.payload?.permission !== undefined && { permission: true as const }) }
   return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

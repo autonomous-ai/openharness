@@ -398,6 +398,14 @@ and logs nothing of what it drops. It remembers per day what it sent and the fil
 side, or a file made again, sends no flag twice. No new endpoint, sender or timer. The voice counts add to the
 backend's existing totals write once a clip is transcribed, never awaited by the answer.
 
+Beside it, the devices keep the day by account and dial in `account-usage.json` (`cli/src/cable/accountUsage.ts`), also
+their one writer: each account's days under this computer's record id for it, at most 14 UTC days, 3 accounts, 4 dials a
+day and 512 KiB. It is kept only while `account-usage-choice.json`, which the gateway writes, names the record signed in
+now and its start day has come; without that file nothing is counted, kept in memory or written. The choice is read at
+most once a minute as something is counted, and at each write. To switch it off, the gateway deletes the choice first
+and the counts after it. A dial has an id made up for the account from its address and a secret kept in the file, so
+neither its address nor its serial is there. A guest's agents are not counted. No agent, email, name or hour is kept.
+
 Stopping the gateway writes the collector's final, clean state synchronously before it returns
 (a temporary file and a rename, at most the 256 KiB queue), and its process stops the gateway before
 it closes the core's link and exits. A write still on its way cannot put an older state over it.
