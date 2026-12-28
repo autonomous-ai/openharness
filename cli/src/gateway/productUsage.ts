@@ -409,7 +409,10 @@ export function createProductUsage(deps: ProductUsageDeps) {
         if (stopped) return
         const body = response.body.data as ProductUsageChoice | undefined
         if (response.status !== 200 || typeof body?.enabled !== 'boolean'
-            || !Number.isSafeInteger(body.revision) || body.revision < 0) { enabled = false; forget(); health.clearObservations(); return }
+            || !Number.isSafeInteger(body.revision) || body.revision < 0) {
+          // Read again at the next tick, also when it was not due: a choice just made, or one a send found changed.
+          enabled = false; settingsAt = 0; forget(); health.clearObservations(); return
+        }
         await choice(body)
         deps.account?.choice(body)
         settingsAt = now() + SETTINGS_EVERY_MS

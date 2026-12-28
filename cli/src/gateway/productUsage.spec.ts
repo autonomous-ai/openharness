@@ -1439,6 +1439,18 @@ describe('counts by account, driven by the collector', () => {
     expect(account.tick).toHaveBeenCalledTimes(1)
   })
 
+  it('a choice read again and refused is read at the next tick, not an hour later', async () => {
+    let status = 200
+    request.mockImplementation(async (method: string) => method === 'GET' ? { status, body: { data: { enabled: true, revision: 2 } } } : { status: 200, body: { data: { accepted: true } } })
+    usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0, account, write: async (target, value) => { writeFileSync(target, value) } })
+    await usage.sync(false)
+    status = 503; await usage.choiceChanged(); status = 200
+    const reads = () => request.mock.calls.filter(([method]) => method === 'GET').length
+    const before = reads()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(reads()).toBe(before + 1)
+  })
+
   it('says nothing of a choice that could not be read', async () => {
     request.mockImplementation(async () => ({ status: 503, body: {} }))
     usage = createProductUsage({ file, now: () => Date.now(), request, random: () => 0, account })

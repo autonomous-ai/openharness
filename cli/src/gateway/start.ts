@@ -333,8 +333,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
     failed: () => usage?.accountSendFailed(), choiceStale: () => { void usage?.choiceChanged() },
     log: (line) => console.log(`[gateway] ${line}`),
   })
-  byAccount.tidy()
-  const tidyTimer = setInterval(() => byAccount.tidy(), 6 * 3_600_000)
+  const tidyTimer = setInterval(() => { void byAccount.tidy() }, 3_600_000)
   tidyTimer.unref()
   // Account separation is local only. Neither this filename nor the machine identity is uploaded.
   const usage = host.signedIn ? createProductUsage({

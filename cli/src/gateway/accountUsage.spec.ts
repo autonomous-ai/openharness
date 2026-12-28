@@ -103,7 +103,7 @@ it('sends no other account\'s days, none from before the start day and nothing b
   const odd = { ...aDay('2026-12-19'), PRIVATE_CANARY: 'x', cli: 'PRIVATE_CANARY', agents: { claude: { PRIVATE_CANARY: 1 }, PRIVATE_CANARY: { terminal: 1 } },
     dials: { [DIAL]: { board: 'pro', firmware: 'PRIVATE_CANARY', serial: 'PRIVATE_CANARY', counts: { used: 1, PRIVATE_CANARY: 4 } }, PRIVATE_CANARY: {} } }
   writeFileSync(file(), JSON.stringify({ version: 1, accounts: {
-    mine: { startDay: '2026-12-14', secret: SECRET, days: { '2026-12-14': aDay('2026-12-14'), '2026-12-19': odd } },
+    mine: { startDay: '2026-12-15', secret: SECRET, days: { '2026-12-14': aDay('2026-12-14'), '2026-12-19': odd } },
     theirs: { startDay: '2026-12-14', secret: SECRET, days: { '2026-12-18': aDay('2026-12-18') } } } }))
   await sender.tick()
   expect(bodies[0].days).toEqual([{ day: '2026-12-19', system: 'macos', cli: 'unknown', turns: 0, agents: { claude: {} },
@@ -161,20 +161,67 @@ it.each(['OFF', 'NOT_YOURS', 'CHOICE_CHANGED'])('%s removes the choice, then wha
   expect(bodies).toHaveLength(1)
 })
 
-it('a choice made anew elsewhere starts anew: nothing counted under the old one is sent', async () => {
+it('off and on again elsewhere: nothing counted under the old choice is sent, and it goes', async () => {
   await going([aDay('2026-12-19')]); answer = accepted('2026-12-21')
   sender.choice({ ...ON, revision: 5 })
-  expect([existsSync(choiceFile()), existsSync(file())]).toEqual([false, false])
-  now += 10 * 60_000; await sender.tick()
+  await vi.waitFor(() => expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' }))
   expect(bodies).toEqual([{ schemaVersion: 1, revision: 5, machineId: 'mine', days: [] }])
+  expect(existsSync(file())).toBe(false)
+})
+
+it('on saved again while on keeps what waits', async () => {
+  await going([aDay('2026-12-19')])
+  sender.choice({ ...ON, revision: 4 })
+  await vi.waitFor(() => expect(json(choiceFile())).toMatchObject({ sending: { revision: 4 } }))
+  now += 6 * HOUR; await sender.tick()
+  expect(bodies.map(({ revision, days }) => [revision, days.length])).toEqual([[4, 0], [4, 1]])
 })
 
 it('a start day the backend moved is taken over, so the devices drop what is from before it', async () => {
   await going([aDay('2026-12-19')]); answer = accepted('2026-12-21')
   await sender.tick()
   expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' })
+  expect(existsSync(file())).toBe(false)
   now += 6 * HOUR; await sender.tick()
-  expect(bodies).toHaveLength(1)
+  expect(bodies.slice(1).flatMap(({ days }) => days)).toEqual([])
+})
+
+it('a start day still to come is asked for again, so a wrong one does not last', async () => {
+  await going([], '9999-12-31'); answer = accepted('2026-12-21')
+  await sender.tick()
+  expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' })
+})
+
+it('a day the backend does not take yet, on a clock that is ahead, is sent again', async () => {
+  await going([aDay('2026-12-19'), aDay('2026-12-20')])
+  answer = () => ({ status: 200, body: { data: { accepted: true, from: '2026-12-01', taken: ['2026-12-19'] } } })
+  await sender.tick(); answer = accepted('2026-12-01'); now += DAY; await sender.tick()
+  expect(bodies[1].days.map(({ day }) => day)).toEqual(['2026-12-20'])
+  now += 6 * HOUR; await sender.tick()
+  expect(bodies).toHaveLength(2)
+})
+
+it('one day the backend refuses does not take the others with it', async () => {
+  await going([aDay('2026-12-18'), aDay('2026-12-19', 0, 7), aDay('2026-12-20')])
+  const taken: string[] = []
+  answer = body => {
+    if (body.days.some(({ day }) => day === '2026-12-19')) return { status: 400, body: {} }
+    taken.push(...body.days.map(({ day }) => day)); return accepted('2026-12-01')(body)
+  }
+  for (let i = 0; i < 8; i++) { await sender.tick(); now += 30 * 60_000 }
+  expect(taken).toEqual(['2026-12-18', '2026-12-20'])
+  expect(bodies).toHaveLength(4)
+})
+
+it('days left under another start day are never sent', async () => {
+  // The choice was deleted and the counts refused it, then this process ended.
+  waiting([aDay('2026-12-20')]); answer = accepted('2026-12-20')
+  sender.choice(ON)
+  expect(existsSync(file())).toBe(false)
+  now += 10 * 60_000; await sender.tick()
+  // Left by this account before another signed in here.
+  waiting([aDay('2026-12-20')], 'mine', '2026-12-01'); now += 6 * HOUR; await sender.tick()
+  expect(bodies.flatMap(({ days }) => days)).toEqual([])
 })
 
 it('an answer that comes after sharing went off, or after the stop, writes nothing', async () => {
@@ -197,22 +244,22 @@ it('a file that cannot be deleted is tried again', async () => {
   expect([existsSync(choiceFile()), existsSync(file())]).toEqual([false, false])
 })
 
-it('removes days past the fourteen while nobody counts, and leaves a file the devices write alone', () => {
+it('removes days past the fourteen while nobody counts, and leaves a file the devices write alone', async () => {
   waiting([aDay('2026-12-01'), aDay('2026-12-19')], 'theirs')
   const before = readFileSync(file(), 'utf8')
-  utimesSync(file(), now / 1000, now / 1000); sender.tidy()
+  utimesSync(file(), now / 1000, now / 1000); await sender.tidy()
   expect(readFileSync(file(), 'utf8')).toBe(before)
-  now += 2 * DAY; sender.tidy()
+  now += 2 * DAY; await sender.tidy()
   expect(json(file())).toEqual({ version: 1, accounts: { theirs: { startDay: '2026-12-01', secret: SECRET, days: { '2026-12-19': aDay('2026-12-19') } } } })
   // Nothing more to remove: not written again.
-  utimesSync(file(), 1, 1); sender.tidy()
+  utimesSync(file(), 1, 1); await sender.tidy()
   expect(statSync(file()).mtimeMs).toBe(1000)
 })
 
-it('removes a damaged file nobody writes', () => {
-  writeFileSync(file(), '{"version"'); sender.tidy()
+it('removes a damaged file nobody writes', async () => {
+  writeFileSync(file(), '{"version"'); await sender.tidy()
   expect(existsSync(file())).toBe(true)
-  now = Date.now() + 2 * DAY; sender.tidy()
+  now = Date.now() + 2 * DAY; await sender.tidy()
   expect(existsSync(file())).toBe(false)
 })
 
