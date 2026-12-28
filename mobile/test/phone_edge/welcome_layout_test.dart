@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
@@ -160,6 +161,23 @@ void main() {
         ),
         scale,
         brightness,
+      );
+      // Its hint reads whole, at the largest text on the narrowest phone too.
+      final field = find.byKey(const Key('remote-password-connect-field'));
+      if (field.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          field,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      final hint = tester.renderObject<RenderParagraph>(
+        find.text('Phone password'),
+      );
+      expect(hint.didExceedMaxLines, isFalse);
+      expect(
+        hint.size.width,
+        greaterThanOrEqualTo(hint.getMaxIntrinsicWidth(double.infinity) - 0.5),
       );
       await tapInView(tester, find.text('Unlock'));
       await frames(tester, count: 1);
