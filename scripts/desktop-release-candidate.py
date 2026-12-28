@@ -311,7 +311,7 @@ def find_candidate(client, version, inputs, bucket, current_run, wait_seconds=MA
                 run = client.api(f'actions/runs/{listed["id"]}')
                 check_run(run, client.repository, version)
                 require(run['head_sha'] == original_source and run['id'] == listed['id'], 'candidate source changed while waiting')
-            except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            except Exception as error:
                 raise CandidatePendingError(
                     f'Cannot confirm the matching candidate has finished: https://github.com/{client.repository}/actions/runs/{listed["id"]}. '
                     'Follow that same run; no duplicate build was started.') from error
