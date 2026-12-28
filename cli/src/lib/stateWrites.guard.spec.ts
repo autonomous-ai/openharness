@@ -79,6 +79,7 @@ const STATE_MODULES: readonly string[] = [
   'lib/voiceOpen.ts',
   'cable/hosts/keptPlaces.ts',
   'cable/dialUsageFile.ts',
+  'cable/accountUsage.ts',
   'cable/notifyMode.ts',
   'cable/dialPortVerdicts.ts',
   'cable/pets/store.ts',

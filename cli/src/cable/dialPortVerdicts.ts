@@ -88,8 +88,15 @@ export class DialVerdicts {
     const known = this.foreign.get(keyOf(port))
     if (known?.dial && (!board || known.board === board)) return
     const kept = board ?? known?.board
-    this.foreign.set(keyOf(port), { at: this.now(), dial: true, ...(kept ? { board: kept } : {}) })
+    // Its first greeting stays its time: greetedAt.
+    this.foreign.set(keyOf(port), { at: known?.dial ? known.at : this.now(), dial: true, ...(kept ? { board: kept } : {}) })
     this.save()
+  }
+
+  /** When the board on that port, by its serial number or its path, first greeted as a dial. */
+  greetedAt(id: string): number | undefined {
+    const known = this.foreign.get(id.toUpperCase())
+    return known?.dial === true ? known.at : undefined
   }
 
   /** The board, when this board greeted as `pro` or `max`: the one kind the fleet may reset over its cable (cableFleet.ts). */

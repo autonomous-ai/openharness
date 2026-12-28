@@ -148,6 +148,30 @@ class TauriSignatureTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.assertRefused("malformed", signature)
 
+    def test_base64_that_desktop_cannot_read_refuses_malformed(self):
+        # The bits before the padding must be zero: Dart refuses any other spelling of the same bytes, Python's decoder
+        # does not, so a release would go out that no Linux Desktop takes.
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+        def respelled(text):
+            bare = text.rstrip("=")
+            self.assertNotEqual(bare, text, "no padding, so one spelling only")
+            other = bare[:-1] + letters[letters.index(bare[-1]) + 1] + text[len(bare):]
+            self.assertEqual(base64.b64decode(other, validate=True), base64.b64decode(text, validate=True))
+            return other
+
+        lines = decoded_lines(self.good)
+        # The first line is a free comment: long enough that the whole text ends in padding.
+        while not encoded(lines).endswith("="):
+            lines[0] += "."
+        self.assertIsNone(verify.check_signature(encoded(lines), hashlib.blake2b(PAYLOAD).digest(), FILE, "1.2.3",
+                                                 self.signer.public_key))
+        for case, signature in {"the whole text": respelled(encoded(lines)),
+                                "the file's signature": encoded([lines[0], respelled(lines[1]), *lines[2:]]),
+                                "the comment's signature": encoded([*lines[:3], respelled(lines[3]), *lines[4:]])}.items():
+            with self.subTest(case=case):
+                self.assertRefused("malformed", signature)
+
     def test_the_pinned_key_verifies_the_live_device_signature(self):
         # Every step check_signature takes, the file's last, with the Device's own comment in place of a Desktop one.
         device_comment = ["timestamp:1795156839", "file:Harness Device.app.tar.gz", "version:0.1.11"]

@@ -203,7 +203,11 @@ to confirm its agent is kept in memory for up to two minutes.
 an existing legacy opt-out stays off until the person explicitly enables sharing. Guest computers
 send no product reports. This control does not disable operational records needed to run the service.
 
-The gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
+This section describes the combined totals, which name nobody, and the 10-day people marks. The counts by account are a
+separate record: what they hold, who can read them and what the apps must not promise is in
+[daily counts by account](../docs/product-measurement.md#daily-counts-by-account).
+
+For the combined totals, the gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
 days, first measured work and response, repeat work, D1/D7 and consecutive-week returns, app opens,
 launch attempts and outcomes, request refusals, response waits, matched turn ends/interruption,
 error-event counts, and coarse duration buckets. A first-launch cohort counts work and a text response
@@ -227,8 +231,9 @@ Its counters go in reports of their own, so a backend without the `tui` names re
 daemon then drops them until the next UTC day or its restart, and records no delivery failure for it.
 
 No prompt, response text, transcript, code, file or project name, path, tool argument, error text,
-engine name, or stable user/device/agent identifier is a report field. Agent and launch identifiers
-exist only in bounded in-memory maps (1,000 entries each) and never enter disk queues or HTTP reports.
+engine name, or stable user/device/agent identifier is a field of a report for the
+combined totals. Agent and launch identifiers exist only in bounded in-memory maps (1,000 entries
+each) and never enter disk queues or HTTP reports.
 The server authenticates requests to check the preference; this is **not anonymous network traffic**.
 No analytics SDK, session replay, fingerprinting, or third-party destination is added.
 
@@ -241,12 +246,23 @@ The product usage collections have distinct purposes:
 
 | Collection | Fields retained | Lifetime |
 | --- | --- | --- |
-| `product_usage_preferences` | Account ID, enabled flag, revision | Saved account preference; no usage history |
+| `product_usage_preferences` | Account ID, enabled flag, revision, the first UTC day whose counts may be kept by account | Saved account preference; no usage history; an "on" is deleted with the account, an "off" stays |
 | `product_usage_totals` | UTC day, allowlisted metric, sum (plus DB primary key) | 396 days, approximately 13 months |
 | `product_usage_receipts` | Random report UUID, expiration date and its life in days (required on every write where an earlier release installed the collection rule) | Scheduled expiry at a random moment 4 to 5 days from the report day; receipts stored before the spread are removed by the worker during their last day |
 | `product_usage_activity` | HMAC subject (`PRODUCT_USAGE_SUBJECT_KEY`), UTC day, surfaces, worked flag, sign-up day, staff flag, expiry | 10 days (TTL); deleted on opt-out and `/api/analytics/delete`; written only while sharing is on and the key is set |
+| `account_usage_days` | Account ID, the computer's record ID, UTC day, system, CLI release, turns as a range, how many agents of each engine in each app, and for each dial (under a made-up ID) its model, firmware and fixed counts | 70 to 71 days (TTL); deleted on opt-out, on `/api/analytics/delete` and with the account; written only while sharing and `ACCOUNT_USAGE_ON` are on |
+| `account_usage_dials` | Account ID, a dial's made-up ID, its model, the first and last UTC day it was connected, whether the computer had it before the account's first day | About 13 months after that last day (TTL); deleted with the rows above |
 
-No individual report body or arrival timestamp is stored. Receipt insertion and increments share a
+**Counts by account** (#6375) are off until `ACCOUNT_USAGE_ON=true`. A computer sends its days to
+`POST /api/product-usage/days`; `GET` answers a person their own rows. An account's first day is the whole UTC day after
+one of its computers first asks. Turning sharing off, or deleting the account, deletes the rows in that request.
+One gap: a send whose connection broke can still reach the database up to 10 seconds after it was sent, and what it
+writes then stays until the daily pass (`lib/accountUsageSweep.ts`), at most about a day. Turning
+`ACCOUNT_USAGE_ON` off refuses every send at once and leaves the rows to expire. **Before rolling back to a backend
+older than this**, empty both collections and unset `accountUsageFrom` on every preference: the older one would do
+neither when a person turns sharing off.
+
+For the combined totals, no individual report body or arrival timestamp is stored. Receipt insertion and increments share a
 Mongo transaction so ambiguous retries cannot count twice. Saving a preference advances its revision;
 an old queued report is refused even after an off/on cycle. The client checks the choice before each
 upload, polls at most once a minute, and stops collecting if it cannot confirm the choice. The server

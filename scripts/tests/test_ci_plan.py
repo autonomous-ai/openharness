@@ -20,6 +20,7 @@ from unittest import mock
 import zipfile
 
 import git_fixture
+from workflow_text import plain
 import test_release_reads_no_tests as release_reads
 
 spec = importlib.util.spec_from_file_location("ci_plan", Path(__file__).resolve().parents[1] / "ci-plan.py")
@@ -977,10 +978,12 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
         self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
         # The step, uncommented (ci_jobs leaves comment lines out), as a line of its own: nothing after it forgives a
-        # failure.
+        # failure, nor does the job.
         job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
-        self.assertRegex(job, rf"(?m)^\s+bash {re.escape(test)}/run\.sh$")
-        self.assertNotIn("continue-on-error", job)
+        [step] = [step for step in re.split(r"(?m)^      - ", job)
+                  if re.search(rf"(?m)^\s+bash {re.escape(test)}/run\.sh$", step)]
+        self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("continue-on-error", job.split("\n    steps:\n", 1)[0])
         # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
         # before it (the `exit 1`s of its checks are inside them).
         run_sh = (REPOSITORY / f"{test}/run.sh").read_text()
@@ -1821,7 +1824,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertIn("      - uses: actions/download-artifact@v4\n        with:\n          name: ci-plan\n"
                               "          path: ${{ runner.temp }}/ci-plan\n", jobs[job])
                 self.assertIn("          CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json\n", jobs[job])
-        job = jobs["device-app-checks"]
+        job = dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", plain(workflow)))["device-app-checks"]
         for text in ("libwebkit2gtk-4.1-dev", "libayatana-appindicator3-dev", "librsvg2-dev",
                      "working-directory: device-app/ui", "npx vitest run", "npm run build",
                      "cargo test --locked --manifest-path device-app/src-tauri/Cargo.toml",
@@ -1835,13 +1838,13 @@ class SelectionTests(unittest.TestCase):
         self.assertLess(job.index("cargo test --locked --manifest-path device-app/src-tauri/Cargo.toml"),
                         job.index("X11 front source, live"))
         self.assertNotIn("macos", job)
-        # Every step but the checkout names its leg: a Linux step that lost its condition would run, and fail, on
+        # Every step but the checkout's three names its leg: a Linux step that lost its condition would run, and fail, on
         # Windows.
         steps = re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])[1:]
         legs = [re.search(r"(?m)^(?:        )?if: runner\.os == '(\w+)'$", step) for step in steps]
         for step, leg in zip(steps, legs):
             with self.subTest(step=step.splitlines()[0]):
-                if "actions/checkout@" in step:
+                if "actions/checkout@" in step or "steps.checkout.outcome" in step:
                     self.assertIsNone(leg)
                 else:
                     self.assertIsNotNone(leg)

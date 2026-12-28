@@ -682,6 +682,12 @@ it('takes Codex\'s version buckets', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+it('takes a failed voice\'s new causes and the older check\'s two (#6372)', async () => {
+  const counters = { dial_voice_failed_too_short: 4, dial_voice_failed_silent: 3, dial_voice_failed_speech_no_words: 2,
+    dial_voice_failed_no_speech: 6, dial_voice_failed_no_words: 5 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 it('drops a dial name it does not know and keeps the rest', async () => {
   const response = await submit({ ...good, context: cli, counters: { dial_used_installation_days: 1, dial_future_name: 1 } })
   expect(response.statusCode).toBe(200)

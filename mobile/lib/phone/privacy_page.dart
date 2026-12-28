@@ -80,8 +80,9 @@ class _PrivacyPageState extends State<PrivacyPage> {
               contentPadding: EdgeInsets.zero,
               title: const Text('Share product usage data'),
               subtitle: const Text(
-                'Help improve Harness by sharing usage counts and duration statistics. '
-                'Your prompts, code, files, and conversations are never included.',
+                'Help improve Harness by sharing usage counts, kept with your account. '
+                'A few people at Autonomous can read them. '
+                'Your prompts, code, files and conversations are never included.',
               ),
               value: _enabled!,
               onChanged: _busy ? null : (value) => _read(enabled: value),
