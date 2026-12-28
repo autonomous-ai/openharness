@@ -1,12 +1,13 @@
 // The hints an outside agent's last hook gave of where it runs, kept on disk so a tap and a rest show its tab after a
 // restart of the daemon, before its next hook (#6332). Beside dial-rang.json (cable/dialRangFile.ts) in the daemon's data
-// folder. One writer: the devices' process. No session, folder, title or prompt: the engine, its process and the hints.
+// folder. One writer: the devices' process. The engine, its process and the hints alone: the ids the apps give a terminal or
+// a session of theirs, and kitty's socket, whose path may name the account. No folder, title or prompt.
 //
 // The hints are the process's environment, set as it started: they hold for as long as that very process runs, whatever
 // conversation it is in. So a row is its process's: the pid, when it started and, where that start counts from the boot,
 // the boot. The file is outside text as any other: each row is held to its form here, and each id in a hint to its own by
 // the adapter that reads it (adapter.ts rule 1).
-import { closeSync, openSync, readSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
 import { errorKind } from '../../lib/log.js'
 import { atomicWriteFile, jsonObject, readState } from '../../lib/secureState.js'
 
@@ -80,12 +81,15 @@ const isRow = (row: unknown): row is Row => isObject(row)
   && (row.start.startsWith('linux:') ? typeof row.boot === 'string' && BOOT.test(row.boot) : row.boot === undefined)
   && isHints(row.hints)
 
-/** The file's rows, as they are written there; none when there is no file; or the word that says why it is dropped whole. */
-const read = (file: string): unknown[] | Dropped => {
+/** The file's rows, as they are written there; none when there is no file; or the word that says why it is dropped whole,
+ *  or that it is no file. */
+const read = (file: string): unknown[] | Dropped | 'other' => {
   let text: string
   try {
-    const fd = openSync(file, 'r')
+    // A plain open of a pipe waits for its writer, and the devices would never start. Windows has neither.
+    const fd = openSync(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
     try {
+      if (!fstatSync(fd).isFile()) return 'other'
       // One byte past the limit tells a file at the limit from a longer one.
       const buffer = Buffer.alloc(KEPT_PLACES_MAX_BYTES + 1)
       const length = readSync(fd, buffer, 0, buffer.length, 0)
@@ -132,8 +136,9 @@ export class KeptPlacesFile implements KeptPlaces {
       const again = readState(this.deps.file, 'cache', jsonObject)
       rows = again.state === 'ok' ? read(this.deps.file) : again.state === 'unreadable' ? 'unreadable' : rows === 'json' ? 'json' : []
     }
-    if (rows === 'unreadable') {
+    if (rows === 'unreadable' || rows === 'other') {
       this.unread = true
+      if (rows === 'other') this.deps.log('[device] places · not a file')
       return
     }
     if (!Array.isArray(rows)) {
@@ -146,7 +151,9 @@ export class KeptPlacesFile implements KeptPlaces {
         bad = true
         continue
       }
-      this.rows.set(row.pid, row)
+      // Its own fields alone, so what is written back keeps the file's bound.
+      const { engine, pid, start, boot, hints } = row
+      this.rows.set(pid, { engine, pid, start, ...(boot === undefined ? {} : { boot }), hints })
     }
     if (bad) this.deps.log('[device] places · row dropped · shape')
     this.trim()

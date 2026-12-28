@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -154,6 +155,25 @@ describe('the hints kept of each outside agent (#6332)', () => {
     write()
     chmodSync(file, 0o600)
     expect(rowsIn(file)).toEqual([row()])
+  })
+
+  // A plain open of a pipe waits for its writer, and the devices would never start.
+  it.skipIf(process.platform === 'win32')('a pipe at its path is not waited on, nor written over', () => {
+    const file = aFile()
+    execFileSync('mkfifo', [file])
+    const { kept, logs, write } = start(file)
+    expect(logs).toEqual(['[device] places · not a file'])
+    kept.keep('claude', 101, 'ps:1', CTERM)
+    write()
+    expect(statSync(file).isFIFO()).toBe(true)
+  })
+
+  it('a row holds its own fields alone: one more in the file is not written back', () => {
+    const file = aFile(fileOf(row({ note: 'x'.repeat(1_000) })))
+    const { kept, write } = start(file)
+    kept.keep('claude', 101, 'ps:1766000000000', CTERM)
+    write()
+    expect(rowsIn(file)).toEqual([row(), row({ pid: 101 })])
   })
 
   it('a stop writes what waits at once, and nothing after; a write that fails says its kind alone', () => {
