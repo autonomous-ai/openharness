@@ -367,6 +367,25 @@ describe('Chief', () => {
     expect(sent.filter(frame => frame.t === 'chief.focus').at(-1)).toMatchObject({ row: 'goal', count: 102 })
     chief.close()
   })
+  it.each(['Turn it down.', 'What changed today?', 'Good night.'])(
+    'keeps an unheard question pending during an unrelated request: %s', async words => {
+      vi.useFakeTimers()
+      const { chief, set, language } = harness()
+      set(agents, [row('urgent')])
+      chief.sync()
+      chief.listen()
+      await chief.ask(words)
+      chief.finishRecording()
+      expect(chief['focus'].pending.map(item => item.row?.id)).toEqual(['urgent'])
+      language.speak.mockClear()
+      await vi.advanceTimersByTimeAsync(64000)
+      if (words === 'Good night.') expect(language.speak).not.toHaveBeenCalled()
+      else {
+        expect(language.speak).toHaveBeenCalledOnce()
+        expect(chief['focus'].pending).toHaveLength(0)
+      }
+      chief.close()
+    })
   it('keeps a different decision pending until its own successful cue', async () => {
     vi.useFakeTimers()
     const { chief, language, set } = harness()

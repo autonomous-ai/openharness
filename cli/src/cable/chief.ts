@@ -1528,7 +1528,9 @@ export class Chief {
       if (catchUp || intent?.kind === 'start') this.sync()
       const selected = queued ?? (catchUp ? this.focus.current : initial)
       this.topic = selected
-      if (selected) this.focus.heard([selected])
+      // A volume change or an unrelated question can arrive while a decision
+      // is on top. The queue marks each item when it is actually opened.
+      if (selected && (answering || wantDraft || words === explain)) this.focus.heard([selected])
       const planForItem = !wantDraft && selected && reminderPlan(inputWords)
       if (selected && planForItem) return await this.defer(selected, planForItem, signal)
       const completed = catchUp && this.focus.away ? returnCue(undefined, this.focus.away, 0) + ' ' : ''
