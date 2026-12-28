@@ -35,10 +35,3 @@ tabs:switch 211
 # Recorded on a quiet Mac at 6cd31cb41f: measured 136 and 142 host us (tabs:switch 151, its pixels unchanged); each number is 1.25 x that, as above.
 apps 170
 apps:harness 178
-# 2026-12-11 #5141 the holiday look (1-25 December): agent:fw:xmas and agent:be:xmas are Claude's and Codex's rooms with the hat (one crisp
-# cell run over the pet, a flat fill per cell) and the 20 flakes of snow; tabs:working:xmas the Working card with three hats below 1x (each
-# glass pixel the cell under its centre). Measured 130, 171 and 133 host us against 116, 150 and 127 without the look (load 7 of 24 cores);
-# each number is 1.25 x that, as above.
-agent:fw:xmas 163
-agent:be:xmas 214
-tabs:working:xmas 166

@@ -17181,7 +17181,7 @@ describe('the clock frame', () => {
     expect(lines.filter((line) => line.startsWith('cable: clock'))).toEqual(['cable: clock · session', 'cable: clock · session'])
   })
 
-  // The round dial asks for the computer's date too (#5142, its Christmas look). Its hello is send_hello in
+  // A round dial on firmware from before #6330 asks for the computer's date too (#5142). Its hello was send_hello in
   // devices/harness-device/firmware/main/cable_client.c: no `board`, and `settings` as ui_settings_read gives them.
   const ROUND_HELLO = {
     t: 'hello', fw: '0.1.15', product: 'harness', proto: 3, appFilter: 'v1', questionTier: 'v1', needs: 'v1',
@@ -17193,7 +17193,7 @@ describe('the clock frame', () => {
     pets: 2, petIds: [], clock: 'v1',
   }
 
-  it('a round dial that says clock v1 gets the same clock frame as the Pro, after the welcome', async () => {
+  it('an older round dial that says clock v1 gets the same clock frame as the Pro, after the welcome', async () => {
     const pro = await greeted()
     const round = await greeted(ROUND_HELLO)
     const types = round.port.types()
