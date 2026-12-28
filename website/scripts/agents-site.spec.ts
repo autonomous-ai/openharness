@@ -57,7 +57,7 @@ describe("the pages and skill agents read", () => {
     ["/llms.txt", llms],
   ] as const)("%s names the app Tim and offers no web app", (_, text) => {
     expect(text).toContain("Tim");
-    expect(text).not.toMatch(/Harness app\b|web app|on the web|desktop, web/i);
+    expect(text).not.toMatch(/Harness (desktop )?app\b|web app|on the web|desktop, web/i);
   });
 
   // The agent commands each page must teach, and where each command's usage (its options) is written.

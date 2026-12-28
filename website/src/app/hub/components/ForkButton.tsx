@@ -21,7 +21,7 @@ type Props = { harness: { id: string; title: string }; children?: ReactNode; onF
  * Hands the harness to the desktop app by its id. A phone has no desktop app to open, so there the
  * button leads to the fork page, and on that page it copies the address to open on a computer.
  */
-export function ForkButton({ harness, children = 'Open in Harness', onForkPage = false }: Props) {
+export function ForkButton({ harness, children = 'Open in Tim', onForkPage = false }: Props) {
   const [opened, setOpened] = useState(false), [copied, setCopied] = useState(false), computer = useComputer();
   const path = harnessPath(harness);
   if (!computer && !onForkPage) return <Link className={styles.primary} href={`${path}/fork`} onClick={() => countHub('hub_fork')}>{children}</Link>;
@@ -29,7 +29,7 @@ export function ForkButton({ harness, children = 'Open in Harness', onForkPage =
     <button className={styles.primary} onClick={() => void navigator.clipboard.writeText(`${window.location.origin}${path}/fork`).then(() => setCopied(true), () => undefined)}>
       {copied ? 'Link copied' : 'Copy link for your computer'}
     </button>
-    {copied && <span className={styles.handoffHelp} role="status">Open it on your computer to fork in Harness.</span>}
+    {copied && <span className={styles.handoffHelp} role="status">Open it on your computer to fork in Tim.</span>}
   </span>;
   return <span className={styles.handoff}>
     <button className={styles.primary} onClick={() => {
