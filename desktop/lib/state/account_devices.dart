@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import '../core/relative_time.dart';
+import '../e2ee/keys.dart' show fingerprint;
 import '../viewer/device_log.dart';
 import '../viewer/device_log_sync.dart';
 
@@ -18,6 +21,8 @@ class AccountDevice {
     this.seq,
     this.pending = false,
     this.suspended = false,
+    this.waits,
+    this.otherKey = false,
     this.confirmedOn,
   });
 
@@ -45,6 +50,18 @@ class AccountDevice {
   /// Not trusted here after a fork, until the list is reviewed.
   final bool suspended;
 
+  /// A computer set up again, which waits for the person's link here. Null when the daemon predates the
+  /// field: [AppNotifier.waitsForLink] then goes by why its link is asked for.
+  final bool? waits;
+
+  /// The person linked it with another key than this one.
+  final bool otherKey;
+
+  /// Why it waits, when it does ([AppNotifier.waitsForLink]).
+  String waitsSentence(String name) => otherKey
+      ? 'Another key holds $name’s place on your account.'
+      : LinkAsk.setUpAgain.sentence(name);
+
   /// What the device that said "It's mine" for it was called, when another of the person's devices
   /// confirmed it while it was new here ('' when it had no name); null when none did.
   final String? confirmedOn;
@@ -63,6 +80,8 @@ class AccountDevice {
     seq: seq,
     pending: pending,
     suspended: suspended,
+    waits: waits,
+    otherKey: otherKey,
     confirmedOn: confirmedOn,
   );
 
@@ -91,6 +110,8 @@ class AccountDevice {
       seq: raw['seq'] is int ? raw['seq'] as int : null,
       pending: raw['pending'] == true,
       suspended: raw['suspended'] == true,
+      waits: raw['waits'] is bool ? raw['waits'] as bool : null,
+      otherKey: raw['otherKey'] == true,
       // A daemon that predates "It's mine" for the account sends none.
       confirmedOn: confirmed is Map && confirmed['label'] is String
           ? confirmed['label'] as String
@@ -203,6 +224,7 @@ class AccountDevices {
     this.conflict,
     this.historyAvailable = true,
     this.registerError,
+    this.ownCode,
   });
 
   final List<AccountDevice> devices;
@@ -229,6 +251,9 @@ class AccountDevices {
   /// false until the "Already on your account" list was acknowledged.
   final bool baselineSeen;
   final DeviceConflict? conflict;
+
+  /// The code of this computer's own key, on the list or not; null when its daemon doesn't say.
+  final String? ownCode;
 
   /// Whether the history can be read from here: false for a daemon that predates it.
   final bool historyAvailable;
@@ -331,6 +356,7 @@ class AccountDevices {
     conflict: conflict,
     historyAvailable: historyAvailable,
     registerError: registerError,
+    ownCode: ownCode,
   );
 
   static AccountDevices? fromDaemon(Map<String, dynamic>? raw) {
@@ -369,7 +395,17 @@ class AccountDevices {
       registerError: raw['registerError'] is String
           ? raw['registerError'] as String
           : null,
+      ownCode: _codeOf(raw['self']),
     ).withLastSeen(parseLastSeen(raw['lastSeen']));
+  }
+
+  static String? _codeOf(Object? pub) {
+    if (pub is! String || pub.isEmpty) return null;
+    try {
+      return fingerprint(base64Decode(pub));
+    } on FormatException {
+      return null;
+    }
   }
 
   static AccountDevices fromListing(DeviceLogListing listing) => AccountDevices(
