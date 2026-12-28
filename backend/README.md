@@ -253,14 +253,15 @@ The product usage collections have distinct purposes:
 | `account_usage_days` | Account ID, the computer's record ID, UTC day, system, CLI release, turns as a range, how many agents of each engine in each app, and for each dial (under a made-up ID) its model, firmware and fixed counts | 70 to 71 days (TTL); deleted on opt-out, on `/api/analytics/delete` and with the account; written only while sharing and `ACCOUNT_USAGE_ON` are on |
 | `account_usage_dials` | Account ID, a dial's made-up ID, its model, the first and last UTC day it was connected, whether the computer had it before the account's first day | About 13 months after that last day (TTL); deleted with the rows above |
 
-**Counts by account** (#6375) are off until `ACCOUNT_USAGE_ON=true`. A computer sends its days to
+**Counts by account** (#6375) are on unless `ACCOUNT_USAGE_ON=false`. A computer sends its days to
 `POST /api/product-usage/days`; `GET` answers a person their own rows. An account's first day is the whole UTC day after
 one of its computers first asks. Turning sharing off, or deleting the account, deletes the rows in that request.
 One gap: a send whose connection broke can still reach the database up to 10 seconds after it was sent, and what it
 writes then stays until the daily pass (`lib/accountUsageSweep.ts`), at most about a day. Turning
-`ACCOUNT_USAGE_ON` off refuses every send at once and leaves the rows to expire. **Before rolling back to a backend
-older than this**, empty both collections and unset `accountUsageFrom` on every preference: the older one would do
-neither when a person turns sharing off.
+`ACCOUNT_USAGE_ON` off refuses every send at once and leaves the rows to expire. The way back is that setting, or a
+release with its default off (about 15 minutes). A backend older than 1.5.44 is no way back once rows exist: it would
+not delete them when a person turns sharing off. **If one must go out**, first empty both collections and unset
+`accountUsageFrom` on every preference.
 
 For the combined totals, no individual report body or arrival timestamp is stored. Receipt insertion and increments share a
 Mongo transaction so ambiguous retries cannot count twice. Saving a preference advances its revision;
