@@ -2131,6 +2131,7 @@ export class Chief {
         this.spoken.set(text, pcm)
         if (this.spoken.size > 3) this.spoken.delete(this.spoken.keys().next().value!)
       } else this.port.log('chief speech reused')
+      const gain = this.desk.speechGain
       for (let offset = 0; offset < pcm.length; offset += 4096) {
         const part = pcm.subarray(offset, offset + 4096)
         const packet = Buffer.allocUnsafe(12 + part.length)
@@ -2138,6 +2139,10 @@ export class Chief {
         packet.writeUInt32LE(offset, 4)
         packet.writeUInt32LE(pcm.length, 8)
         part.copy(packet, 12)
+        // Scale the outgoing copy once. Retries and the three cached phrases keep their original level.
+        if (gain < 1) {
+          for (let i = 12; i < packet.length; i += 2) packet.writeInt16LE(Math.round(packet.readInt16LE(i) * gain), i)
+        }
         let ok = false
         for (let retry = 0; retry < 2 && !ok; retry++) {
           if (signal.aborted || this.quiet) return

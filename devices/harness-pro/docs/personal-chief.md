@@ -15,6 +15,7 @@ The first coordinator is the machine provisioned for the Pro relay.
 | Session evidence | The player library and tabs identify sessions. On demand, read bounded reports and public messages from their own daemon. | Access loss, disconnect or lock cancels live reads. No transcript copy in policy state. |
 | Ranks | One bounded set of outstanding notices, keyed to the actual question revision. | Discard on revision, expiry, cancellation or disconnect. A timeout uses the local order. |
 | Training | Explicit comparisons only, isolated by owner. Keep candidate weights separate until evaluated. | A removed example invalidates derived weights. Do not pool owners or download raw transcripts. |
+| Speaking volume | A percentage in the existing private per-Pro desk record. Apply it to outgoing voice samples only. | Reuse the last saved level when the Pro reconnects. Missing settings or older hosts use the original level. A preference reset leaves the speaker at the chosen level. |
 
 1. Growth follows the table. Entries have text limits and the private file has a byte limit.
 2. One devices process owns updates. A synchronous atomic replacement publishes each complete revision.

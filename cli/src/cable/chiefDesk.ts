@@ -39,6 +39,8 @@ export class ChiefDesk {
   private serial = ''
   private pauseUntil = 0
   private night = false
+  private volume = 100
+  get speechGain() { return this.volume / 100 }
   private lastLater = 0
   private handoff = ''
   constructor(
@@ -63,6 +65,7 @@ export class ChiefDesk {
       this.reports.restore(record.reports)
       this.reminders.restore(record.reminders)
       this.night = record.asleep === true
+      if (Number.isInteger(record.volume) && record.volume >= 1 && record.volume <= 100) this.volume = record.volume
       this.choices = { priority: record.priority, style: record.style, tokenLimit: amount(record.tokenLimit) }
       if (record.today?.date === this.day.date) {
         for (const k of ['turns', 'commits', 'passed', 'tokens', 'failures', 'samples'] as const)
@@ -144,6 +147,7 @@ export class ChiefDesk {
       reports: this.reports.snapshot(),
       reminders: this.reminders.snapshot(),
       ...(this.night ? { asleep: true } : {}),
+      ...(this.volume < 100 ? { volume: this.volume } : {}),
       today: { ...this.today },
     }
     this.writing = this.writing.then(async () => {
@@ -178,6 +182,16 @@ export class ChiefDesk {
   // Spoken preferences are separate from the timing learned from Later.
   async command(words: string): Promise<string | undefined> {
     const text = words.replace(/[.?!]+$/, '').trim()
+    const amount = /^(?:please )?(?:set )?(?:your |the )?volume (?:to )?([0-9]{1,3})(?: ?%| percent)?$/i.exec(text)
+    const softer = /^(?:please )?(?:turn (?:it|the volume) down|speak (?:more quietly|softer)|quieter|lower (?:your|the) volume)$/i.test(text)
+    if (amount || softer) {
+      const level = amount ? Number(amount[1]) : Math.max(1, Math.floor(this.volume / 2))
+      if (level < 1 || level > 100) return 'Pick 1 to 100 percent.'
+      this.volume = level
+      await this.save()
+      if (this.error) return 'Volume changed. I couldn’t save it.'
+      return 'Volume at ' + level + ' percent.'
+    }
     if (
       /^(?:please )?forget (?:my |all )?(?:preferences|priorities|memory|everything you remember|everything)$/i.test(
         text,
