@@ -3,21 +3,24 @@
 # release-device.yml on it. CI builds one universal macOS app, signs and notarizes it, publishes it to GCS and verifies
 # the downloads. The tag is the version; "_device" only keeps it apart from the other products' tags.
 #
+# A release needs --notes-file: the public page and the update manifest show it, so it is written for people, never
+# taken from the commit titles. --dry-run without one lists the commits to write it from.
+#
 # Usage (from the repository root; `make release-device ARGS=...` runs the same):
-#   bash device-app/scripts/release-device.sh                      # bump the patch and release
+#   bash device-app/scripts/release-device.sh --notes-file f.md    # bump the patch and release
 #   bash device-app/scripts/release-device.sh --dry-run            # print everything; tag, push and start nothing
 #   bash device-app/scripts/release-device.sh --prepare            # build, sign and check main's tip; publish nothing
-#   bash device-app/scripts/release-device.sh --minor              # X.(Y+1).1
-#   bash device-app/scripts/release-device.sh 0.2.0                # an explicit version
-#   bash device-app/scripts/release-device.sh --notes-file f.md    # hand-written notes instead of the commit list
-#   bash device-app/scripts/release-device.sh --wait               # follow the run it started to its end
-#   bash device-app/scripts/release-device.sh --allow-older        # a rollback: older code under a higher version
-#   bash device-app/scripts/release-device.sh --allow-no-manifest  # the first release only: nothing is live yet
-#   bash device-app/scripts/release-device.sh --platforms all      # Windows and Linux too; macOS only by default
+# and with any of them:
+#   --minor              # X.(Y+1).1
+#   0.2.0                # an explicit version
+#   --wait               # follow the run it started to its end
+#   --allow-older        # a rollback: older code under a higher version
+#   --allow-no-manifest  # the first release only: nothing is live yet
+#   --platforms all      # Windows and Linux too; macOS only by default
 #
 # The next version is the patch bump of max(highest v*_device tag, the live manifest's version), .99 rolling to the
-# next minor at .1. device-manifest.py holds that rule and its refusals; this script does the Git work, the one HTTPS
-# read and gh.
+# next minor at .1. device-manifest.py holds that rule, the notes' and their refusals; this script does the Git work,
+# the one HTTPS read and gh.
 #
 # Requires: git, curl, python3 and push access to origin; gh, signed in, unless --dry-run. No GCS credential: the
 # manifest is read over public HTTPS.
@@ -54,6 +57,11 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+if [ -z "$notes_file" ] && [ "$dry_run" -eq 0 ] && [ "$prepare" -eq 0 ]; then
+  die "a release needs notes written for people: pass --notes-file <path>, one '- ' line for each thing a person" \
+    "gets (--dry-run lists the commits to write them from)"
+fi
 
 for tool in git curl python3; do
   command -v "$tool" >/dev/null || die "$tool not found: it is needed to cut a release"
@@ -124,18 +132,12 @@ if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
 fi
 
 # The tag message is the manifest's notes, and the workflow refuses a tag without one.
-if [ -z "$notes_file" ]; then
-  {
-    printf 'Harness Device %s\n\n' "$version"
-    # Only the device app's commits, of a monorepo: the notes are what its users read.
-    if [ -n "$last_tag" ]; then
-      git log --no-merges --pretty='- %s' -n 100 "$last_tag..HEAD" -- device-app
-    else
-      git log --no-merges --pretty='- %s' -n 20 -- device-app
-    fi
-  } > "$work/notes"
+if [ -n "$notes_file" ]; then
+  grep -q '[^[:space:]]' "$work/notes" || die "the release notes are empty"
+  # Every commit it ships, not only the device app's: a title of any of them is no note.
+  git log --pretty=%s "${last_tag:+$last_tag..}HEAD" > "$work/titles"
+  python3 "$here/device-manifest.py" notes --file "$work/notes" --titles "$work/titles"
 fi
-grep -q '[^[:space:]]' "$work/notes" || die "the release notes are empty"
 
 if [ "$prepare" -eq 1 ]; then
   dispatch=(gh workflow run "$workflow" --ref main -f "version=$version" -f publish=false -f "platforms=$platforms")
@@ -148,8 +150,18 @@ echo "  live       $live"
 echo "  version    $version"
 echo "  platforms  $platforms"
 echo "  commit     $head"
-echo "  notes"
-sed 's/^/    /' "$work/notes"
+if [ -n "$notes_file" ]; then
+  echo "  notes"
+  sed 's/^/    /' "$work/notes"
+elif [ "$dry_run" -eq 1 ]; then
+  echo "  commits to write the notes from (they are not the notes: a release needs --notes-file)"
+  # Only the device app's commits, of a monorepo.
+  if [ -n "$last_tag" ]; then
+    git log --no-merges --pretty='    - %s' -n 100 "$last_tag..HEAD" -- device-app
+  else
+    git log --no-merges --pretty='    - %s' -n 20 -- device-app
+  fi
+fi
 echo "  runs"
 if [ "$prepare" -eq 0 ]; then
   echo "    git tag -a --no-sign $tag --cleanup=verbatim -F <the notes>"
@@ -190,7 +202,7 @@ else
   # The tag stays: the run can still start on it by hand, and a second run without a version releases the next version.
   if ! "${dispatch[@]}"; then
     echo "ERROR $tag is pushed, but the release run did not start. Start it by hand with the line below," \
-      "or run make release-device again to release the next version:" >&2
+      "or run make release-device again to release the next version, with --notes-file again:" >&2
     echo "  ${dispatch[*]}" >&2
     exit 1
   fi

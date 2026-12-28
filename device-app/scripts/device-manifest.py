@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The release rules of Harness Device: the next version, which runs may build, the update manifest, its publication
-and the check of the public copy.
+"""The release rules of Harness Device: the next version, the lines its notes may not hold, which runs may build, the
+update manifest, its publication and the check of the public copy.
 
 The device app's own copy of these rules, not an import of Desktop's scripts. Every failure is one line on stderr
-starting "ERROR " and exit 1. Only publish writes anything outside this machine, and only through gcloud.
+starting "ERROR " and exit 1; notes adds a line for each line it refuses. Only publish writes anything outside this
+machine, and only through gcloud.
 """
 import argparse
 from datetime import datetime
@@ -56,6 +57,14 @@ INSTALLER_CACHE = "no-cache, no-store, must-revalidate"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 TAG = re.compile(rf"v({VERSION.pattern})_device")
 PUB_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+# What a commit title has and a note for people does not. "Fixed: ..." is a person's word, not the fix: type.
+NOT_FOR_PEOPLE = tuple((why, re.compile(pattern, re.IGNORECASE)) for why, pattern in (
+    ("an issue or pull request number", r".*(#\d+\b|github\.com/\S+/(issues|pull)/\d)"),
+    ("a commit title's form", r"(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([^)]*\))?!?:"
+                              r"|revert \"|merge (pull request|branch)\b"),
+    ("the app's own name as the area",
+     r"(harness device|device app)( on \w+( and \w+)*| tests| \w+ e2e)?:"),
+))
 MANIFEST_LIMIT = 1 << 20
 # The dmg upload is the slowest call.
 GCLOUD_TIMEOUT = 300
@@ -102,6 +111,25 @@ def next_version(tags, live, minor=False, explicit=None, allow_no_manifest=False
     if parse(version) <= parse(live):
         raise ValueError(f"{version} is not greater than {live}, the live version")
     return {"version": version, "last_tag": last_tag, "live": live}
+
+
+def bare(line):
+    """A note or a commit title without its bullet, its trailing (#123)s and its case, to compare the two."""
+    return re.sub(r"(\s*\(#\d+[^()]*\))+$", "", line.strip().lstrip("-* \t")).casefold()
+
+
+def refused_notes(notes, titles):
+    """One line for each line of notes that is not written for people; titles: those of the commits it ships."""
+    shipped = {bare(title) for title in titles.split("\n")}
+    refused = []
+    for number, line in enumerate(notes.split("\n"), 1):
+        text = line.strip().lstrip("-* \t")
+        reasons = [why for why, pattern in NOT_FOR_PEOPLE if pattern.match(text)]
+        if text and bare(line) in shipped:
+            reasons.append("the title of a commit in this release")
+        if reasons:
+            refused.append(f"line {number}: {', '.join(reasons)}: {line.strip()}")
+    return refused
 
 
 def check_ref(version, ref, publish):
@@ -343,6 +371,10 @@ def parser():
     step.add_argument("--allow-no-manifest", action="store_true", help="the first release only")
     step.add_argument("version", nargs="?", help="X.Y.Z instead of the bump")
 
+    step = commands.add_parser("notes", help="whether every line of the notes is written for people")
+    step.add_argument("--file", type=Path, required=True)
+    step.add_argument("--titles", type=Path, required=True, help="the titles of the commits the release ships")
+
     step = commands.add_parser("ref", help="whether a run may proceed: its ref, and its commit on origin/main")
     step.add_argument("version", metavar="VERSION")
     step.add_argument("git_ref", metavar="GIT_REF")
@@ -383,6 +415,14 @@ def main(argv=None):
             result = next_version(args.tags.read_text().split(), live, args.minor, args.version, args.allow_no_manifest)
             for key, value in result.items():
                 print(f"{key}={value}")
+        elif args.command == "notes":
+            # utf-8-sig: the byte order mark a Windows editor adds would hide the first line's form.
+            refused = refused_notes(args.file.read_text(encoding="utf-8-sig"),
+                                    args.titles.read_text(encoding="utf-8", errors="replace"))
+            if refused:
+                print("ERROR the notes file is what people read; rewrite these lines as what a person gets:",
+                      *refused, sep="\n  ", file=sys.stderr)
+                return 1
         elif args.command == "ref":
             check_ref(args.version, args.git_ref, args.publish)
             check_on_main(args.commit)

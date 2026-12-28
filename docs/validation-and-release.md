@@ -61,8 +61,9 @@ The rules AGENTS.md carried until 2026-11-11; the sections below have the detail
   published tag.
 - For an authorized Desktop release, start `make release-desktop ARGS="--prepare"` from the final pushed branch beside
   validation and review; publish only after checks pass. Its `--wait` receipt is the artifact verification.
-- An authorized Harness Device release is `make release-device`; `ARGS="--prepare"` builds, signs and checks `main`'s
-  tip and publishes nothing ([device-app/RELEASE.md](../device-app/RELEASE.md)).
+- An authorized Harness Device release is `make release-device ARGS="--notes-file f.md"`, the notes written for people;
+  `ARGS="--prepare"` builds, signs and checks `main`'s tip and publishes nothing
+  ([device-app/RELEASE.md](../device-app/RELEASE.md)).
 
 ## Select the checks once
 
