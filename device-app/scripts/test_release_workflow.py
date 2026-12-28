@@ -1,8 +1,15 @@
 """release-device.yml, read from its text as scripts/tests/test_ci_plan.py reads ci.yml: which jobs run for which
-platforms, where the secrets and the signing identity are, and the order Windows is signed in. Nothing runs."""
+platforms, where the secrets and the signing identity are, and the order Windows is signed in. Only the steps that hand
+a sum from job to job run, in a temp folder with shims first on PATH."""
+import hashlib
 import itertools
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -34,6 +41,25 @@ def steps(job):
     return re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])[1:]
 
 
+def dotted(sum):
+    """A sum as a job output carries it: a dot after each character."""
+    return "".join(f"{character}." for character in sum)
+
+
+# sha256sum as Git Bash has it (binary mark) and as Linux has it; the other tools the steps call.
+SHA256SUM = f'''#!{sys.executable}
+import hashlib, os, sys
+print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + os.environ["SUM_MARK"])
+'''
+SHIMS = {
+    "sha256sum": SHA256SUM,
+    "cygpath": '#!/bin/sh\nshift\necho "$1"\n',
+    # device-manifest.py: `--out` writes the sums file; `--check` is test_device_manifest.py's to test.
+    "python": '#!/bin/sh\nprintf %s "$SUMS" > out/sums.json\n',
+    "python3": '#!/bin/sh\nexit 0\n',
+}
+
+
 class ReleaseWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -51,6 +77,87 @@ class ReleaseWorkflowTests(unittest.TestCase):
         found = [index for index, step in enumerate(steps(job)) if text in step]
         self.assertEqual(len(found), 1, f"steps holding {text!r}: {len(found)}")
         return found[0]
+
+    def run_step(self, job, text, folder, **env):
+        """The one step of job that holds text, its script run by bash in folder as the job's runner runs it."""
+        step = steps(self.job(job))[self.step(self.job(job), text)]
+        script = textwrap.dedent(step.split("\n        run: |\n", 1)[1])
+        shims = Path(folder, "shims")
+        shims.mkdir(exist_ok=True)
+        for name, body in SHIMS.items():
+            (shims / name).write_text(body)
+            (shims / name).chmod(0o755)
+        for name in ("GITHUB_OUTPUT", "GITHUB_PATH"):
+            Path(folder, name).write_text("")
+            env[name] = str(Path(folder, name))
+        return subprocess.run(["bash", "-c", script], cwd=folder, capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, PATH=f"{shims}:{os.environ['PATH']}", **env))
+
+    def refused(self, sum):
+        """Every other form of the right sum: plain, dotted by half, cut, longer, upper-case, another sum's."""
+        right = dotted(sum)
+        return [sum, right[:64] + right[64:].replace(".", ""), sum[:32] + dotted(sum[32:]), right[:-1], right[:-2],
+                right + "0.", right.upper(), f" {right}", f"{right} ", f"{right}\n", dotted("0" * 64)]
+
+    def test_the_tauri_cli_runs_only_with_the_sum_its_job_handed_on(self):
+        cli = b"the Tauri CLI"
+        right = hashlib.sha256(cli).hexdigest()
+
+        def take(sum):
+            with tempfile.TemporaryDirectory() as folder:
+                for name in ("tauri/cargo-tauri.exe", "unsigned/device-windows-x64-unsigned/harness-device.exe",
+                             "unsigned/device-windows-arm64-unsigned/harness-device.exe"):
+                    Path(folder, name).parent.mkdir(parents=True)
+                    Path(folder, name).write_bytes(cli)
+                done = self.run_step("sign-windows", "TAURI_CLI_SHA256:", folder, TAURI_CLI_SHA256=sum, SUM_MARK=" *-")
+                return done, Path(folder, "GITHUB_PATH").read_text()
+
+        done, path = take(dotted(right))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue(path.endswith("/tauri\n"), path)
+        for sum in self.refused(right):
+            with self.subTest(sum=sum):
+                done, path = take(sum)
+                self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
+                self.assertIn("::error::The tauri-cli-windows artifact is not the Tauri CLI that job made\n", done.stdout)
+        done, path = take("")
+        self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
+        self.assertIn("::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows, "
+                      "then sign-windows\n", done.stdout)
+
+    def test_publish_reads_back_the_sum_sign_windows_wrote(self):
+        sums = '{"a file": "its sum"}'
+        right = hashlib.sha256(sums.encode()).hexdigest()
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "out").mkdir()
+            done = self.run_step("sign-windows", "device-manifest.py sums", folder, SUMS=sums, SUM_MARK=" *-")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            written = Path(folder, "GITHUB_OUTPUT").read_text()
+        self.assertEqual(written, f"sha256={dotted(right)}\n")
+
+        def check(sum, platforms="all"):
+            with tempfile.TemporaryDirectory() as folder:
+                for part in ("", "-windows", "-linux-x64", "-linux-arm64"):
+                    part = Path(folder, f"parts/harness-device-1.2.3{part}")
+                    part.mkdir(parents=True)
+                    (part / "sums.json").write_text(sums)
+                    (part / f"file-of-{part.name}").write_text("")
+                return self.run_step("publish", '--part "$part" --check', folder, WINDOWS_SUMS=sum, VERSION="1.2.3",
+                                     PLATFORMS=platforms, SUM_MARK="  -")
+
+        done = check(written.removeprefix("sha256=").rstrip("\n"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for sum in self.refused(right):
+            with self.subTest(sum=sum):
+                done = check(sum)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertIn("::error::The Windows artifact's sums are not the ones sign-windows recorded\n", done.stdout)
+        done = check("")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("::error::sign-windows handed on no sha256 of its sums: rerun the job sign-windows, then publish\n",
+                      done.stdout)
+        # macOS alone: there is no Windows part to check.
+        self.assertEqual(check("", platforms="macos").returncode, 0)
 
     def test_platforms_is_macos_unless_asked(self):
         found = re.search(r"(?m)^      platforms:\n((?:        .*\n)+)", self.text)
@@ -147,6 +254,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         take = steps(made)[self.step(made, "Copy-Item")]
         self.assertIn("id: take\n", take)
         self.assertLess(take.index("Copy-Item"), take.index("Get-FileHash -Algorithm SHA256 -LiteralPath tauri/"))
+        # A dot after each character of the sum, the one form sign-windows reads.
+        self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", take)
         self.assertIn('Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "sha256=$sum"', take)
         job = self.job("sign-windows")
         path = steps(job)[self.step(job, "GITHUB_PATH")]
@@ -154,10 +263,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         # The folder holds that CLI alone, checked before it goes on PATH: any other program there would run in place
         # of one a later step names.
         for text in ('"$(ls -A tauri)" != cargo-tauri.exe', '-z "$TAURI_CLI_SHA256"',
-                     '"${sum%% *}" != "$TAURI_CLI_SHA256"'):
+                     '"${sum%% *}" != "${TAURI_CLI_SHA256//./}"'):
             with self.subTest(text=text):
-                self.assertLess(path.index(text), path.index("exit 1"))
-        self.assertLess(path.index("exit 1"), path.index("GITHUB_PATH"))
+                self.assertLess(path.index(text), path.rindex("exit 1"))
+        self.assertLess(path.rindex("exit 1"), path.index("GITHUB_PATH"))
 
     def test_publish_takes_the_windows_sums_sign_windows_recorded(self):
         job = self.job("sign-windows")
@@ -165,13 +274,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
         sums = steps(job)[self.step(job, "device-manifest.py sums")]
         self.assertIn("id: sums\n", sums)
         self.assertLess(sums.index("device-manifest.py sums"), sums.index('sha256sum <out/sums.json'))
-        self.assertIn('echo "sha256=${sum%% *}" >>"$GITHUB_OUTPUT"', sums)
         publish = self.job("publish")
         self.assertIn("      WINDOWS_SUMS: ${{ needs.sign-windows.outputs.sums }}", header(publish))
         check = steps(publish)[self.step(publish, '--part "$part" --check')]
-        compare = check.index('"$(sha256sum <"$folder/sums.json")" != "$WINDOWS_SUMS  -"')
-        self.assertLess(compare, check.index("exit 1"))
-        self.assertLess(check.index("exit 1"), check.index("--check"))
+        compare = check.index('"$(sha256sum <"$folder/sums.json")" != "${WINDOWS_SUMS//./}  -"')
+        self.assertLess(compare, check.rindex("exit 1"))
+        self.assertLess(check.rindex("exit 1"), check.index("--check"))
 
     def test_only_sign_update_holds_the_updater_key_on_windows(self):
         holders = []
