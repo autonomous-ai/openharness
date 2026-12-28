@@ -408,6 +408,15 @@ function thisDeviceFingerprint(create: boolean): string | null {
   } catch { return null }
 }
 
+/** Whether the account's device list, as last read here, names this machine's key: on it, or removed. */
+function listKnowsThisDevice(): boolean {
+  try {
+    const pub = peekIdentityPub()
+    const { state } = new DeviceLogStore().read()
+    return !!pub && !!state && (!!state.active[pub] || state.removed.includes(pub))
+  } catch { return false }
+}
+
 /** `harness auth status --json` — one JSON line, always exit 0; logged-out is a valid answer, not a
  *  process failure. Reuses AuthSessionManager.accessToken() (not a raw file read) so a session that's
  *  on-disk-but-about-to-expire gets refreshed here rather than reporting loggedIn:true and 401ing on
@@ -553,8 +562,9 @@ async function loginCommand(
   const succeed = async (alreadySignedIn: boolean, email?: string): Promise<SignInOutcome> => {
     if (opts.chained) return { signedIn: true, alreadySignedIn }
     // The key code is what the person compares on their other devices, so it is said at the moment the
-    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was.
-    const fp = thisDeviceFingerprint(true)
+    // machine joins them. Left out when it cannot be computed: the line is then exactly what it was. So it is for a key
+    // the list knows already, which this sign-in may replace (lib/e2ee/ownKeys.ts): its code would match nothing.
+    const fp = !alreadySignedIn && listKnowsThisDevice() ? null : thisDeviceFingerprint(true)
     const device = fp ? ` · ${fp}` : ''
     if (json) emit(alreadySignedIn ? { type: 'result', status: 'success', alreadySignedIn: true, ...(fp ? { fingerprint: fp } : {}) } : { type: 'result', status: 'success', ...(email ? { email } : {}), ...(fp ? { fingerprint: fp } : {}) })
     else {
