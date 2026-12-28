@@ -428,11 +428,13 @@ export class TerminalP2pInitiator {
     // Found by QA on a quiet machine: idle gateways loaded werift without a single P2P signal.
     // Node shares this deferred module across negotiations; relay-only connections never load it.
     const { RTCPeerConnection } = await import('werift')
-    const ipv4 = await turnAddress
-    // stop()/fail() may have run while STUN or the import was in flight. Building the connection now would
-    // strand it: nothing holds a reference any more, so its UDP sockets would never be closed.
     if (this.finished) return
     this.step('stun-raced')
+    const ipv4 = await turnAddress
+    // stop()/fail() may have run while STUN, the import or the lookup was in flight. Building the connection now would
+    // strand it: nothing holds a reference any more, so its UDP sockets would never be closed.
+    if (this.finished) return
+    if (this.deps.policy.turn) this.step('turn-named')
     const turn = turnChoice(this.deps.policy.turn, udpReachable, ipv4)
     // Before gather dials. A TLS reset on this socket used to reject an unhandled promise
     // and exit the gateway (armTurnTls).
@@ -640,7 +642,7 @@ interface ResponderEntry {
   closing: boolean
   /** How the answer's time was spent, said once it is sent and once the channel opens: the phone's own log
    *  times only its side (offer to answer took ~0.7s on 2026-10-15, with no line here saying where). */
-  timing: { offeredAt: number; stunMs: number; libraryMs: number; gathered: () => string }
+  timing: { offeredAt: number; stunMs: number; libraryMs: number; nameMs: number; gathered: () => string }
 }
 
 /** Target side: one responder per authenticated source connId. */
@@ -839,7 +841,9 @@ export class TerminalP2pResponderPool {
     const selection = await this.selectStunUrls(offeredStunUrls)
     const selectedAt = performance.now()
     const { RTCPeerConnection } = await import('werift')
+    const loadedAt = performance.now()
     const ipv4 = await turnAddress
+    const namedAt = performance.now()
     if (!stillCurrent()) return null
     const turn = turnChoice(offeredTurn, selection.udpReachable, ipv4)
     // Same guard as the offerer: this is the side that dials turns:443 when UDP did not answer.
@@ -852,7 +856,7 @@ export class TerminalP2pResponderPool {
       ready: false,
       closing: false,
       disconnectGraceTimer: null,
-      timing: { offeredAt, stunMs: selectedAt - offeredAt, libraryMs: performance.now() - selectedAt, gathered: timeGather(pc, !!turn) },
+      timing: { offeredAt, stunMs: selectedAt - offeredAt, libraryMs: loadedAt - selectedAt, nameMs: namedAt - loadedAt, gathered: timeGather(pc, !!turn) },
       timeout: setTimeout(() => {
         if (entry.ready) this.deps.onUnavailable?.(connId, 'negotiation_timeout')
         void (stillCurrent() ? this.closeConnection(connId, 'negotiation_timeout') : this.closeShadow(connId, 'negotiation_timeout'))
@@ -959,10 +963,10 @@ export class TerminalP2pResponderPool {
         sdp: local.sdp,
         probe: true,
       })
-      const { offeredAt, stunMs, libraryMs, gathered } = entry.timing
+      const { offeredAt, stunMs, libraryMs, nameMs, gathered } = entry.timing
       const total = performance.now() - offeredAt
       console.log(`[terminal-p2p] conn=${connId.slice(0, 8)} answered +${Math.round(total)}ms after the offer`
-        + ` (stun ${Math.round(stunMs)}ms, peer library ${Math.round(libraryMs)}ms, gather and answer ${Math.round(total - stunMs - libraryMs)}ms: ${gathered()})`)
+        + ` (stun ${Math.round(stunMs)}ms, peer library ${Math.round(libraryMs)}ms, TURN name ${Math.round(nameMs)}ms, gather and answer ${Math.round(total - stunMs - libraryMs - nameMs)}ms: ${gathered()})`)
     } catch {
       await close('answer_failed')
     }

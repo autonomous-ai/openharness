@@ -308,10 +308,10 @@ export function pickTurnUrl(turnUrls: string[], udpReachable: boolean | null, ip
   if (usable.length === 0) return null
   // By its name: werift has no way over UDP here, and the name is what still works over IPv6.
   const tcp = usable.find((url) => !isUdpTurn(url))
-  if (udpReachable === false) {
+  if (udpReachable === false && tcp) {
     return usable.find((url) => /^turns:/i.test(url.trim()) && parseStunUrlPort(url) === 443)
       ?? usable.find((url) => /^turns:/i.test(url.trim()))
-      ?? tcp ?? usable[0]!
+      ?? tcp
   }
   // Unknown, or the list carries no udp url: the first entry, exactly like werift.
   const chosen = (udpReachable === true ? usable.find(isUdpTurn) : undefined) ?? usable[0]!
@@ -340,7 +340,8 @@ export type TurnIpv4 = (turnUrls: string[]) => Promise<string | null>
  * network with IPv6 every send failed unseen and each gather waited 6.35 s before its TCP try (#6338).
  *
  * The name alone is no proof: on a network with IPv6 only it still has an IPv4 address, and werift's TCP try would
- * go there too and lose the relay. `connect` on a UDP socket sends nothing: it asks the system for a way there.
+ * go there too and lose the relay. `connect` on a UDP socket sends nothing: it asks the system for a way there. That
+ * the way leads anywhere is the STUN race's to say, over IPv4 too: when nothing answered, pickTurnUrl takes TLS by name.
  */
 export const turnIpv4: TurnIpv4 = (turnUrls) => {
   const host = TURN_HOST.exec(turnUrls.find(isUdpTurn)?.trim() ?? '')?.[2]

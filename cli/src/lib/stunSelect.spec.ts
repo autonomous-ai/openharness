@@ -289,7 +289,7 @@ describe('TURN url choice', () => {
 
   it('keeps the first url when the preferred kind is missing from the list', () => {
     expect(pickTurnUrl(['turn:x:3478?transport=tcp'], true, IPV4)).toBe('turn:x:3478?transport=tcp')
-    expect(pickTurnUrl(['turn:x:3478?transport=udp'], false, IPV4)).toBe('turn:x:3478?transport=udp')
+    expect(pickTurnUrl(['turn:x:3478?transport=udp'], false, IPV4)).toBe('turn:192.0.2.7:3478?transport=udp')
   })
 
   it('passes over a udp url with no IPv4 address to ask at, and keeps the name of the tcp one', () => {

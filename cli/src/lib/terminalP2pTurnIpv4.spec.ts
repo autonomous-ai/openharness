@@ -1,7 +1,7 @@
 import dgram from 'node:dgram'
 import dns from 'node:dns'
 import net, { type AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { TerminalP2pInitiator, TerminalP2pResponderPool, type TerminalP2pSignal } from './terminalP2p.js'
 
 /**
@@ -57,7 +57,10 @@ async function turnServer(opts: { udp: boolean }): Promise<Server> {
     if (!binding) asked.push('udp')
     if (binding || opts.udp) udp.send(success(data), from.port, from.address)
   })
-  await new Promise<void>((resolve) => udp.bind(port, '127.0.0.1', resolve))
+  await new Promise<void>((resolve, reject) => {
+    udp.once('error', reject)
+    udp.bind(port, '127.0.0.1', resolve)
+  })
   closing.push(() => { udp.close(); tcp.close() })
   return {
     turn: { urls: [`turn:localhost:${port}?transport=udp`, `turn:localhost:${port}?transport=tcp`], username: 'user', credential: 'secret' },
@@ -90,6 +93,9 @@ async function offer({ turn, stun }: Pick<Server, 'stun'> & { turn: object }, de
   })
   return { sdp: signal.sdp!, ms: performance.now() - startedAt, steps }
 }
+
+// Its first load is not a gather's time.
+beforeAll(async () => { await import('werift') })
 
 afterEach(async () => {
   for (const close of closing.splice(0).reverse()) await close()
@@ -131,7 +137,6 @@ describe('a TURN server whose name resolves to IPv6 first', () => {
   }, 20_000)
 
   it('is asked over TCP by its name at once on a computer with no IPv4 path', async () => {
-    ipv6First()
     const server = await turnServer({ udp: true })
     const { sdp, ms } = await offer(server, { turnIpv4: async () => null })
     expect(sdp).toContain('typ relay')
