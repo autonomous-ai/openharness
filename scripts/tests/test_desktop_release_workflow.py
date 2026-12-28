@@ -668,7 +668,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn(f"          ADDRESS: {base}/{prefix}\n", step)
         self.assertRegex(step, r'publish-desktop-manifest\.py "\$VERSION" \\\n +"[^"\n]+" --parts parts --address "\$ADDRESS" "\$\{args\[@\]\}"\n')
         self.assertIn(f"          DESTINATION: {prefix}\n", self.job("preflight"))
-        for name in ("build-macos", "upload-linux", "upload-windows"):
+        for name in ("upload-macos", "upload-linux", "upload-windows"):
             for line in (f"CDN_ASSET_BASE_URL: {base}\n", f"ARTIFACT_PREFIX: {prefix}\n"):
                 self.assertIn(line, header(self.job(name)), name)
         version = self.job("version")
