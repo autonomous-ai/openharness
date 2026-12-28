@@ -29,7 +29,7 @@ Claude Code, Codex, Cursor, OpenCode, Devin, Amp, Copilot and seven more.
 Your laptop, home server and GPU box in one window. Sign in to the same account on each.
 No SSH keys. No Tailscale. No port forwarding.
 
-<p align="center"><img src=".github/assets/readme/machines.gif" width="960" alt="A new GPU box runs four setup commands and comes online. The app links it with its password, then starts Claude Code there."></p>
+<p align="center"><img src=".github/assets/readme/machines.gif" width="960" alt="A new GPU box installs Harness, signs in and starts. It comes up in Machines by itself, and Claude Code starts there."></p>
 
 ### Keyboard first
 
