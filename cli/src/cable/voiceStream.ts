@@ -330,7 +330,7 @@ export class VoiceStream implements VoiceRecording {
     this.clearFinal()
     // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
     const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
-      afterWords: this.confirmed !== '' })
+      afterWords: this.confirmed !== '', triedAsCame: kind === 'quiet' })
     this.batch = batch
     // Whole samples, so no sample is split.
     const from = Math.min(this.bytes, Math.floor(this.confirmedMs * this.rate / 1000) * 2)

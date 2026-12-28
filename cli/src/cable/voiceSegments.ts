@@ -113,6 +113,8 @@ export class VoiceSegments implements VoiceRecording {
    *  from AFTER_WORDS_MIN_MS. */
   private readonly afterWords: boolean
   private readonly afterWordsBytes: number
+  /** A stream has had this recording as it came, with no words for it: again() sends it so only to the fallback (#5340). */
+  private readonly triedAsCame: boolean
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly runningLevel: VoiceLevel
@@ -137,7 +139,7 @@ export class VoiceSegments implements VoiceRecording {
   /** Its answer offered the backend's fallback transcriber. */
   private offered = false
 
-  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean }) {
+  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean; triedAsCame?: boolean }) {
     const rate = recordingRate(options.rate)
     this.rate = rate
     this.segmentSamples = SEGMENT_SECONDS * rate
@@ -147,6 +149,7 @@ export class VoiceSegments implements VoiceRecording {
     this.frameLevels = new FrameLevels(this.frameSamples)
     this.lang = options.lang
     this.afterWords = options.afterWords === true
+    this.triedAsCame = options.triedAsCame === true
     this.afterWordsBytes = Math.floor(rate * AFTER_WORDS_MIN_MS / 1000) * 2
     this.transcribe = options.transcribe
     this.timer = options.timer
@@ -196,12 +199,12 @@ export class VoiceSegments implements VoiceRecording {
    * fallback (#5574): the recording sent again, always as the dial sent it, with no gain, so a raise that hurt cannot
    * miss twice; with a fallback offered, it asks for it. Its words, '' when it has none, fails, is aborted or takes over
    * `ms`, and how it ended, so the log tells a cut from a miss. Undefined, and nothing sent, for a recording of several
-   * segments, one that went up as it came with no fallback offered, a second call, or no time left.
+   * segments, one that went up as it came, here or in a stream, with no fallback offered, a second call, or no time left.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     const pcm = this.asSent
     this.asSent = undefined
-    if (!pcm || this.stopped || ms <= 0 || !(this.sentRaised || this.offered)) return undefined
+    if (!pcm || this.stopped || ms <= 0 || !((this.sentRaised && !this.triedAsCame) || this.offered)) return undefined
     const controller = new AbortController()
     const attempt: Attempt = { controller, timeout: undefined }
     this.attempt = attempt
