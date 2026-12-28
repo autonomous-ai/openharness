@@ -25,21 +25,23 @@ IDENTITY = dict(repository='owner/project', run_id=123, run_attempt=1, source_sh
 
 
 class Bucket:
-    """What the check asks of gcloud and curl, on a dict of gs:// addresses to (generation, bytes)."""
+    """What the check asks of gcloud and curl, on a bucket that keeps old versions as the real one does: the bytes of
+    each <gs:// address>#<generation>, and the live generation of each address."""
 
     def __init__(self):
-        self.objects, self.generations = {}, itertools.count(1)
+        self.versions, self.live, self.generations = {}, {}, itertools.count(1)
 
     def read(self, uri):
-        name, _, generation = uri.partition('#')
-        if name not in self.objects or generation not in ('', str(self.objects[name][0])):
+        version = uri if '#' in uri else f'{uri}#{self.live.get(uri)}'
+        if version not in self.versions:
             raise RuntimeError(f'{uri} not found: 404.')
-        return self.objects[name][1]
+        return self.versions[version]
 
     def write(self, uri, data, match):
-        if match not in (None, str(self.objects.get(uri, (0,))[0])):
+        if match not in (None, str(self.live.get(uri, 0))):
             raise RuntimeError('HTTPError 412: At least one of the pre-conditions you specified did not hold.')
-        self.objects[uri] = (next(self.generations), data)
+        self.live[uri] = next(self.generations)
+        self.versions[f'{uri}#{self.live[uri]}'] = data
 
     def gcloud(self, *args, timeout=None):
         flags = dict(arg.partition('=')[::2] for arg in args if arg.startswith('--'))
@@ -47,7 +49,7 @@ class Bucket:
         if verb == 'cp':
             *sources, target = paths
             for source in sources:
-                for name in fnmatch.filter(self.objects, source) if '*' in source else [source]:
+                for name in fnmatch.filter(self.live, source) if '*' in source else [source]:
                     data = self.read(name) if name.startswith('gs://') else Path(name).read_bytes()
                     path = target + name.rsplit('/', 1)[1] if target.endswith('/') else target
                     if path.startswith('gs://'):
@@ -56,32 +58,37 @@ class Bucket:
                         Path(path).write_bytes(data)
             return ''
         if verb == 'rm':
-            gone = [uri for uri, (generation, _) in self.objects.items()
-                    if paths[0] in (uri, f'{uri}#{generation}') or ('--recursive' in flags and uri.startswith(paths[0]))]
+            # One version by its generation, or with --recursive every version there. A live address alone, whose version
+            # gcloud keeps, is not what the check asks for.
+            gone = [version for version in self.versions
+                    if version == paths[0] or ('--recursive' in flags and version.startswith(paths[0]))]
             if not gone:
                 raise RuntimeError('The following URLs matched no objects or files')
-            for uri in gone:
-                del self.objects[uri]
+            for version in gone:
+                del self.versions[version]
+                uri, _, generation = version.partition('#')
+                if str(self.live.get(uri)) == generation:
+                    del self.live[uri]
             return ''
         action, *paths = paths
         if action == 'describe':
             data = self.read(paths[0])
-            described = dict(generation=str(self.objects[paths[0].partition('#')[0]][0]), size=str(len(data)))
+            described = dict(generation=paths[0].partition('#')[2] or str(self.live[paths[0]]), size=str(len(data)))
             return described['generation'] if flags['--format'] == 'value(generation)' else json.dumps(described)
         if action == 'update':
             return ''
         if action == 'list':
+            # Old versions too: 10 for the 9 files, once one was overwritten (run 52242683054).
             now = datetime.now(timezone.utc).isoformat()
-            return json.dumps([dict(name=uri.removeprefix(f'gs://{BUCKET}/'), generation=str(generation), timeCreated=now)
-                               for uri, (generation, _) in self.objects.items() if fnmatch.fnmatch(uri, paths[0])])
+            found = [version.removeprefix(f'gs://{BUCKET}/').split('#') for version in self.versions if fnmatch.fnmatch(version, paths[0])]
+            return json.dumps([dict(name=name, generation=generation, timeCreated=now) for name, generation in found])
         raise AssertionError(f'unexpected gcloud call: {args}')
 
     def sha256(self, uri):
         return hashlib.sha256(self.read(uri)).hexdigest()
 
     def served(self, url):
-        name, _, generation = url.replace('https://storage.googleapis.com/', 'gs://').partition('?generation=')
-        return self.read(f'{name}#{generation}')
+        return self.read(url.replace('https://storage.googleapis.com/', 'gs://').replace('?generation=', '#'))
 
     def download(self, entry, timeout):
         data = self.served(entry['url'])
@@ -109,7 +116,7 @@ class CandidateGcsCheckTests(unittest.TestCase):
                 check.main()
             finally:
                 # It leaves nothing of its own in the bucket, whatever it found.
-                self.assertEqual(self.bucket.objects, {})
+                self.assertEqual(self.bucket.versions, {})
         return said.getvalue()
 
     def test_it_passes_on_what_promotions_do(self):
