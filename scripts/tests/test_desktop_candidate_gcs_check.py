@@ -121,6 +121,7 @@ class CandidateGcsCheckTests(unittest.TestCase):
 
     def test_it_passes_on_what_promotions_do(self):
         said = self.main()
+        self.assertIn('PASS: a receipt that names another file is refused', said)
         self.assertIn('PASS: the same promotion again changes nothing', said)
         self.assertIn('PASS: a promotion with other bytes is refused and changes nothing', said)
         self.assertIn('PASS: recent objects retained', said)
@@ -129,6 +130,10 @@ class CandidateGcsCheckTests(unittest.TestCase):
         def put_always(source, destination, **_):
             self.bucket.gcloud('storage', 'cp', source, destination)
         with patch.object(candidate.put, 'put_once', put_always), self.assertRaisesRegex(AssertionError, 'same promotion'):
+            self.main()
+
+    def test_it_fails_when_a_receipt_may_name_another_file(self):
+        with patch.object(candidate, 'check_sources'), self.assertRaisesRegex(AssertionError, 'another file'):
             self.main()
 
     def test_it_fails_when_a_promotion_takes_other_bytes(self):

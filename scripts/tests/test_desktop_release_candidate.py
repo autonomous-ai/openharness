@@ -476,6 +476,25 @@ class CandidateIdentityTests(unittest.TestCase):
         self.assertFalse(self.reuse(receipt, [(live_manifest(receipt), 7)])[0])
 
 
+    def test_a_candidate_whose_files_are_not_its_receipts_is_built_again(self):
+        receipt = make_receipt()
+        identity = {key: receipt[key] for key in ['repository', 'run_id', 'run_attempt', 'source_sha', 'source_tree', 'build_inputs']}
+        def download(entry, timeout):
+            return entry['size'], hashlib.sha256(b'another file'), hashlib.blake2b(b'another file')
+        with patch.object(candidate, 'context', return_value=identity), \
+                patch.object(candidate, 'find_candidate', return_value=receipt), \
+                patch.object(candidate.verification, 'download', side_effect=download), \
+                patch.object(candidate, 'gcloud') as gcloud, patch.object(candidate.put, 'put_once') as put_once, \
+                patch.object(candidate, 'output') as output, contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET]), 0)
+            with self.assertRaisesRegex(ValueError, 'requires a matching'):
+                candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET, '--require-candidate'])
+        self.assertEqual({call.args for call in output.call_args_list}, {('reused', 'false')})
+        self.assertIn("use a fresh build: the candidate's files are not the ones its receipt names\n", said.getvalue())
+        put_once.assert_not_called()
+        gcloud.assert_not_called()
+
+
 class BuildInputTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -681,20 +700,33 @@ class CandidatePromotionTests(unittest.TestCase):
                 with self.subTest(destination=destination), self.assertRaises(ValueError):
                     candidate.promote(receipt, destination, 'harness/desktop/.ci/456-1')
             gcloud.assert_not_called()
-        with patch.object(candidate, 'describe', return_value=dict(generation='999', size=14)):
-            with self.assertRaises(ValueError):
-                candidate.check_sources(receipt)
 
-    def test_source_check_uses_every_pinned_generation(self):
+    def test_a_reused_candidates_files_are_compared_with_its_receipt(self):
         receipt = make_receipt()
         seen = []
-        def describe(uri):
-            seen.append(uri)
-            key = next(key for key in candidate.FILES if uri == candidate.source_uri(receipt, key))
-            return receipt['artifacts'][key]
-        with patch.object(candidate, 'describe', side_effect=describe):
-            candidate.check_sources(receipt)
-        self.assertEqual(set(seen), {candidate.source_uri(receipt, key) for key in candidate.FILES})
+        def check(receipt):
+            def download(entry, timeout):
+                # Only the network is replaced: these are the bytes the receipt's sums and signatures were made over.
+                seen.append(entry['url'])
+                data = next(key for key, right in make_receipt()['artifacts'].items() if right['url'] == entry['url']).encode()
+                return len(data), hashlib.sha256(data), hashlib.blake2b(data)
+            with patch.object(candidate.verification, 'download', side_effect=download), \
+                    patch.object(candidate.verification, 'pinned_public_key', return_value=SIGNER.public_key), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                candidate.check_sources(receipt)
+        check(receipt)
+        # Every file, at the generation the receipt pins.
+        self.assertEqual(sorted(seen), sorted(entry['url'] for entry in receipt['artifacts'].values()))
+        self.assertTrue(all(re.search(r'\?generation=[1-9]$', url) for url in seen), seen)
+        x64, arm64 = LINUX
+        changes = [(key, dict(sha256='0' * 64)) for key in candidate.FILES] + [(key, dict(size=99)) for key in candidate.FILES]
+        changes += [(x64, dict(signature=SIGNATURES[arm64])), (arm64, dict(signature=SIGNATURES[x64]))]
+        for key, change in changes:
+            with self.subTest(key=key, change=list(change)):
+                changed = make_receipt()
+                changed['artifacts'][key].update(change)
+                with self.assertRaisesRegex(ValueError, "^the candidate's files are not the ones its receipt names$"):
+                    check(changed)
 
     def test_sealing_rejects_missing_platform_or_wrong_source_url(self):
         receipt = make_receipt()

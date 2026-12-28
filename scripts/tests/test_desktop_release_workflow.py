@@ -677,6 +677,9 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
     def test_no_other_job_names_the_signing_key(self):
         self.assertEqual({name for name, job in self.jobs.items() if "TAURI_SIGNING" in job}, {"sign-linux"})
 
+    def test_preflight_has_the_key_a_reused_candidates_linux_signatures_are_checked_against(self):
+        self.assertIn("            /device-app/src-tauri/tauri.conf.json\n", self.job("preflight"))
+
     def test_publish_candidate_and_cleanup_wait_for_the_linux_upload(self):
         for name in ("publish", "candidate"):
             with self.subTest(job=name):
