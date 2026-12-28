@@ -194,7 +194,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (reason) return terminalActionNotStarted(reason)
     if (same === 'waits') return terminalActionNotStarted(LEFT_UNKNOWN)
     // Not seen then: a draft, and what the engine's code reads as this message though no prompt row shows one, a box cut above it say.
-    if (same && (screen.pane.draft || mayHold(await submission.read(session, capture!, text).catch(() => null)))) {
+    if (same && (screen.pane.draft || mayHold(await submission.read(session, capture!, text).catch(() => null), false))) {
       return terminalActionNotStarted('screen_unreadable')
     }
     promptTyped?.(session, capture, screen)

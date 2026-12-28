@@ -101,8 +101,8 @@ export interface SubmissionReading {
    *  (#6252), and words left there are sent again on (#6394). [box] leaves spaces out, as rows wrap anywhere; a wrap is read so where
    *  the box's width is known. Absent: not read so. */
   exact?: true
-  /** Why rows that read as the prompt, whole or in part, may not hold it: `hint`, drawn as a suggestion in a box nothing was typed
-   *  into; `label`, the prompt has the letters an engine draws for what it folds (#6394). */
+  /** Why rows that read as the prompt, whole or in part, may not hold it: `hint`, some of them are drawn as a suggestion,
+   *  which stands in an empty box or behind words typed; `label`, the prompt has the letters an engine draws for what it folds (#6394). */
   unsure?: 'hint' | 'label'
   /** The pictures in it. Null with no box, with one that shows only part of what it holds, and for an engine that takes none. */
   pictures?: BoxPictures | null

@@ -122,12 +122,11 @@ export function agySubmission({ platform = process.platform }: { platform?: Node
     read(capture, prompt, columns) {
       const shown = agyBox(capture)
       const message = submitContent(prompt), box = shown ? boxHolds(shown, message) : 'unreadable'
-      const rows = typedRows(capture), holds = box === 'own' || box === 'maybe'
-      // Its own box, none of it out of sight, and no typed row: all of it is a hint. A picture's mark is a label too: agy names none.
-      const unsure = !holds ? {} : !rows && !shown!.tall ? { unsure: 'hint' as const }
-        : DRAWN_LABEL.test(message) || /\[image/i.test(message) ? { unsure: 'label' as const } : {}
+      const holds = box === 'own' || box === 'maybe'
+      // A picture's mark is a label too: agy names none.
+      const unsure = holds && (DRAWN_LABEL.test(message) || /\[image/i.test(message)) ? { unsure: 'label' as const } : {}
       return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box,
-        ...(box === 'own' && exactly(rows, message, columns) ? { exact: true as const } : {}), ...unsure }
+        ...(box === 'own' && exactly(typedRows(capture), message, columns) ? { exact: true as const } : {}), ...unsure }
     },
     /** agy records the message as it was typed. */
     echo: (recorded) => ({ start: 0, end: recorded.length }),

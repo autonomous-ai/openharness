@@ -3,8 +3,9 @@
  * that a Stop put back there (#6050): kept here, one entry per agent, so they are finished or let go, never joined with the next
  * message. The words are in memory only; the agent's row says that some may be there (`wordsInBox`, #6058), so a daemon restarted
  * since has the next message wait too, for a box it reads empty: whose words it holds nobody can tell by then. Only for an engine
- * whose policy says so: its own code reads what the box holds. Every look runs under the pane's write lock, its caller's, and the
- * only key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or sent.
+ * whose policy says so: its own code reads what the box holds. Every look that may press a key runs under the pane's write lock, its
+ * caller's, and the only key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or
+ * sent.
  */
 import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
 import { errorKind, sid } from '../lib/log.js'
@@ -77,8 +78,10 @@ export const MAX_STOPS = 500
 const TAKEN_LOOK_MS = 100
 const TAKEN_LOOKS = 20
 
-/** Whether the box [reading] was taken of may hold the message it was read against, whole or in part. */
-export const mayHold = (reading: SubmissionReading | null): boolean => (reading?.box === 'own' || reading?.box === 'maybe') && reading.unsure !== 'hint'
+/** Whether the box [reading] was taken of may hold the message it was read against, whole or in part: in a hint only beside a
+ *  [draft]. */
+export const mayHold = (reading: SubmissionReading | null, draft: boolean): boolean =>
+  (reading?.box === 'own' || reading?.box === 'maybe') && (draft || reading.unsure !== 'hint')
 
 export class LeftInBox {
   private readonly left = new Map<string, Left>()
@@ -339,7 +342,7 @@ export class LeftInBox {
     if (!screen || screen.messageHold) return 'unseen'
     const reading = await this.deps.submission.read(session, shown.text, submitContent(text), shown.pane?.cols).catch(() => null)
     if (reading?.box === 'other') return null
-    if (!mayHold(reading)) return reading?.unsure === 'hint' && !screen.pane.draft ? null : 'unseen'
+    if (!mayHold(reading, screen.pane.draft)) return 'unseen'
     if (!reading!.exact || reading!.unsure || reading!.pictures?.marks.length) return 'waits'
     const why = await held(screen, shown.text)
     // Refused but for what the box holds, which is this very message; where that hides the wait for a limit's reset, for that.

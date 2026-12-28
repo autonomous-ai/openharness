@@ -16,7 +16,7 @@ export const SUBMISSION_QUEUED = 64
 /** A prompt as typed or recorded. Larger than any message the apps send; beyond it nothing is read, and
  *  core decides as it does for any reading it could not get. The capture keeps the screen's bound. */
 export const SUBMISSION_TEXT_BYTES = 1024 * 1024
-/** An answer is at most six facts or two offsets. */
+/** An answer is at most seven facts or two offsets. */
 export const SUBMISSION_REPLY_BYTES = 4 * 1024
 
 export const submissionCapture = screenCapture

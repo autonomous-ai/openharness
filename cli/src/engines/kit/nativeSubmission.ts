@@ -243,7 +243,8 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const pictures = boxPictures(engine, box, found)
     const hint = hinted(capture, found.rows.length)
-    const unsure = box !== 'own' && box !== 'maybe' ? {} : hint ? { unsure: 'hint' as const } : DRAWN_LABEL.test(prompt) ? { unsure: 'label' as const } : {}
+    // A box cut above its marker has the last message's in its place, which says nothing of a hint.
+    const unsure = box !== 'own' && box !== 'maybe' ? {} : hint && !found.cut ? { unsure: 'hint' as const } : DRAWN_LABEL.test(prompt) ? { unsure: 'label' as const } : {}
     // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint.
     const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
       && hint === false ? { exact: true as const } : {}
