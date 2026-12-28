@@ -228,7 +228,8 @@ jobs:
       - name: Install the Tauri CLI
         run: bash device-app/scripts/release-setup.sh tauri-cli
 
-      # Its sha256 goes on as this job's output: sign-windows runs the CLI only if the artifact still holds this one.
+      # Its sha256 goes on as this job's output: sign-windows runs the CLI only if the artifact still holds this one. A dot
+      # follows each character of a sum in an output: GitHub may drop an output that contains a masked value.
       - id: take
         name: Take the Tauri CLI
         shell: pwsh
@@ -236,7 +237,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Path tauri | Out-Null
           Copy-Item -LiteralPath (Get-Command cargo-tauri).Source -Destination tauri
-          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath tauri/cargo-tauri.exe).Hash.ToLowerInvariant()
+          $sum = (Get-FileHash -Algorithm SHA256 -LiteralPath tauri/cargo-tauri.exe).Hash.ToLowerInvariant() -replace '.', '$0.'
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "sha256=$sum"
 
       - uses: actions/upload-artifact@v4
@@ -353,10 +354,14 @@ jobs:
           TAURI_CLI_SHA256: ${{ needs.tauri-cli-windows.outputs.sha256 }}
         run: |
           set -euo pipefail
+          if [[ -z "$TAURI_CLI_SHA256" ]]; then
+            echo "::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows; the jobs after it follow"
+            exit 1
+          fi
           # Only the hash: Git Bash's sha256sum marks its input binary, "<hash> *-".
           sum="$(sha256sum <tauri/cargo-tauri.exe)"
-          if [[ "$(ls -A tauri)" != cargo-tauri.exe || -z "$TAURI_CLI_SHA256" ||
-            "${sum%% *}" != "$TAURI_CLI_SHA256" ]]; then
+          if [[ "$(ls -A tauri)" != cargo-tauri.exe || ! "$TAURI_CLI_SHA256" =~ ^([0-9a-f]\.){64}$ ||
+            "${sum%% *}" != "${TAURI_CLI_SHA256//./}" ]]; then
             echo "::error::The tauri-cli-windows artifact is not the Tauri CLI that job made"
             exit 1
           fi
@@ -413,14 +418,14 @@ jobs:
         run: bash device-app/scripts/release-build.sh sign-update "$VERSION" out
 
       # Here, as the files are made: `publish` refuses files that differ from these, and sums whose sha256 is not this
-      # job's output. Windows runners have python, not python3.
+      # job's output, a dot after each character. Windows runners have python, not python3.
       - id: sums
         name: Record the checksums
         run: |
           set -euo pipefail
           python device-app/scripts/device-manifest.py sums --dir out --part windows --out out/sums.json
-          sum="$(sha256sum <out/sums.json)"
-          echo "sha256=${sum%% *}" >>"$GITHUB_OUTPUT"
+          sum="$(sha256sum <out/sums.json | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "sha256=$sum" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -583,7 +588,7 @@ jobs:
           if [[ "$PLATFORMS" == all ]]; then
             parts+=(windows linux-x64 linux-arm64)
           fi
-          mkdir out
+          folders=()
           for part in "${parts[@]}"; do
             # The macOS artifact keeps the name it had before Windows and Linux.
             folder="parts/harness-device-$VERSION"
@@ -592,13 +597,25 @@ jobs:
             fi
             # A job that ran the build's code could have replaced sign-windows's artifact: its sums must be the ones
             # that job's output names.
-            if [[ "$part" == windows && "$(sha256sum <"$folder/sums.json")" != "$WINDOWS_SUMS  -" ]]; then
+            if [[ "$part" == windows && -z "$WINDOWS_SUMS" ]]; then
+              echo "::error::sign-windows handed on no sha256 of its sums: rerun the job sign-windows; the jobs after it follow"
+              exit 1
+            fi
+            if [[ "$part" == windows && ( ! "$WINDOWS_SUMS" =~ ^([0-9a-f]\.){64}$ ||
+              "$(sha256sum <"$folder/sums.json")" != "${WINDOWS_SUMS//./}  -" ) ]]; then
               echo "::error::The Windows artifact's sums are not the ones sign-windows recorded"
               exit 1
             fi
             python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"
+            folders+=("$folder")
+          done
+          # Each part brings only its own files: all are checked before the first move, and rmdir stops the release when
+          # `mv -n` left a file whose name is taken.
+          mkdir out
+          for folder in "${folders[@]}"; do
             rm "$folder/sums.json"
-            mv "$folder"/* out/
+            mv -n "$folder"/* out/
+            rmdir "$folder"
           done
 
       - name: Take the release notes from the tag

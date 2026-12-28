@@ -337,7 +337,8 @@ are not rerun: a build that failed uploaded nothing). A macOS
 rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
 Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
 matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
-overwritten, and the release goes out as the next version.
+overwritten, and the release goes out as the next version. A Windows upload that stops on a missing sum is not mended by
+a rerun either: that release goes out as the next version too.
 
 ### One build, two artifacts — per macOS build — and why the dmg is separate
 
