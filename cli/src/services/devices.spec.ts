@@ -33291,6 +33291,14 @@ describe('the cards between computers of one account', () => {
     return { ...started, sessions }
   }
 
+  it('reads the machine list on a cold remote Chief request from a linked computer', async () => {
+    const core = fakeCore({dataDir, account:{machines:vi.fn(async () => listed)}})
+    const { requests } = start({core, peers:{ get:id => id === B ? {machineId:id,pub:'pub',label:'Studio',linkedAt:1} : null }})
+    const ask = {id:'chief',patch:{chief:{op:'observe',watch:'3d42160f-7f62-49c7-98d4-01f110ba7409'}}}
+    expect(await requests.harness_device_settings(ask, from(B), never)).toMatchObject({ok:true,events:[]})
+    expect(core.account.machines).toHaveBeenCalled()
+  })
+
   it('shares Chief changes only with a linked account computer and only for a matching session', async () => {
     const listener = fakeListener()
     const { requests, core, sessions } = await linked({listen:listener.listen})

@@ -334,3 +334,17 @@ describe('project evidence', () => {
     }
   })
 })
+
+it('keeps both the ongoing task and the last verified blocker for a comparison', async () => {
+  const { compare, notes, access } = desk([session('one','Mica'),session('two','Myrtle')], [
+    {id:'a',name:'Forge',agentIds:['one']},{id:'b',name:'Garden',agentIds:['two']},
+  ])
+  notes.progress.set('one','Preparing the assembly jig.')
+  notes.progress.set('two','Measuring the hinge.')
+  access.reports.mockImplementation(async id => [{recap:id==='one' ? 'Waiting on a porcelain sample.' : 'Mold ready.',text:''}])
+  const answer = JSON.stringify(await compare('Across Forge and Garden, what can proceed despite the dependency?'))
+  expect(answer).toContain('porcelain sample')
+  expect(answer).toContain('assembly jig')
+  expect(answer).toContain('Mold ready')
+  expect(answer).toContain('Measuring the hinge')
+})

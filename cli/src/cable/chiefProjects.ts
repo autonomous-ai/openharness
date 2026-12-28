@@ -546,7 +546,7 @@ export async function readProject(access: ProjectAccess, project: Project, needs
     const i = readOwner ? index - 1 : index
     const a = members[i]
     const w = work[i]
-    if (!followUp && w.current && (!notes.overnight || w.reported.length)) return
+    if (!comparison && !followUp && w.current && (!notes.overnight || w.reported.length)) return
     const refresh = (followUp && i < 6) || !w.reported.length
     const reports = refresh && (!notes.overnight || notes.times.lookup(a.id)) && access.reports(a.id).then(rows => {
       if (until.aborted) return

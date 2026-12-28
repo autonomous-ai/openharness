@@ -87,6 +87,10 @@ it('one Chief across two owned machines, even with no USB Pro, rejects a stale g
     writeFileSync(join(a.daemon.binDir, 'codex'), chiefEngine, { mode: 0o755 })
     expect(await request(first, { op: 'get' })).toMatchObject({ chief: { revision: 0, modes: { replies: 'ask' } } })
     const other = remote = await LocalClient.connect(b.daemon, { machineId: a.machineId })
+    // The first remote call can wake a devices process with no live machine list yet.
+    const watch = '8ae068dc-d4db-4973-8337-15a57b3044c1'
+    const subscription = await request(other, { op:'observe', watch })
+    expect(subscription, a.daemon.log().match(/chief remote refused · \w+/)?.[0]).toMatchObject({ok:true,events:[]})
     const change = { op: 'mode', category: 'followups', mode: 'recommend', revision: 0 }
     expect(await request(other, change)).toMatchObject({ ok: true, chief: { revision: 1 } })
     expect(await request(first, { ...change, mode: 'act' })).toEqual({ error: 'CHIEF_CHANGED', requestId: expect.any(String) })

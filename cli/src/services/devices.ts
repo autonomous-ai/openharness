@@ -6043,10 +6043,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     petDial: () => cable.petDial(),
     petsChanged: () => { void cable.petsChanged() },
   }
-  const answer = (type: string) => (payload: Record<string, unknown>, asker: Asker) => {
-    if (!asker.owner || (payload.id === 'chief' && !asker.local &&
-        'refused' in noticeSender(asker, { self:self(), linked, listed:id => machines.find(id) !== undefined }))) {
-      return { error:'OWNER_REQUIRED' }
+  const answer = (type: string) => async (payload: Record<string, unknown>, asker: Asker) => {
+    if (!asker.owner) return { error: 'OWNER_REQUIRED' }
+    if (payload.id === 'chief' && !asker.local) {
+      const check = () => noticeSender(asker, { self: self(), linked, listed: id => machines.find(id) !== undefined })
+      let sender = check()
+      // A remote request can start this service before its first view of the account.
+      if ('refused' in sender && sender.refused === 'unlisted' && linked(asker.machine!.machineId)) {
+        await machines.refresh({ maxAgeMs: 15_000 })
+        sender = check()
+      }
+      if ('refused' in sender) {
+        log('chief remote refused · ' + sender.refused)
+        return { error: 'OWNER_REQUIRED' }
+      }
     }
     return harnessDevicesRequest(tab, type, payload)
   }
