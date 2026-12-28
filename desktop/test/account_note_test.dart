@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_note.dart';
+import 'package:harness/accounts/accounts_models.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -723,17 +724,14 @@ void main() {
       });
       expect(pane.shown, "On Work · 1 command didn't stop | Close");
       await pane.tap('Close');
-      expect(pane.computer.switches.last, {
-        'agentId': 'a1',
-        'action': 'cancel',
-      });
+      expect(pane.computer.switches.last, {'agentId': 'a1', 'action': 'close'});
       await pane.frame(null);
       expect(pane.line, isNull);
     },
   );
 
   testWidgets(
-    "the line of a command that didn't stop closes at a limit too, and where an older computer keeps its row",
+    "the line of a command that didn't stop closes where an older computer keeps its row, and a pick refused takes no line away",
     (tester) async {
       final pane = _Pane(tester);
       const moved = {
@@ -744,16 +742,22 @@ void main() {
         'commands': 1,
         'survivors': 1,
       };
-      await pane.open({...moved, 'stop': 'stop-1'});
-      await pane.tap('Close');
-      expect(pane.computer.switches.single, {
-        'agentId': 'a1',
-        'stop': 'stop-1',
-        'action': 'dismiss',
-      });
-      await pane.frame(null);
+      await pane.open();
       await pane.frame(moved);
+      // A Harness from before #6380 knows no close. An account picked that is gone by then is no Close.
       pane.computer.answer = const {'error': 'NOT_FOUND'};
+      await pane.app.accounts.switchAgent(
+        'studio',
+        'a1',
+        to: const EngineAccount(
+          id: 'work',
+          engine: AccountEngine.claude,
+          isDefault: false,
+        ),
+      );
+      await pane.settle();
+      expect(pane.line, "On Work · 1 command didn't stop");
+      pane.computer.answer = const {'error': 'INVALID_REQUEST'};
       await pane.tap('Close');
       expect(pane.line, isNull);
       // The same row said again brings nothing back; the next switch has its own.

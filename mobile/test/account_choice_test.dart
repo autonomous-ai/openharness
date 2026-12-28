@@ -372,11 +372,7 @@ void main() {
       expect(page.shown, "On Work · 2 commands didn't stop | Close");
       await takePicture(tester, 'account-command-left');
       await page.tap('Close');
-      expect(page.sent.last, {
-        'agentId': 'b',
-        'stop': choiceState['stop'],
-        'action': 'dismiss',
-      });
+      expect(page.sent.last, {'agentId': 'b', 'action': 'close'});
       await page.frame(null);
       expect(page.shown, '');
       await page.close();
@@ -398,9 +394,10 @@ void main() {
       await page.open(choiceState);
       await page.frame(moved);
       expect(page.shown, endsWith("1 command didn't stop | Close"));
-      page.answer = const {'error': 'NOT_FOUND'};
+      // A Harness from before #6380 knows no close.
+      page.answer = const {'error': 'INVALID_REQUEST'};
       await page.tap('Close');
-      expect(page.sent.single, {'agentId': 'b', 'action': 'cancel'});
+      expect(page.sent.single, {'agentId': 'b', 'action': 'close'});
       expect(page.shown, '');
       // The same row said again brings nothing back; the next switch has its own.
       await page.frame(moved);

@@ -3999,9 +3999,9 @@ describe('an agent that stops at its limit', () => {
         await waits(outlived)
         await pick({ action: 'now', mayEnd: 2 })
         await soon(() => expect(last()).toEqual(left))
-        expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+        expect(await pick({ action: 'close' })).toEqual({ ok: true })
         expect(service.published.at(-1)).toEqual(['one', {}])
-        expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
+        expect(await pick({ action: 'close' })).toEqual({ error: 'NOT_FOUND' })
       })
 
       it("and an agent's --now as well switch it once", async () => {

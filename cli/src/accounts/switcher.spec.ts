@@ -3953,7 +3953,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
   }
 
   // Told to go on, as at a limit (#5926): a Now no longer leaves it waiting for the person.
-  it('presses Esc once, and moves it at its rest: told to go on, and the row says it stopped its turn', async () => {
+  it('presses Esc once, and moves it at its rest: told to go on', async () => {
     const { ended } = await parked()
     expect(await switcher.hurry('agent-1', 0)).toBe('ok')
     expect(await ended).toBe('done')
@@ -4122,12 +4122,29 @@ describe('Now: a switch that waits for a turn stops it', () => {
     await switcher.hurry('agent-1', 1)
     expect(await ended).toBe('done')
     changed = []
-    expect(switcher.dismiss('agent-1')).toBe(true)
+    expect(switcher.closeLeft('agent-1')).toBe(true)
     expect([switcher.state('agent-1'), changed]).toEqual([{ ...MOVED(), commands: 1 }, ['agent-1']])
-    expect(switcher.dismiss('agent-1')).toBe(false)
+    expect(switcher.closeLeft('agent-1')).toBe(false)
     write(`${asked(MESSAGE, now)}${notAllowed(now + 1)}`)
     switcher.turnEnded(rowOf(), true)
     await until(() => switcher.state('agent-1')?.why === 'lab_refused')
+  })
+
+  it('closed as the lab refuses its first turn, or as the next switch begins, it takes neither away', async () => {
+    commands.set('agent-1', 1)
+    surviving = 1
+    const { ended } = await parked()
+    await switcher.hurry('agent-1', 1)
+    expect(await ended).toBe('done')
+    write(`${asked(MESSAGE, now)}${notAllowed(now + 1)}`)
+    switcher.turnEnded(rowOf(), true)
+    await until(() => switcher.state('agent-1')?.why === 'lab_refused')
+    changed = []
+    expect([switcher.closeLeft('agent-1'), switcher.state('agent-1')?.why, changed]).toEqual([false, 'lab_refused', []])
+    does(WORKING)
+    take(pick({ to: account('default') }))
+    await waits()
+    expect([switcher.closeLeft('agent-1'), switcher.waits('agent-1')]).toEqual([false, 'turn'])
   })
 
   it('keeps its row through the end of the turn it stopped, and takes it off at the next', async () => {
