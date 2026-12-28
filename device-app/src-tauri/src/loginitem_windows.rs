@@ -60,6 +60,18 @@ pub fn register_in(keys: &Keys, exe: &Path) -> Result<bool, String> {
     Ok(wrote)
 }
 
+/// What Windows says now of the login item.
+#[cfg(windows)]
+pub fn status_in(_keys: &Keys) -> Result<Status, String> {
+    Ok(Status::NotRegistered)
+}
+
+/// The person's click on the menu's row, kept where Startup Apps keeps its own switch, so each shows the other's.
+#[cfg(windows)]
+pub fn set_in(_keys: &Keys, _exe: &Path, _on: bool) -> Result<(), String> {
+    Ok(())
+}
+
 /// The error code only, as on macOS.
 #[cfg(windows)]
 fn failed(code: u32) -> String {
@@ -253,6 +265,41 @@ mod tests {
         write(keys.approved, RUN_VALUE, REG_BINARY, &ON).unwrap();
         register_in(&keys, exe).unwrap();
         assert_eq!(run(), Some(sz(&run_data(exe))));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_click_turns_startup_apps_switch_and_off_outlasts_a_new_launch() {
+        use windows_sys::Win32::System::Registry::{REG_BINARY, RegDeleteKeyValueW};
+        let root = format!(r"Software\HarnessDeviceTest-{}-click", std::process::id());
+        let _scratch = Scratch(wide(&root));
+        let keys = Keys { run: format!(r"{root}\Run").leak(), approved: format!(r"{root}\StartupApproved\Run").leak() };
+        let exe = Path::new(r"C:\Users\Nguyễn Văn A\AppData\Local\Harness Device\harness-device.exe");
+        let run = || read(keys.run, RUN_VALUE).unwrap();
+        let switch = || read(keys.approved, RUN_VALUE).unwrap();
+
+        // On from nothing: the value alone, as the first start writes it.
+        set_in(&keys, exe, true).unwrap();
+        assert_eq!((run(), switch()), (Some(sz(&run_data(exe))), None));
+        assert_eq!(status_in(&keys), Ok(Status::Enabled));
+
+        set_in(&keys, exe, false).unwrap();
+        assert_eq!((run(), switch()), (Some(sz(&run_data(exe))), Some(OFF.to_vec())));
+        assert_eq!(status_in(&keys), Ok(Status::RequiresApproval));
+        // A new launch, and an update's; then one after a reinstall, whose uninstaller took the value.
+        assert_eq!(register_in(&keys, exe), Ok(false));
+        // SAFETY: both strings are NUL-terminated and outlive the call.
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(keys.run).as_ptr(), wide(RUN_VALUE).as_ptr()) };
+        assert_eq!(register_in(&keys, exe), Ok(false));
+        assert_eq!(status_in(&keys), Ok(Status::RequiresApproval));
+
+        // On again: the switch, and the value that was gone. Off in Startup Apps, whose switch keeps the time, too.
+        for off in [OFF, [7, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]] {
+            write(keys.approved, RUN_VALUE, REG_BINARY, &off).unwrap();
+            set_in(&keys, exe, true).unwrap();
+            assert_eq!((run(), switch()), (Some(sz(&run_data(exe))), Some(ON.to_vec())));
+            assert_eq!(status_in(&keys), Ok(Status::Enabled));
+        }
     }
 
     /// Tauri's uninstaller removes the Run value on an uninstall, and on a manual upgrade that uninstalls first, and

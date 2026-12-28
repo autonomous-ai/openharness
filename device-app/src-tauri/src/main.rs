@@ -452,6 +452,8 @@ fn menu_id(action: MenuAction) -> &'static str {
         MenuAction::Voice(VoiceLang::Ja) => "voice_ja",
         MenuAction::Voice(VoiceLang::It) => "voice_it",
         MenuAction::Voice(VoiceLang::De) => "voice_de",
+        MenuAction::LoginOn => "login_on",
+        MenuAction::LoginOff => "login_off",
         MenuAction::Update => "update",
         MenuAction::OpenHarness => "open_harness",
         MenuAction::About => "about",
@@ -480,14 +482,27 @@ mod tests {
     #[test]
     fn every_menu_action_has_its_own_id() {
         use MenuAction::*;
-        let actions =
-            [Install, SignIn, SoundOn, SoundOff, NotifyFull, NotifyYou, Update, OpenHarness, About, Quit, ExportLogs];
+        let actions = [
+            Install,
+            SignIn,
+            SoundOn,
+            SoundOff,
+            NotifyFull,
+            NotifyYou,
+            LoginOn,
+            LoginOff,
+            Update,
+            OpenHarness,
+            About,
+            Quit,
+            ExportLogs,
+        ];
         let actions: Vec<_> = actions.into_iter().chain(VoiceLang::ALL.map(Voice)).collect();
         for &action in &actions {
             assert_eq!(menu_action(menu_id(action)), Some(action));
         }
         let ids: std::collections::HashSet<_> = actions.into_iter().map(menu_id).collect();
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 20);
         assert_eq!(menu_id(About), "about");
         assert_eq!(menu_id(ExportLogs), "export_logs");
         assert_eq!(menu_id(NotifyFull), "notify_full");

@@ -8,7 +8,21 @@ pub trait LoginItem: Send + Sync {
     fn refresh(&self) -> Result<bool, String> {
         Ok(false)
     }
+
+    /// Whether the system starts the app at login.
+    fn is_on(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    /// The person's click on the menu's row. Ok: what it did, for the log.
+    fn set(&self, _on: bool) -> Result<&'static str, String> {
+        Ok("")
+    }
 }
+
+pub const TURNED_ON: &str = "turned on";
+pub const TURNED_OFF: &str = "turned off";
+pub const OPENED_SETTINGS: &str = "opened Login Items";
 
 pub struct SystemLoginItem;
 
@@ -29,6 +43,15 @@ pub fn register_from(status: Status, register: impl FnOnce() -> Result<(), Strin
         Status::NotRegistered | Status::NotFound => register(),
         Status::Enabled | Status::RequiresApproval => Ok(()),
     }
+}
+
+/// Turned on by the person's click. One they turned off in System Settings only they can turn on, there.
+pub fn turn_on_from(
+    _status: Status,
+    _register: impl FnOnce() -> Result<(), String>,
+    _open_settings: impl FnOnce(),
+) -> Result<&'static str, String> {
+    Ok("")
 }
 
 #[cfg(target_os = "macos")]
@@ -75,5 +98,29 @@ mod tests {
         assert_eq!(from(Status::RequiresApproval), (Ok(()), 0));
         // What macOS says of a main app's service it has never registered.
         assert_eq!(from(Status::NotFound), (Ok(()), 1));
+    }
+
+    #[test]
+    fn a_click_registers_or_opens_settings_where_only_the_person_can_turn_it_on() {
+        let clicked = |status: Status, answer: Result<(), String>| {
+            let (mut registered, mut opened) = (0, 0);
+            let result = turn_on_from(
+                status,
+                || {
+                    registered += 1;
+                    answer
+                },
+                || opened += 1,
+            );
+            (result, registered, opened)
+        };
+        // Turned off from the menu, or removed in System Settings.
+        for status in [Status::NotRegistered, Status::NotFound] {
+            assert_eq!(clicked(status, Ok(())), (Ok(TURNED_ON), 1, 0), "{status:?}");
+            let failed = Err("Login item not set (error 1).".to_string());
+            assert_eq!(clicked(status, failed), (Err("Login item not set (error 1).".into()), 1, 0), "{status:?}");
+        }
+        assert_eq!(clicked(Status::RequiresApproval, Ok(())), (Ok(OPENED_SETTINGS), 0, 1));
+        assert_eq!(clicked(Status::Enabled, Ok(())), (Ok(TURNED_ON), 0, 0));
     }
 }

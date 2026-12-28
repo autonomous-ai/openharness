@@ -97,6 +97,7 @@ impl App {
             dial: None,
             signed_in: None,
             desktop_installed,
+            starts_at_login: false,
             saved,
             app_update: AppUpdate::None,
             cli_version: None,
@@ -323,7 +324,9 @@ impl App {
                     self.remember(|saved| saved.login_item = true, effects);
                 }
             }
+            Event::PointerOver | Event::StartsAtLogin(_) => {}
             Event::Menu(action) => match action {
+                MenuAction::LoginOn | MenuAction::LoginOff => {}
                 MenuAction::Install => self.install(effects),
                 MenuAction::SignIn => self.show(Some(self.view_of(Screen::SignIn)), effects),
                 MenuAction::SoundOn | MenuAction::SoundOff => {
@@ -932,6 +935,112 @@ mod tests {
 
         let (mut app, _) = App::new(saved, true, false, B, false);
         assert!(app.handle(Event::LoginItem(false)).is_empty());
+    }
+
+    /// The Start at login row of the last menu sent.
+    fn login_row(effects: &[Effect]) -> MenuItem {
+        let row = |item: &MenuItem| matches!(item, MenuItem::Check(_, label, _) if label == "Start at login");
+        menu_of(effects).into_iter().find(row).expect("a Start at login row")
+    }
+
+    fn login_on() -> MenuItem {
+        MenuItem::Check(MenuAction::LoginOff, "Start at login".into(), true)
+    }
+
+    fn login_off() -> MenuItem {
+        MenuItem::Check(MenuAction::LoginOn, "Start at login".into(), false)
+    }
+
+    #[test]
+    fn the_login_item_is_read_at_start_and_when_the_menu_may_open() {
+        for (saved, cli) in [(Saved::default(), false), (SEEN, true), (SEEN, false)] {
+            let (mut app, effects) = App::new(saved, cli, false, B, false);
+            assert_eq!(count(&effects, &Effect::ReadLoginItem), 1, "{saved:?}");
+            // After a first registration, so it says what that left.
+            let at = |effect: &Effect| effects.iter().position(|each| each == effect);
+            assert!(at(&Effect::RegisterLoginItem) < at(&Effect::ReadLoginItem), "{saved:?}");
+            // At each opening, with no wait between two, whatever became of the CLI.
+            for _ in 0..2 {
+                assert_eq!(app.handle(Event::PointerOver), [Effect::ReadLoginItem]);
+                let opened = app.handle(Event::MenuOpened { now: B + 1, desktop_installed: false });
+                assert_eq!(opened, [Effect::ReadLoginItem]);
+            }
+        }
+    }
+
+    #[test]
+    fn the_login_row_is_what_the_system_says() {
+        let mut app = found();
+        assert_eq!(login_row(&app.handle(Event::StartsAtLogin(Ok(true)))), login_on());
+        assert!(app.handle(Event::StartsAtLogin(Ok(true))).is_empty());
+        // Turned off in the system's own settings.
+        assert_eq!(login_row(&app.handle(Event::StartsAtLogin(Ok(false)))), login_off());
+        // It stays through what takes every row of the dial and the CLI away.
+        app.handle(Event::StartsAtLogin(Ok(true)));
+        assert_eq!(login_row(&app.handle(Event::Cli(false))), login_on());
+    }
+
+    #[test]
+    fn a_login_item_that_cannot_be_read_keeps_its_row_and_is_said_once() {
+        let mut app = found();
+        app.handle(Event::StartsAtLogin(Ok(true)));
+        let unread = |code: u32| Event::StartsAtLogin(Err(format!("Login item not read (error {code}).")));
+        let said = |code: u32| [Effect::Log(format!("login item: Login item not read (error {code})."))];
+        assert_eq!(app.handle(unread(13)), said(13));
+        // Linux reads it every 5 s: the same failure is not a line each time.
+        assert!(app.handle(unread(13)).is_empty());
+        assert_eq!(app.handle(unread(5)), said(5));
+        assert!(app.handle(Event::StartsAtLogin(Ok(true))).is_empty());
+        assert_eq!(app.handle(unread(5)), said(5));
+    }
+
+    #[test]
+    fn a_click_on_start_at_login_changes_it_and_draws_the_row_where_the_system_is() {
+        for on in [true, false] {
+            let mut app = found();
+            app.handle(Event::StartsAtLogin(Ok(!on)));
+            let menu = app.menu.clone();
+            let click = if on { MenuAction::LoginOn } else { MenuAction::LoginOff };
+            // A native check flips by itself: the menu drawn again puts it back until the system answers.
+            assert_eq!(
+                app.handle(Event::Menu(click)),
+                [Effect::SetLoginItem(on), Effect::ReadLoginItem, Effect::Menu(menu)]
+            );
+            // The change failed, or waits for System Settings: nothing moves.
+            assert!(app.handle(Event::StartsAtLogin(Ok(!on))).is_empty());
+            let row = if on { login_on() } else { login_off() };
+            assert_eq!(login_row(&app.handle(Event::StartsAtLogin(Ok(on)))), row);
+        }
+    }
+
+    /// The person's own off, though the first registration never worked: the next start does not register again.
+    #[test]
+    fn a_login_item_turned_off_from_the_menu_is_never_registered_again() {
+        let saved = Saved { cli_seen: true, ..Saved::default() };
+        let (mut app, _) = App::new(saved, true, false, B, false);
+        app.handle(Event::LoginItem(false));
+        let kept = Saved { login_item: true, ..saved };
+        assert!(has(&app.handle(Event::Menu(MenuAction::LoginOff)), &Effect::Save(kept)));
+        let (_, effects) = App::new(kept, true, false, B, false);
+        assert!(!has(&effects, &Effect::RegisterLoginItem));
+        // One turned on needs no such word: a registration that failed is tried again at the next start.
+        let (mut app, _) = App::new(saved, true, false, B, false);
+        let effects = app.handle(Event::Menu(MenuAction::LoginOn));
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::Save(_))), "{effects:?}");
+    }
+
+    /// The state an older version left, its item since removed or turned off in the system: the update's first start
+    /// reads the item and sets nothing.
+    #[test]
+    fn an_update_sets_no_login_item() {
+        for install_exits_app in [true, false] {
+            let (mut app, mut effects) = App::new(SEEN, true, false, B, install_exits_app);
+            effects.extend(app.handle(Event::StartsAtLogin(Ok(false))));
+            effects.extend(app.handle(Event::MenuOpened { now: B + 1, desktop_installed: false }));
+            effects.extend(app.handle(tick(B + 5)));
+            let sets = |effect: &Effect| matches!(effect, Effect::RegisterLoginItem | Effect::SetLoginItem(_));
+            assert!(!effects.iter().any(sets), "{effects:?}");
+        }
     }
 
     #[test]

@@ -174,6 +174,9 @@ pub enum MenuAction {
     NotifyFull,
     NotifyYou,
     Voice(VoiceLang),
+    /// Turns the login item on, and off.
+    LoginOn,
+    LoginOff,
     Update,
     OpenHarness,
     About,
@@ -219,6 +222,8 @@ pub struct AppState {
     pub dial: Option<DialStatus>,
     pub signed_in: Option<bool>,
     pub desktop_installed: bool,
+    /// The system starts the app at login, as it last said.
+    pub starts_at_login: bool,
     pub saved: Saved,
     pub app_update: AppUpdate,
     /// What `harness --version` printed, for the About panel.
@@ -241,6 +246,8 @@ pub enum LoginEvent {
 pub enum Event {
     Tick { now: u64, desktop_running: bool },
     MenuOpened { now: u64, desktop_installed: bool },
+    /// The pointer came over the tray icon: the menu may open next.
+    PointerOver,
     Cli(bool),
     WatchLine(DialStatus),
     WatchExit(Option<i32>),
@@ -251,6 +258,8 @@ pub enum Event {
     CliVersion(Option<String>),
     Login(LoginEvent),
     LoginItem(bool),
+    /// Whether the system starts the app at login, or why it could not be read.
+    StartsAtLogin(Result<bool, String>),
     Menu(MenuAction),
     Act(Action),
     WindowClosed,
@@ -282,6 +291,9 @@ pub enum Effect {
     OpenUrl(String),
     OpenDesktop,
     RegisterLoginItem,
+    ReadLoginItem,
+    /// `true` turns it on.
+    SetLoginItem(bool),
     Save(Saved),
     Log(String),
     CheckUpdate,

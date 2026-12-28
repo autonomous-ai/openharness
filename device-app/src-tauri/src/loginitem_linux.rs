@@ -156,6 +156,24 @@ fn is_off(line: &str) -> bool {
     )
 }
 
+/// Whether the desktop session starts the app, or the daemon, from the entry.
+pub fn is_on(_existing: Option<&str>) -> bool {
+    false
+}
+
+pub fn turned_off(existing: &str) -> String {
+    existing.into()
+}
+
+pub fn turned_on(existing: Option<&str>, _exec: &str) -> String {
+    existing.unwrap_or_default().into()
+}
+
+/// The person's click on the menu's row.
+pub fn set(_entry: &Path, _appimage: Option<&Path>, _launcher: &Path, _on: bool) -> Result<(), String> {
+    Ok(())
+}
+
 /// Brings the entry at `entry` to what `change` says for this run's AppImage file, None outside one. Ok(true): it
 /// wrote the entry.
 pub fn apply(entry: &Path, appimage: Option<&Path>, launcher: &Path, first: bool) -> Result<bool, String> {
@@ -448,6 +466,89 @@ mod tests {
             for first in [true, false] {
                 assert_eq!(change(Some(&entry), &exec(), first), Change::Leave, "{off}");
             }
+        }
+    }
+
+    /// The lines install.sh's login_entry_off looks for, whole (`grep -x`).
+    const INSTALLERS_OFF: [&str; 3] = ["Hidden=true", "X-GNOME-Autostart-enabled=false", "X-MATE-Autostart-enabled=false"];
+
+    #[test]
+    fn the_row_is_on_while_an_entry_is_there_and_not_off() {
+        assert!(!is_on(None));
+        assert!(is_on(Some(&fresh(&exec()))));
+        // The installer's own, which starts the daemon.
+        assert!(is_on(Some(&format!("[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\n"))));
+        for off in INSTALLERS_OFF {
+            assert!(!is_on(Some(&format!("{}{off}\n", fresh(&exec())))), "{off}");
+        }
+    }
+
+    #[test]
+    fn off_is_one_line_every_desktop_and_the_installer_read() {
+        let off = "[Desktop Entry]\nHidden=true\nType=Application\n";
+        assert_eq!(turned_off("[Desktop Entry]\nType=Application\n"), off);
+        // Never a second Hidden key.
+        for hidden in ["Hidden=false\n", "Hidden = false\n", "Hidden=true\n"] {
+            assert_eq!(turned_off(&format!("[Desktop Entry]\nType=Application\n{hidden}")), off, "{hidden}");
+        }
+        // In the entry's own group, and the rest kept.
+        let grouped = "# mine\n[Desktop Entry]\nType=Application\n\n[Desktop Action x]\nExec=x\n";
+        let expected = "# mine\n[Desktop Entry]\nHidden=true\nType=Application\n\n[Desktop Action x]\nExec=x\n";
+        assert_eq!(turned_off(grouped), expected);
+        // No header, no last newline: a line of its own.
+        assert_eq!(turned_off("Type=Application"), "Type=Application\nHidden=true\n");
+        for entry in [fresh(&exec()), "Type=Application".into(), "[Desktop Entry]".into()] {
+            let entry = turned_off(&entry);
+            assert!(entry.lines().any(|line| INSTALLERS_OFF.contains(&line)), "{entry}");
+            // The app's next start leaves it off, as an update's does.
+            assert_eq!(change(Some(&entry), &exec(), false), Change::Leave);
+        }
+    }
+
+    #[test]
+    fn on_again_is_the_apps_entry_with_no_line_that_says_off() {
+        assert_eq!(turned_on(None, &exec()), fresh(&exec()));
+        assert_eq!(turned_on(Some(&turned_off(&fresh(&exec()))), &exec()), fresh(&exec()));
+        for off in INSTALLERS_OFF.into_iter().chain(["Hidden = true"]) {
+            let entry = format!("[Desktop Entry]\nType=Application\nName=Harness\n{INSTALLERS}\n{off}\nX-Mine=kept\n");
+            let on = turned_on(Some(&entry), &exec());
+            let expected =
+                format!("[Desktop Entry]\nType=Application\nName=Harness Device\nExec={}\nX-Mine=kept\n", exec());
+            assert_eq!(on, expected, "{off}");
+            assert!(is_on(Some(&on)), "{off}");
+        }
+    }
+
+    #[test]
+    fn a_click_writes_the_entry_and_off_outlasts_a_new_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, entry) = (dir.path().join("H.AppImage"), entry_path(None, dir.path()));
+        let (launcher, moved) = (Path::new(LAUNCHER), dir.path().join("moved").join("H.AppImage"));
+        let read = || fs::read_to_string(&entry).ok();
+        // Off with no entry: it is off already, and nothing is written.
+        assert_eq!(set(&entry, Some(&file), launcher, false), Ok(()));
+        assert_eq!(read(), None);
+        assert_eq!(set(&entry, Some(&file), launcher, true), Ok(()));
+        assert!(is_on(read().as_deref()));
+        assert_eq!(set(&entry, Some(&file), launcher, false), Ok(()));
+        let off = read();
+        assert!(off.is_some() && !is_on(off.as_deref()), "{off:?}");
+        // A new launch, and an update's, from another file.
+        for file in [&file, &moved] {
+            assert_eq!(apply(&entry, Some(file), launcher, false), Ok(false));
+            assert_eq!(read(), off);
+        }
+        // Off needs no AppImage. On does, and one that cannot be written leaves the entry off.
+        assert_eq!(set(&entry, None, launcher, false), Ok(()));
+        assert_eq!(set(&entry, None, launcher, true), Err("Login item not set (not an AppImage).".into()));
+        assert_eq!(read(), off);
+        assert_eq!(set(&entry, Some(&moved), launcher, true), Ok(()));
+        assert_eq!(read(), Some(fresh(&exec_line(&moved, launcher).unwrap())));
+        // One that cannot be read is an error with its code, never an entry written over it.
+        fs::remove_file(&entry).unwrap();
+        fs::create_dir(&entry).unwrap();
+        for on in [true, false] {
+            assert_eq!(set(&entry, Some(&file), launcher, on), Err(format!("Login item not set (error {}).", libc::EISDIR)));
         }
     }
 

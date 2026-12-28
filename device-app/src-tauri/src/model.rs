@@ -214,6 +214,7 @@ mod tests {
             dial: Some(dial(true, Some("0.0.95"))),
             signed_in: Some(true),
             desktop_installed: true,
+            starts_at_login: true,
             saved: Saved { version: 1, cli_seen: true, asked_sign_in: true, login_item: true },
             app_update: AppUpdate::None,
             cli_version: None,
@@ -265,6 +266,22 @@ mod tests {
             }
         }
         states
+    }
+
+    /// The one row about this computer: there with no dial, signed out, the daemon down or no CLI.
+    #[test]
+    fn start_at_login_is_the_last_row_above_the_separator_in_every_state() {
+        let updates = [AppUpdate::None, AppUpdate::Installing, AppUpdate::Blocked("0.1.3".into())];
+        for state in states() {
+            for app_update in &updates {
+                for (on, click) in [(true, MenuAction::LoginOff), (false, MenuAction::LoginOn)] {
+                    let items =
+                        menu(&AppState { starts_at_login: on, app_update: app_update.clone(), ..state.clone() });
+                    let line = items.iter().position(|item| *item == Separator).unwrap();
+                    assert_eq!(items[line - 1], Check(click, "Start at login".into(), on), "{state:?}");
+                }
+            }
+        }
     }
 
     #[test]
