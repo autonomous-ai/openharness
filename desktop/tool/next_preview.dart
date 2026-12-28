@@ -20,6 +20,7 @@ import 'package:harness/shared/theme/color_palette.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/swarm_catalog.dart';
+import 'package:harness/widgets/sign_in_step.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -364,7 +365,8 @@ class NextPreview extends StatefulWidget {
 }
 
 class _NextPreviewState extends State<NextPreview> {
-  bool dark = false;
+  bool dark = false, signIn = false;
+  String? failed;
   final _projects = SwarmProjectStore(storage: _Memory());
 
   @override
@@ -405,6 +407,17 @@ class _NextPreviewState extends State<NextPreview> {
                   ),
                 ),
                 TextButton(
+                  onPressed: () => setState(() {
+                    signIn = !signIn;
+                    failed = null;
+                    // The smallest window the app takes, and this strip.
+                    if (signIn) {
+                      unawaited(windowManager.setSize(const Size(880, 600)));
+                    }
+                  }),
+                  child: Text(signIn ? 'Back to the app' : 'Sign-in page'),
+                ),
+                TextButton(
                   onPressed: widget.daemon.goThrough,
                   child: const Text('What was asked is done now'),
                 ),
@@ -417,11 +430,23 @@ class _NextPreviewState extends State<NextPreview> {
           ),
         ),
         Expanded(
-          child: SwarmScreen(
-            notifier: widget.app,
-            nativeTabs: widget.nativeTabs ?? Platform.isMacOS,
-            projectStore: _projects,
-          ),
+          child: signIn
+              // Signs in nowhere: any way in fails at once, as when no browser opens.
+              ? SignInStep(
+                  onSignIn: (_) => setState(
+                    () => failed =
+                        "Couldn't open your browser. Copy the sign-in link.",
+                  ),
+                  error: failed,
+                  recovery: failed == null
+                      ? null
+                      : const Text('Copy sign-in link'),
+                )
+              : SwarmScreen(
+                  notifier: widget.app,
+                  nativeTabs: widget.nativeTabs ?? Platform.isMacOS,
+                  projectStore: _projects,
+                ),
         ),
       ],
     ),
