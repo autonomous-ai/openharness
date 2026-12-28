@@ -95,6 +95,16 @@ describe('dailyDialReview', () => {
     expect(rest(10).clips).toEqual({ day: 3, d7: 3, d28: 3 })
   })
 
+  it('shows each cause of a failed voice by its own count, the older check\'s two marked (#6372)', () => {
+    const review = dailyDialReview([row(1, 'dial_voice_installation_days', 6), row(1, 'dial_voice_failed', 20),
+      row(1, 'dial_voice_failed_too_short', 4), row(1, 'dial_voice_failed_silent', 3), row(1, 'dial_voice_failed_speech_no_words', 2),
+      row(1, 'dial_voice_failed_no_speech', 6), row(1, 'dial_voice_failed_no_words', 5)], [], now)
+    const failed = review.outsideTeam.find(s => s.name === 'Voice to an agent')!.rows
+      .filter(r => r.name.startsWith('failed: ') && r.events!.day !== 0)
+    expect(Object.fromEntries(failed.map(r => [r.name, r.events!.day]))).toEqual({ 'failed: too_short': 4, 'failed: silent': 3,
+      'failed: speech_no_words': 2, 'failed: no_speech (older check)': 6, 'failed: no_words (older check)': 5 })
+  })
+
   it('says a testing build\'s dial clips count outside the team', () => {
     expect(dailyDialReview([], [], now).limits.join(' ')).toMatch(/testing: build's dial clips count outside the team/)
   })

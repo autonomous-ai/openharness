@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
+`pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line`, `usage-sharing` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -1927,6 +1927,14 @@ its action. A card says its state once. Signed in shows the account, or
 button, so it shows a `Reconnect` badge beside its name instead. A badge gives
 way in its row, cut with `…` before the row overflows, at large text too; the
 action stays whole.
+
+**Share product usage data** (Settings ▸ Experimental, last; `ProductUsageSetting`, gallery `usage-sharing`) — a raised
+`SettingRow` with its switch. In the row's footer, at the left, a text button `See what’s shared`
+(`UsageSharedFields`) opens what is sent and how long it is kept under it, in place, as body text a person can select;
+the button then says `Hide shared fields`. It is the same signed in, signed out and for a guest, and works while the
+choice loads or can't be read. Only the line under the title differs: signed in, it says the counts are kept with the
+account. The web's Privacy page has the same button and text under its row. Feedback stays on the
+web's page.
 
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised
 `SettingRow` for each Claude Code and Codex account of a computer. Left: its name,

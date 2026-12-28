@@ -203,7 +203,11 @@ to confirm its agent is kept in memory for up to two minutes.
 an existing legacy opt-out stays off until the person explicitly enables sharing. Guest computers
 send no product reports. This control does not disable operational records needed to run the service.
 
-The gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
+This section describes the combined totals, which name nobody, and the 10-day people marks. The counts by account are a
+separate record: what they hold, who can read them and what the apps must not promise is in
+[daily counts by account](../docs/product-measurement.md#daily-counts-by-account).
+
+For the combined totals, the gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
 days, first measured work and response, repeat work, D1/D7 and consecutive-week returns, app opens,
 launch attempts and outcomes, request refusals, response waits, matched turn ends/interruption,
 error-event counts, and coarse duration buckets. A first-launch cohort counts work and a text response
@@ -227,8 +231,9 @@ Its counters go in reports of their own, so a backend without the `tui` names re
 daemon then drops them until the next UTC day or its restart, and records no delivery failure for it.
 
 No prompt, response text, transcript, code, file or project name, path, tool argument, error text,
-engine name, or stable user/device/agent identifier is a report field. Agent and launch identifiers
-exist only in bounded in-memory maps (1,000 entries each) and never enter disk queues or HTTP reports.
+engine name, or stable user/device/agent identifier is a field of a report for the
+combined totals. Agent and launch identifiers exist only in bounded in-memory maps (1,000 entries
+each) and never enter disk queues or HTTP reports.
 The server authenticates requests to check the preference; this is **not anonymous network traffic**.
 No analytics SDK, session replay, fingerprinting, or third-party destination is added.
 
@@ -257,7 +262,7 @@ writes then stays until the daily pass (`lib/accountUsageSweep.ts`), at most abo
 older than this**, empty both collections and unset `accountUsageFrom` on every preference: the older one would do
 neither when a person turns sharing off.
 
-No individual report body or arrival timestamp is stored. Receipt insertion and increments share a
+For the combined totals, no individual report body or arrival timestamp is stored. Receipt insertion and increments share a
 Mongo transaction so ambiguous retries cannot count twice. Saving a preference advances its revision;
 an old queued report is refused even after an off/on cycle. The client checks the choice before each
 upload, polls at most once a minute, and stops collecting if it cannot confirm the choice. The server

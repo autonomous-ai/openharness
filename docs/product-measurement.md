@@ -57,8 +57,9 @@ and neither proves that the phone subsequently used a harness.
 | What do people do on the Hub? | Page views by page and signed-out/signed-in reader, the first page of a tab's visit by where it came from (direct, search, social, internal, other; classified in the browser, the referrer is never sent), clicks and submits (search, sort, like, comment, share, fork, follow, report, sign-in prompt, publish), and how long a harness page stayed visible (under 10 s, 10 s–1 min, over 1 min). A shared link (`/s/:id`, the web app) counts the same way: the page drawn by reader, what it showed (live, owner offline, private, no access, failed), how long a live harness stayed visible, and its clicks (comments, comment posted, sign-in, retry, Download app, product page), plus once when its live viewer draws | Unlinked daily totals of views, entries, clicks and dwell buckets: not people, not a funnel. Public counts that can be fabricated; directional only. Browsers sending Global Privacy Control or Do Not Track, and signed-in readers who turned sharing off, are not counted. The website's server strips cookies and auth before forwarding. |
 
 Desktop setup and sign-in counts are enabled by default, with no onboarding checkbox. Desktop has
-one “Share product usage data” switch in Experimental, with no separate Privacy page or feedback
-controls. The browser keeps its existing Privacy page. Users can
+one “Share product usage data” row in Experimental: the switch, and “See what's shared”, which opens the shared
+fields in place, signed in or not. It has no separate Privacy page or feedback controls. The browser keeps its
+existing Privacy page, with the same text. Users can
 turn them off in **Settings → Experimental → Share product usage data**, including before sign-in through
 the app menu. Local booleans remember the preference and a pending opt-out across launches; reporting waits for
 that preference to load and stays off if it cannot be read. The confirmed account preference takes
@@ -79,8 +80,8 @@ which forwards them to the backend without cookies or auth, so the backend never
 credential (see the Hub endpoint below). These untrusted setup counts are
 a separate population from signed-in app/daemon reports; older clients and opt-outs affect coverage. They
 show observed friction at each step, **not** unique signup conversion or a linked user funnel.
-Reproduce those paths with test accounts and synthetic inputs. No screen recordings,
-click trails, stable analytics identifiers, locations, content or arbitrary properties are added.
+Reproduce those paths with test accounts and synthetic inputs. Setup counts add no screen recordings,
+click trails, stable analytics identifiers, locations, content or arbitrary properties.
 The exact counter vocabulary is in [productUsage.ts](../backend/src/types/productUsage.ts); the Hub's is in
 [hubMetricsContract.ts](../backend/src/lib/hubMetricsContract.ts).
 
@@ -120,16 +121,37 @@ Reading the phone apart:
   team's, but never under `testing:`, even from a TestFlight phone. On Android a Play test track installs as the store release does
   and cannot be told apart.
 - The counts are UTC-day totals in `product_usage_totals` (`dayUtc`, `metric`, `value`): none names a
-  person, a device or a computer (the 10-day people marks below are kept apart).
+  person, a device or a computer (the 10-day people marks below and the
+  [daily counts by account](#daily-counts-by-account) are kept apart).
 
 Daemon reports combine participating signed-in installations, both environments.
 App reports are surface-specific operation totals; never add them to daemon or relay counts.
 They are not all-user counts and are not directly comparable with earlier account-cohort reports
-or industry retention benchmarks. Apart from the 10-day people marks below (a keyed pseudonym, deleted on opt-out), no per-person analytics
-history or joining key is stored.
+or industry retention benchmarks. Apart from the 10-day people marks below (a keyed pseudonym, deleted on opt-out) and, once they are on, the
+[daily counts by account](#daily-counts-by-account), no per-person analytics history or joining key is stored.
 Authenticated requests still reach the service; infrastructure request logs and backups have their
 own retention, which the release owner must verify separately. The account preference remains
 linked to the account so the switch works everywhere.
+
+## Daily counts by account
+
+Off until the backend's switch for them is on. The combined totals name nobody and go on unchanged. Beside them,
+while an account shares product usage, Harness will keep:
+
+- a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
+- a record of each dial, kept until 13 months after its last day: its made-up id, its model, its first and last day,
+  and whether the computer had it before these counts began.
+
+A row holds the computer's system, Harness version, agents by engine and app, and turns as a range; and for each dial
+its made-up id, model, firmware and its day's counts: connected, used, disconnects, voice messages by outcome, length
+and language, rings and how soon they were answered, button presses, and taps that opened an agent or failed to. The
+voice language is the one set on the dial, not one heard in the words.
+
+A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, and each
+reading is logged. The log covers our reading command; it does not see people with direct database access. Turning
+sharing off deletes both, usually at once, within a day at the latest. Deleting an account at Autonomous does not reach
+Harness today, so the apps must not promise that it deletes them. "See what's shared" in Tim, on the phone and on the
+web says what both hold; it does not show a person's own numbers.
 
 ## The dial's counts
 
@@ -147,7 +169,7 @@ product usage data". Voice is counted at the backend's transcription route (`/ap
 | Does a new dial work fast? | `dial_first_agent_first_<bucket>_installations` on the first connection ever, `dial_first_agent_day_<bucket>_installations` on each day's first; buckets `under_1m`, `1m_to_3m`, `3m_to_10m`, `over_10m`, `none_1h` | From a dial attached with an agent running (whichever came last) to the first agent on the dial. A measurement survives a detach. A restart of the devices loses the day's; the first connection's is taken again at the next attach, as the first connection is spent only when its measurement ends. |
 | Which engines and hosts? | `dial_engine_<engine>_installation_days`, `_agents`; `dial_host_<host>_installation_days`, `_agents` | The host is the dial's own host id (`harness` for Harness's agents, `other` for the Other page). Distinct agents are counted within a devices' run, so a restart can count one again, at most 16 a name a day. |
 | Does the dial find the agents? | `dial_hooked_<engine>_installation_days`, `dial_hooked_<engine>_<placed\|held\|other\|not_shown>`; `dial_other_app_<app>_installation_days`, `_agents` | Hooked engines only: an agent with no hook is invisible to both sides. Read at each hooked agent's first turn of the day while a dial is attached, at most 16 agents a name a day. `held` is a pane the dial does not type into by design. The Other page's app comes from a fixed list ending in `unlisted` and `unknown`; `unknown` includes terminals whose hook sends no bundle id or `TERM_PROGRAM` (on Linux Alacritty and JetBrains, on Windows JetBrains), and Windows Terminal, whose id the hook sends on Windows so a tap can raise it, counted as `unknown` as before. |
-| Does voice reach the agent? | `dial_voice_installation_days`, `dial_voice_<delivered\|queued\|failed\|held\|cancelled>`, `dial_voice_failed_<code>`, each by host (`dial_voice_host_<host>_…`); `dial_open_installation_days`, `dial_open_ok`, `dial_open_failed`, `dial_open_failed_<code>`, by host | Delivered means the agent's turn began within 10 s, or while the words were on their way, at most 10 s before the send returned (`codex queue` and the window return after the turn began). Queued is words sent to an agent working or waiting on the person whose turn did not begin within 10 s: Claude Code holds them until its turn ends, Codex steers them into the running turn. `no_turn` is only for an agent that was not working. An empty voice is failed by its cause: `no_audio` (no audio came), `too_long` (past the length cap), `no_speech` (the dial firmware's voice gate hears no 320 ms of loud 10 ms blocks in a row), `no_words` (the gate hears speech, the transcript has no word). CLIs from 0.6.85 until these came report every empty voice as `no_speech` and a voice to a working agent as `no_turn`. A voice that answers a question, or goes to a draft, a form field or a search, is use, not voice (the devices' `other` end). `dial_voice_failed_unlisted` is a code outside the list, quoted or carried text that was gone, or a Voice pressed on a card that was gone or already being answered. |
+| Does voice reach the agent? | `dial_voice_installation_days`, `dial_voice_<delivered\|queued\|failed\|held\|cancelled>`, `dial_voice_failed_<code>`, each by host (`dial_voice_host_<host>_…`); `dial_open_installation_days`, `dial_open_ok`, `dial_open_failed`, `dial_open_failed_<code>`, by host | Delivered means the agent's turn began within 10 s, or while the words were on their way, at most 10 s before the send returned (`codex queue` and the window return after the turn began). Queued is words sent to an agent working or waiting on the person whose turn did not begin within 10 s: Claude Code holds them until its turn ends, Codex steers them into the running turn. `no_turn` is only for an agent that was not working. An empty voice is failed by its cause: `no_audio` (no audio came), `too_long` (past the length cap), `too_short` (under a second, no speech in it), `silent` (a second or longer, no speech in it), `speech_no_words` (it held speech, and there were still no words after the second try, where one is made). A CLI that sends these three sends no `no_speech` and `no_words`, which the CLIs before it send by an older check: `no_speech` (the dial firmware's voice gate hears no 320 ms of loud 10 ms blocks in a row), `no_words` (the gate hears speech, the transcript has no word). The check behind them differs, so old and new are not one trend; the daily review marks the old two `(older check)`. CLIs from 0.6.85 until `no_audio`, `too_long` and `no_words` came report every empty voice as `no_speech` and a voice to a working agent as `no_turn`. A voice that answers a question, or goes to a draft, a form field or a search, is use, not voice (the devices' `other` end). `dial_voice_failed_unlisted` is a code outside the list, quoted or carried text that was gone, or a Voice pressed on a card that was gone or already being answered. |
 | What does voice cost? | `voice_dial_clips`, `voice_dial_audio_s`, `voice_dial_transcribe_ms` and the same for `voice_rest_`; `voice_account_days`, `voice_account_days_over_1m`, `_over_5m`, `_over_20m` | Per account-day, at the route, which knows the account, not the computer. The dial's clips are told apart by the devices' one fixed header (`x-harness-voice-surface: dial`, no id); the rest is the phone and any older CLI, which sends none, so the dial's share reads low until computers update. A dial's clip counts only once sent: a recording under a second with no speech in it (`voiceLevel.ts`) is answered on the computer as nothing said (`dial_voice_failed_no_speech`) and never sent, so the dial's clips fall as computers update. The account-day buckets cover all of an account's voice through `/api/voice/stt`, dial and rest together; a Wi-Fi device's voice goes through `/api/device-ws`, outside these counts; audio is in whole seconds, each clip rounded up (an empty clip is 1 s); transcription time is in milliseconds, a total only. A clip Deepgram fails is given back to the quota and can let a later clip cross an edge again. |
 | Does the dial shorten an agent's wait? | `dial_wait_used_day_installation_days`, `dial_wait_used_day_<dial\|elsewhere>_<bucket>`, `dial_wait_used_day_none`; `dial_wait_unused_day_installation_days`, `dial_wait_unused_day_elsewhere_<bucket>`, `dial_wait_unused_day_none`; buckets `under_30s`, `30s_to_2m`, `2m_to_10m`, `over_10m` | A Harness agent's question, a `waiting` or `plain` notice (not `proceeding`), or an outside agent's wait, timed to the person's answer: on the dial or elsewhere. A question an agent queued while it works is answered as its next queued question takes its row (#5520). On the dial is an answer or a tap on its agent there, or words from it, spoken or a reviewed draft, that reached the agent: a turn started within 10 s of them or while they were on their way, or, for a notice alone, they were queued behind its turn. They answer only a wait opened by the time the person finished speaking (for a draft, pressed Send); a Voice on a card, or its draft, answers that card's wait alone, and leaves its agent's other waits to be counted where they are answered. An answer elsewhere is counted 10 s after it, in case the dial's words come. Numbers from the CLI that brings this (2026-11-30) do not compare with earlier ones, which counted a spoken answer elsewhere; nor do used-day and unused-day waits, as a day with an answer on the dial is now a used day and its elsewhere and none waits moved with it. From the CLI that brings #5598, an answer on the dial counts only once it is handed on, and once: a refused send is not an answer, so a step in its counts there is this definition change. Seen only while a dial is attached. Its times are never read as a waiting card's: a waiting card that rang is in it, beside questions, plain notices and waits, as the one count that says whether it was answered on the dial or elsewhere, and `dial_notice_waiting_*` below says whether it was answered, and how fast. The comparison is days a dial was used, or answered a wait (it can be spoken to on one UTC day and the wait end on the next), against days it was connected but not used: a computer with no dial runs no devices component. |
 | Did voice go to the wrong agent? | `dial_voice_redirected_30s`, `dial_voice_interrupted_10s`, each by host | Proxies, not errors: a voice followed within 30 s by a voice to another agent, a Voice on a card being neither, as its words have one recipient, the agent that rang it; a delivered voice whose turn the person interrupts within 10 s. The interrupt covers hooked agents only (their `turn-aborted` hook); Harness's own agents' aborted turns look finished. |
@@ -530,7 +552,7 @@ No account deduplication markers or stable hashes enter these totals. People-bas
 D1/D2/D3/D7 returns come from one mark per sharing person per day under an HMAC pseudonym (no time,
 machine, agent, device, country or content), kept 10 days and then only as anonymous `people_*` totals;
 turning sharing off deletes the person's marks at once. Weekly/monthly people counts and longer returns
-are not collected.
+are not collected from these marks. The [daily counts by account](#daily-counts-by-account) are a separate record.
 
 ## Each daily review
 
@@ -626,14 +648,23 @@ are written); release desktop, phone and CLI with the updated "See what's shared
 later. Rotating the key: delete every `product_usage_activity` document first. Losing the key while
 marks live prevents deleting a person's marks when they turn sharing off.
 
+The daily counts by account roll out words first: release desktop and CLI with their text, then turn the backend's
+switch on; the phone follows in its next release. The conditions are on #6375.
+
 Suggested visible release note:
 
 > Harness now shares limited product usage counts by default to help us find broken or slow flows.
 > These counts do not include your prompts, responses, code, files or project details. Turn sharing
 > off for your account in Settings → Experimental → Share product usage data, or use `harness privacy off`.
 > Existing opt-outs stay off. Optional feedback sends only the answer you choose.
-> With sharing on, Harness also keeps which days you used it and through which app, under an
+> With sharing on, Harness also keeps which days you used it and through which app, under a
 > coded ID instead of your account, for 10 days, then only as combined totals.
+
+For the release that carries the daily counts by account:
+
+> Usage counts are now kept with your account, not only as totals. A few people at Autonomous can read them, and
+> each reading is logged. Never your prompts, code or files. Turn it off in Settings, or with
+> `harness privacy off`.
 
 Sharing off prevents subsequent admission of new reports and clears local queues at the next
 successful preference check. An already admitted operation may finish. Combined totals cannot be
