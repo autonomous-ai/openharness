@@ -22546,6 +22546,8 @@ describe("CTerm's sleeping agents (#6331)", () => {
     for (const [, changed] of watched().slice(-1)) (changed as (file?: string) => void)('sleeping.json')
     await wait(0)
   }
+  /** Every card and turn the dials were told. */
+  const cards = () => ['turnStarted', 'turnDone', 'turnError', 'summary'].flatMap(calls)
   const withCterm = (platform: 'darwin' | 'linux' | 'win32' = 'darwin') => {
     const run = async (file: string, args: string[], timeoutMs: number) => { orcaRuns.push([file, args, timeoutMs]); return { code: 0, stdout: '' } }
     const listener = fakeListener()
@@ -22598,7 +22600,6 @@ describe("CTerm's sleeping agents (#6331)", () => {
     await wait(0)
     const awake = await listed()
     expect(awake.map(({ id, name }) => [id, name])).toEqual([[ID, 'Fix the build']])
-    const told = seen.cable.calls.length
     // As the real CTerm 1.4.6: its file first, then the process ends.
     await asleep({ alpha: SESSION })
     port.observed(hook('session-end'))
@@ -22616,7 +22617,11 @@ describe("CTerm's sleeping agents (#6331)", () => {
     expect(await listed()).toEqual(awake)
     await host().openAgent(ID)
     expect(orcaRuns.at(-1)).toEqual(link(`session/${TERMINAL}`))
-    expect(seen.cable.calls.slice(told).map(([name]) => name).filter((name) => !/^(agentsChanged|listChanged|refresh)/.test(name))).toEqual([])
+    expect(cards()).toEqual([])
+    // The same look sees a turn of it.
+    port.observed(hook('turn-start'))
+    await wait(0)
+    expect(cards()).not.toEqual([])
   })
 
   it.each(['linux', 'win32'] as const)('on %s there is no such source: the folder is not watched and its file not read', async (platform) => {
