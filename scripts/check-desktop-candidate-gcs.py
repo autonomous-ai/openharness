@@ -101,9 +101,12 @@ def main():
             now = datetime.now(timezone.utc)
             assert candidate.expired_objects(listed, now) == [], listed
             expired = candidate.expired_objects(listed, now + timedelta(days=8))
-            assert len(expired) == len(candidate.FILES) and all(item.startswith(prefix + '/') for item in expired), listed
+            # The bucket keeps the version overwritten above, and lists it too: every version is named once, and the names
+            # are the files.
+            assert sorted(expired) == sorted(f'{item["name"]}#{item["generation"]}' for item in listed), listed
+            assert {item.partition('#')[0] for item in expired} == {f'{prefix}/{name}' for name in candidate.FILES.values()}, listed
             gcloud('storage', 'rm', f'gs://{bucket}/{expired[0]}')
-            print(f'PASS: recent objects retained; expiry recognizes all {len(candidate.FILES)} and deletes the selected generation', flush=True)
+            print(f'PASS: recent objects retained; expiry recognizes all {len(expired)} versions of the {len(candidate.FILES)} files and deletes the selected generation', flush=True)
     finally:
         # No configurable product paths: all three prefixes are constructed from
         # this workflow's own run/attempt and random token above.
