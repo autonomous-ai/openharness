@@ -27300,6 +27300,32 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ rings: 1, answered_dial_under_30s: 1 })
     })
 
+    // The core tells every open question again as a dial comes: one that never rang is no ring then either.
+    it('a queued question that took its first\'s row is no ring as the dial comes back', async () => {
+      choose()
+      const { port, plug, unplug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      const queued = (requestId: string) => port.card({ type: 'commander_question', agentId: 'h1', payload: {
+        requestId, questions: [{ key: 'q', q: 'Go?', options: ['Yes', 'No, stop'] }], queued: true } })
+      plug()
+      queued('r1'); queued('r2')
+      unplug(); plug()
+      queued('r2')
+      expect(Object.values((await day(port)).dials)[0].counts.rings).toBe(1)
+    })
+
+    it('a question that rang before counting began is no ring as the dial comes back', async () => {
+      const { port, plug, unplug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      plug()
+      asks(port, 'h1', 'r1')
+      choose()
+      vi.setSystemTime(Date.now() + 60_000)
+      unplug(); plug()
+      asks(port, 'h1', 'r1')
+      expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 1 })
+    })
+
     it.each([['before the dial came', true], ['under the dial', false]])('the usage-limit menu, open %s, rings only as it rang', async (_, before) => {
       choose()
       const { port, plug } = desk()

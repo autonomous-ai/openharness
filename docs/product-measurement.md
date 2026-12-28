@@ -57,8 +57,9 @@ and neither proves that the phone subsequently used a harness.
 | What do people do on the Hub? | Page views by page and signed-out/signed-in reader, the first page of a tab's visit by where it came from (direct, search, social, internal, other; classified in the browser, the referrer is never sent), clicks and submits (search, sort, like, comment, share, fork, follow, report, sign-in prompt, publish), and how long a harness page stayed visible (under 10 s, 10 s–1 min, over 1 min). A shared link (`/s/:id`, the web app) counts the same way: the page drawn by reader, what it showed (live, owner offline, private, no access, failed), how long a live harness stayed visible, and its clicks (comments, comment posted, sign-in, retry, Download app, product page), plus once when its live viewer draws | Unlinked daily totals of views, entries, clicks and dwell buckets: not people, not a funnel. Public counts that can be fabricated; directional only. Browsers sending Global Privacy Control or Do Not Track, and signed-in readers who turned sharing off, are not counted. The website's server strips cookies and auth before forwarding. |
 
 Desktop setup and sign-in counts are enabled by default, with no onboarding checkbox. Desktop has
-one “Share product usage data” switch in Experimental, with no separate Privacy page or feedback
-controls. The browser keeps its existing Privacy page. Users can
+one “Share product usage data” row in Experimental: the switch, and “See what's shared”, which opens the shared
+fields in place, signed in or not. It has no separate Privacy page or feedback controls. The browser keeps its
+existing Privacy page, with the same text. Users can
 turn them off in **Settings → Experimental → Share product usage data**, including before sign-in through
 the app menu. Local booleans remember the preference and a pending opt-out across launches; reporting waits for
 that preference to load and stays off if it cannot be read. The confirmed account preference takes
@@ -79,8 +80,8 @@ which forwards them to the backend without cookies or auth, so the backend never
 credential (see the Hub endpoint below). These untrusted setup counts are
 a separate population from signed-in app/daemon reports; older clients and opt-outs affect coverage. They
 show observed friction at each step, **not** unique signup conversion or a linked user funnel.
-Reproduce those paths with test accounts and synthetic inputs. No screen recordings,
-click trails, stable analytics identifiers, locations, content or arbitrary properties are added.
+Reproduce those paths with test accounts and synthetic inputs. Setup counts add no screen recordings,
+click trails, stable analytics identifiers, locations, content or arbitrary properties.
 The exact counter vocabulary is in [productUsage.ts](../backend/src/types/productUsage.ts); the Hub's is in
 [hubMetricsContract.ts](../backend/src/lib/hubMetricsContract.ts).
 
@@ -120,16 +121,37 @@ Reading the phone apart:
   team's, but never under `testing:`, even from a TestFlight phone. On Android a Play test track installs as the store release does
   and cannot be told apart.
 - The counts are UTC-day totals in `product_usage_totals` (`dayUtc`, `metric`, `value`): none names a
-  person, a device or a computer (the 10-day people marks below are kept apart).
+  person, a device or a computer (the 10-day people marks below and the
+  [daily counts by account](#daily-counts-by-account) are kept apart).
 
 Daemon reports combine participating signed-in installations, both environments.
 App reports are surface-specific operation totals; never add them to daemon or relay counts.
 They are not all-user counts and are not directly comparable with earlier account-cohort reports
-or industry retention benchmarks. Apart from the 10-day people marks below (a keyed pseudonym, deleted on opt-out), no per-person analytics
-history or joining key is stored.
+or industry retention benchmarks. Apart from the 10-day people marks below (a keyed pseudonym, deleted on opt-out) and, once they are on, the
+[daily counts by account](#daily-counts-by-account), no per-person analytics history or joining key is stored.
 Authenticated requests still reach the service; infrastructure request logs and backups have their
 own retention, which the release owner must verify separately. The account preference remains
 linked to the account so the switch works everywhere.
+
+## Daily counts by account
+
+Off until the backend's switch for them is on. The combined totals name nobody and go on unchanged. Beside them,
+while an account shares product usage, Harness will keep:
+
+- a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
+- a record of each dial, kept until 13 months after its last day: its made-up id, its model, its first and last day,
+  and whether the computer had it before these counts began.
+
+A row holds the computer's system, Harness version, agents by engine and app, and turns as a range; and for each dial
+its made-up id, model, firmware and its day's counts: connected, used, disconnects, voice messages by outcome, length
+and language, rings and how soon they were answered, button presses, and taps that opened an agent or failed to. The
+voice language is the one set on the dial, not one heard in the words.
+
+A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, and each
+reading is logged. The log covers our reading command; it does not see people with direct database access. Turning
+sharing off deletes both, usually at once, within a day at the latest. Deleting an account at Autonomous does not reach
+Harness today, so the apps must not promise that it deletes them. "See what's shared" in Tim, on the phone and on the
+web says what both hold; it does not show a person's own numbers.
 
 ## The dial's counts
 
@@ -399,15 +421,15 @@ and logs nothing of what it drops. It remembers per day what it sent and the fil
 side, or a file made again, sends no flag twice. No new endpoint, sender or timer. The voice counts add to the
 backend's existing totals write once a clip is transcribed, never awaited by the answer.
 
-Beside it, the devices keep the day by account and dial in `account-usage.json` (`cli/src/cable/accountUsage.ts`), also
-their one writer: each account's days under this computer's record id for it, at most 14 UTC days, 3 accounts, 4 dials a
-day and 512 KiB. It is kept only while `account-usage-choice.json`, which the gateway writes, names the record signed in
-now and its start day has come; without that file nothing is counted, kept in memory or written. The choice is read at
-most once a minute as something is counted, and at each write. To switch it off, the gateway deletes the choice first
-and the counts after it. A dial has an id made up for the account from its address and a secret kept in the file, so
-neither its address nor its serial is there. A guest's agents are not counted. No agent, email, name or hour is kept.
-Turns are counted with or without a dial attached, but for agents known only from a listing that runs while one is
-(herdr, OpenCode).
+Beside it, the devices keep the day by account and dial in `account-usage.json` (`cli/src/cable/accountUsage.ts`),
+also their one writer: each account's days under this computer's record id for it, at most 14 UTC days, 3 accounts, 4
+dials a day and 512 KiB. It is kept only while `account-usage-choice.json`, which the gateway writes, names the record
+signed in now and its start day has come; without that file nothing is counted, kept in memory or written. The choice
+is read at most once a minute as something is counted (5 s after a read that failed), and at each write. To switch it
+off, the gateway deletes the choice first and the counts after it. A dial has an id made up for the account from its
+address and a secret kept in the file, so neither its address nor its serial is there. A guest's agents are not
+counted. No agent, email, name or hour is kept. Turns are counted with or without a dial attached, but for agents
+known only from a listing that runs while one is (herdr, OpenCode).
 
 The gateway sends them (`cli/src/gateway/accountUsage.ts`) to `POST /api/product-usage/days`, only for the account signed
 in now. The settings answer it reads anyway, hourly, says whether counts by account are on. The first time it asks with no
@@ -541,7 +563,7 @@ No account deduplication markers or stable hashes enter these totals. People-bas
 D1/D2/D3/D7 returns come from one mark per sharing person per day under an HMAC pseudonym (no time,
 machine, agent, device, country or content), kept 10 days and then only as anonymous `people_*` totals;
 turning sharing off deletes the person's marks at once. Weekly/monthly people counts and longer returns
-are not collected.
+are not collected from these marks. The [daily counts by account](#daily-counts-by-account) are a separate record.
 
 ## Each daily review
 
@@ -637,14 +659,23 @@ are written); release desktop, phone and CLI with the updated "See what's shared
 later. Rotating the key: delete every `product_usage_activity` document first. Losing the key while
 marks live prevents deleting a person's marks when they turn sharing off.
 
+The daily counts by account roll out words first: release desktop and CLI with their text, then turn the backend's
+switch on; the phone follows in its next release. The conditions are on #6375.
+
 Suggested visible release note:
 
 > Harness now shares limited product usage counts by default to help us find broken or slow flows.
 > These counts do not include your prompts, responses, code, files or project details. Turn sharing
 > off for your account in Settings → Experimental → Share product usage data, or use `harness privacy off`.
 > Existing opt-outs stay off. Optional feedback sends only the answer you choose.
-> With sharing on, Harness also keeps which days you used it and through which app, under an
+> With sharing on, Harness also keeps which days you used it and through which app, under a
 > coded ID instead of your account, for 10 days, then only as combined totals.
+
+For the release that carries the daily counts by account:
+
+> Usage counts are now kept with your account, not only as totals. A few people at Autonomous can read them, and
+> each reading is logged. Never your prompts, code or files. Turn it off in Settings, or with
+> `harness privacy off`.
 
 Sharing off prevents subsequent admission of new reports and clears local queues at the next
 successful preference check. An already admitted operation may finish. Combined totals cannot be

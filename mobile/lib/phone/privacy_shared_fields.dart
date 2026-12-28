@@ -23,6 +23,24 @@ const List<_Field> _sent = [
         'instead of your account, kept 10 days, then only as combined totals.',
   ),
   (
+    label: 'Daily counts, by account',
+    text:
+        'For each computer that has had a dial: its system and Harness version; '
+        'how many of each agent ran in each app, such as Claude Code in Terminal; '
+        'and how many turns your agents took, as a range. '
+        'For each dial, under an ID made up for your account: its model and firmware; '
+        'whether it was connected and used, and how often it disconnected; '
+        'how many messages you spoke to it, how many arrived or why they didn’t, '
+        'how many were short, middle or long, and the language set on the dial; '
+        'how often it rang, whether you answered on it or elsewhere, and how soon; '
+        'how often you pressed Reply, Clarify, Dismiss, allow or deny; '
+        'and how often a tap opened an agent or failed to. Kept 10 weeks. '
+        'For 13 months after a dial’s last day: its ID and model, its first and last day, '
+        'and whether you had it before these counts began. '
+        'A few people at Autonomous can read them, and each reading is logged. '
+        'Deleted within a day after you turn sharing off.',
+  ),
+  (
     label: 'Turns',
     text:
         'Started/ended/interrupted (including automation), and duration buckets '
@@ -78,14 +96,14 @@ const List<_Field> _kept = [
         'are not stored with the combined totals.',
   ),
   (
-    label: 'Daily records',
+    label: '10-day records',
     text: 'Use a coded ID instead of your account and are deleted when you turn sharing off.',
   ),
   (
     label: 'Expiry',
     text:
         'Queued local counters older than 35 days are discarded when Tim next runs. '
-        'Server retry receipts are scheduled to expire after 36 days; combined totals after 13 months. '
+        'Server retry receipts are scheduled to expire 4 to 5 days after the report day; combined totals after 13 months. '
         'Background cleanup may lag. Previously collected activity records expire after 35 days.',
   ),
   (
