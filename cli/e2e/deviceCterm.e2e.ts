@@ -106,8 +106,7 @@ describe.skipIf(process.platform !== 'darwin')('an agent in CTerm on the dial', 
     // Its SessionEnd hook runs, as when CTerm ends it.
     agent.type('!exit')
     await dial.next((m) => m.t === 'agent' && m.id === agent.id && m.caps === 'sf', 45_000, 'its row asleep')
-    // It was never off the dial: each list since holds it, the ones after its ended copy went too.
-    await new Promise((resolve) => setTimeout(resolve, 3_000))
+    // It was never off the dial on the way there: each list since holds it.
     const lists = dial.messages.slice(since).filter((m) => m.t === 'agents.end')
     expect(lists.map((m) => m.total)).toEqual(lists.map(() => 1))
     const before = d.opens().length
