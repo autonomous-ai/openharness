@@ -545,6 +545,21 @@ void main() {
   );
 
   testWidgets(
+    'this computer\'s page offers no password and keeps no row in its place',
+    (tester) async {
+      await mount(tester, '@This Mac');
+      expect(search.selected!.machineId, 'm');
+      expect(find.text('Password'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('resource-action:picker.resource_settings')),
+        findsNothing,
+      );
+      expect(controls.invoke('picker.resource_settings'), isFalse);
+      expect(find.textContaining('password'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'remote machine removal confirms and unavailable snapshots cannot act',
     (tester) async {
       await mount(tester, '@Other computer');

@@ -19,6 +19,18 @@ KeymapMatch match(
 ]) => map.match(context, keys.split(' ').map(KeyStroke.parse));
 
 void main() {
+  // Signing in links a person's computers: no command, nor a word the command
+  // search reads, offers this computer's remote password (#6349).
+  test('no command is found by this computer\'s password', () {
+    for (final command in harnessCommands) {
+      expect(
+        [command.id, command.label, ...command.keywords].join(' '),
+        isNot(contains(RegExp('password', caseSensitive: false))),
+        reason: command.id,
+      );
+    }
+  });
+
   test('Launch and Project actions have no default text shortcuts', () {
     final commands = {
       'creation.agent',

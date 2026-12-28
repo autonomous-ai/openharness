@@ -283,6 +283,37 @@ void main() {
   );
 
   testWidgets(
+    'this computer\'s row asks for no password and its menu offers none',
+    (tester) async {
+      await mount(tester);
+      final local = find.byKey(const ValueKey('machine-local'));
+      expect(local, findsOneWidget);
+      expect(find.text('Set password'), findsNothing);
+      expect(find.text('Checking password…'), findsNothing);
+      expect(localInput, findsNothing);
+      expect(find.byTooltip('Password help'), findsNothing);
+      expect(
+        find.descendant(of: local, matching: find.byType(TextButton)),
+        findsNothing,
+        reason: 'no row or button stands where the password was',
+      );
+      await options(tester, 'local');
+      expect(find.text('Change password'), findsNothing);
+      expect(find.text('Rename'), findsOneWidget);
+      // Connection settings opens straight on the links this computer made.
+      await tap(tester, find.text('Connection settings…'));
+      expect(find.text('Links from this computer'), findsOneWidget);
+      expect(find.text('This computer’s password'), findsNothing);
+      await key(tester, LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('machines-panel')), findsOneWidget);
+      await tap(tester, local);
+      expect(opened, 'local');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'in a browser, pointing at a machine with a menu switches the browser menu off',
     (tester) async {
       final told = <bool>[];

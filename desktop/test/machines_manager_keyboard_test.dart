@@ -308,6 +308,24 @@ void main() {
     },
   );
 
+  testWidgets('this computer\'s actions offer no password', (tester) async {
+    app.add('work', 'Workstation', local: true);
+    await _mount(tester, app);
+    await _typeOpen(tester, 'work');
+    expect(find.text('Rename'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp('password', caseSensitive: false)),
+      findsNothing,
+    );
+    tester.testTextInput.enterText('password');
+    await tester.pumpAndSettle();
+    expect(find.text('Rename'), findsNothing);
+    expect(
+      find.textContaining(RegExp('computer’s password', caseSensitive: false)),
+      findsNothing,
+    );
+  });
+
   testWidgets('link entry returns to the same action query and machine', (
     tester,
   ) async {
