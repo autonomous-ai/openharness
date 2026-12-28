@@ -99,6 +99,16 @@ describe("CTerm's sleeping agents (#6331)", () => {
       expect(t.source.list().map(({ name }) => name)).toEqual(['Fix the login page', 'beta'])
     })
 
+    it('one renamed in CTerm while it sleeps is named so', () => {
+      sleep({ alpha: A })
+      const t = setUp()
+      t.source.start()
+      sleep({ gamma: A })
+      t.told('sleeping.json')
+      expect(t.source.list().map(({ id, name }) => [id, name])).toEqual([[idOf(A), 'gamma']])
+      expect(t.changes).toBe(2)
+    })
+
     it('takes no voice, and says how to wake it', () => {
       sleep({ alpha: A })
       const { source } = setUp()
@@ -155,11 +165,13 @@ describe("CTerm's sleeping agents (#6331)", () => {
       expect(source.list().map(({ sessionId }) => sessionId)).toEqual([B])
     })
 
-    it('a session named twice is one row', () => {
-      sleep({ alpha: A, again: A })
+    it('a session named twice is one row, in either case of its letters', () => {
+      const session = 'abcdef01-2345-4678-9abc-def012345678'
+      sleep({ alpha: session.toUpperCase(), again: session })
       const { source } = setUp()
       source.start()
-      expect(source.list().map(({ name }) => name)).toEqual(['alpha'])
+      // The running copy's session is in lower case: the same row.
+      expect(source.list().map(({ id, name, sessionId }) => [id, name, sessionId])).toEqual([[idOf(session), 'alpha', session]])
     })
 
     it('keeps the first rows of a file with too many', () => {

@@ -22624,6 +22624,26 @@ describe("CTerm's sleeping agents (#6331)", () => {
     expect(cards()).not.toEqual([])
   })
 
+  it('a turn done and told once is not told again as its agent sleeps and wakes', async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed(hook('turn-start'))
+    await wait(0)
+    port.observed(hook('turn-stop'))
+    await wait(0)
+    expect(calls('turnDone')).toHaveLength(1)
+    const told = cards().length
+    await asleep({ alpha: SESSION })
+    port.observed(hook('session-end'))
+    await wait(1_000)
+    expect((await listed()).map(({ id, caps }) => [id, caps])).toEqual([[ID, 'sf']])
+    await asleep()
+    port.observed(hook('session-start'))
+    await wait(60_000)
+    expect((await listed()).map(({ id }) => id)).toEqual([ID])
+    expect(cards()).toHaveLength(told)
+  })
+
   it.each(['linux', 'win32'] as const)('on %s there is no such source: the folder is not watched and its file not read', async (platform) => {
     const { live } = withCterm(platform)
     await asleep({ alpha: SESSION })
@@ -26051,6 +26071,25 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     expect(logs).toContain('[orca-chat] listed · 17 chats · 0 heard')
     // One read at the attach and one at Orca's settle in front; `--help` once for this binary.
     expect([runs('agent --help'), runs('agent list --json'), runs('worktree list --json')]).toEqual([1, 2, 0])
+  })
+
+  it("a chat of Orca's that CTerm's file names stays Orca's (#6331)", async () => {
+    const folder = join(homedir(), 'Library', 'Application Support', 'CTerm')
+    mkdirSync(folder, { recursive: true })
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const session = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+    writeFileSync(join(folder, 'sleeping.json'), JSON.stringify({ alpha: session }))
+    const { port, settle } = await withChats({ platform: 'darwin', agents: [chat(1)] })
+    seen.host.watching!(true)
+    await settled()
+    port.observed({ ...inChat(1), sessionId: session })
+    await settled()
+    await settle('orca')
+    port.observed({ ...inChat(1, 'session-end'), sessionId: session })
+    await settled()
+    const id = observedAgentId('claude', session)
+    expect(await ring()).toEqual([id])
+    expect([host().appOf(id), await orcaCount()]).toEqual(['orca', 1])
   })
 
   it('no dial, no read: a detach stops the source and empties its rows', async () => {
