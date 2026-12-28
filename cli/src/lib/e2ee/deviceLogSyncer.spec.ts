@@ -4230,6 +4230,19 @@ describe('this machine\'s own key after a new sign-in by hand', () => {
     expect(t.syncer.current()).toBe(true)
   })
 
+  it('given that id again, and nothing can be noted: its own key is still not taken off', async () => {
+    const { t, self, at, backend } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    t.calls.replaceKey.mockReturnValue(false)
+    await t.syncer.register()
+    self.machineId = MID_ME
+    at.epoch = 'three'
+    vi.spyOn(t.ownKeys as unknown as { write(): void }, 'write').mockImplementation(() => { throw new Error('full disk') })
+    await t.syncer.register()
+    expect(backend.state.active[me.pub]).toMatchObject({ machineId: MID_ME })
+  })
+
   it('settled long before this was kept: noted at the next register, so its next sign-in counts', async () => {
     const t = setup({ signIn: () => 'one', signInAt: 5_000 - DEVLOG_RESET_WINDOW_MS - 1 })
     t.backend.add(me, 'machine', MID_ME, 'my-mac')
