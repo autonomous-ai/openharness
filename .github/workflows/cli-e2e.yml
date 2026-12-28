@@ -51,7 +51,7 @@ concurrency:
 # which test_node_pin.py holds to it.
 env:
   CLI_NODE_VERSION: 24.22.3
-  # A git fetch that stands still for a minute fails instead of holding the job; checkout then tries again.
+  # A git transfer that stands still for a minute fails instead of holding the job; checkout tries its fetch again.
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '60'
 

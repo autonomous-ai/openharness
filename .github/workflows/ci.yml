@@ -41,7 +41,7 @@ permissions:
 env:
   CLI_NODE_VERSION: 24.22.3
   CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  # A git fetch that stands still for a minute fails instead of holding the job; checkout then tries again.
+  # A git transfer that stands still for a minute fails instead of holding the job; checkout tries its fetch again.
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '60'
 
@@ -953,12 +953,17 @@ jobs:
 
   mobile-checks:
     concurrency:
-      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-mobile-checks
+      group: ci-${{ github.event_name }}-${{ github.event.action || 'run' }}-${{ github.event.pull_request.number || github.run_id }}-mobile-checks-${{ strategy.job-index }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     needs: plan
     if: needs.plan.outputs.ready == 'true' && needs.plan.outputs.mobile == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job reached 14 of its 15 minutes (#6357).
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -975,21 +980,33 @@ jobs:
           cache: true
       - run: flutter pub get
         working-directory: mobile
-      - run: flutter test --no-pub --concurrency 4 --reporter expanded
+      # Every second file, so a new one has its shard with nothing to keep up to date.
+      - name: Run mobile test shard
         working-directory: mobile
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: |
+          files="$(find test -name '*_test.dart' | LC_ALL=C sort | awk -v n="$SHARD" -v of="$SHARDS" 'NR % of == n % of')"
+          test -n "$files" # flutter test with no file named runs them all
+          xargs flutter test --no-pub --concurrency 4 --reporter expanded <<< "$files"
       # A report's day is a UTC date (#5334): the runner's zone is UTC, where reading it in local time
       # cannot fail, so the measurement specs run again west and east of UTC.
-      - run: |
+      - if: matrix.shard == 1
+        run: |
           TZ=America/Los_Angeles flutter test --no-pub test/product_measurement_test.dart
           TZ=Asia/Ho_Chi_Minh flutter test --no-pub test/product_measurement_test.dart
         working-directory: mobile
       # After the tests, so a format failure hides no test result.
       # The plan job's record of the PR's changed paths: this checkout has no history to diff.
       - uses: actions/download-artifact@v4
+        if: matrix.shard == 1
         with:
           name: ci-plan
           path: ${{ runner.temp }}/ci-plan
       - name: Changed mobile Dart files are formatted
+        if: matrix.shard == 1
         env:
           CI_PLAN_PATH: ${{ runner.temp }}/ci-plan/ci-plan.json
         run: python3 -I scripts/check-dart-format.py mobile
