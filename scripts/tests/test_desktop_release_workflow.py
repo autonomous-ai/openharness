@@ -303,15 +303,18 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         ask = "a change here needs a new installer: raise version in installer/Cargo.toml"
         job = self.job("build-windows")
         step = steps(job)[self.step(job, "name: Build harness-install.exe\n")]
-        for line in ("working-directory: installer\n",
-                     "HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/\n",
-                     "HARNESS_INSTALL_VERSION: ${{ env.VERSION }}\n",
-                     "          cargo build --locked --release --target ${{ matrix.target }}\n",
-                     "Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' "
-                     "-Destination '../windows-release/Tim-install.exe'\n"):
-            with self.subTest(line=line):
-                self.assertIn(line, step, ask)
-        self.assertEqual(len(re.findall(r"(?m)^          \w+: ", step)), 2, ask)
+        self.assertEqual(step.rstrip(), """name: Build harness-install.exe
+        if: matrix.arch == 'x64' && needs.windows-installer.outputs.keep != 'true'
+        working-directory: installer
+        env:
+          HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/
+          HARNESS_INSTALL_VERSION: ${{ env.VERSION }}
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { throw "harness-install build failed ($LASTEXITCODE)" }
+          Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' -Destination '../windows-release/Tim-install.exe'""", ask)
+        # The job's own environment reaches the build too.
+        self.assertIn("\n    env:\n      VERSION: ${{ needs.version.outputs.version }}\n    defaults:\n", job, ask)
         self.assertIn("arch: x64, target: x86_64-pc-windows-msvc }", job, ask)
 
     # What runs, worked out from the jobs' own conditions.
