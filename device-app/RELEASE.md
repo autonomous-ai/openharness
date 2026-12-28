@@ -256,7 +256,8 @@ On Windows the installer ends the app the moment it starts, so the app downloads
 holds the install until nothing a relaunch waits for runs. The installer (NSIS, quiet: `/S`, no window) replaces the app
 in its folder and starts it again; the login item's Run value stays, since the installer in update mode (`/UPDATE`) does
 not run the old uninstaller, so nothing deletes it. The app also sets it again at every launch when it is missing, after
-an uninstall and a reinstall or a hand deletion; one Startup Apps turned off stays off.
+an uninstall and a reinstall or a hand deletion; one turned off, in Startup Apps or the menu, stays off. On macOS and
+Linux an update leaves the login item as it is.
 
 Its log has one line per step, never a URL. The folder: `~/Library/Logs/ai.autonomous.harness.device/` on macOS,
 `%LOCALAPPDATA%\ai.autonomous.harness.device\logs\` on Windows, `~/.local/share/ai.autonomous.harness.device/logs/`

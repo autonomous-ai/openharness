@@ -776,7 +776,8 @@ still running is an older version: `harness stop && harness start`.
 ## The dial on Linux
 
 **Starts at login.** The installer leaves a login entry, `~/.config/autostart/harnessd.desktop` (under
-`$XDG_CONFIG_HOME` when that is an absolute path), which runs `harness start` each time you log in. Turn it off where
+`$XDG_CONFIG_HOME` when that is an absolute path), which runs `harness start` each time you log in; not before, so a
+computer that restarts by itself waits for you to sign in. Turn it off in Harness Device's menu (Start at login) or where
 your desktop keeps login items (GNOME's Startup Applications, KDE's Autostart); a later install leaves it off. GNOME,
 KDE Plasma, XFCE, Cinnamon, MATE and LXQt run it; sway and Hyprland run it only with `dex` or `uwsm`. A server with
 no desktop session never runs it: use `harness service install`. `harness uninstall` removes the entry when it is
