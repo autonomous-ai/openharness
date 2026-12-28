@@ -969,7 +969,7 @@ class SentMessages extends ChangeNotifier {
     Attached what, {
     required String path,
     required String name,
-    required Future<UploadEnd> Function() paste,
+    required Future<UploadEnd> Function()? paste,
   }) => attachments(machineId, agentId)
     ..follow(session(machineId, agentId))
     ..add(what, path: path, name: name, paste: paste);

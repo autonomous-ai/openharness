@@ -30,7 +30,8 @@ enum AttachedState {
 
 /// One picture or file in an agent's message box.
 class BoxAttachment {
-  BoxAttachment._(this.what, this.path, this.name, this._paste);
+  BoxAttachment._(this.what, this.path, this.name, this._paste)
+    : _state = _paste == null ? AttachedState.kept : AttachedState.onItsWay;
 
   final Attached what;
 
@@ -40,7 +41,7 @@ class BoxAttachment {
 
   /// Until its turn comes, and no longer: it has hold of a page, and so of that page's terminal.
   Future<UploadEnd> Function()? _paste;
-  AttachedState _state = AttachedState.onItsWay;
+  AttachedState _state;
 
   /// When its computer last said it pasted it.
   DateTime? _pastedAt;
@@ -103,12 +104,12 @@ class BoxAttachments {
       if (item._state == AttachedState.there) item,
   ];
 
-  /// Shows what was picked, and has [paste] put it into the agent's prompt once its turn comes.
+  /// Shows what was picked, and has [paste] put it into the agent's prompt once its turn comes; with none, it is [kept].
   void add(
     Attached what, {
     required String path,
     required String name,
-    required Future<UploadEnd> Function() paste,
+    required Future<UploadEnd> Function()? paste,
   }) {
     if (full) return;
     _items.add(BoxAttachment._(what, path, name, paste));
@@ -122,8 +123,8 @@ class BoxAttachments {
       if (item._state == AttachedState.kept) item,
   ];
 
-  /// The person's second try of one that was not sent, or Send's of one [kept].
-  void again(BoxAttachment item, Future<UploadEnd> Function() paste) {
+  /// The person's second try of one that was not sent, or Send's of one [kept]; with no [paste], it is kept.
+  void again(BoxAttachment item, Future<UploadEnd> Function()? paste) {
     if (item._state != AttachedState.notSent &&
             item._state != AttachedState.kept ||
         !_items.contains(item)) {
@@ -131,7 +132,7 @@ class BoxAttachments {
     }
     item
       .._paste = paste
-      .._state = AttachedState.onItsWay;
+      .._state = paste == null ? AttachedState.kept : AttachedState.onItsWay;
     _next();
     _changed();
   }
