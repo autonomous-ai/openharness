@@ -13,7 +13,7 @@ export function logCode(code: string, token: Token | null | undefined): string {
   return token && token.source !== 'custom' && !token.label ? code : 'custom'
 }
 
-/** Serialises renewals in this process: the file lock (store.locked) is held only around each write. */
+/** Serialises renewals in this process: the file lock (store.locked) is held only around reading the pair and around each write. */
 const inFlight = new Map<string, Promise<Token>>()
 
 /**
@@ -30,12 +30,15 @@ export function refresh(vault: Store, code: string, force = false): Promise<Toke
 }
 
 async function renewNow(vault: Store, code: string, force: boolean): Promise<Token> {
-  const token = vault.token(code)
+  const { token, client } = locked(vault.root, () => {
+    const token = vault.token(code)
+    return { token, client: token?.issuer ? vault.client(token.issuer) : undefined }
+  })
   if (!token) throw new ConnectorError('not_connected')
   if (!(force && refreshable(token)) && !needsRefresh(token)) return token
   let renewed: Token
   try {
-    renewed = token.source === 'gateway' ? await gateway.refresh(code, token) : await oauth.refresh(vault, token)
+    renewed = token.source === 'gateway' ? await gateway.refresh(code, token) : await oauth.refresh(token, client)
   } catch (error) {
     if (!(error instanceof ConnectorError && error.kind === 'grant_gone')) throw error
     // Why a connection asks for Reconnect: without this, a grant the service dropped leaves no trace of when or why.
