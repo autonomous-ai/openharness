@@ -568,7 +568,7 @@ export function createAttach({
         turnReplacements.settle(session, prepared!.state.handle)
         liveParsers.set(session.sessionId, prepared!.state.handle); return true
       }
-      if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, prepared!.state.handle)
+      if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, prepared!.state.handle, !!abandonedHistory)
       else publish()
     } else if (parser) {
       if (!fromEnd) {
@@ -576,7 +576,7 @@ export function createAttach({
         historyTurn = parser.snapshot().identity
       }
       const install = () => { turnReplacements.settle(session, parser); liveParsers.set(session.sessionId, parser); return true }
-      if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, parser)
+      if (replacement) recoveryInstall = () => replacement.commit(recoveryPlan!, parser, !!abandonedHistory)
       else if (profileHydration?.commitWith) {
         if (!profileHydration.commitWith(install)) return keepLiveNormalizer('was superseded while reading')
       } else { install(); profileHydration?.commit() }

@@ -126,15 +126,17 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         // supersedes uncorrelated completion intent; parser availability does not grant that authority.
         if (stopRevision > cancelRevision) throw coded('Stop could not be matched to its turn; Cancel can resolve this hold', 'STOP_UNMATCHED')
       },
-      commit(plan: ReplacementPlan, next?: LiveState): boolean {
+      /** `abandoned`: the reading closed its last turn itself, one the engine left when it was started again (attach.ts). */
+      commit(plan: ReplacementPlan, next?: LiveState, abandoned = false): boolean {
         if (!active || pending.get(id) !== replacement || normalizers.liveParsers.get(id) !== handle) return false
         replacement.check(plan)
         active = back = false
         const openedAt = next?.turnOpen ? next.snapshot().openedAt ?? Infinity : Infinity
         if (openedAt <= cancelledAt) next!.closeTurn('cancel')
         else if (openedAt <= interruptedAt) next!.closeTurn('hook')
-        // The reading went past the interrupted turn: its own record ended it, or a newer turn is its last.
-        else interruptedAt = -Infinity
+        // The reading went past the interrupted turn: its own record ended it, or a newer turn is its last. One it closed as
+        // abandoned has no record of its end, and the next reading with no hold would open it again.
+        else if (!abandoned || (next?.snapshot().openedAt ?? -Infinity) > interruptedAt) interruptedAt = -Infinity
         if (!boundaries.length && !stopRevision && cancelledAt === -Infinity && interruptedAt === -Infinity) pending.delete(id)
         if (next) normalizers.liveParsers.set(id, next)
         else normalizers.liveParsers.delete(id)
