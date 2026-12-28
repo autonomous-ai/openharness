@@ -7,7 +7,7 @@ import type { DevLogConflict, DevLogDeparted, DevLogFile } from './deviceLogStor
 import type { DeviceLogListing } from './deviceLogSyncer.js'
 import type { DevLogHistoryRow, DevLogToldBy } from './deviceHistory.js'
 import { knownCode } from '../knownLine.js'
-import { DEVLOG_REFUSALS } from './deviceLog.js'
+import { DEVLOG_REFUSALS, seenName } from './deviceLog.js'
 
 /** The fields of a listing row this module reads. `seq` (log position) and `firstSeen` (when this
  *  machine first applied the add) are the two a device cannot choose for itself; both optional so a
@@ -142,14 +142,22 @@ export function shortFingerprint(fp: string, groups = 1): string {
   return `${fp.split('·').slice(0, groups).join('·')}…`
 }
 
-const nameOf = (row: Pick<DeviceRow, 'label'>): string => row.label || '(no name)'
+const nameOf = (row: Pick<DeviceRow, 'label'>): string => seenName(row.label) || '(no name)'
+
+/** The same inside a sentence: quoted, so that it cannot read as part of it. */
+const quoted = (row: Pick<DeviceRow, 'label'>): string => {
+  const name = seenName(row.label).replace(/["“”]/g, '')
+  return name ? `“${name}”` : '(no name)'
+}
 
 const kindOf = (row: Pick<DeviceRow, 'kind' | 'machineId'>): string => (row.kind === 'machine' ? `computer ${row.machineId.slice(0, 8)}` : 'app')
 
-/** What a computer that waits for its link waits for. */
+const anew = (row: Pick<DeviceRow, 'machineId'>): string => `Run: harness machines delete ${row.machineId}, then sign in there`
+
+/** What a computer that waits for its link waits for: it leaves the account and signs in again, as a new one. */
 export const waitsForLink = (row: Pick<DeviceRow, 'label' | 'machineId' | 'otherKey'>): string => row.otherKey
-  ? `Another key holds ${nameOf(row)}’s place on your account.`
-  : `${nameOf(row)} was set up again. Link it again to open it: harness link connect ${row.machineId}`
+  ? `Another key holds the place of ${quoted(row)} on your account. ${anew(row)}`
+  : `${quoted(row)} needs a new sign-in. ${anew(row)}`
 
 /** The lines of `harness devices list`: shown in `orderDevices` order, each row keeping its `logOrder`
  *  number. Above the rows, when the listing has them: the key holding this computer's place
@@ -200,7 +208,7 @@ export function formatDeviceList(
   // Removed by a key that is itself new here (unlooked at): said so.
   const unlooked = new Set([...(listing.pending ?? []), ...listing.members.filter((m) => m.pending).map((m) => m.pub)])
   for (const d of listing.departed ?? []) {
-    const by = d.selfRemoved || !d.removedBy ? '' : ` (removed by ${unlooked.has(d.removedBy) ? 'a new device you have not looked at: ' : ''}${d.removedByLabel || 'another device'}${toldBy(d.toldBy)})`
+    const by = d.selfRemoved || !d.removedBy ? '' : ` (removed by ${unlooked.has(d.removedBy) ? 'a new device you have not looked at: ' : ''}${seenName(d.removedByLabel) || 'another device'}${toldBy(d.toldBy)})`
     lines.push(`  ⚠ ${nameOf(d)} joined and left before you looked${by} — mark it seen: harness devices dismiss ${d.fingerprint}`)
   }
   if (listing.departed?.length) lines.push('')
@@ -221,7 +229,8 @@ export function formatDeviceList(
 /** `, told by …`, after the device that signed a removal; '' when nobody asked it to. */
 function toldBy(t: DevLogToldBy | undefined): string {
   if (!t) return ''
-  if (t.label) return `, told by ${t.flagged ? 'a new device: ' : ''}${t.label}`
+  const name = seenName(t.label)
+  if (name) return `, told by ${t.flagged ? 'a new device: ' : ''}${name}`
   return `, told by an unknown device${t.fingerprint && ` (${shortFingerprint(t.fingerprint, 2)})`}`
 }
 
@@ -232,8 +241,8 @@ const OP_WORDS: Record<DevLogHistoryRow['op'], string> = { added: 'added', renam
 export function formatDeviceHistory(h: { rows: DevLogHistoryRow[]; complete: boolean }): string[] {
   const lines = ['', '  Device history, newest first (as this machine verified it):', '']
   for (const r of h.rows) {
-    const name = r.op === 'renamed' && r.previousLabel !== undefined ? `${r.previousLabel || '(no name)'} → ${nameOf(r)}` : nameOf(r)
-    const by = r.by ? `  by ${r.by.label || `another device (${shortFingerprint(r.by.fingerprint, 2)})`}${toldBy(r.toldBy)}` : ''
+    const name = r.op === 'renamed' && r.previousLabel !== undefined ? `${nameOf({ label: r.previousLabel })} → ${nameOf(r)}` : nameOf(r)
+    const by = r.by ? `  by ${seenName(r.by.label) || `another device (${shortFingerprint(r.by.fingerprint, 2)})`}${toldBy(r.toldBy)}` : ''
     lines.push(`  ${r.seq}  ${fullDateTime(r.at)}  ${OP_WORDS[r.op]}  ${name}  ${kindOf(r)}  ${r.fingerprint}${by}`
       + `${r.pending ? (r.active ? '  new' : '  left before you looked') : ''}${r.thisDevice ? '  (this machine)' : ''}${r.whileFrozen ? '  (applied while the list was frozen)' : ''}`)
   }
@@ -252,7 +261,7 @@ export function formatDeviceDetail(row: DeviceRow, lastSeen: number | undefined,
   if (row.kind === 'machine') lines.push(`    machine      ${row.machineId.slice(0, 8)}`)
   // Another of the person's devices said "It's mine" for it while it was new here: where, not when it
   // was looked at here — this machine never showed it as new for long.
-  if (row.confirmed) lines.push(`    confirmed    on ${row.confirmed.label || 'another device'}`)
+  if (row.confirmed) lines.push(`    confirmed    on ${seenName(row.confirmed.label) || 'another device'}`)
   lines.push(`    key code     ${row.fingerprint}`, '')
   if (row.waits) lines.push(`  ${waitsForLink(row)}`, '')
   lines.push(`  ${COMPARE_HINT}`, '')

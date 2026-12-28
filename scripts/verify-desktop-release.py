@@ -7,7 +7,8 @@ deadline (a socket idle timeout alone does not bound a slow transfer).
 Only reads public endpoints; never publishes or changes a manifest.
 
 With --signed, checks Linux AppImages on disk against their Tauri signatures (<AppImage>.sig) and the key Harness
-Device pins, before they are uploaded; it writes no receipt.
+Device pins, before they are uploaded; it writes no receipt. With --installer, checks that a Tim-install.exe on disk
+says that version built it.
 """
 import argparse
 import base64
@@ -41,6 +42,9 @@ RETRY_PAUSE_SECONDS = 2
 ROOT = Path(__file__).resolve().parents[1]
 # Fixed per architecture, never taken from a URL: a signature's file: field must name exactly this.
 SIGNED = {"tim-linux-x64": "Tim-linux-x64.AppImage", "tim-linux-arm64": "Tim-linux-arm64.AppImage"}
+INSTALLER = "tim-windows-installer"
+# A Windows program's version block: its length, the 52 bytes of its fixed part, its name and that part's first word.
+VERSION_BLOCK = re.compile(b"(..)\x34\0\0\0" + re.escape("VS_VERSION_INFO\0".encode("utf-16-le")) + b"\0\0\xbd\x04\xef\xfe", re.DOTALL)
 # A real signature is about 450 characters; Desktop refuses a longer text before decoding it, and so does the release.
 SIGNATURE_LIMIT = 4096
 ED25519_DER_PREFIX = bytes.fromhex("302a300506032b6570032100")
@@ -107,8 +111,8 @@ class ConnectionDropped(ValueError):
     """The network dropped the download. Nothing was said about the file, so it is worth another try."""
 
 
-def download(entry, timeout):
-    """The file's size, SHA-256 and BLAKE2b-512 (what a Tauri signature signs), in one pass.
+def download(entry, timeout, kept=None):
+    """The file's size, SHA-256 and BLAKE2b-512 (what a Tauri signature signs), in one pass; kept takes its bytes too.
 
     A timeout is not retried: it would break the deadline this check promises.
     """
@@ -123,6 +127,8 @@ def download(entry, timeout):
                 size += len(chunk)
                 sha256.update(chunk)
                 blake2b.update(chunk)
+                if kept is not None:
+                    kept.extend(chunk)
             error = process.stderr.read().decode(errors="replace").strip()
             code = process.wait()
             if code in CONNECTION_DROPPED:
@@ -136,6 +142,24 @@ def download(entry, timeout):
     return size, sha256, blake2b
 
 
+def check_installer_version(program, built):
+    """Tim-install.exe says the release that built it: installer/build.rs writes both texts into the program, and the
+    `built` of its entry is only what somebody said. A kept one says an earlier release than the one it goes out in."""
+    blocks = list(VERSION_BLOCK.finditer(program))
+    if len(blocks) != 1:
+        raise ValueError(f"has {len(blocks)} version blocks, not one")
+    block = program[blocks[0].start():][:int.from_bytes(blocks[0][1], "little")]
+    says = []
+    for key in ("InternalName", "ProductVersion"):
+        # The key, up to two bytes that align the value, and the value: UTF-16, each ended by a zero.
+        texts = re.findall(re.escape(f"{key}\0".encode("utf-16-le")) + rb"(?:\0\0)?((?:[\x20-\x7e]\0)+)\0\0", block)
+        if len(texts) != 1:
+            raise ValueError(f"its version block has {len(texts)} {key}, not one")
+        says.append(texts[0].decode("utf-16-le"))
+    if says != ["harness-install", built]:
+        raise ValueError(f"says it is {says[0]!r} {says[1]!r}, not 'harness-install' {built!r}")
+
+
 def verify_artifact(item, timeout, public_key=None):
     key, entry = item
     started = time.monotonic()
@@ -145,8 +169,9 @@ def verify_artifact(item, timeout, public_key=None):
     size = 0
     try:
         for attempt in range(1, DOWNLOAD_TRIES + 1):
+            program = bytearray() if key == INSTALLER else None
             try:
-                size, sha256, blake2b = download(entry, timeout)
+                size, sha256, blake2b = download(entry, timeout, program)
                 break
             except ConnectionDropped:
                 if attempt == DOWNLOAD_TRIES:
@@ -159,6 +184,9 @@ def verify_artifact(item, timeout, public_key=None):
         if key in SIGNED:
             # The check a Linux Desktop makes before it installs, so a release never publishes what it would refuse.
             check_signature(entry.get("signature"), blake2b.digest(), SIGNED[key], entry["version"], public_key)
+        if key == INSTALLER:
+            # An entry from before `built` (1.5.1's and older) was built by its own version.
+            check_installer_version(program, entry.get("built", entry["version"]))
         result["status"] = "passed"
     except (OSError, ValueError) as error:
         result["error"] = str(error)
@@ -182,6 +210,14 @@ def pinned_public_key():
     return json.loads((ROOT / "device-app" / "src-tauri" / "tauri.conf.json").read_text())["plugins"]["updater"]["pubkey"]
 
 
+def _base64(text):
+    """Decoded as Desktop does: the one spelling an encoder gives, where Python takes any bits before the padding."""
+    data = base64.b64decode(text, validate=True)
+    if base64.b64encode(data).decode() != text:
+        raise ValueError("not canonical base64")
+    return data
+
+
 def parse_signature(text):
     """Tauri's form, the .minisig text base64-encoded: its key id, file signature, trusted comment and global signature."""
     if text is None or text == "":
@@ -189,12 +225,12 @@ def parse_signature(text):
     try:
         if not isinstance(text, str) or len(text) > SIGNATURE_LIMIT:
             raise ValueError
-        lines = base64.b64decode(text, validate=True).decode().split("\n")
+        lines = _base64(text).decode().split("\n")
         if lines[-1] == "":
             lines.pop()
         untrusted, signature, trusted, global_signature = lines
-        signature = base64.b64decode(signature, validate=True)
-        global_signature = base64.b64decode(global_signature, validate=True)
+        signature = _base64(signature)
+        global_signature = _base64(global_signature)
         # ED alone: the legacy Ed signs the whole file, not its BLAKE2b-512.
         if (not untrusted.startswith("untrusted comment: ") or not trusted.startswith("trusted comment: ")
                 or len(signature) != 74 or signature[:2] != b"ED" or len(global_signature) != 64):
@@ -274,6 +310,16 @@ def check_signed(version, paths):
     return 1 if failed else 0
 
 
+def check_installer_file(built, path):
+    try:
+        check_installer_version(path.read_bytes(), built)
+    except ValueError as error:
+        print(f"error: {path.name}: {error}", file=sys.stderr)
+        return 1
+    print(f"{path.name}: built by {built}")
+    return 0
+
+
 def verify(version, manifest_url=MANIFEST, jobs=3, timeout=90, public_key=None):
     started = time.monotonic()
     receipt = dict(version=version, manifest_url=manifest_url, started_at=utc_now(),
@@ -300,7 +346,10 @@ def main(argv=None):
     parser.add_argument("--jobs", type=int, choices=range(1, len(KEYS) + 1), default=3)
     parser.add_argument("--timeout", type=int, choices=range(1, 301), default=90, metavar="SECONDS")
     parser.add_argument("--signed", nargs="+", type=Path, metavar="PATH")
+    parser.add_argument("--installer", type=Path, metavar="PATH")
     args = parser.parse_args(argv)
+    if args.installer:
+        return check_installer_file(args.version, args.installer)
     if args.signed:
         if any(path.name not in SIGNED.values() for path in args.signed):
             parser.error(f"--signed takes {', '.join(SIGNED.values())}")

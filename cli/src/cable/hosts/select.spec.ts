@@ -64,6 +64,77 @@ describe('DialRing', () => {
     expect(ids(new DialRing().select(list).rows)).toEqual(['a1', ...ids(row(15, 'a', 4))])
   })
 
+  // A resting row has no process: CTerm's sleeping agents, the desktop apps' own sessions (#6331).
+  describe('resting rows on a full ring', () => {
+    const rest = (a: HostAgent): HostAgent => ({ ...a, state: 'idle', resting: true })
+
+    it('a new resting row takes no running agent\'s place, only the one of the resting row idle the longest', () => {
+      const ring = new DialRing()
+      const live = row(16)
+      ring.select(live)
+      expect(ids(ring.select([...live, rest(agent('s', { lastActivityAt: 99 }))]).rows)).toEqual(ids(live))
+      const mixed = new DialRing()
+      const held = [...row(14), rest(agent('s1', { lastActivityAt: 50 })), rest(agent('s2', { lastActivityAt: 60 }))]
+      mixed.select(held)
+      expect(ids(mixed.select([...held, rest(agent('s3', { lastActivityAt: 99 }))]).rows)).toEqual([...ids(row(14)), 's2', 's3'])
+    })
+
+    it('a new running agent takes a resting row\'s place before that of one that runs, whichever was idle the longest', () => {
+      const ring = new DialRing(() => 1_000)
+      // No known activity: it counts from when it entered, later than every running agent's.
+      const held = [...row(15), rest(agent('s'))]
+      ring.select(held)
+      expect(ids(ring.select([...held, agent('n', { lastActivityAt: 99 })]).rows)).toEqual([...ids(row(15)), 'n'])
+    })
+
+    it('one outside the ring that wakes enters as a new agent does', () => {
+      const ring = new DialRing()
+      const held = [...row(15), rest(agent('s1', { lastActivityAt: 50 }))]
+      const out = rest(agent('s2', { lastActivityAt: 40 }))
+      expect(ids(ring.select([...held, out]).rows)).toEqual(ids(held))
+      expect(ids(ring.select([...held, working({ ...out, resting: undefined })]).rows)).toEqual([...ids(row(15)), 's2'])
+    })
+
+    // Orca's chats rest too, and are followed while they work or wait.
+    it('one that waits on the person, or a new one mid-turn, enters as a running agent does, and shuts no other out', () => {
+      const chat = (state: HostAgent['state']): HostAgent => ({ ...rest(agent('c')), state })
+      const ring = new DialRing()
+      const held = row(16)
+      ring.select([...held, chat('idle')])
+      expect(ids(ring.select([...held, chat('needs-you'), agent('n')]).rows)).toEqual([...ids(row(14, 'a', 3)), 'c', 'n'])
+      const other = new DialRing()
+      other.select(held)
+      expect(ids(other.select([...held, chat('working')]).rows)).toEqual([...ids(row(15, 'a', 2)), 'c'])
+    })
+
+    it('one met before that starts a turn stays outside, as a running agent met before does', () => {
+      const ring = new DialRing()
+      const held = row(16)
+      ring.select([...held, rest(agent('c'))])
+      expect(ids(ring.select([...held, { ...rest(agent('c')), state: 'working' }]).rows)).toEqual(ids(held))
+    })
+
+    it('at sixteen or fewer resting and running rows keep one order: none leaves, and one that sleeps or wakes stays put', () => {
+      const ring = new DialRing()
+      const list = row(14).map((a, i) => (i % 2 ? rest(a) : a))
+      const order = ids(list)
+      expect(ids(ring.select(list).rows)).toEqual(order)
+      // Each runs where it rested and rests where it ran, in another order of the sources.
+      const turned = list.map((a) => (a.resting ? working({ ...a, resting: undefined }) : rest(a)))
+      expect(ids(ring.select([...turned].reverse()).rows)).toEqual(order)
+      const full = [...turned, rest(agent('s')), agent('n')]
+      expect(ids(ring.select(full).rows)).toEqual([...order, 's', 'n'])
+      expect(ids(ring.select([...full].reverse()).rows)).toEqual([...order, 's', 'n'])
+    })
+
+    it('the first ring takes the running agents before the resting ones', () => {
+      const list = [...Array.from({ length: 10 }, (_, i) => rest(agent(`s${i}`, { lastActivityAt: 100 + i }))), ...row(10)]
+      const held = ids(new DialRing().select(list).rows)
+      expect(held).toHaveLength(16)
+      expect(held.filter((id) => id.startsWith('a'))).toEqual(ids(row(10)))
+    })
+  })
+
   it('a full ring: a new agent takes the place of the one idle the longest, and goes to the end', () => {
     const ring = new DialRing()
     const held = row(16)

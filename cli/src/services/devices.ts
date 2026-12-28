@@ -52,7 +52,8 @@ import { cmuxClientDeps, cmuxPaneKey, cmuxStoreDir, cmuxStores, createCmuxClient
 import { createCmuxAppAdapter } from '../cable/hosts/cmuxApp.js'
 import { CMUX_EVENTS, cmuxLogFiles, createCmuxFocus, type CmuxFront, type CmuxLogFiles } from '../cable/hosts/cmuxFocus.js'
 import { CmuxSource } from '../cable/hosts/cmuxSource.js'
-import { createCtermAppAdapter } from '../cable/hosts/ctermApp.js'
+import { createCtermAppAdapter, ctermConversation } from '../cable/hosts/ctermApp.js'
+import { CtermSleepingSource } from '../cable/hosts/ctermSleeping.js'
 import { createCursorFolderAdapter, isFolder } from '../cable/hosts/cursorFolder.js'
 import { DialogLook, type DialogLookDeps, type HerdrCandidate } from '../cable/hosts/dialogLook.js'
 import { watchNearest } from '../cable/hosts/folderWatch.js'
@@ -109,6 +110,7 @@ import { noticeSummary } from '../cable/dialText.js'
 import { dialogRowId, Needs, questionRowId, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_LINE, STOPPED_ROW_ID, type ChoicePick, type MenuPick, type NeedRow } from '../cable/needs.js'
 import { NEEDS_FILE, NeedsFile } from '../cable/needsFile.js'
 import { DIAL_RANG_FILE, DialRangFile } from '../cable/dialRangFile.js'
+import { VOICE_OPEN_FILE, VoiceOpenFile } from '../lib/voiceOpen.js'
 import { paneAgent, PaneDelivery } from '../cable/paneDelivery.js'
 import { NoticeFile, NOTICES_FILE } from '../cable/noticeFile.js'
 import { NoticeReminder, type RemindNo } from '../cable/noticeReminder.js'
@@ -243,8 +245,8 @@ export interface DevicesDeps {
   claudeAppStore?: ClaudeAppSourceDeps['store']
   /** For this service's tests: the reader of the ChatGPT app's threads (cable/hosts/codexAppThreads.ts). */
   codexAppThreads?: CodexAppSourceDeps['threads']
-  /** For this service's tests: the watch on the Claude app's store and the ChatGPT app's Codex home; `watchNearest`
-   *  (cable/hosts/folderWatch.ts) by default. */
+  /** For this service's tests: the watch on the Claude app's store, the ChatGPT app's Codex home and CTerm's folder;
+   *  `watchNearest` (cable/hosts/folderWatch.ts) by default. */
   watchStore?: (folders: readonly string[], changed: (file?: string) => void) => () => void
   /** For this service's tests: the transcriber of a dial's speech, handed to the dial's host in place of the backend's. */
   transcribe?: CableHostWiring['transcribe']
@@ -1039,6 +1041,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const codexNoted = noting({ ...codexApp,
     show: (pane, agentId) => { codexSwitches.note(pane.id); return codexApp.show(pane, agentId) },
     focus: (pane) => { codexSwitches.note(pane.id); return codexApp.focus(pane) } })
+  /** CTerm's adapter as the dial's verbs reach it, a hooked agent's and a sleeping one's alike. */
+  const ctermNoted = noting(createCtermAppAdapter({ ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'cterm' }))
   const codexPane = (threadId: string): Pane => ({ adapter: codexApp.id, id: threadId })
   /** The VS Code and Cursor terminals the dial showed lately, by window and shell. */
   const vscodeShows = dialMovesTo()
@@ -1092,8 +1096,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     noting({ ...rex,
       focus: (pane: Pane) => { const ended = paneTaps.note(pane.id); return rex.focus(pane).finally(ended) },
       show: (pane: Pane, agentId: string, tell?: PaneTell) => { const ended = paneTaps.note(pane.id); return rex.show(pane, agentId, tell).finally(ended) } }),
-    herdrAppNoted, cmuxAppNoted, ...[
-    createCtermAppAdapter({ ...apps, bin: openBin, inFront: () => cableHost.latestFront() === 'cterm' }),
+    herdrAppNoted, cmuxAppNoted, ctermNoted, ...[
     // A tap's focus is the dial's own move: the poll's read that sees it, a moment after it ends, is its echo.
     { ...kitty, focus: (pane: Pane) => { const ended = paneTaps.note(pane.id); return kitty.focus(pane).finally(ended) } },
     { ...wezterm, focus: (pane: Pane) => { const ended = paneTaps.note(pane.id); return wezterm.focus(pane).finally(ended) } },
@@ -1551,6 +1554,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     monotonic,
     log,
   }) : null
+  /** The agents CTerm put to sleep, from its own file (cable/hosts/ctermSleeping.ts, #6331). It runs only while a dial is
+   *  attached, behind the observed agents' switch, on macOS alone, where CTerm runs. */
+  const ctermSleeping = observed && apps.platform === 'darwin' ? new CtermSleepingSource({
+    folder: join(accountHome(), 'Library', 'Application Support', 'CTerm'),
+    watch: deps.watchStore ?? watchNearest,
+    after: timerIn('cterm'),
+    observed: () => observed.list(),
+    // Through the opener, as a hooked agent's tap. The noted adapter notes the dial's move, once.
+    focus: (session, agentId) => opener.open(agentId, { bundle: APP_BUNDLES.cterm, pane: ctermConversation(session) }),
+    canShow: (session) => ctermNoted.canShow!(ctermConversation(session)),
+    show: (session, agentId) => ctermNoted.show!(ctermConversation(session), agentId),
+    log,
+  }) : null
   /** Orca's chats, with or without a process, read from `orca agent list` (cable/hosts/orcaChatSource.ts,
    *  docs/plans/2026-11-23-dial-orca-chats-design.md): Orca runs a chat itself, on no terminal, so no layout of Orca's and
    *  no hook before its first names it. Behind the observed agents' switch, as a hooked chat is that source's copy; read
@@ -1763,6 +1779,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // back with no ring (#6157).
   const rangFile = new DialRangFile({ file: join(core.dataDir, DIAL_RANG_FILE), after: timerIn('rang'), clock: Date.now, log })
   rangFile.load()
+  // Whether a dial's voice message is open, which an update waits for (#6367).
+  const voiceOpen = new VoiceOpenFile({ file: join(core.dataDir, VOICE_OPEN_FILE), pid: process.pid, clock: Date.now, log })
   const cableHost = new DaemonCableHost({
     rang: rangFile,
     // The cloud harnesses too, where the core offers them: tiles on the desk the dial walks like any other.
@@ -2032,6 +2050,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (end.outcome === 'sent' || end.outcome === 'draft_sent') rung((rings) => rings.acted(end.agentId))
       count((usage) => usage.voiceEnded(end))
     },
+    voiceOpen: (dial, forMs) => voiceOpen.set(dial, forMs),
     // The dial's words that reached an agent outside a pane are the person's prompt to it as they arrive (Ken, 2026-12-07):
     // words held behind its turn or steered into it start none for its hook to tell. Found by its session's keys, as its
     // notice found it. Never a Harness agent's here: its words that went by the core's delivery were told as they reached it
@@ -2106,7 +2125,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }) : null
   // What the dial lists with no window, or with one in the apps view: this computer's harness agents, and the ones outside
   // a pane unless switched off. The dialog look lists none, and keeps the process behind each of its rows for a tap.
-  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats, dialogs].filter((source) => source !== null))
+  const registry = new HostRegistry([cableHost.harness, observed, herdr, hcSource, cmuxSource, opencode, claudeAppSource, codexAppSource, orcaChats, ctermSleeping, dialogs].filter((source) => source !== null))
   cableHost.setRegistry(registry)
   // The dial's log lives with the app's, one file a day (dialLog.ts). The old unbounded `dial.log` in the
   // data folder is cut down to a pointer, for anyone with a bookmark.
@@ -3883,6 +3902,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (heard.some((orcaId) => !asked.has(orcaId) && chats.worktreeOf(orcaId) === undefined)) readChats(chats)
   }
   if (observed && orcaChats) observed.onChange(() => part.call('orca-chat', () => heardChats(observed, orcaChats)))
+  // Before the dial's look, so an agent CTerm put to sleep has its resting row as its running copy ends.
+  if (ctermSleeping) observed?.onChange(() => part.call('cterm', () => ctermSleeping.look()))
   observed?.onChange(() => part.call('dial', outsideTurn))
   herdr?.onChange(() => part.call('dial', outsideTurn))
   // A hook or the scan listing a process the dialog look holds, or herdr naming its agent's session, closes its row at
@@ -3899,6 +3920,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // change. No thread is placed at the app's pane: a terminal thread's tap stays its terminal's.
   codexAppSource?.onChange(() => part.call('codex-app', () => observed!.setPaneNames('codex', codexAppSource.paneNames(), new Map())))
   codexAppSource?.onChange(() => part.call('dial', outsideTurn))
+  ctermSleeping?.onChange(() => part.call('dial', outsideTurn))
   // Before the dial's look, so a hooked copy of a listed chat is named as Orca names it; setPaneNames tells only a change.
   orcaChats?.onChange(() => part.call('orca-chat', () => observed!.setPaneNames(ORCA_CHAT_ADAPTER, orcaChats.paneNames(), orcaChats.placed())))
   // The chats' places in Orca's ring follow Orca's list (rankOrca, below).
@@ -4928,6 +4950,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return found ? codexAppSource.start() : codexAppSource.stop()
       })
     })
+    // Its one read is done as it starts, so the greeting waits for nothing more.
+    if (ctermSleeping) part.call('cterm', () => on ? ctermSleeping.start() : ctermSleeping.stop())
     // Orca's chats are read at each attach, and none is kept with no dial (decided 3). A hooked chat Orca's list left out
     // may ask once again under the next dial.
     part.call('orca-chat', () => {

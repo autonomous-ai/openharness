@@ -1,9 +1,14 @@
 """release-desktop.yml, read from its text as device-app/scripts/test_release_workflow.py reads release-device.yml:
-which jobs run build code, which one holds the Tauri key and which ones hold the bucket. Nothing runs."""
+which jobs run build code, which one holds the Tauri key and which ones hold the bucket. Only the bash steps that record
+or compare a sum run, in a temp folder."""
 import fnmatch
+import hashlib
+import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,10 +45,24 @@ def expression(text, values):
     """A workflow expression's value, as GitHub works it out: values holds each context name, a missing one is null."""
     parts = re.split(r"('[^']*')", text)
     for index in range(0, len(parts), 2):
-        part = re.sub(r"\b(?:github|inputs|needs|vars)(?:\.[\w-]+)+", lambda name: f"values.get({name[0]!r})", parts[index])
+        part = re.sub(r"\b(?:github|inputs|matrix|needs|steps|vars)(?:\.[\w-]+)+",
+                      lambda name: f"values.get({name[0]!r})", parts[index])
         parts[index] = re.sub(r"!(?!=)", " not ", part).replace("&&", " and ").replace("||", " or ")
     return eval("".join(parts).strip(), {"values": values, "always": lambda: True, "cancelled": lambda: False,
-                                         "startsWith": lambda text, start: (text or "").startswith(start)})
+                                         "startsWith": lambda text, start: (text or "").startswith(start),
+                                         "format": lambda text, *args: text.format(*args)})
+
+
+def leg_outputs(job, step):
+    """What each leg of job's matrix gives as x64 and arm64, whatever its step set: here both names."""
+    given = re.findall(r"(?m)^      (x64|arm64): \$\{\{(.+)\}\}$", header(job))
+    values = {f"steps.{step}.outputs.{arch}": f"{arch}'s sum" for arch in ("x64", "arm64")}
+    return {leg: {name: expression(text, {**values, "matrix.arch": leg}) for name, text in given}
+            for leg in ("x64", "arm64")}
+
+
+# Each leg gives its own name only: an empty output is not set, so the legs never write over each other's.
+OWN_NAMES = {"x64": {"x64": "x64's sum", "arm64": ""}, "arm64": {"x64": "", "arm64": "arm64's sum"}}
 
 
 def needed(job):
@@ -103,6 +122,21 @@ def modules(path):
     return loaded
 
 
+def dotted(sum):
+    """A sum as a job output carries it: a dot after each character."""
+    return "".join(f"{character}." for character in sum)
+
+
+def run_step(step, folder, **env):
+    """step's bash script, run in folder as the job's runner runs it, and what it wrote to GITHUB_OUTPUT."""
+    output = Path(folder, "GITHUB_OUTPUT")
+    output.write_text("")
+    script = textwrap.dedent(step.split("\n        run: |\n", 1)[1])
+    done = subprocess.run(["bash", "-c", script], cwd=folder, capture_output=True, text=True, timeout=30,
+                          env=dict(os.environ, GITHUB_OUTPUT=str(output), **env))
+    return done, output.read_text()
+
+
 class ReleaseDesktopWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -154,6 +188,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertRegex(job, READ_ONLY)
         # The signer's script and installer, the check, and the key the check trusts: nothing a build reads.
         self.assertIn("          sparse-checkout: |\n"
+                      "            /desktop/scripts/check-linux-recorded.sh\n"
                       "            /desktop/scripts/sign-desktop-linux.sh\n"
                       "            /scripts/verify-desktop-release.py\n"
                       "            /device-app/scripts/release-setup.sh\n"
@@ -280,13 +315,266 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn("windows-installer", needs(sign))
         self.assertNotIn("kept-windows-installer", sign)
         moves = [line.strip() for line in sign.splitlines() if "Tim-install.exe" in line]
-        self.assertEqual(len(moves), 2)
-        for move in moves:
-            self.assertRegex(move, r"^if \(\$env:INSTALLER_KEPT -ne 'true'\) \{ Move-Item .+ \}$")
+        # Compared, moved in, moved back, and recorded.
+        self.assertEqual(len(moves), 4)
+        for move, does in zip(moves, (r"\$files \+=", r"Move-Item", r"Move-Item", r"\$files \+=")):
+            self.assertRegex(move, rf"^if \(\$env:INSTALLER_KEPT -ne 'true'\) \{{ {does} .+ \}}$")
         for index in (index for index, step in enumerate(steps(sign)) if "Tim-install.exe" in step):
             self.assertIn("INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}\n", steps(sign)[index])
 
-    def test_upload_windows_takes_the_checked_file_and_its_sha256(self):
+    # Each job takes only the files the job before it recorded (#6365).
+    AGAIN = "start a new run; a release goes out as the next version"
+    LINUX = ("Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage")
+
+    def test_build_linux_records_its_appimage_under_its_architectures_name(self):
+        job = self.job("build-linux")
+        self.assertEqual(leg_outputs(job, "record"), OWN_NAMES)
+        record = self.step(job, "id: record\n")
+        self.assertEqual(record, self.step(job, "scripts/package-desktop-linux.sh") + 1)
+        self.assertLess(record, self.step(job, "actions/upload-artifact@"))
+        self.assertIn("ARCH: ${{ matrix.arch }}\n", steps(job)[record])
+        for arch in ("x64", "arm64"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as folder:
+                file = Path(folder, f"build/linux-release/Tim-linux-{arch}.AppImage")
+                file.parent.mkdir(parents=True)
+                file.write_bytes(b"an AppImage")
+                done, output = run_step(steps(job)[record], folder, ARCH=arch)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(output, f"{arch}={file.name}={dotted(hashlib.sha256(b'an AppImage').hexdigest())}\n")
+
+    def test_sign_linux_signs_only_the_appimages_build_linux_recorded(self):
+        job = self.job("sign-linux")
+        self.assertIn("    outputs:\n      signed: ${{ steps.compare.outputs.signed }}\n", header(job))
+        compare = self.step(job, "id: compare\n")
+        self.assertLess(self.step(job, "actions/download-artifact@"), compare)
+        self.assertLess(compare, self.step(job, 'sign-desktop-linux.sh "$VERSION"'))
+        step = steps(job)[compare]
+        self.assertIn("RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}\n", step)
+        # What it hands on is what it compared.
+        self.compares_the_appimages(step, "build-linux", "signed", lambda right: f"signed={right}\n")
+
+    def test_upload_linux_uploads_only_the_appimages_sign_linux_handed_on(self):
+        job = self.job("upload-linux")
+        compare = self.step(job, "name: Check the AppImages are the ones sign-linux recorded\n")
+        self.assertLess(self.step(job, "actions/download-artifact@"), compare)
+        self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
+        self.assertLess(compare, self.step(job, 'upload-desktop-linux.sh "$VERSION"'))
+        self.assertIn("/desktop/scripts/check-linux-recorded.sh\n", job)
+        step = steps(job)[compare]
+        self.assertIn("RECORDED: ${{ needs.sign-linux.outputs.signed }}\n", step)
+        self.compares_the_appimages(step, "sign-linux", "uploaded", lambda right: "")
+
+    def compares_the_appimages(self, step, maker, done_to, handed_on):
+        """step passes only the two AppImages maker recorded, and says of any other what to do."""
+        x64, arm64 = (f"{name}={dotted(hashlib.sha256(name.encode()).hexdigest())}" for name in self.LINUX)
+        right = f"{x64} {arm64}"
+
+        def compared(recorded, other=None, gone=None):
+            with tempfile.TemporaryDirectory() as folder:
+                Path(folder, "linux-release").mkdir()
+                Path(folder, "desktop").symlink_to(ROOT / "desktop")
+                for name in self.LINUX:
+                    if name != gone:
+                        Path(folder, "linux-release", name).write_text("another file" if name == other else name)
+                return run_step(step, folder, RECORDED=recorded)
+
+        done, output = compared(right)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(output, handed_on(right))
+        refused = [(right, name, None) for name in self.LINUX] + [(right, None, name) for name in self.LINUX]
+        refused += [(recorded, None, None) for recorded in (
+            # Plain sums, as sha256sum prints them.
+            " ".join(f"{name}={hashlib.sha256(name.encode()).hexdigest()}" for name in self.LINUX),
+            " ".join(f"{name}={dotted(hashlib.sha256(name.encode()).hexdigest().upper())}" for name in self.LINUX),
+            f"{right} {x64}", f"{arm64} {x64}", f"{right}\n")]
+        for recorded, other, gone in refused:
+            with self.subTest(recorded=recorded, other=other, gone=gone):
+                done, output = compared(recorded, other, gone)
+                self.assertEqual((done.returncode, output), (1, ""), done.stdout + done.stderr)
+                self.assertIn(f"::error::The AppImages are not the ones {maker} recorded; nothing was {done_to}: "
+                              f"{self.AGAIN}\n", done.stdout)
+        for recorded, name in ((f" {arm64}", self.LINUX[0]), (f"{x64} ", self.LINUX[1]), (" ", self.LINUX[0]),
+                               (f"{self.LINUX[0]}= {arm64}", self.LINUX[0])):
+            with self.subTest(missing=recorded):
+                done, output = compared(recorded)
+                self.assertEqual((done.returncode, output), (1, ""), done.stdout + done.stderr)
+                self.assertIn(f"::error::{maker} handed on no sha256 of {name}; nothing was {done_to}: {self.AGAIN}\n",
+                              done.stdout)
+
+    def test_build_windows_records_its_files_under_its_architectures_name(self):
+        job = self.job("build-windows")
+        self.assertEqual(leg_outputs(job, "record"), OWN_NAMES)
+        record = self.step(job, "id: record\n")
+        self.assertLess(self.step(job, "name: Build harness-install.exe\n"), record)
+        self.assertEqual(record + 1, self.step(job, "actions/upload-artifact@"))
+        step = steps(job)[record]
+        # The zip, then the installer when this leg made one: the order sign-windows reads them in.
+        order = [step.index(text) for text in ("@('Tim-windows-${{ matrix.arch }}.zip')", "+= 'Tim-install.exe'",
+                                               "Get-FileHash ", '-Value "${{ matrix.arch }}=')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", step)
+
+    def test_sign_windows_compares_the_files_before_it_opens_one(self):
+        job = self.job("sign-windows")
+        compare = self.step(job, "name: Check the files are the ones build-windows recorded\n")
+        self.assertLess(self.step(job, "actions/download-artifact@"), compare)
+        self.assertEqual(compare + 1, self.step(job, "name: Open the zips\n"))
+        for index, step in enumerate(steps(job)):
+            if "Expand-Archive" in step or "uses: ./.github/actions/windows-signing\n" in step:
+                self.assertLess(compare, index)
+        step = steps(job)[compare]
+        self.assertIn("RECORDED: ${{ needs.build-windows.outputs.x64 }} ${{ needs.build-windows.outputs.arm64 }}\n", step)
+        order = [step.index(text) for text in (
+            "@('desktop-windows-x64/Tim-windows-x64.zip')", "+= 'desktop-windows-x64/Tim-install.exe'",
+            "+= 'desktop-windows-arm64/Tim-windows-arm64.zip'",
+            # A missing sum, named; then every file of the artifacts, and nothing beside them, against the whole line.
+            f'throw "build-windows handed on no sha256 of $name; nothing was signed: {self.AGAIN}"',
+            # A file that isn't there is left out of the line, so the line differs.
+            "Test-Path -LiteralPath", "Get-FileHash ",
+            "Get-ChildItem -LiteralPath windows-release -Recurse -File -Force",
+            "if ($there.Count -ne $files.Count -or ($taken -join ' ') -cne $env:RECORDED) { "
+            f"throw 'The artifacts are not the files build-windows recorded; nothing was signed: {self.AGAIN}' }}\n")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", step)
+
+    def test_build_macos_records_the_four_files_it_packaged_and_uploaded(self):
+        job = self.job("build-macos")
+        self.assertIn("    outputs:\n      recorded: ${{ steps.record.outputs.recorded }}\n", header(job))
+        record = self.step(job, "id: record\n")
+        self.assertLess(self.step(job, "build-macos-variants.py"), record)
+        self.assertIn("VERSION: ${{ needs.version.outputs.version }}\n", steps(job)[record])
+        with tempfile.TemporaryDirectory() as folder:
+            expected = []
+            # upload-desktop.sh's own record of what it packaged, which its upload holds the files to.
+            for variant, suffix in (("intel", "macos"), ("apple-silicon", "macos-arm64")):
+                sums = [(kind, hashlib.sha256(f"{variant} {kind}".encode()).hexdigest()) for kind in ("zip", "dmg")]
+                packaged = Path(folder, f"build/macos-variants/{variant}/tim/Tim-macos-1.2.3.packaged")
+                packaged.parent.mkdir(parents=True)
+                packaged.write_text("".join(f"{sum}  Tim-macos-1.2.3.{kind}\n" for kind, sum in sums) + "notarization: on\n")
+                expected += [f"Tim-{suffix}.{kind}={dotted(sum)}" for kind, sum in sums]
+            done, output = run_step(steps(job)[record], folder, VERSION="1.2.3")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(output, f"recorded={' '.join(expected)}\n")
+            packaged.unlink()
+            self.assertNotEqual(run_step(steps(job)[record], folder, VERSION="1.2.3")[0].returncode, 0)
+
+    def recorded(self, name, text, **values):
+        """The names and sums FILES_SHA256 hands to the step of job name that holds text, in a run with these outputs."""
+        job = self.job(name)
+        step = steps(job)[self.step(job, text)]
+        found = re.search(r"(?m)^          FILES_SHA256: >-\n((?:            .+\n)+)", step)
+        self.assertIsNotNone(found, f"{name} hands on no FILES_SHA256")
+        listed = {part for part in re.findall(r"needs\.([\w-]+)", found[1])}
+        self.assertLessEqual(listed, needs(job))
+        values = {f"needs.{key}": value for key, value in values.items()}
+        said = re.sub(r"\$\{\{(.+?)\}\}", lambda part: str(expression(part[1], values) or ""), found[1])
+        return said.split()
+
+    def test_publish_and_candidate_take_each_files_sum_from_the_job_that_made_it(self):
+        built = {"build-macos.outputs.recorded": "mac=1 mac=2", "sign-linux.outputs.signed": "linux=1 linux=2",
+                 "build-windows.outputs.x64": "x64=built install=built", "build-windows.outputs.arm64": "arm64=built",
+                 "sign-windows.result": "success", "sign-windows.outputs.signed": "x64=signed arm64=signed install=signed",
+                 "windows-installer.outputs.keep": "false", "windows-installer.outputs.sha256": "0."}
+        first = ["mac=1", "mac=2", "linux=1", "linux=2"]
+        for name, text in (("publish", "--parts parts"), ("candidate", "desktop-release-candidate.py seal")):
+            with self.subTest(job=name):
+                self.assertEqual(self.recorded(name, text, **built),
+                                 first + ["x64=signed", "arm64=signed", "install=signed"])
+                kept = {"sign-windows.outputs.signed": "x64=signed arm64=signed", "windows-installer.outputs.keep": "true"}
+                self.assertEqual(self.recorded(name, text, **{**built, **kept}),
+                                 first + ["x64=signed", "arm64=signed", "Tim-install.exe=0."])
+                # Signing off: the files go out as build-windows made them.
+                off = {"sign-windows.result": "skipped", "sign-windows.outputs.signed": ""}
+                self.assertEqual(self.recorded(name, text, **{**built, **off}),
+                                 first + ["x64=built", "install=built", "arm64=built"])
+                # A signing job that handed on nothing is a missing sum, never the unsigned files'.
+                self.assertEqual(self.recorded(name, text, **{**built, "sign-windows.outputs.signed": ""}), first)
+
+    # promote writes a file's address from its destination; the uploads and publish take it from the same two outputs.
+    def test_publish_takes_the_address_promote_and_the_uploads_write(self):
+        publish = self.job("publish")
+        step = steps(publish)[self.step(publish, "--parts parts")]
+        base, prefix = (f"${{{{ needs.version.outputs.{name} }}}}" for name in ("artifact_base_url", "artifact_prefix"))
+        self.assertIn(f"          ADDRESS: {base}/{prefix}\n", step)
+        self.assertRegex(step, r'publish-desktop-manifest\.py "\$VERSION" \\\n +"[^"\n]+" --parts parts --address "\$ADDRESS" "\$\{args\[@\]\}"\n')
+        self.assertIn(f"          DESTINATION: {prefix}\n", self.job("preflight"))
+        for name in ("build-macos", "upload-linux", "upload-windows"):
+            for line in (f"CDN_ASSET_BASE_URL: {base}\n", f"ARTIFACT_PREFIX: {prefix}\n"):
+                self.assertIn(line, header(self.job(name)), name)
+        version = self.job("version")
+        resolve = steps(version)[self.step(version, "id: resolve")]
+        run = dict(REF_NAME="v1.2.3_desktop", INPUT_VERSION="", GITHUB_RUN_ID="7", GITHUB_RUN_ATTEMPT="1", GCS_BUCKET="bucket")
+        for case, inputs, expected in (
+                ("a release", {}, "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("another manifest", dict(INPUT_METADATA_PATH="harness/desktop/.ci/metadata.json"), "https://cdn.autonomous.ai/harness/desktop/1.2.3"),
+                ("the promotion check", dict(TEST_REUSE="true"),
+                 "https://storage.googleapis.com/bucket/harness/desktop/.candidate-check/7-1/artifacts")):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                done, output = run_step(resolve, folder, **{**run, "INPUT_METADATA_PATH": "", "PREPARE_ONLY": "false",
+                                                            "TEST_REUSE": "false",
+                                                            "GITHUB_STEP_SUMMARY": os.devnull, **inputs})
+                self.assertEqual(done.returncode, 0, done.stderr)
+                said = dict(line.partition("=")[::2] for line in output.splitlines())
+                self.assertEqual(f"{said['artifact_base_url']}/{said['artifact_prefix']}", expected)
+
+    def test_a_reused_candidates_sums_come_from_its_receipt(self):
+        preflight = self.job("preflight")
+        self.assertIn("      recorded: ${{ steps.candidate.outputs.recorded }}", header(preflight))
+        # No build job ran, and windows-installer's choice is not the candidate's.
+        reused = {"preflight.outputs.reused": "true", "preflight.outputs.recorded": "a=1 b=2", "sign-windows.result": "skipped",
+                  "windows-installer.outputs.keep": "true", "windows-installer.outputs.sha256": "0."}
+        self.assertEqual(self.recorded("publish", "--parts parts", **reused), ["a=1", "b=2"])
+        self.assertEqual(self.recorded("publish", "--parts parts", **{**reused, "preflight.outputs.recorded": ""}), [])
+
+    # The upload takes only the files the signing job recorded (#6363).
+    def test_sign_windows_records_its_files_after_its_last_change_to_them(self):
+        job = self.job("sign-windows")
+        listed = steps(job)
+        output = re.search(r"(?m)^    outputs:\n      signed: \$\{\{ steps\.([\w-]+)\.outputs\.signed \}\}\n    \S", header(job))
+        self.assertIsNotNone(output, "sign-windows has no output `signed`, or another one beside it")
+        write = self.step(job, f"id: {output[1]}\n")
+        self.assertTrue(listed[write].startswith("name: Write the signed zips\n"), listed[write])
+        self.assertEqual([index for index, step in enumerate(listed) if "GITHUB_OUTPUT" in step], [write])
+        # Within the step: the zips are closed and the installer is moved back, then each is read, then said.
+        order = [listed[write].rindex(text) for text in ("$archive.Dispose()", "Move-Item ", "$files = ", "$files += ",
+                                                         "Get-FileHash ", "GITHUB_OUTPUT")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("        shell: pwsh", header(job))
+        self.assertIn("$files = @('desktop-windows-x64/Tim-windows-x64.zip', 'desktop-windows-arm64/Tim-windows-arm64.zip')\n",
+                      listed[write])
+        self.assertIn("$files += 'desktop-windows-x64/Tim-install.exe' }\n", listed[write])
+        # A dot after each character of a sum, the one form upload-desktop-windows.sh reads.
+        self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", listed[write])
+        # After it only the hand-over, which changes no file.
+        self.assertEqual(len(listed[write + 1:]), 2)
+        for step in listed[write + 1:]:
+            self.assertTrue(step.startswith("uses: actions/upload-artifact@"), step)
+
+    def test_upload_windows_passes_on_what_each_job_recorded(self):
+        job = self.job("upload-windows")
+        upload = steps(job)[self.step(job, 'upload-desktop-windows.sh "$VERSION"')]
+        line = re.search(r"(?m)^          FILES_SHA256: (.+)$", upload)
+        self.assertIsNotNone(line, "the upload gets no FILES_SHA256")
+
+        def passed(keep, signed="", sha256=""):
+            values = {"needs.sign-windows.outputs.signed": signed, "needs.windows-installer.outputs.keep": keep,
+                      "needs.windows-installer.outputs.sha256": sha256}
+            return re.sub(r"\$\{\{(.+?)\}\}", lambda part: expression(part[1], values), line[1])
+
+        zips = f"Tim-windows-x64.zip={'a' * 64} Tim-windows-arm64.zip={'b' * 64}"
+        new = f"{zips} Tim-install.exe={'c' * 64}"
+        self.assertEqual(passed("false", signed=new), new)
+        self.assertEqual(passed("true", signed=zips, sha256="d" * 64), f"{zips} Tim-install.exe={'d' * 64}")
+        # windows-installer's sha256 counts only for an installer it keeps.
+        self.assertEqual(passed("false", signed=new, sha256="d" * 64), new)
+        # Signing off: nothing was signed, and nothing is kept.
+        self.assertEqual(passed("false"), "")
+        # Whether the line may be empty comes from the job that writes it.
+        self.assertIn("          SIGN_RESULT: ${{ needs.sign-windows.result }}\n", upload)
+        self.assertNotIn("WINDOWS_SIGNING", upload)
+        self.assertNotIn("${{", upload.split("        run: ", 1)[1])
+
+    def test_upload_windows_takes_the_kept_file_and_the_release_that_built_it(self):
         job = self.job("upload-windows")
         self.assertIn("windows-installer", needs(job))
         kept = self.step(job, "name: kept-windows-installer\n")
@@ -295,8 +583,10 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         upload = self.step(job, 'upload-desktop-windows.sh "$VERSION"')
         self.assertLess(self.step(job, "pattern: desktop-windows-*"), kept)
         self.assertLess(kept, upload)
-        for name in ("built", "sha256"):
-            self.assertIn(f"INSTALLER_{name.upper()}: ${{{{ needs.windows-installer.outputs.{name} }}}}\n", steps(job)[upload])
+        for name, output in (("KEPT", "keep"), ("BUILT", "built")):
+            self.assertIn(f"INSTALLER_{name}: ${{{{ needs.windows-installer.outputs.{output} }}}}\n", steps(job)[upload])
+        # FILES_SHA256 says every file's hash, the kept one's too.
+        self.assertNotIn("INSTALLER_SHA256", job)
 
     def test_the_installers_build_step_stays_as_it_was_for_the_last_file(self):
         # The step is no file of installer/, so windows-installer does not see it change.
@@ -382,8 +672,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
     def test_upload_windows_checks_out_every_script_its_upload_runs(self):
         # A file left out of the sparse checkout fails the upload with "can't open file".
         upload = (ROOT / "desktop/scripts/upload-desktop-windows.sh").read_text()
-        ran = {f"desktop/scripts/{name}" for name in re.findall(r'"\$REPO/desktop/scripts/([\w.-]+)"', upload)}
-        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py"})
+        ran = set(re.findall(r'"\$REPO/([\w./-]+)"', upload))
+        self.assertEqual(ran, {"desktop/scripts/check-windows-zip.py", "scripts/gcs_put_once.py", "scripts/verify-desktop-release.py"})
         self.assertLessEqual(ran, checkout(self.job("upload-windows")))
 
     def test_build_windows_names_tims_files_and_signing_keeps_them(self):
@@ -413,6 +703,16 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
 
     def test_no_other_job_names_the_signing_key(self):
         self.assertEqual({name for name, job in self.jobs.items() if "TAURI_SIGNING" in job}, {"sign-linux"})
+
+    def test_preflight_outlasts_the_wait_for_a_candidate_and_the_check_of_its_files(self):
+        candidate = (ROOT / "scripts/desktop-release-candidate.py").read_text()
+        wait = int(re.search(r"(?m)^MAX_AGE_SECONDS = (\d+)$", candidate).group(1))
+        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)", self.job("preflight")).group(1))
+        # Nine files, three at a time, 90 s each at most; and the job's own steps before.
+        self.assertGreaterEqual(minutes * 60, wait + 3 * 90 + 120)
+
+    def test_preflight_has_the_key_a_reused_candidates_linux_signatures_are_checked_against(self):
+        self.assertIn("            /device-app/src-tauri/tauri.conf.json\n", self.job("preflight"))
 
     def test_publish_candidate_and_cleanup_wait_for_the_linux_upload(self):
         for name in ("publish", "candidate"):

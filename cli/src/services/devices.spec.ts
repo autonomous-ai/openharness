@@ -20129,6 +20129,19 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
   })
 
+  it('says in a file that a dial\'s voice message is open, for the updater, and clears it (#6367)', async () => {
+    const file = join(dataDir, 'voice-open.json')
+    writeFileSync(file, JSON.stringify({ pid: 1, until: Date.now() + 60_000 }))
+    const { port } = devices({ core: bound() })
+    await eventually(() => expect(existsSync(file), 'left by an earlier process').toBe(false))
+    const dial = {}
+    seen.host.voiceOpen!(dial, 60_000)
+    await eventually(() => expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ pid: process.pid }))
+    seen.host.voiceOpen!(dial, 0)
+    await eventually(() => expect(existsSync(file)).toBe(false))
+    await port.stop()
+  })
+
   // Which Harness pane request rang on which dial, in dial-rang.json beside dial-needs.json (cable/dialRangFile.ts), so a
   // dial told before a restart gets the card back with no ring.
   describe('which request rang on which dial outlives a restart of the devices (#6157)', () => {
@@ -22519,6 +22532,152 @@ describe("opencode's sessions, over its local server (docs/plans/2026-11-17-dial
       '[opencode] closed · ended', '[opencode] retry · 1']))
     const secrets = ['ses_secret1', 'per_secret2', 'Nebula', 'secret-folder', 'secret tests']
     expect(logs.filter((line) => secrets.some((secret) => line.includes(secret)))).toEqual([])
+  })
+})
+
+describe("CTerm's sleeping agents (#6331)", () => {
+  /** CTerm's folder in the suite's throwaway home, never the person's own. */
+  const FOLDER = join(homedir(), 'Library', 'Application Support', 'CTerm')
+  const SESSION = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+  const ID = observedAgentId('claude', SESSION)
+  const TERMINAL = 'A1B2C3D4-E5F6-4A7B-8C9D-0E1F2A3B4C5D'
+  /** The observed source drops an ended session 10 s after its end. */
+  const ENDED_MS = 11_000
+  const link = (what: string): [string, string[], number] => ['/usr/bin/open', ['-b', 'net.doubletapsoftware.cterm', `cterm://${what}`], 10_000]
+  const hook = (event: ObservedHookEvent['event']): ObservedHookEvent => ({
+    engine: 'claude', sessionId: SESSION, event, cwd: '/work/api', callerPid: 4242, transcriptPath: `/t/${SESSION}.jsonl`,
+    hostHints: { TERM_PROGRAM: 'CTerm', CTERM_SESSION: TERMINAL },
+  })
+  const host = () => seen.dial as unknown as DaemonCableHost
+  const listed = async () => (await host().listAgentSnapshot({ apps: true })).agents.map(({ id, name, caps }) => ({ id, name, caps }))
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  const watched = () => watchedFolders.calls.filter(([folders]) => (folders as string[])[0] === FOLDER)
+  /** CTerm writes its file with these agents asleep, or removes it with none, and the folder's watch tells it. */
+  const asleep = async (agents?: Record<string, string>) => {
+    if (agents) writeFileSync(join(FOLDER, 'sleeping.json'), JSON.stringify(agents))
+    else rmSync(join(FOLDER, 'sleeping.json'), { force: true })
+    for (const [, changed] of watched().slice(-1)) (changed as (file?: string) => void)('sleeping.json')
+    await wait(0)
+  }
+  /** Every card and turn the dials were told. */
+  const cards = () => ['turnStarted', 'turnDone', 'turnError', 'summary'].flatMap(calls)
+  const withCterm = (platform: 'darwin' | 'linux' | 'win32' = 'darwin') => {
+    const run = async (file: string, args: string[], timeoutMs: number) => { orcaRuns.push([file, args, timeoutMs]); return { code: 0, stdout: '' } }
+    const listener = fakeListener()
+    const started = start({ faults: ['fleet'], listen: listener.listen, orca: { ...orca, platform, run }, now: () => Date.now(),
+      tty: async () => undefined, claudeAppStore: emptyClaudeStore })
+    return { ...started, listener, live: async () => { seen.host.watching!(true); started.port.swarms(null); await wait(0) } }
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    mkdirSync(FOLDER, { recursive: true })
+  })
+  afterEach(() => rmSync(FOLDER, { recursive: true, force: true }))
+
+  it("with a dial attached each is on CTerm's page with no voice; detached, its watch closes and nothing is listed", async () => {
+    const { live } = withCterm()
+    await asleep({ alpha: SESSION })
+    expect(watched()).toEqual([])
+    await live()
+    expect(await listed()).toEqual([{ id: ID, name: 'alpha', caps: 'sf' }])
+    expect(host().hostOf(ID)).toBe('cterm')
+    expect(host().appOf(ID)).toBe('cterm')
+    expect(host().voiceRefusal(ID)).toBe('Asleep. Wake it in CTerm.')
+    expect(watched()).toHaveLength(1)
+    seen.host.watching!(false)
+    expect(await listed()).toEqual([])
+    expect(watchedFolders.stopped).toBe(watchedFolders.calls.length)
+  })
+
+  it("a tap, and a rest with CTerm in front, open its conversation's link alone; a rest with another app in front opens nothing", async () => {
+    const { live, listener } = withCterm()
+    await asleep({ alpha: SESSION })
+    await live()
+    await listed()
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(orcaRuns).toEqual([link(`conversation/${SESSION}`)])
+    orcaRuns.length = 0
+    expect(host().swipeSwitches(ID)).toBe(false)
+    expect(listener.front('cterm')).toBeUndefined()
+    await wait(FRONT_SETTLE_MS)
+    expect(host().swipeSwitches(ID)).toBe(true)
+    host().swipeEnded(ID, 'rest')
+    await wait(0)
+    expect(orcaRuns).toEqual([link(`conversation/${SESSION}`)])
+  })
+
+  it('falling asleep and waking keep one row, its id and its name, tell no card, and give the tap back to its terminal', async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(0)
+    const awake = await listed()
+    expect(awake.map(({ id, name }) => [id, name])).toEqual([[ID, 'Fix the build']])
+    // As the real CTerm 1.4.6: its file first, then the process ends.
+    await asleep({ alpha: SESSION })
+    port.observed(hook('session-end'))
+    for (const ms of [0, ENDED_MS, 60_000]) {
+      await wait(ms)
+      expect((await listed()).map(({ id, name }) => [id, name]), `${ms}`).toEqual([[ID, 'Fix the build']])
+    }
+    expect(host().voiceRefusal(ID)).toBe('Asleep. Wake it in CTerm.')
+    // It wakes: out of the file, and its first hook later.
+    await asleep()
+    await wait(5_000)
+    expect((await listed()).map(({ id, name }) => [id, name])).toEqual([[ID, 'Fix the build']])
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(60_000)
+    expect(await listed()).toEqual(awake)
+    await host().openAgent(ID)
+    expect(orcaRuns.at(-1)).toEqual(link(`session/${TERMINAL}`))
+    expect(cards()).toEqual([])
+    // The same look sees a turn of it.
+    port.observed(hook('turn-start'))
+    await wait(0)
+    expect(cards()).not.toEqual([])
+  })
+
+  // macOS rebuilds the process's folder watches as an agent's transcript is let go, and CTerm's write just then is told
+  // to none of them (folderWatch.ts LIVE_MS).
+  it("an agent falls asleep in one row though the folder's watch never tells the file", async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed({ ...hook('session-start'), title: 'Fix the build' })
+    await wait(0)
+    writeFileSync(join(FOLDER, 'sleeping.json'), JSON.stringify({ alpha: SESSION }))
+    port.observed(hook('session-end'))
+    for (const ms of [0, 1_500, ENDED_MS, 60_000]) {
+      await wait(ms)
+      expect(await listed(), `${ms}`).toEqual([{ id: ID, name: 'Fix the build', caps: 'sf' }])
+    }
+  })
+
+  it('a turn done and told once is not told again as its agent sleeps and wakes', async () => {
+    const { port, live } = withCterm()
+    await live()
+    port.observed(hook('turn-start'))
+    await wait(0)
+    port.observed(hook('turn-stop'))
+    await wait(STOP_HOOK_GRACE_MS)
+    expect(calls('turnDone')).toHaveLength(1)
+    const told = cards().length
+    await asleep({ alpha: SESSION })
+    port.observed(hook('session-end'))
+    await wait(1_000)
+    expect((await listed()).map(({ id, caps }) => [id, caps])).toEqual([[ID, 'sf']])
+    await asleep()
+    port.observed(hook('session-start'))
+    await wait(60_000)
+    expect((await listed()).map(({ id }) => id)).toEqual([ID])
+    expect(cards()).toHaveLength(told)
+  })
+
+  it.each(['linux', 'win32'] as const)('on %s there is no such source: the folder is not watched and its file not read', async (platform) => {
+    const { live } = withCterm(platform)
+    await asleep({ alpha: SESSION })
+    await live()
+    expect(watched()).toEqual([])
+    expect(await listed()).toEqual([])
   })
 })
 
@@ -25940,6 +26099,25 @@ describe('Orca\'s chats on the dial (docs/plans/2026-11-23-dial-orca-chats-desig
     expect(logs).toContain('[orca-chat] listed · 17 chats · 0 heard')
     // One read at the attach and one at Orca's settle in front; `--help` once for this binary.
     expect([runs('agent --help'), runs('agent list --json'), runs('worktree list --json')]).toEqual([1, 2, 0])
+  })
+
+  it("a chat of Orca's that CTerm's file names stays Orca's (#6331)", async () => {
+    const folder = join(homedir(), 'Library', 'Application Support', 'CTerm')
+    mkdirSync(folder, { recursive: true })
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const session = '0b7c2f4e-8a1d-4c3b-9e5f-6a7b8c9d0e1f'
+    writeFileSync(join(folder, 'sleeping.json'), JSON.stringify({ alpha: session }))
+    const { port, settle } = await withChats({ platform: 'darwin', agents: [chat(1)] })
+    seen.host.watching!(true)
+    await settled()
+    port.observed({ ...inChat(1), sessionId: session })
+    await settled()
+    await settle('orca')
+    port.observed({ ...inChat(1, 'session-end'), sessionId: session })
+    await settled()
+    const id = observedAgentId('claude', session)
+    expect(await ring()).toEqual([id])
+    expect([host().appOf(id), await orcaCount()]).toEqual(['orca', 1])
   })
 
   it('no dial, no read: a detach stops the source and empties its rows', async () => {
