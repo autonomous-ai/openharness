@@ -20,3 +20,10 @@ it.each([['not set', undefined], ['false', 'false'], ['anything else', '1']])('A
 it('ACCOUNT_USAGE_ON=true leaves it to the person\'s own choice', async () => {
   expect(await send('true')).toEqual({ accepted: false, reason: 'CHOICE_CHANGED', enabled: false, revision: 4 })
 })
+
+it.each([['not set', undefined, []], ['empty', ' , ', []], ['two', ' aaaaaaaaaaaaaaaaaaaaaaaa,bbbbbbbbbbbbbbbbbbbbbbbb ', ['aaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbb']]])('ACCOUNT_USAGE_READERS %s names who may read by account', async (_, value, readers) => {
+  vi.stubEnv('DATABASE_URL', 'mongodb://127.0.0.1/none')
+  vi.stubEnv('HARNESS_CREDENTIAL_ENCRYPTION_KEY', Buffer.alloc(32).toString('base64'))
+  vi.stubEnv('ACCOUNT_USAGE_READERS', value)
+  expect([...(await import('../config/env.js')).env.ACCOUNT_USAGE_READERS]).toEqual(readers)
+})

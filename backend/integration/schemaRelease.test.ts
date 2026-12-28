@@ -27,6 +27,7 @@ const EXPIRY: Array<[string, string, Record<string, number>, number]> = [
   ['harness_sessions', 'harness_session_expiry', { expiresAt: 1 }, 30 * DAY],
   ['account_usage_days', 'account_usage_expiry', { expiresAt: 1 }, 0],
   ['account_usage_dials', 'account_usage_expiry', { expiresAt: 1 }, 0],
+  ['account_usage_reads', 'account_usage_expiry', { expiresAt: 1 }, 0],
   ['push_devices', 'push_device_expiry', { seenAt: 1 }, 90 * DAY],
 ]
 

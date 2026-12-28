@@ -7,6 +7,7 @@ export default defineConfig({ test: {
     'integration/productUsageConflicts.test.ts',
     'integration/productUsageReceipts.test.ts',
     'integration/accountUsage.test.ts',
+    'integration/accountUsageReading.test.ts',
     'integration/schemaRelease.test.ts',
     'integration/harnessSharesIndexPlan.test.ts',
     'integration/atlasSnapshot.test.ts',
