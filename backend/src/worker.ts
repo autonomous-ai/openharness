@@ -20,6 +20,7 @@ import { startSwarmDataRemoval } from './lib/db/swarmDataRemoval.js'
 import { env } from './config/env.js'
 import { machineBillingWorkerService } from './services/MachineBillingWorkerService.js'
 import { productUsagePeopleRollupService } from './services/ProductUsagePeopleRollupService.js'
+import { startAccountUsageSweep } from './lib/accountUsageSweep.js'
 import { startReceiptSweep } from './lib/productUsageReceiptSweep.js'
 import { logger } from './utils/logger.js'
 
@@ -50,6 +51,7 @@ async function start(): Promise<void> {
   await reconcileCommunityLikeCounts()
 
   let stopReceiptSweep = (): void => {}
+  let stopAccountUsageSweep = (): void => {}
   let stopSwarmDataRemoval = (): void => {}
   const shutdown = (signal: string): void => {
     logger.info(`Received ${signal}, stopping backend worker...`)
@@ -58,6 +60,7 @@ async function start(): Promise<void> {
     machineBillingWorkerService.stop()
     productUsagePeopleRollupService.stop()
     stopReceiptSweep()
+    stopAccountUsageSweep()
     stopSwarmDataRemoval()
     // The last partial minute, before the database closes.
     stopQueryStats()
@@ -70,6 +73,8 @@ async function start(): Promise<void> {
   productUsagePeopleRollupService.start()
   // Usage receipts from before their expiry was spread over a day, a few at a time until none are left (lib/productUsageReceiptSweep.ts).
   stopReceiptSweep = startReceiptSweep(prisma)
+  // Rows by account whose account is gone or has sharing off, a few accounts a minute, once a day (lib/accountUsageSweep.ts).
+  stopAccountUsageSweep = startAccountUsageSweep(prisma)
   // Once after the release that deleted the Swarm (anh Dee, 2026-11-14): everything it stored goes, its files, its shares and its
   // collections, and the job stops once a pass finds nothing left (lib/db/swarmDataRemoval.ts). Irreversible.
   stopSwarmDataRemoval = startSwarmDataRemoval(prisma, env)

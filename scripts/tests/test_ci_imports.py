@@ -21,6 +21,8 @@ import textwrap
 import unittest
 from unittest import mock
 
+from workflow_text import plain
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 CI = SCRIPTS.parent / ".github/workflows/ci.yml"
 RUNNER = "scripts/tests/run_tests.py"
@@ -719,6 +721,7 @@ def checked_steps(source, action=None):
     """Each step of a workflow, or of a local action (action: its folder from the repository's root): (job, whether it
     reaches a GUARDED folder, what in it runs Python there other than as `python3 -I <file>`, the files it runs that
     way). Raises ValueError for a run key of the file it did not read."""
+    source = plain(source)
     tree = read_yaml(source)
     if not isinstance(tree, dict):
         raise ValueError("no mapping")
@@ -763,7 +766,7 @@ def called(paths):
         if path in found:
             continue
         found[path] = action
-        tree = read_yaml((SCRIPTS.parent / path).read_text())
+        tree = read_yaml(plain((SCRIPTS.parent / path).read_text()))
         jobs = [tree["runs"]] if action else tree["jobs"].values()
         for job in jobs:
             for uses in [job.get("uses"), *(step.get("uses") for step in job.get("steps") or [])]:
@@ -1235,12 +1238,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(set().union(*(files for *_, files in checked_steps(workflow))),
                          {"scripts/gate.py", ".github/scripts/gate.py"})
 
+    def test_a_step_run_by_its_alias_is_checked_in_each_job(self):
+        self.assertEqual(unisolated("jobs:\n  one:\n    steps:\n      - &gate\n        name: Gate\n"
+                                    "        run: python3 scripts/gate.py\n  two:\n    steps:\n      - *gate\n"),
+                         [("one", "python3 scripts/gate.py"), ("two", "python3 scripts/gate.py")])
+
     def test_a_run_the_reader_cannot_account_for_fails(self):
         for workflow in ("jobs:\n  gate:\n    steps:\n      - {name: Gate, run: python3 scripts/gate.py}\n",
                          "jobs:\n  gate:\n    steps: [{run: python3 scripts/gate.py}]\n",
                          "on:\n  workflow_dispatch:\n    inputs:\n      run:\n        type: string\n"
                          "jobs:\n  gate:\n    steps:\n      - run: echo\n",
-                         "jobs:\n  gate:\n    steps: &steps\n      - run: python3 scripts/gate.py\n",
+                         "jobs:\n  gate:\n    steps:\n      - run: &gate python3 scripts/gate.py\n",
+                         "jobs:\n  gate:\n    steps: *steps\n",
                          *("jobs:\n  gate:\n    steps:\n      - run: echo" + line_break
                            + "      - run: python3 scripts/gate.py\n"
                            for line_break in ("\x85", "\u2028", "\u2029"))):

@@ -337,8 +337,16 @@ are not rerun: a build that failed uploaded nothing). A macOS
 rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
 Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
 matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
-overwritten, and the release goes out as the next version. A Windows upload that stops on a missing sum is not mended by
-a rerun either: that release goes out as the next version too.
+overwritten, and the release goes out as the next version. A rerun mends neither a missing sum nor
+one that differs: that release goes out as the next version too.
+
+**Each job that signs or publishes takes only the files the job before it recorded.** Every build gives its files'
+sha256 as job outputs. `sign-linux` and `sign-windows` compare them before they sign, and give those of the files they
+hand on; `upload-linux` and, while Windows signing is on, `upload-windows` compare those before they upload. `publish`
+compares the files all six parts name with what `build-macos`, `sign-linux`, `sign-windows` (`build-windows` while
+Windows signing is off) and `windows-installer` (a kept `Tim-install.exe`) recorded, before it writes the manifest;
+`candidate` does the same before its receipt. A reused candidate has no build in the run: `preflight` hands on the sums
+its receipt names.
 
 ### One build, two artifacts — per macOS build — and why the dmg is separate
 
@@ -569,18 +577,18 @@ job that runs build code holds the bucket write or the signing key:
    (pub packages, CMake, appimagetool) runs here, so it holds no secret, no GCP and no `id-token`. Flutter cannot
    cross-compile, so each architecture builds on its own host, `ubuntu-22.04` and `ubuntu-22.04-arm`: the oldest Ubuntu
    supported, because the bundle links the build host's GLib and glibc and a 24.04 build will not start on 22.04.
-2. **`sign-linux`**, one job for both, checks each AppImage against its `.sha256` and signs it with Harness Device's
-   Tauri key (`scripts/sign-desktop-linux.sh`). It runs nothing but minisign 0.12, pinned by its sha256
-   (`device-app/scripts/release-setup.sh minisign`), and its checkout holds nothing that builds. The key reaches
-   minisign as a 0600 file the script deletes, its password on stdin. The next step,
+2. **`sign-linux`**, one job for both, checks each AppImage against the sum `build-linux` recorded and its `.sha256`,
+   and signs it with Harness Device's Tauri key (`scripts/sign-desktop-linux.sh`). It runs nothing but minisign 0.12,
+   pinned by its sha256 (`device-app/scripts/release-setup.sh minisign`), and its checkout holds nothing that builds.
+   The key reaches minisign as a 0600 file the script deletes, its password on stdin. The next step,
    `scripts/verify-desktop-release.py --signed`, checks both signatures against the key the apps pin
    (`device-app/src-tauri/tauri.conf.json`), so a wrong key stops the release here. The job passes on the two `.sig`
    files (Tauri's form: the `.minisig` text base64-encoded on one line) as `desktop-linux-signatures`.
 3. **`upload-linux`** holds the bucket write and no key. Its download merges build-linux's artifact, which build code
-   made, with the signatures, so it first runs `scripts/verify-desktop-release.py --signed` on both AppImages against
-   the pinned key. Then `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one
-   line of base64, uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish`
-   to merge.
+   made, with the signatures, so it first compares both AppImages with the sums `sign-linux` handed on, and runs
+   `scripts/verify-desktop-release.py --signed` on them against the pinned key. Then
+   `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one line of base64,
+   uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish` to merge.
 
 The trusted comment is `timestamp:<unix>`, `file:Tim-linux-<arch>.AppImage` and `desktop-version:<X.Y.Z>`,
 tab-separated; the app matches the file and version fields whole, so a signature for another file or version does not

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Place } from './adapter.js'
-import { createCtermAppAdapter } from './ctermApp.js'
+import { createCtermAppAdapter, ctermConversation } from './ctermApp.js'
 import type { AppLinkDeps } from './appLink.js'
 import { detectApp, detectHost } from './hostDetect.js'
 
@@ -146,5 +146,36 @@ describe('the CTerm adapter (#6259)', () => {
     end()
     expect(await first).toBe('ok')
     expect(runs).toEqual([link()])
+  })
+
+  // #6331: a sleeping agent has no terminal of its own to name, only its conversation.
+  describe("a sleeping agent's conversation", () => {
+    const conversation = (session: string): Call =>
+      ({ file: OPEN, args: ['-b', 'net.doubletapsoftware.cterm', `cterm://conversation/${session}`], timeoutMs: 10_000 })
+
+    it("a tap and a rest are one open each of CTerm's conversation link, sent to CTerm alone", async () => {
+      const { runs, adapter } = recorder()
+      expect(adapter.canFocus(ctermConversation(SESSION))).toBe(true)
+      expect(await adapter.focus(ctermConversation(SESSION))).toBe(true)
+      expect(await adapter.show(ctermConversation(OTHER), 'agent-1')).toBe('ok')
+      expect(runs).toEqual([conversation(SESSION), conversation(OTHER)])
+    })
+
+    it('a session out of form opens nothing', async () => {
+      const { runs, adapter } = recorder()
+      for (const session of [...FORGED, `conversation/${SESSION}`, `../session/${SESSION}`]) {
+        expect(await adapter.focus(ctermConversation(session)), JSON.stringify(session)).toBe(false)
+        expect(await adapter.show(ctermConversation(session), 'agent-1'), JSON.stringify(session)).toBe('failed')
+      }
+      expect(runs).toEqual([])
+    })
+
+    it('off macOS nothing opens', async () => {
+      for (const platform of ['linux', 'win32'] as const) {
+        const { runs, adapter } = recorder({ platform })
+        expect(await adapter.focus(ctermConversation(SESSION)), platform).toBe(false)
+        expect(runs, platform).toEqual([])
+      }
+    })
   })
 })

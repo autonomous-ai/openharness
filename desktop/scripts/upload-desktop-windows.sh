@@ -10,7 +10,7 @@
 # CDN_ASSET_BASE_URL and GCS_BUCKET. SIGN_RESULT, the sign-windows job's result, and FILES_SHA256: the upload takes only
 # the files the signing job recorded, `<name>=<sha-256>` for the three in the order above with one space between, a
 # kept Tim-install.exe's from the windows-installer job (#6363). A dot follows each character of a sum: GitHub may drop
-# an output that contains a masked value. The line may be empty only when sign-windows was `skipped`.
+# an output. The line may be empty only when sign-windows was `skipped`.
 # INSTALLER_KEPT, `true` when Tim-install.exe is the last release's (#6348), and then INSTALLER_BUILT, who built it.
 set -euo pipefail
 set +x
@@ -80,12 +80,34 @@ FILES=("$DIR/Tim-windows-x64.zip" "$DIR/Tim-windows-arm64.zip" "$DIR/Tim-install
 for path in "${FILES[@]}"; do
   [ -f "$path" ] || { echo "error: $path is missing; nothing was uploaded." >&2; exit 1; }
 done
+# Before any file is opened: each is the one that was recorded, or nothing goes up.
+if [ -n "$FILES_SHA256" ]; then
+  for path in "${FILES[@]}"; do
+    name="$(basename "$path")"
+    recorded=" $FILES_SHA256"
+    recorded="${recorded#*" $name="}"
+    recorded="${recorded%% *}"
+    recorded="${recorded//./}"
+    sum="$(sha256sum <"$path" | cut -d' ' -f1)"
+    if [ "$sum" != "$recorded" ]; then
+      echo "error: $name has sha256 $sum, not the recorded $recorded; nothing was uploaded: start a new run;" \
+        "a release goes out as the next version." >&2
+      exit 1
+    fi
+  done
+fi
 for path in "${FILES[@]}"; do
   case "$path" in
     *.zip) python3 -I "$REPO/desktop/scripts/check-windows-zip.py" "$path" "$VERSION" ;;
     *)
       [ "$(head -c 2 "$path")" = MZ ] || {
         echo "error: $path is not a Windows program; nothing was uploaded." >&2
+        exit 1
+      }
+      # The check after publish reads the same, too late to stop a release.
+      built="${INSTALLER_BUILT:-$VERSION}"
+      python3 -I "$REPO/scripts/verify-desktop-release.py" "$built" --installer "$path" || {
+        echo "error: $path is not the installer $built built; nothing was uploaded." >&2
         exit 1
       } ;;
   esac
@@ -98,24 +120,19 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir "$WORK/parts"
 python3 -I - "$WORK/parts" "$VERSION" "${CDN_ASSET_BASE_URL%/}/${ARTIFACT_PREFIX}" "${INSTALLER_BUILT:-$VERSION}" \
-  "$FILES_SHA256" "${FILES[@]}" <<'PY'
+  "${FILES[@]}" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
 
-work, version, base, built, recorded, *paths = sys.argv[1:]
+work, version, base, built, *paths = sys.argv[1:]
 files = {pathlib.Path(path).name: pathlib.Path(path) for path in paths}
-recorded = {name: dotted.replace(".", "") for name, dotted in (item.split("=") for item in recorded.split())}
 
 
 def entry(name):
     data = files[name].read_bytes()
-    sha256 = hashlib.sha256(data).hexdigest()
-    # Before any upload: every file is the one that was recorded, or nothing goes up.
-    if recorded and sha256 != recorded[name]:
-        sys.exit(f"error: {name} has sha256 {sha256}, not the recorded {recorded[name]}; nothing was uploaded.")
-    return dict(version=version, url=f"{base}/{name}", sha256=sha256, size=len(data))
+    return dict(version=version, url=f"{base}/{name}", sha256=hashlib.sha256(data).hexdigest(), size=len(data))
 
 
 # publish-desktop-manifest.py's PARTS: the installer goes with x64, one x64 program for every PC.

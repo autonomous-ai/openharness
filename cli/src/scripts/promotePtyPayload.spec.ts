@@ -13,6 +13,8 @@ const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+/** A sum as check-pty-signatures.ps1 names it: a dot after each character. */
+const dotted = (sum: string) => sum.replace(/./g, '$&.')
 
 /** A fake bucket (bucket/<object>) and CDN (cdn/<object>), with this version's zips published to staging. */
 function world(version = '1.2.3', over: { stagingVersion?: string; corrupt?: boolean; production?: object } = {}) {
@@ -74,7 +76,7 @@ cp "$file" "$out"
 `)
   for (const name of ['gcloud', 'curl']) chmodSync(join(shim, name), 0o755)
   // Both zips found signed on Windows (check-pty-signatures.ps1), unless a case says otherwise.
-  const signedZips = Object.entries(pty).map(([key, entry]) => `${key}=${(entry as { sha256: string }).sha256}`).join(' ')
+  const signedZips = Object.entries(pty).map(([key, entry]) => `${key}=${dotted((entry as { sha256: string }).sha256)}`).join(' ')
   const run = (args: string[], env: Record<string, string> = {}) => spawnSync('bash', [script, ...args], {
     encoding: 'utf8', env: { ...process.env, PATH: `${shim}:${process.env.PATH}`, GCS_BUCKET: 'test-bucket', PTY_SIGNED_ZIPS: signedZips, ...env },
   })
@@ -159,12 +161,14 @@ describe.skipIf(process.platform === 'win32')('promote-pty-payload.sh', () => {
   // 2026-11-04 to 11-09: production named an unsigned host, and Smart App Control blocked Harness's own start.
   it('promotes only zips Windows found signed: none named, one missing, another digest, or a downgrade promote nothing', () => {
     const w = world('1.2.3')
-    const x64 = (w.pty['win32-x64'] as { sha256: string }).sha256
-    const arm64 = (w.pty['win32-arm64'] as { sha256: string }).sha256
-    for (const signed of ['', `win32-x64=${x64}`, `win32-x64=${x64} win32-arm64=${'b'.repeat(64)}`, `win32-x64=${x64}win32-arm64=${arm64}`]) {
+    const plain = { x64: (w.pty['win32-x64'] as { sha256: string }).sha256, arm64: (w.pty['win32-arm64'] as { sha256: string }).sha256 }
+    const x64 = dotted(plain.x64), arm64 = dotted(plain.arm64)
+    for (const signed of ['', `win32-x64=${x64}`, `win32-x64=${x64} win32-arm64=${dotted('b'.repeat(64))}`, `win32-x64=${x64}win32-arm64=${arm64}`,
+      // One form: a sum without its dots, whole or in part, or cut.
+      `win32-x64=${plain.x64} win32-arm64=${plain.arm64}`, `win32-x64=${x64} win32-arm64=${plain.arm64.slice(0, 32)}${arm64.slice(64)}`, `win32-x64=${x64} win32-arm64=${arm64.slice(0, -1)}`]) {
       const refused = w.run(['1.2.3'], { PTY_SIGNED_ZIPS: signed })
       expect(refused.status, signed).toBe(1)
-      expect(refused.stderr).toMatch(/the win32-(x64|arm64) zip of 1\.2\.3 \(sha256 [0-9a-f]{64}\) is not one Windows found signed \(PTY_SIGNED_ZIPS\): run cli\/scripts\/windows-ci\/check-pty-signatures\.ps1 -Version 1\.2\.3 on Windows first; nothing was promoted\./)
+      expect(refused.stderr).toMatch(/the win32-(x64|arm64) zip of 1\.2\.3 \(sha256 [0-9a-f]{64}\) is not one Windows found signed \(PTY_SIGNED_ZIPS\): rerun the job pty-signatures, or run cli\/scripts\/windows-ci\/check-pty-signatures\.ps1 -Version 1\.2\.3 on Windows; nothing was promoted\./)
     }
     // Not set at all, and with --allow-downgrade: the same refusal.
     const unset = spawnSync('bash', ['-c', `unset PTY_SIGNED_ZIPS; exec bash '${script}' 1.2.3`], {

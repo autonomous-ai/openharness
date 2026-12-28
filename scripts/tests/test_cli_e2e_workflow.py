@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import unittest
 
+from workflow_text import plain
+
 ROOT = Path(__file__).resolve().parents[2]
 ACTION = ROOT / ".github/actions/cli-e2e-setup/action.yml"
 CLI_E2E = ROOT / ".github/workflows/cli-e2e.yml"
@@ -17,7 +19,7 @@ def read(path):
 
 
 def jobs(text):
-    return dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", text))
+    return dict(re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", plain(text)))
 
 
 def steps(text):

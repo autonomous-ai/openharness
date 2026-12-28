@@ -47,11 +47,13 @@ device tauri-cli-windows, build-windows (x64, arm64) ──> sign-windows (x64 o
 - **Desktop zips are opened, signed and written again** with the entries `package-windows.ps1` writes, under the same
   artifact names (`overwrite: true`), so `check-windows-zip.py` sees the shape it always has. The manifest's sha256 is
   the hash of the signed bytes.
-- **The upload takes only the files the signing job recorded.** `sign-windows` gives each file's sha256 as its output
-  `signed`, a kept `Tim-install.exe`'s comes from `windows-installer`, and other bytes stop the upload before any file.
-  In a job output, here and in Harness Device's release, a dot follows each character of a sum: GitHub may drop an
-  output that contains a masked value. A sum that is missing stops the job that reads it, which says what to do: Harness
-  Device reruns the job that made it; Desktop starts a new run, a release as the next version.
+- **Each job that signs or publishes takes only the files the job before it recorded**, in the Desktop and Harness
+  Device releases. `build-windows` gives each file's sha256 as an output, one name per architecture, and `sign-windows`
+  compares before it opens or signs a file. Desktop's `sign-windows` then gives each signed file's as its output
+  `signed`, a kept `Tim-install.exe`'s comes from `windows-installer`, and other bytes stop the upload before any file,
+  and `publish` before the manifest. In a job output of the three releases a dot follows each character of a sum: GitHub
+  may drop an output. A sum that is missing or differs stops the job that reads it. Then Harness Device re-runs jobs in
+  the same run; Desktop starts a new run, a release as the next version.
 - **`Tim-install.exe` is signed once and kept.** Windows gives each file a reputation of its own, so a release publishes
   the last signed one again until its program or our publisher changes. `windows-installer` first checks its sha256,
   its signature and its timestamp, and a file that does not hold stops the release. A kept file is not signed again.
@@ -74,7 +76,7 @@ Valid, by AUTONOMOUS INC., and by Microsoft Corporation for `conpty.dll` and `Op
 
 | Where | What refuses | Before it |
 | --- | --- | --- |
-| Promotion (`release.yml`) | `pty-signatures`, a Windows job running `cli/scripts/windows-ci/check-pty-signatures.ps1` on the staging zips; `promote-pty-payload.sh` then promotes only the zips it names (`PTY_SIGNED_ZIPS`, `<key>=<sha256>`) | production names it |
+| Promotion (`release.yml`) | `pty-signatures`, a Windows job running `cli/scripts/windows-ci/check-pty-signatures.ps1` on the staging zips; `promote-pty-payload.sh` then promotes only the zips it names (`PTY_SIGNED_ZIPS`, `<key>=<sha256>`, a dot after each character of a sum) | production names it |
 | Install (`install.ps1`) | `Assert-HarnessPtySigned`, on the unpacked host and on a version folder already there | `current-pty` and `bin\` move |
 | Update (`ptyUpdate.ts`) | `preparePtyPayload` with `ptySignatures.ts` (PowerShell, hidden), a refusal the updater backs off from | any of its files runs (the canary) |
 
@@ -86,11 +88,12 @@ update it.
 and so must a test computer that installs a branch build (the VM end to end's fake CDN, docs/testing/windows-cli-e2e.md).
 The promotion check ignores it.
 
-A maintainer who promotes from a laptop runs the check on Windows first and passes its output:
+A maintainer who promotes from a laptop runs the check on Windows first and passes what it printed after
+`PTY_SIGNED_ZIPS=`, dots included:
 
 ```
 powershell -NoProfile -ExecutionPolicy Bypass -File cli\scripts\windows-ci\check-pty-signatures.ps1 -Version <version>
-PTY_SIGNED_ZIPS='<the line it printed>' bash cli/scripts/promote-pty-payload.sh <version>
+PTY_SIGNED_ZIPS='<what it printed>' bash cli/scripts/promote-pty-payload.sh <version>
 ```
 
 ## Setup
