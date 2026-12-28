@@ -218,7 +218,8 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
     const reader = req.user.sub
     if (!env.ACCOUNT_USAGE_READERS.has(reader)) return sendError(reply, 'This account may not read counts by account', 'NOT_A_READER', 403)
-    // The sign-in a computer keeps is its programs' and agents' too. usage:accounts makes one for each reading.
+    // The CLI's kept sign-in is its programs' and agents' too: no reading by the way. No barrier to one that tries, as a computer can
+    // sign a viewer in; the log names the account either way.
     if (req.user.harnessSessionKind !== 'viewer') return sendError(reply, 'Read with npm run usage:accounts, which signs you in', 'SIGN_IN_TO_READ', 403)
     if (!(await accountReadLimiter.allows(reader))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
     const parsed = accountReadSchema.safeParse(req.body)

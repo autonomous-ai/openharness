@@ -68,7 +68,7 @@ export async function readAccountList(reader: string, { reason, order, after }: 
     { $lookup: { from: 'product_usage_preferences', localField: '_id', foreignField: 'userId', as: 'choice' } },
     { $match: { choice: { $elemMatch: { enabled: true, accountUsageFrom: { $ne: null } } } } },
     { $set: { from: { $first: '$choice.accountUsageFrom' }, id: { $convert: { input: '$_id', to: 'objectId', onError: null, onNull: null } } } },
-    { $lookup: { from: 'users', localField: 'id', foreignField: '_id', pipeline: [{ $project: { _id: 1 } }], as: 'user' } },
+    { $lookup: { from: 'users', localField: 'id', foreignField: '_id', as: 'user' } },
     { $set: { dials: { $filter: { input: '$dials', cond: { $gte: ['$$this.firstDay', '$from'] } } } } },
     { $match: { 'user.0': { $exists: true }, 'dials.0': { $exists: true } } },
     { $limit: PAGE + 1 },

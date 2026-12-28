@@ -319,14 +319,15 @@ npm run -s usage:accounts -- --reason "Why do new dials stop after a week?" --st
 npm run -s usage:accounts -- --reason "Looking into a fault they reported" --account <account id>
 ```
 
-The browser opens for the reader's own sign-in, which stays in memory and is ended after the reading, also on Ctrl-C. The route
-refuses the sign-in a computer keeps, so a program or agent on a reader's computer doesn't read with it by the way. The backend saves who, when,
-what and why in `account_usage_reads` before it reads a row; if it can't, it answers nothing. It answers account IDs, never an
-email or a name, and nothing of an account with sharing off. The reading changes no row. In the list, `daysUsed` and what follows it
-are of the last 28 whole UTC days; `agentsByApp` counts an agent once a day; the voice language is the one set on the dial. An
-account whose dial was not connected since its counts began has no line, and one connected again between two pages may be passed over
-or come twice. A copy a reader keeps is outside the switch and the
-expiry: delete it once the question is answered.
+The browser opens for the reader's own sign-in, which stays in memory and is ended after the reading, also on Ctrl-C.
+The route refuses the sign-in the CLI keeps, so nothing on a reader's computer reads with it by accident. It is no
+barrier to a program that tries: whatever runs as a reader can sign in as them, and is logged as them. The backend saves
+who, when, what and why in `account_usage_reads` before it reads a row; if it can't, it answers nothing. It answers
+account IDs, never an email or a name, and nothing of an account with sharing off. The reading changes no row. In the
+list, `daysUsed` and what follows it are of the last 28 whole UTC days; `agentsByApp` counts an agent once a day; the
+voice language is the one set on the dial. An account whose dial was not connected since its counts began has no line,
+and one connected again between two pages may be passed over or come twice. A copy a reader keeps is outside the switch
+and the expiry: delete it once the question is answered.
 
 `HARNESS_BACKEND_URL` names another backend, over https or on this computer. Anyone with access to the database itself can read
 these rows without this log.

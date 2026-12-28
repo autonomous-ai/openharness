@@ -1,4 +1,9 @@
+import { spawn } from 'node:child_process'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { accountUsageCommand } from './accountUsageCommand.js'
 
@@ -127,3 +132,25 @@ it('shows a backend\'s words without what a terminal would obey, and an answer t
   expect(await run(['--reason', WHY])).toBe(1)
   expect(said.at(-1)).toContain('502')
 })
+
+// npm passes a terminal's Ctrl-C on, so the command gets it twice.
+it.skipIf(process.platform === 'win32')('Ctrl-C twice still signs out, as the command itself runs', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'usage-accounts-'))
+  // A browser that opens nothing: this test is the browser.
+  for (const name of ['open', 'xdg-open']) await writeFile(join(folder, name), '#!/bin/sh\n', { mode: 0o755 })
+  const command = spawn(process.execPath, ['--import', 'tsx', 'src/accountUsageCommand.ts', '--reason', WHY], { cwd: fileURLToPath(new URL('../..', import.meta.url)),
+    env: { ...process.env, PATH: folder, HARNESS_BACKEND_URL: url }, stdio: ['ignore', 'pipe', 'pipe'] })
+  const ended = new Promise<number | null>(done => command.on('exit', done))
+  answers['/api/product-usage/accounts'] = () => { command.kill('SIGINT'); return ok({ accounts: [], next: null }) }
+  // The second comes while the sign-in is being ended.
+  answers['/api/auth/revoke'] = () => { command.kill('SIGINT'); return ok({ revoked: true }) }
+  let told = ''
+  command.stderr.on('data', (chunk: Buffer) => {
+    const before = told.includes('state=two')
+    told += chunk.toString()
+    if (!before && told.includes('state=two')) void fetch(/http:\S+/.exec(told)![0]).then(page => page.text())
+  })
+  expect(await ended).toBe(1)
+  expect(calls.at(-1)!.path).toBe('/api/auth/revoke')
+  await rm(folder, { recursive: true })
+}, 30_000)

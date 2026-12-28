@@ -50,7 +50,7 @@ export async function accountUsageCommand(args: string[], { backend, open, print
     const late = AbortSignal.timeout(REQUEST_MS)
     const answer = await fetch(new URL(path, backend), { method: 'POST', body: JSON.stringify(body), redirect: 'error', signal: whole ? late : AbortSignal.any([late, stop]),
       headers: { 'content-type': 'application/json', ...token ? { authorization: `Bearer ${token}` } : {} } })
-    const said = await answer.json().catch(() => null) as { success?: boolean; data?: T; error?: { message?: string } } | null
+    const said = await answer.json().catch(() => { stop.throwIfAborted(); return null }) as { success?: boolean; data?: T; error?: { message?: string } } | null
     if (!answer.ok || !said?.success) throw new Refused(said?.error?.message ?? `The backend answered ${answer.status} and nothing to read`)
     return said.data as T
   }
