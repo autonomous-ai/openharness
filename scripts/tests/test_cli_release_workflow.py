@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_desktop_release_workflow import OWN_NAMES, dotted, expression, header, jobs, leg_outputs, run_step, steps
+from test_desktop_release_workflow import OWN_NAMES, READ_ONLY, dotted, expression, header, jobs, leg_outputs, run_step, steps
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -36,8 +36,8 @@ class CliReleaseWorkflowTests(unittest.TestCase):
 
     def always(self, step):
         """step runs whenever its job gets to it, and its failure ends the job."""
-        for text in ("        if: ", "        continue-on-error: "):
-            self.assertNotIn(text, step)
+        # A step's first key stands at its start, the others under it.
+        self.assertNotRegex(step, r"(?m)^(?:        )?(?:if|continue-on-error): ")
 
     def run_on(self, step, files, under=".pty", **env):
         with tempfile.TemporaryDirectory() as folder:
@@ -47,6 +47,20 @@ class CliReleaseWorkflowTests(unittest.TestCase):
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text(data)
             return run_step(step, folder, **env)
+
+    def test_a_failed_job_never_counts_as_done(self):
+        for name in ("process-images", "publish", "pty-build", "pty-sign", "windows-staging"):
+            with self.subTest(job=name):
+                self.assertNotIn("    continue-on-error: ", self.release[name].split("\n    steps:\n")[0])
+
+    def test_the_jobs_that_only_build_or_read_may_only_read(self):
+        for name in ("version", "process-images"):
+            with self.subTest(job=name):
+                self.assertRegex(self.release[name], READ_ONLY)
+
+    def test_windows_checks_the_script_out_as_bash_reads_it(self):
+        lines = (ROOT / ".gitattributes").read_text().splitlines()
+        self.assertIn("scripts/check-recorded.sh text eol=lf", lines)
 
     def test_the_cli_takes_only_the_macos_helper_its_job_recorded(self):
         job = self.release["process-images"]
@@ -64,6 +78,7 @@ class CliReleaseWorkflowTests(unittest.TestCase):
         compare = self.step(job, "name: Check the file is the one process-images recorded\n")
         self.assertEqual(compare, self.step(job, "uses: actions/download-artifact@") + 1)
         self.assertLess(compare, self.step(job, "run: npm ci\n"))
+        self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
         step = steps(job)[compare]
         self.assertIn("RECORDED: ${{ needs.process-images.outputs.recorded }}\n", step)
         self.compares(step, files, "process-images", "uploaded", under=".process-images")
