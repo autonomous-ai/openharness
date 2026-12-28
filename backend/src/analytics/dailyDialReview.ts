@@ -217,7 +217,9 @@ export function dailyDialReview(rows: Row[], breakdowns: Row[], now: Date) {
         rows: DIAL_OTHER_APPS.flatMap(a => line(a, computerDays(`dial_other_app_${a}_installation_days`), sum(`dial_other_app_${a}_agents`))) },
       { name: 'Voice to an agent', rows: [
         ...DIAL_VOICE_OUTCOMES.flatMap(o => line(o, voiced, sum(`dial_voice_${o}`))),
-        ...DIAL_VOICE_FAILURES.flatMap(f => line(`failed: ${f}`, voiced, sum(`dial_voice_failed_${f}`))),
+        // The older check's two are no trend with too_short, silent and speech_no_words (#6372).
+        ...DIAL_VOICE_FAILURES.flatMap(f => line(`failed: ${f}${f === 'no_speech' || f === 'no_words' ? ' (older check)' : ''}`,
+          voiced, sum(`dial_voice_failed_${f}`))),
         ...DIAL_USAGE_HOSTS.flatMap(h => DIAL_VOICE_OUTCOMES.flatMap(o =>
           line(`${h}: ${o}`, computerDays(`dial_voice_host_${h}_installation_days`), sum(`dial_voice_host_${h}_${o}`)))),
       ] },
