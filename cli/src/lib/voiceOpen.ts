@@ -21,14 +21,19 @@ const FILE_MAX_BYTES = 1_024
  *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
  *  bounds a stuck dial. No other wait of a message is longer, so a time further off than this is not one of ours. */
 export const VOICE_MAX_MS = (10 * 60 + 15) * 1_000
+/** A clock set back this little while a message is open leaves it open. */
+export const CLOCK_SLACK_MS = 10_000
 /** How long one update waits in all: a message of the full length and the draft made of it fit, and message after message
  *  cannot keep it out for good. */
 export const UPDATE_WAIT_MAX_MS = 30 * 60_000
+/** A wait not asked about for this long, or for three of the updater's checks if that is longer, is over: no build was
+ *  ready meanwhile (no network, a withdrawn build). */
+const WAIT_LAPSE_MS = 5 * 60_000
 
 /** The writer. A change is noted at once and written behind the caller's back: a slow or a full disk never holds a voice. */
 export class VoiceOpenFile {
-  /** Until when each dial's message may be open, by the wall clock. */
-  private readonly dials = new Map<object, number>()
+  /** Until when each may be open, by the wall clock: a dial's message, and the words held for busy agents. */
+  private readonly open = new Map<object, number>()
   private changed = false
   private writing: Promise<void> | undefined
 
@@ -37,10 +42,10 @@ export class VoiceOpenFile {
     this.save()
   }
 
-  /** [dial]'s message may still be open for [forMs]; 0: it has none. */
-  set(dial: object, forMs: number): void {
-    if (forMs > 0) this.dials.set(dial, this.deps.clock() + Math.ceil(forMs))
-    else this.dials.delete(dial)
+  /** What [who] (a dial's session, or its host for held words) has open may be so for [forMs] more; 0: nothing is. */
+  set(who: object, forMs: number): void {
+    if (forMs > 0) this.open.set(who, this.deps.clock() + Math.ceil(forMs))
+    else this.open.delete(who)
     this.save()
   }
 
@@ -51,7 +56,7 @@ export class VoiceOpenFile {
 
   private save(): void {
     this.changed = true
-    this.writing ??= this.write().finally(() => { this.writing = undefined })
+    this.writing ??= this.write()
   }
 
   /** One write at a time, each of what is true as it starts. */
@@ -61,7 +66,7 @@ export class VoiceOpenFile {
     while (this.changed) {
       this.changed = false
       const { file, pid, log } = this.deps
-      const until = Math.max(0, ...this.dials.values())
+      const until = Math.max(0, ...this.open.values())
       try {
         if (until > 0) await atomicWriteFileAsync(file, `${JSON.stringify({ pid, until })}\n`, 'cache')
         else await rm(file, { force: true })
@@ -70,6 +75,8 @@ export class VoiceOpenFile {
           : `cable: an update may wait for a voice message that ended · ${errorKind(error)}`)
       }
     }
+    // In the same turn as the look above: a change told from here on starts a write of its own.
+    this.writing = undefined
   }
 }
 
@@ -85,7 +92,7 @@ export function voiceMessageOpen(file: string, deps: { clock?(): number; alive?(
   const pid = said?.pid, until = said?.until
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || typeof until !== 'number') return false
   const left = until - (deps.clock ?? Date.now)()
-  return left > 0 && left <= VOICE_MAX_MS && (deps.alive ?? isAlive)(pid)
+  return left > 0 && left <= VOICE_MAX_MS + CLOCK_SLACK_MS && (deps.alive ?? isAlive)(pid)
 }
 
 /** The updater's wait: asked at each of its checks, once a build or a terminal host is ready to go in. */
@@ -95,22 +102,24 @@ export class VoiceWait {
   /** What was said to wait in it. */
   private readonly told = new Set<string>()
   private overdue = false
+  private askedAt = 0
 
-  constructor(private readonly deps: { open(): boolean; clock(): number; log(line: string): void }) {}
+  /** [everyMs]: how often the updater checks. */
+  constructor(private readonly deps: { open(): boolean; clock(): number; log(line: string): void; everyMs: number }) {}
 
   /** Whether [what] (a version) waits now. */
   holds(what: string): boolean {
-    const { open, clock, log } = this.deps
+    const { open, clock, log, everyMs } = this.deps
     if (!open()) {
       if (this.told.size > 0 && !this.overdue) log('[update] the voice message ended — going on')
-      this.since = undefined
-      this.told.clear()
-      this.overdue = false
+      this.over()
       return false
     }
     const now = clock()
     // A clock set back starts the wait again rather than keeping the update out for as long as it was set back.
-    if (this.since === undefined || now < this.since) this.since = now
+    if (now < this.askedAt || now - this.askedAt > Math.max(WAIT_LAPSE_MS, 3 * everyMs)) this.over()
+    this.askedAt = now
+    this.since ??= now
     if (now - this.since >= UPDATE_WAIT_MAX_MS) {
       if (!this.overdue) log(`[update] a voice message is still open after ${UPDATE_WAIT_MAX_MS / 60_000} min — going on`)
       this.overdue = true
@@ -119,5 +128,10 @@ export class VoiceWait {
     if (!this.told.has(what)) log(`[update] ${what} is ready — waiting for a voice message to end`)
     this.told.add(what)
     return true
+  }
+  private over(): void {
+    this.since = undefined
+    this.told.clear()
+    this.overdue = false
   }
 }

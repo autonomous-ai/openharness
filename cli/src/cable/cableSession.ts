@@ -249,6 +249,10 @@ const LAST_WRITE_MS = 100
 
 /** How long an update waits for a draft to be sent or discarded, from its last recording: time to read it. */
 const DRAFT_WAIT_MS = 10 * 60_000
+/** The longest a recording's answer takes: its transcript (VOICE_RETRY_BY_MS), the window's choice of an agent
+ *  (windowRoute.ts, 62 s) and the pane's answer (paneDelivery.ts PANE_WAIT_MS), and a little. The dial gives up after
+ *  VOICE_WAIT_MS, but the words still go. */
+const VOICE_ANSWER_MAX_MS = 4 * 60_000
 
 /** The longest voice turn (VOICE_MAX_MS) in audio: 16 kHz mono 16-bit ≈ 32 KB/s. */
 const VOICE_MAX_BYTES = VOICE_MAX_MS * 32
@@ -651,8 +655,8 @@ export interface CableHost {
    *  apart from its recording's `other`. */
   voiceEnded?(end: VoiceEnd): void
   /** This dial's voice message may be open for [forMs] more, 0 once it is not: from its begin until its words reached
-   *  their agent, or it ended without them, and while a draft of it waits. An update waits for it (lib/voiceOpen.ts).
-   *  `dial` is the session that says so, which is how a host tells two dials apart. */
+   *  their agent, or it ended without them, and while a draft or a spoken answer waits to be sent. An update waits for it
+   *  (lib/voiceOpen.ts). `dial` is the session that says so, which is how a host tells two dials apart. */
   voiceOpen?(dial: object, forMs: number): void
   /** The person's words from the dial reached that agent, by a send that answered ok or by the window's route: they are
    *  the person's prompt to it, which closes its other notice card. Never for a question's answer, a form, a search or a
@@ -1392,16 +1396,16 @@ export class CableSession {
     this.voiceTurn = turn
     this.sayVoiceOpen()
   }
-  /** The recordings whose voice.end is being answered, and until when the dial waits for the last of them. */
+  /** The recordings whose voice.end is being answered, and until when the last of them may take. */
   private voiceAnswers = 0
   private voiceAnswerBy = 0
   /** Until when the voice was last told to be open, 0 for not, by performance.now(). */
   private voiceOpenUntil = 0
   /** Tells the host when that changed (CableHost.voiceOpen). */
   private sayVoiceOpen(): void {
-    const draftAt = this.voiceDraft.waitingSince()
-    const until = Math.max(this.voice ? this.voiceOpenedAt + VOICE_MAX_MS : 0, this.voiceAnswers > 0 ? this.voiceAnswerBy : 0,
-      draftAt === undefined ? 0 : draftAt + DRAFT_WAIT_MS)
+    const draftAt = Math.max(this.voiceDraft.waitingSince() ?? 0, this.questionInbox.waitingSince() ?? 0)
+    const until = this.stopped ? 0 : Math.max(this.voice ? this.voiceOpenedAt + VOICE_MAX_MS : 0,
+      this.voiceAnswers > 0 ? this.voiceAnswerBy : 0, draftAt > 0 ? draftAt + DRAFT_WAIT_MS : 0)
     if (until === this.voiceOpenUntil) return
     this.voiceOpenUntil = until
     try { this.host.voiceOpen?.(this, Math.max(0, until - performance.now())) }
@@ -1422,7 +1426,7 @@ export class CableSession {
   })
   private readonly voiceDraft = new VoiceDraft(() => this.sayVoiceOpen())
   private voiceDraftCreation?: { uploadId: string; id: string }
-  private readonly questionInbox = new QuestionInbox()
+  private readonly questionInbox = new QuestionInbox(() => this.sayVoiceOpen())
   private voiceGeneration = 0
   /** The current recording's uploads, from `voice.begin` until its `voice.end` is answered. Kept apart from `voice`,
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
@@ -1481,6 +1485,7 @@ export class CableSession {
     if (this.writing) await this.lastWrites()
     await this.link?.close('daemon stopping')
     this.link = null
+    this.sayVoiceOpen()
   }
 
   /** Nothing is being written any more, or LAST_WRITE_MS passed: the serial link drops what is not written yet as it closes
@@ -3485,7 +3490,7 @@ export class CableSession {
       this.voiceEnded(other ? { outcome: 'other' } : decided)
     }
     this.voiceAnswers++
-    this.voiceAnswerBy = performance.now() + VOICE_WAIT_MS
+    this.voiceAnswerBy = performance.now() + VOICE_ANSWER_MAX_MS
     try {
       await this.answerVoice(segments, review, end)
     } catch (error) {

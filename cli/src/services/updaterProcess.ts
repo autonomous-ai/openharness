@@ -112,9 +112,22 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
   })
   // Either restart would cut a message being spoken to a dial: a build and a host wait for it, in one wait (#6367).
   const voice = new VoiceWait({ open: deps.voiceOpen ?? (() => voiceMessageOpen(join(env.ADAPTER_DATA_DIR, VOICE_OPEN_FILE))),
-    clock: Date.now, log: deps.log })
-  const holdStage = (what: string): boolean => voice.holds(what)
-  const pty = startPty(deps, harnessd, installed, limits, withLock, handOver, holdStage)
+    clock: Date.now, log: deps.log, everyMs: env.ADAPTER_UPDATE_CHECK_MS })
+  // Whether a build waits that no host gave way to yet.
+  let buildWaited = false
+  const holdBuild = (version: string): boolean => {
+    buildWaited = voice.holds(version)
+    return buildWaited
+  }
+  // The message over, a host leaves its next turn to the build that waited, which takes it into its own handover: one
+  // restart for both. One turn and no more, so a build that is gone keeps no host out.
+  const holdHost = (host: string): boolean => {
+    if (voice.holds(host)) return true
+    const yields = buildWaited
+    buildWaited = false
+    return yields
+  }
+  const pty = startPty(deps, harnessd, installed, limits, withLock, handOver, holdHost)
   // Windows: what installs leave in bin\ and runtime\pty\ is swept at every start, under the lock; the poller does
   // that itself before its first check, and without one (a master from before, an unusable manifest URL) it is done
   // here. A bin file missing whose aside file holds its bytes is put back first, and while one is not, nothing goes.
@@ -150,7 +163,7 @@ export function runUpdaterService(_options?: unknown, deps: UpdaterServiceDeps =
         } else if (taken !== null) await handOver({ ptyVersion: taken.version })
       }
     }),
-    holdStage,
+    holdStage: holdBuild,
     // A paired host (one of a protocol above this build's) goes in only for the build that needs it: the poller is told
     // which protocol that is, and the CLI's protocol rule hears what is ready to go in first.
     ...(pty ? {

@@ -11,7 +11,7 @@ type Span = { start: number; end: number }
 type Receipt = { ok: true } | { ok: false; error: string }
 type Entry = {
   id: string; revision: number; agentId: string; name: string; context: string; text: string; index: number
-  /** When its last words were recorded, by performance.now(). */
+  /** When its last words were recorded, or its send began, by performance.now(). */
   at: number
   carryId?: string; undo?: { text: string; index: number }; error?: string
   sent?: boolean; settled?: boolean; receipt?: Promise<DraftState>; submit: (text: string) => Promise<Receipt>
@@ -42,11 +42,12 @@ function valid(text: string): boolean {
 export class VoiceDraft {
   private entry?: Entry
 
-  /** [changed]: a draft came, took more words, was sent or went. */
+  /** [changed]: a draft came, took more words, is being sent, was sent or went. */
   constructor(private readonly changed: () => void = () => {}) {}
 
-  /** When the words that wait to be sent were recorded; undefined with none. */
-  waitingSince(): number | undefined { return this.entry && !this.entry.sent ? this.entry.at : undefined }
+  /** Since when its words wait to be sent, or are being sent; undefined with none, or once that send is over: a failed one
+   *  is never sent again. */
+  waitingSince(): number | undefined { return this.entry && !this.entry.settled ? this.entry.at : undefined }
   clear(): void { this.entry = undefined; this.changed() }
   cancelCreation(id: string): void {
     const e = this.entry
@@ -108,15 +109,17 @@ export class VoiceDraft {
           const result = await e.submit(e.text)
           if (!result.ok) { e.error = result.error; return this.state(e) }
           e.sent = true
-          this.changed()
           return { ok: true, active: false, id, revision, sent: true, carryId: e.carryId }
         } catch {
           e.error = 'Could not confirm sending. Check the terminal before retrying.'
           return this.state(e)
         } finally {
           e.settled = true
+          this.changed()
         }
       })
+      e.at = performance.now()
+      this.changed()
       return e.receipt
     } else return this.fail('Choose an available draft action.')
     e.error = undefined
