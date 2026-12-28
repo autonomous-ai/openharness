@@ -438,10 +438,17 @@ class _PasswordField extends StatelessWidget {
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
-                hintText: 'Phone password',
-                hintStyle: tty.style(
-                  size: TtySize.title,
-                  color: tty.placeholder,
+                // Smaller rather than cut, at the largest text on a 320 wide phone.
+                hint: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'Phone password',
+                    style: tty.style(
+                      size: TtySize.title,
+                      color: tty.placeholder,
+                    ),
+                  ),
                 ),
               ),
             ),
