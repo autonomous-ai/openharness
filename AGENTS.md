@@ -5,6 +5,10 @@ under their own logins. What we build and what we don't: [docs/product.md](docs/
 
 Each component has its own AGENTS.md (`cli/`, `desktop/`, `backend/`, `mobile/`, `device-app/`): read it before changing that component.
 
+For any Chief work, first read the [Chief product agreement](devices/harness-pro/docs/chief-roadmap.md).
+Match the work to a use case and its acceptance test. Check the evidence before reporting what works.
+Record changes to the agreement and the owner's reason in that file.
+
 A PM, leader or builder in a Harness team tab reads [docs/joining.md](docs/joining.md) first.
 
 No longer maintained: the web app (`desktop/web`, `desktop/lib/web`), the TUI (`tui/`), the grid model feature
