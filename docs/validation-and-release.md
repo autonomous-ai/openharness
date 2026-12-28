@@ -96,7 +96,7 @@ beside the CLI's own suite); the CLI reads `pty/`, `tui/` and `store/`, Desktop 
 
 | Changed directory | PR check | Typical time |
 | --- | --- | --- |
-| `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, four shards) | 3–5 min |
+| `cli/`, `tests/`, `plugins/harness-device-vscode/` (the CLI's build carries it and its Vitest runs its tests), `plugins/harness-device-orca/` (the CLI's build carries it), `plugins/harness-device/`, `plugins/harness/` and `.claude-plugin/marketplace.json` (the CLI's build carries them as Claude Code's marketplace) | `cli-typecheck` and `cli-tests` (default Vitest suite, five shards) | about 8 min |
 | `desktop/` | `desktop-tests` (VM suite, six Linux shards; the first also runs `flutter analyze` and, after its tests, checks the changed Dart files are formatted by the pinned Flutter's `dart format`, every Dart file when the Flutter pin, a `pubspec.yaml` or an `analysis_options.yaml` changes (`scripts/check-dart-format.py`)); a change to a desktop file the phone's tests read (`PR_READS` in `scripts/ci-plan.py`) also runs `mobile-checks` | 5–7 min |
 | `tui/`, `term/` (the TUI builds on it) | `tui-test` (`cargo test`) | a few minutes |
 | `pty/`, `term/`, `tui/vendor/`, `cli/` (the ptyhost contract imports the CLI's code) | `pty-checks` (`cargo test` for `term` and `pty`, then the ptyhost terminal contract against the built host) | a few minutes |
@@ -352,20 +352,21 @@ authoritative. Each shard uploads its per-file JSON results (`backend-integratio
 refreshing the hints. Reproduce one shard locally with `npx vitest run --config
 vitest.integration.ci.config.ts --shard=N/4` in `backend/`.
 
-CLI's default Vitest suite runs as four file shards on separate runners, retaining
+CLI's default Vitest suite runs as five file shards on separate runners, retaining
 its worker cap and isolation. Shard reports and inventories are retained as
 artifacts for seven days.
 
 CI's `vitest.ci.config.ts` uses the slow-file timing hints in `cli/ci-test-durations.json`
-to distribute estimated work across the same four runners. The complete discovered
+to distribute estimated work across the same five runners. The complete discovered
 file list remains authoritative: new files receive a default cost, and obsolete
 timing entries cannot select removed files. Hints are recorded from a passing CI
 run and can be refreshed from its per-file JSON durations if later runs become
 uneven; stale estimates affect scheduling, never coverage. Vitest keeps its normal
 ordering within each shard; the normal local configuration, including file
-shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/4` to reproduce
-the CI assignment locally. The aggregate still requires every discovered file
-exactly once, independent of these estimates.
+shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/5` to reproduce
+the CI assignment locally. The split gives every discovered file to exactly one shard
+(`cli/src/ciTestSequencer.spec.ts`). No CI job compares the shards' reports; each
+`cli-shard-N` artifact holds the complete file list beside what that shard ran.
 
 The CLI's end-to-end suite (`cli/e2e`) runs in its own workflow, **CLI end to end**
 (`.github/workflows/cli-e2e.yml`): nightly and on demand from a branch
