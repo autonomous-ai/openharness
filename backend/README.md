@@ -241,7 +241,7 @@ The product usage collections have distinct purposes:
 
 | Collection | Fields retained | Lifetime |
 | --- | --- | --- |
-| `product_usage_preferences` | Account ID, enabled flag, revision, the first UTC day whose counts may be kept by account | Saved account preference; no usage history; deleted with the account |
+| `product_usage_preferences` | Account ID, enabled flag, revision, the first UTC day whose counts may be kept by account | Saved account preference; no usage history; an "on" is deleted with the account, an "off" stays |
 | `product_usage_totals` | UTC day, allowlisted metric, sum (plus DB primary key) | 396 days, approximately 13 months |
 | `product_usage_receipts` | Random report UUID, expiration date and its life in days (required on every write where an earlier release installed the collection rule) | Scheduled expiry at a random moment 4 to 5 days from the report day; receipts stored before the spread are removed by the worker during their last day |
 | `product_usage_activity` | HMAC subject (`PRODUCT_USAGE_SUBJECT_KEY`), UTC day, surfaces, worked flag, sign-up day, staff flag, expiry | 10 days (TTL); deleted on opt-out and `/api/analytics/delete`; written only while sharing is on and the key is set |
