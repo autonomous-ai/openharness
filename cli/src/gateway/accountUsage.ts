@@ -17,8 +17,6 @@ const SEND_EVERY_MS = 6 * 3_600_000
 /** The backend is switched on for everybody at once: the first question for the start day waits up to this long, at random. */
 const ASK_WITHIN_MS = 10 * 60_000
 const RETRY_WITHIN_MS = 30 * 60_000
-/** Tim updates by itself: how long until one with the old words is looked at again. */
-const LOOK_AGAIN_MS = 10 * 60_000
 /** The devices write every few seconds while they count: a file this old has no writer. */
 const UNWRITTEN_MS = 86_400_000
 /** Under the route's 32 KB. */
@@ -30,8 +28,6 @@ export interface AccountUsageDeps {
   machineId: string
   system: AccountUsageDay['system']
   request(method: string, path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown>; retryAfterMs?: number }>
-  /** Whether what a person reads on this computer already says that these days are kept with the account (gateway/timWords.ts). */
-  saysTheWords(): Promise<boolean>
   /** A send failed: one count in the totals. */
   failed(): void
   /** The backend has another choice than the one read last. */
@@ -58,7 +54,7 @@ export function createAccountUsage(deps: AccountUsageDeps) {
   let revision: number | null = null, going: Going | null = null
   // When the start day is asked for, and before when nothing is sent after a failure.
   let askAt = 0, retryAt = 0
-  let busy = false, stopped = false, leftover = false
+  let running: Promise<void> | null = null, stopped = false, leftover = false
   // Several days were refused together: they go one at a time, so the wrong one takes no other with it.
   let single = false
 
@@ -83,7 +79,7 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     try {
       await atomicWriteFileAsync(choiceFile, `${JSON.stringify({ version: 1, ...next })}\n`, 'cache')
       // The choice changed while it was being written: it is back on disk after its deletion.
-      if (!stopped && revision !== next.sending.revision) return clear()
+      if (revision !== next.sending.revision) return clear()
       going = next
     } catch (error) {
       deps.log(`account usage · not saved · ${errorKind(error)}`)
@@ -120,9 +116,6 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     const asked = revision!, from = going
     const waiting = from ? due(from) : { days: [], hashes: {}, more: false }
     if (!waiting) return
-    // Before the first question alone: it is what starts the account's days, and a Tim never goes back to older words.
-    if (!from && !await deps.saysTheWords().catch(() => false)) { askAt = now() + LOOK_AGAIN_MS; return }
-    if (stopped || revision !== asked) return
     const sending = { revision: asked, at: waiting.more ? now() : now() + SEND_EVERY_MS, sent: waiting.hashes }
     // A start day still to come is asked for again: a wrong one would hold everything back.
     if (from && !waiting.days.length && from.startDay <= dayOf(now())) return save({ ...from, sending })
@@ -132,7 +125,7 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     } catch { answer = { status: 0, body: {} } }
     // Sharing went off, or this gateway stopped, while it was on its way.
     if (stopped || revision !== asked) return
-    const result = answer.body?.data as { accepted?: unknown; from?: unknown; taken?: unknown; reason?: unknown } | undefined
+    const result = answer.body?.data as { accepted?: unknown; from?: unknown; taken?: unknown; reason?: unknown; enabled?: unknown } | undefined
     if (answer.status === 200 && result?.accepted === true && isDay(result.from)) {
       const startDay = result.from
       if (!waiting.more) single = false
@@ -147,8 +140,11 @@ export function createAccountUsage(deps: AccountUsageDeps) {
       return
     }
     if (answer.status === 200 && result?.accepted === false) {
-      off()
-      if (result.reason === 'CHOICE_CHANGED') deps.choiceStale()
+      const changed = result.reason === 'CHOICE_CHANGED'
+      // Still on, saved again since: what waits stays for the start day the next question brings. A question refused itself is
+      // asked again like the first, so a backend that always refuses is not asked in a loop.
+      if (changed && result.enabled === true && from) { revision = null; going = null } else off()
+      if (changed) deps.choiceStale()
       return
     }
     failed(answer)
@@ -167,16 +163,20 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     try { remove(file) } catch (error) { deps.log(`account usage · not removed · ${errorKind(error)}`) }
   }
 
-  async function tick(): Promise<void> {
-    if (stopped || busy) return
+  /** One send at a time: a tick during one ends with it. */
+  function tick(): Promise<void> {
+    return running ??= next().finally(() => { running = null })
+  }
+
+  async function next(): Promise<void> {
+    if (stopped) return
     if (leftover) clear()
     const at = now()
     if (revision === null || at < retryAt && retryAt - at <= SEND_EVERY_MS) return
-    const next = going ? going.sending.at : askAt
+    const due = going ? going.sending.at : askAt
     // Further off than a send ever is: the clock was wrong when it was set.
-    if (at < next && next - at <= SEND_EVERY_MS) return
-    busy = true
-    try { await send() } catch (error) { deps.log(`account usage · failed · ${errorKind(error)}`) } finally { busy = false }
+    if (at < due && due - at <= SEND_EVERY_MS) return
+    try { await send() } catch (error) { deps.log(`account usage · failed · ${errorKind(error)}`) }
   }
 
   return {

@@ -23,7 +23,6 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { createAccountUsage } from './accountUsage.js'
-import { timSaysTheWords } from './timWords.js'
 import { createProductUsage } from './productUsage.js'
 import { DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { env } from '../config/env.js'
@@ -334,7 +333,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
   const byAccount = createAccountUsage({
     dataDir: env.ADAPTER_DATA_DIR, machineId: host.machineId, system,
     request: (method, path, body) => accountHttp.backend(method, path, body, 5_000),
-    saysTheWords: () => timSaysTheWords(), failed: () => usage?.accountSendFailed(), choiceStale: () => { void usage?.choiceChanged() },
+    failed: () => usage?.accountSendFailed(), choiceStale: () => { void usage?.choiceChanged() },
     log: (line) => console.log(`[gateway] ${line}`),
   })
   const tidyTimer = setInterval(() => { void byAccount.tidy() }, 3_600_000)

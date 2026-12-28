@@ -25,7 +25,7 @@ const waiting = (days: AccountUsageDay[], machineId = 'mine', startDay = '2026-1
   accounts: { [machineId]: { startDay, secret: SECRET, days: Object.fromEntries(days.map(day => [day.day, day])) } } }))
 const start = (over: Partial<AccountUsageDeps> = {}) => createAccountUsage({ dataDir: dir, machineId: 'mine', system: 'macos', now: () => now, random: () => random,
   request: async (_method, _path, body) => { bodies.push(structuredClone(body) as typeof bodies[number]); return answer(body as { days: AccountUsageDay[] }) },
-  saysTheWords: async () => true, failed: () => { failed++ }, choiceStale: () => { reread++ }, log: line => log.push(line), ...over })
+  failed: () => { failed++ }, choiceStale: () => { reread++ }, log: line => log.push(line), ...over })
 /** The start day is known, and the next send is due. */
 const going = async (days: AccountUsageDay[], startDay = '2026-12-01') => {
   answer = accepted(startDay)
@@ -60,48 +60,10 @@ it('asks for the start day within ten minutes at random, with no days, and lets 
   expect(bodies).toHaveLength(1)
 })
 
-it('beside an old Tim it asks for no start day, looks again every ten minutes, and asks once Tim has the new words', async () => {
-  let tim: () => Promise<boolean> = async () => false, looks = 0
-  sender.stop(); sender = start({ saysTheWords: () => { looks++; return tim() } })
-  sender.choice(ON); now += 10 * 60_000; await sender.tick(); await sender.tick()
-  expect(looks).toBe(1)
-  // One that cannot be looked at is an old one.
-  tim = async () => { throw new Error('unreadable') }
-  now += 10 * 60_000; await sender.tick()
-  expect(looks).toBe(2)
-  expect(bodies).toEqual([])
-  expect(existsSync(choiceFile())).toBe(false)
-  expect([failed, log]).toEqual([0, []])
-  tim = async () => true
-  now += 10 * 60_000; await sender.tick()
-  expect(bodies).toEqual([{ schemaVersion: 1, revision: 3, machineId: 'mine', days: [] }])
-  expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' })
-  // Known, it is not looked at again.
-  now += DAY; await sender.tick()
-  expect(looks).toBe(3)
-})
-
-it('an account that signs in here beside an old Tim sends nothing and asks nothing', async () => {
-  writeFileSync(choiceFile(), JSON.stringify({ version: 1, machineId: 'theirs', startDay: '2026-12-01' })); waiting([aDay('2026-12-19')])
-  sender.stop(); sender = start({ saysTheWords: async () => false })
-  sender.choice(ON); now += DAY; await sender.tick()
-  expect(bodies).toEqual([])
-})
-
-it('sharing turned off while it looks at Tim asks nothing', async () => {
-  let seen!: (value: boolean) => void
-  sender.stop(); sender = start({ saysTheWords: () => new Promise(resolve => { seen = resolve }) })
-  sender.choice(ON); now += 10 * 60_000
-  const tick = sender.tick()
-  sender.choice({ ...ON, enabled: false }); seen(true); await tick
-  expect(bodies).toEqual([])
-  expect(existsSync(choiceFile())).toBe(false)
-})
-
 it('asks at once for an account that signed in here after another, whose days stay for its return', async () => {
   writeFileSync(choiceFile(), JSON.stringify({ version: 1, machineId: 'theirs', startDay: '2026-12-01' })); waiting([aDay('2026-12-19')], 'theirs')
-  sender.choice(ON)
-  await vi.waitFor(() => expect(json(choiceFile())).toMatchObject({ machineId: 'mine' }))
+  sender.choice(ON); await sender.tick()
+  expect(json(choiceFile())).toMatchObject({ machineId: 'mine' })
   now += DAY; await sender.tick()
   expect(bodies.flatMap(({ days }) => days)).toEqual([])
   expect(Object.keys(json(file()).accounts)).toEqual(['theirs'])
@@ -201,18 +163,68 @@ it.each(['OFF', 'NOT_YOURS', 'CHOICE_CHANGED'])('%s removes the choice, then wha
 
 it('off and on again elsewhere: nothing counted under the old choice is sent, and it goes', async () => {
   await going([aDay('2026-12-19')]); answer = accepted('2026-12-21')
-  sender.choice({ ...ON, revision: 5 })
-  await vi.waitFor(() => expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' }))
+  sender.choice({ ...ON, revision: 5 }); await sender.tick()
+  expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' })
   expect(bodies).toEqual([{ schemaVersion: 1, revision: 5, machineId: 'mine', days: [] }])
   expect(existsSync(file())).toBe(false)
 })
 
 it('on saved again while on keeps what waits', async () => {
   await going([aDay('2026-12-19')])
-  sender.choice({ ...ON, revision: 4 })
-  await vi.waitFor(() => expect(json(choiceFile())).toMatchObject({ sending: { revision: 4 } }))
+  sender.choice({ ...ON, revision: 4 }); await sender.tick()
+  expect(json(choiceFile())).toMatchObject({ sending: { revision: 4 } })
   now += 6 * HOUR; await sender.tick()
   expect(bodies.map(({ revision, days }) => [revision, days.length])).toEqual([[4, 0], [4, 1]])
+})
+
+it('a tick during a send ends with it', async () => {
+  let land!: () => void
+  sender.stop(); sender = start({ request: async () => { await new Promise<void>(resolve => { land = resolve }); return accepted('2026-12-21')({ days: [] }) } })
+  sender.choice(ON); now += 10 * 60_000
+  void sender.tick()
+  const second = sender.tick(); land(); await second
+  expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' })
+})
+
+it('a send refused because on was saved again keeps what waits and the dial\'s id, and sends it under the new choice', async () => {
+  await going([aDay('2026-12-19')])
+  const before = readFileSync(file(), 'utf8')
+  answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 4 } } })
+  await sender.tick()
+  expect(reread).toBe(1)
+  expect(readFileSync(file(), 'utf8')).toBe(before)
+  // Until the choice is read again nothing more goes out.
+  now += 6 * HOUR; await sender.tick()
+  expect(bodies).toHaveLength(1)
+  answer = accepted('2026-12-01'); bodies = []
+  sender.choice({ ...ON, revision: 4 }); await sender.tick()
+  now += 6 * HOUR; await sender.tick()
+  expect(bodies.map(({ revision, days }) => [revision, days.length])).toEqual([[4, 0], [4, 1]])
+  expect(readFileSync(file(), 'utf8')).toBe(before)
+})
+
+it('a send refused because of off and on again: the new start day drops what waits', async () => {
+  await going([aDay('2026-12-19')])
+  answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 5 } } })
+  await sender.tick()
+  answer = accepted('2026-12-21'); sender.choice({ ...ON, revision: 5 }); await sender.tick()
+  expect(existsSync(file())).toBe(false)
+  expect(bodies.slice(1).flatMap(({ days }) => days)).toEqual([])
+})
+
+it('a first question refused as changed waits its ten minutes again, however often', async () => {
+  answer = () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED', enabled: true, revision: 3 } } })
+  for (let i = 0; i < 3; i++) { sender.choice(ON); await sender.tick(); expect(bodies).toHaveLength(i); now += 5 * 60_000; await sender.tick(); expect(bodies).toHaveLength(i + 1) }
+})
+
+it('sharing turned off while the choice is being written, then a stop, leaves no file', async () => {
+  sender.choice(ON); now += 10 * 60_000
+  const sending = sender.tick()
+  // The answer is in and the write has begun; it cannot end before the event loop turns.
+  for (let i = 0; i < 50; i++) await Promise.resolve()
+  expect(bodies).toHaveLength(1)
+  sender.choice({ enabled: false, revision: 4 }); sender.stop(); await sending
+  expect(existsSync(choiceFile())).toBe(false)
 })
 
 it('a start day the backend moved is taken over, so the devices drop what is from before it', async () => {
@@ -267,7 +279,7 @@ it('an answer that comes after sharing went off, or after the stop, writes nothi
     let land!: () => void
     sender.stop(); sender = start({ request: async () => { await new Promise<void>(resolve => { land = resolve }); return accepted('2026-12-21')({ days: [] }) } })
     sender.choice(ON); now += 10 * 60_000
-    const sending = sender.tick(); await vi.waitFor(() => expect(land).toBeTypeOf('function')); end(); land(); await sending
+    const sending = sender.tick(); end(); land(); await sending
     expect(existsSync(choiceFile())).toBe(false)
   }
 })
