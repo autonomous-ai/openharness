@@ -3724,6 +3724,50 @@ describe('DeviceLogSyncer: a machine set up again', () => {
       expect(row(t)).toMatchObject({ pending: true, waits: false })
     })
 
+    // The one not known here of the two a removal names; none when neither is, or it cannot be told.
+    it.each<[string, (t: T) => unknown, string | undefined]>([
+      ['a new device', (t) => removal(t, box2, evil), 'evil'],
+      ['a known device, told by a new one', (t) => removal(t, box2, phone, told(evil)), 'evil'],
+      ['a known device, told by one the list does not hold', (t) => removal(t, box2, phone, told(key(7))), undefined],
+      ['a known device, told by it cannot say whom', (t) => removal(t, box2, phone, 'told:x'), undefined],
+    ])('says who took it out: %s', async (_name, takeOut, by) => {
+      const t = await known()
+      await takeOut(t)
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ waits: true })
+      expect(row(t)!.heldBy).toBe(by)
+      expect(row(t, evil.pub)!.heldBy).toBeUndefined()
+      link(t)
+      expect(row(t)!.heldBy).toBeUndefined()
+    })
+
+    it('a device known here is not said to have taken it out, once it is gone itself', async () => {
+      const t = await known()
+      await removal(t, box2, phone, told(evil))
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(row(t)!.heldBy).toBe('evil')
+      removal(t, phone, phone)
+      await t.syncer.refresh()
+      expect(row(t)!.heldBy).toBe('evil')
+      removal(t, evil, evil)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ waits: true, heldBy: 'evil' })
+    })
+
+    it('a name one of the devices known here has as well says nothing', async () => {
+      const t = await known()
+      const twin = key(8)
+      t.backend.add(twin, 'viewer', '', 'Phone ')
+      await t.syncer.refresh()
+      removal(t, box2, twin)
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ waits: true })
+      expect(row(t)!.heldBy).toBeUndefined()
+    })
+
     it.each<[string, Parameters<DeviceLogSyncer['dismiss']>[0]]>([
       ['named', { pub: next.pub, confirm: true }], ['named by a window', { pubs: [next.pub], confirm: true }],
       ['on a list that was looked at', { pubs: [next.pub, evil.pub] }], ['with every one', {}],

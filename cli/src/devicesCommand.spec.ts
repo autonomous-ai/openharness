@@ -508,11 +508,11 @@ describe('harness devices', () => {
     try {
       const one = await run(d.port, ['dismiss', 'AAAA·BBBB'])
       expect(one).toMatchObject({ status: 1, stdout: '' })
-      expect(one.stderr).toContain('✗ old-box was set up again. Link it again to open it: harness link connect m_old0000000')
+      expect(one.stderr).toContain('✗ “old-box” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
       dismissWaits = 'lifted'
       const lifted = await run(d.port, ['dismiss', 'AAAA·BBBB'])
       expect(lifted.status).toBe(0)
-      expect(lifted.stdout).toContain('✓ Trusted again. old-box was set up again. Link it again to open it: harness link connect m_old0000000')
+      expect(lifted.stdout).toContain('✓ Trusted again. “old-box” needs a new sign-in. Run: harness machines delete m_old0000000, then sign in there')
       expect(lifted.stdout).not.toContain('Marked')
     } finally { dismissWaits = null }
   })

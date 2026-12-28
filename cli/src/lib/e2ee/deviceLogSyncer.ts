@@ -24,7 +24,7 @@
  */
 import {
   applyDevLogEntries, compareDevLogHead, DEVLOG_MAX_ACTIVE, DEVLOG_REFUSALS, DevLogError, devLogHash, devLogMessage, emptyDevLogState, nextDevLogEntry,
-  parseDevLogEntry, signDevLogEntry, type DevLogEntry, type DevLogHead, type DevLogMember, type DevLogState,
+  parseDevLogEntry, seenName, signDevLogEntry, type DevLogEntry, type DevLogHead, type DevLogMember, type DevLogState,
 } from './deviceLog.js'
 import { checkDevAck, DEVACK_VERSION, signDevAck, type DevAck } from './deviceAck.js'
 import {
@@ -144,8 +144,9 @@ export interface DeviceLogListing {
   self: string
   /** `confirmed`: another trusted device said "It's mine" for it while it was new here — which, and when. */
   /** `waits`: a computer set up again that waits for the person's link here ([waits]); left out while that cannot be told.
-   *  `otherKey`: the person linked it with another key than this one. */
-  members: Array<DevLogMember & { fingerprint: string; self: boolean; firstSeen?: number; pending: boolean; suspended: boolean; waits?: boolean; otherKey?: true; confirmed?: DevLogConfirmed }>
+   *  `otherKey`: the person linked it with another key than this one. `heldBy`: the name of the device not known here that
+   *  took its last key out, when it has one. */
+  members: Array<DevLogMember & { fingerprint: string; self: boolean; firstSeen?: number; pending: boolean; suspended: boolean; waits?: boolean; otherKey?: true; heldBy?: string; confirmed?: DevLogConfirmed }>
   /** Machines whose own copy of the log is frozen, as their last `group_sync` said. */
   frozenPeers: string[]
   /** Keys that joined after this machine did and nobody has marked as seen. */
@@ -1761,6 +1762,22 @@ export class DeviceLogSyncer {
     return { rows, complete, frozen: file.frozen }
   }
 
+  /** Who took a computer's last key here out: the one of the two its removal names that is new here, or left before
+   *  anyone looked. One known here then is never named, gone since or not, nor is a name such a one has too. */
+  private takers(file: DevLogFile): (pub: string | undefined) => { heldBy?: string } {
+    const fresh = new Set([...(file.pending ?? []), ...(file.departed ?? []).map((d) => d.pub)])
+    const same = (label: string): string => seenName(label).toLowerCase()
+    const known = new Set(Object.values(file.state!.active).filter((m) => !fresh.has(m.pub)).map((m) => same(m.label)))
+    const rows = devLogHistory(file.recent, {
+      selfPub: this.deps.identity().pub, active: file.state!.active, loose: file.looseRemoved, pending: file.pending ?? [],
+    }).filter((r) => r.op === 'removed')
+    return (pub) => {
+      const gone = rows.find((r) => r.pub === pub)
+      const name = seenName([gone?.by, gone?.toldBy].find((by) => by && fresh.has(by.pub))?.label ?? '')
+      return name && !known.has(same(name)) ? { heldBy: name } : {}
+    }
+  }
+
   /** The account's devices as this machine's log has them, for the Devices list. */
   list(): DeviceLogListing {
     const file = this.marks()
@@ -1769,12 +1786,14 @@ export class DeviceLogSyncer {
     const suspended = file.suspended ?? []
     const keys = file.state && this.readableKeys()
     const waiting = keys && this.notTaken(file.state!, keys)
+    const takenBy = waiting?.length ? this.takers(file) : null
     const members = Object.values(file.state?.active ?? {})
       .sort((a, b) => a.seq - b.seq)
       .map((m) => {
         const row = { ...m, fingerprint: fp(m.pub), self: m.pub === selfPub, pending: pending.includes(m.pub), suspended: suspended.includes(m.pub),
           ...(waiting ? { waits: waiting.includes(m.pub) && !suspended.includes(m.pub) } : {}),
-          ...(waiting?.includes(m.pub) && keys!.pinned.has(m.machineId) ? { otherKey: true as const } : {}) }
+          ...(waiting?.includes(m.pub) && keys!.pinned.has(m.machineId) ? { otherKey: true as const } : {}),
+          ...(waiting?.includes(m.pub) ? takenBy!(keys!.former.get(m.machineId)?.pub) : {}) }
         const confirmed = file.confirmed?.[m.pub]
         return confirmed ? { ...row, confirmed } : row
       })
