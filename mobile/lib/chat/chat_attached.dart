@@ -336,7 +336,7 @@ class _ChatAttachedState extends State<ChatAttached> {
           fit: StackFit.expand,
           children: [
             Opacity(
-              opacity: state == AttachedState.there ? 1 : 0.4,
+              opacity: state.whole ? 1 : 0.4,
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(AppControl.radius),
                 child: ColoredBox(
@@ -398,7 +398,7 @@ class _ChatAttachedState extends State<ChatAttached> {
           ExcludeSemantics(
             child: _FileName(
               item.name,
-              color: state == AttachedState.there
+              color: state.whole
                   ? AppPalette.textPrimary
                   : AppPalette.textSecondary,
             ),
@@ -422,7 +422,7 @@ class _ChatAttachedState extends State<ChatAttached> {
         color: AppPalette.textPrimary,
       ),
     ),
-    AttachedState.there || AttachedState.unknown => null,
+    AttachedState.there || AttachedState.unknown || AttachedState.kept => null,
   };
 
   VoidCallback? _tapOn(BoxAttachment item) => switch (widget.onTap) {
@@ -449,7 +449,7 @@ class _ChatAttachedState extends State<ChatAttached> {
       button: onTap != null && state != AttachedState.notSent,
       label: switch (state) {
         AttachedState.onItsWay => '$name. On its way',
-        AttachedState.there => name,
+        AttachedState.there || AttachedState.kept => name,
         AttachedState.notSent => '$name. Not sent, try again',
         AttachedState.unknown => "$name. May still be in the agent's prompt",
       },

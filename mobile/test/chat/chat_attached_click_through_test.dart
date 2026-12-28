@@ -1667,9 +1667,8 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('a new conversation has nothing of what was pasted before', (
-      tester,
-    ) async {
+    testWidgets('a new conversation has nothing of what was pasted before, '
+        'which the box keeps to go in again at Send', (tester) async {
       final phone = await open(tester);
       await phone.putThere('one.png');
       await phone.hears('agent_synced', {
@@ -1683,7 +1682,8 @@ void main() {
       await phone.hears('agent_synced', {
         'agent': agentJson('a', sessionId: 'session-new'),
       });
-      expect(phone.shown, [notSent]);
+      expect(phone.shown, [there, notSent]);
+      expect(phone.app.sentMessages.attachments('m', 'a').inPrompt, isEmpty);
       await phone.close();
     });
 

@@ -728,7 +728,7 @@ class SentMessages extends ChangeNotifier {
   /// asked for the new one here. It may have what was sent since, which is looked for once it rests.
   void engineGone(String machineId, String agentId, {DateTime? asked}) {
     if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
-      agent.attachments.leave(agent.attachments.inPrompt);
+      agent.attachments.promptGone();
       _promptGone(agent, until: asked);
       _lookAtRest(agent, until: asked);
     }

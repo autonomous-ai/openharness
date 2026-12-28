@@ -10,14 +10,19 @@ import 'sent_message_words.dart' show Attached;
 final pictureMark = RegExp(r'\[Image #\d+\]');
 
 /// Where what was picked is: waiting its turn or being uploaded; put into the agent's prompt, as far as its computer
-/// says; surely nowhere but here; or nobody can say.
+/// says; surely nowhere but here; or nobody can say. Or kept here: the prompt it was in is gone, and it goes in again
+/// at Send.
 enum AttachedState {
   onItsWay,
   there,
   notSent,
-  unknown;
+  unknown,
+  kept;
 
   bool get failed => this == notSent || this == unknown;
+
+  /// Drawn as one in the message it goes with: kept is to the person as there is, as it goes in again at Send.
+  bool get whole => this == there || this == kept;
 }
 
 /// One picture or file in an agent's message box.
@@ -103,9 +108,19 @@ class BoxAttachments {
     _changed();
   }
 
-  /// The person's second try of one that was not sent.
+  /// Those whose prompt is gone, to go in again at Send.
+  List<BoxAttachment> get kept => [
+    for (final item in _items)
+      if (item._state == AttachedState.kept) item,
+  ];
+
+  /// The person's second try of one that was not sent, or Send's of one [kept].
   void again(BoxAttachment item, Future<UploadEnd> Function() paste) {
-    if (item._state != AttachedState.notSent || !_items.contains(item)) return;
+    if (item._state != AttachedState.notSent &&
+            item._state != AttachedState.kept ||
+        !_items.contains(item)) {
+      return;
+    }
     item
       .._paste = paste
       .._state = AttachedState.onItsWay;
@@ -201,6 +216,14 @@ class BoxAttachments {
     if (pictureMark.hasMatch(line) || had.any((item) => _names(line, item))) {
       leave(had);
     }
+    // One kept may have gone with the old prompt as it went: never twice, so only the person can send it again.
+    final kept = this.kept;
+    if (pictureMark.hasMatch(line) || kept.any((item) => _names(line, item))) {
+      for (final item in kept) {
+        item._state = AttachedState.unknown;
+      }
+      if (kept.isNotEmpty) _changed();
+    }
   }
 
   /// A file is pasted as its path on the computer: `…/0a1b2c3d-notes.md` (`dropPath`, cli/src/lib/pasteDropFiles.ts).
@@ -217,7 +240,19 @@ class BoxAttachments {
     if (session == null || session == _session) return;
     final another = _session != null;
     _session = session;
-    if (another) leave(inPrompt);
+    if (another) promptGone();
+  }
+
+  /// The agent's prompt is gone: a new engine, or another conversation. What it had stays here, kept to go in again at
+  /// Send (#6162); one nobody can say of may have gone with it, and stays for the person to decide; one the person took
+  /// off is gone.
+  void promptGone() {
+    _takenOff = null;
+    final there = pasted;
+    for (final item in there) {
+      item._state = AttachedState.kept;
+    }
+    if (there.isNotEmpty) _changed();
   }
 
   /// Their agent is gone: what ends from here on is nobody's.

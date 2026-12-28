@@ -2468,6 +2468,13 @@ class _TerminalPageState extends State<TerminalPage>
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final engine = _engine, acts = _acts;
+    // What the agent's last prompt had and its new one lacks goes in again first (#6162).
+    for (final item in _attachments.kept) {
+      _attachments.again(
+        item,
+        _intoPrompt(item.what, item.path, item.name, _reports()),
+      );
+    }
     // The words never go without a picture that is still on its way (#6162), nor into what came up meanwhile.
     if (_attachments.busy &&
         (!await _attachments.there(this) || _chatBlocked)) {
