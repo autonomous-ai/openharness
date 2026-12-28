@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>#6375: how people are told</title>
+<style>
+body{margin:0;background:#f2f1ed;color:#1a1a18;font:15px/1.5 -apple-system,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:auto;padding:32px 24px 80px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin:48px 0 4px;scroll-margin-top:16px}h3{font-size:14px;margin:24px 0 10px;color:#62615b;font-weight:600}
+p{margin:4px 0 12px;max-width:70ch}.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.win{width:640px;max-width:100%;height:400px;border-radius:12px;background:#101113;position:relative;overflow:hidden;box-shadow:0 8px 30px #0003}
+.bar{height:36px;background:#1d1f22;display:flex;align-items:center;gap:7px;padding:0 14px}.bar i{width:11px;height:11px;border-radius:50%;background:#4a4c50}
+.term{color:#8d8f94;font:12px/1.7 Menlo,Consolas,monospace;padding:16px}
+.card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:412px;max-width:calc(100% - 32px);box-sizing:border-box;background:#1d1f22;color:#f5f5f5;border-radius:20px;padding:24px;box-shadow:0 12px 40px #0008,0 0 0 1px #ffffff20}
+.card b,.sheet b{display:block;font-size:17px;line-height:1.3;margin-bottom:8px}.card p,.sheet p{font-size:13px;color:#a8a8a2;margin:0 0 14px}
+.sw{display:flex;justify-content:space-between;align-items:center;font-size:13px;padding:10px 0 16px}
+button.t{width:40px;height:24px;border:0;border-radius:12px;background:#4166f2;position:relative;cursor:pointer;flex:none}button.t:after{content:"";position:absolute;width:20px;height:20px;border-radius:50%;background:#fff;top:2px;right:2px}
+button.t[aria-checked=false]{background:#55575c}button.t[aria-checked=false]:after{right:18px}
+.act{display:flex;justify-content:space-between;align-items:center}.link{color:#8fa4ff;font-size:13px}.ok{background:#4166f2;color:#fff;border-radius:16px;font-size:13px;font-weight:600;padding:7px 18px}
+.phone{width:300px;height:600px;border-radius:40px;background:#101113;border:8px solid #2b2d31;box-sizing:border-box;position:relative;overflow:hidden}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#1d1f22;color:#f5f5f5;border-radius:20px 20px 0 0;padding:22px 20px 30px}.sheet .ok{display:block;text-align:center;border-radius:22px;padding:12px;font-size:15px;margin-top:12px}
+pre{background:#101113;color:#e6e6e1;border-radius:12px;padding:18px;font:12.5px/1.6 Menlo,Consolas,monospace;white-space:pre-wrap;max-width:640px;margin:0}
+.note{background:#fff;border:1px solid #d6d5cf;border-radius:12px;padding:16px 18px;max-width:640px}
+</style></head><body><main>
+<h1>How people are told</h1><p>#6375, a mockup for Diego and Ken. Pick one of three. The switches work.</p>
+<h2 id="ask">Way 1: ask first</h2><p>Off until the person says yes. Not now keeps today's totals and doesn't ask again. The phone and the CLI ask the same.</p>
+<div class="win"><div class="bar"><i></i><i></i><i></i></div><div class="term">~/project % claude</div>
+<div class="card"><b>Share your dial's daily counts?</b><p>To see how people use their dial, Harness would keep daily counts with your account for 10 weeks. Never what you say, type or build.</p><p class="link">See what’s shared</p><div class="act" style="justify-content:flex-end;gap:8px"><span class="ok" style="background:#33363b">Not now</span><span class="ok">Share</span></div></div></div>
+<h2 id="notice">Way 2: on, with a notice once per account</h2><p>It opens once, on the first of the three the person uses. Daily counts by account start the day after they press OK. Until then, only today's totals.</p>
+<h3>Tim on a computer</h3><div class="win"><div class="bar"><i></i><i></i><i></i></div><div class="term">~/project % claude</div>
+<div class="card"><b>Usage counts, now by account</b><p>To see how people use their dial, Harness keeps daily counts with your account for 10 weeks. Never what you say, type or build.</p><div class="sw"><span>Share product usage data</span><button class="t" role="switch" aria-checked="true" aria-label="Share product usage data"></button></div><div class="act"><span class="link">See what’s shared</span><span class="ok">OK</span></div></div></div>
+<div class="row"><div><h3>Phone</h3><div class="phone"><div class="sheet"><b>Usage counts, now by account</b><p>To see how people use their dial, Harness keeps daily counts with your account for 10 weeks. Never what you say, type or build.</p><div class="sw"><span>Share product usage data</span><button class="t" role="switch" aria-checked="true" aria-label="Share product usage data"></button></div><span class="link">See what’s shared</span><span class="ok">OK</span></div></div></div>
+<div style="flex:1;min-width:300px"><h3>CLI, after signing in at a terminal</h3><pre>Usage counts, now by account
+Harness keeps daily counts with your account for 10 weeks,
+to see how people use their dial. Never what you say, type
+or build.
+
+Turn off:  harness privacy off
+
+Press Enter to continue</pre></div></div>
+<h2 id="note">Way 3: on, with the release note alone</h2><p>Nothing opens. People who don't read release notes aren't told.</p>
+<div class="note">Usage counts are now kept with your account, not only as totals. Never your prompts, code or files. Turn it off in Settings → Experimental.</div>
+</main><script>document.querySelectorAll('.t').forEach(b=>b.onclick=()=>b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true'))</script></body></html>
