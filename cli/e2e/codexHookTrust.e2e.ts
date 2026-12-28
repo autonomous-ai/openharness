@@ -55,8 +55,15 @@ function script(body: StubRequest): Step {
   return { call: 'exec_command', args: { cmd: COMMAND, sandbox_permissions: 'require_escalated', justification: PROMPT, yield_time_ms: 10_000 } }
 }
 
-/** Whether the start hook's line reached the model in a request's input. */
-export const startLineIn = (input: unknown, line: string): boolean => JSON.stringify(input).includes(line)
+/** Every string in a request's input, at any depth, as the model reads it. */
+const textsIn = (value: unknown): string[] =>
+  typeof value === 'string' ? [value]
+    : Array.isArray(value) ? value.flatMap(textsIn)
+      : value !== null && typeof value === 'object' ? Object.values(value).flatMap(textsIn) : []
+
+/** Whether the start hook's line reached the model in a request's input. Text against text: the input's JSON writes a
+ *  quotation mark or a line break escaped, where the hook's line has it plain (#6357). */
+export const startLineIn = (input: unknown, line: string): boolean => textsIn(input).some((text) => text.includes(line))
 
 const versionOf = (install: string): string => execFileSync(join(install, 'bin', 'codex'), ['--version'], { encoding: 'utf8' }).trim()
 const q = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`
