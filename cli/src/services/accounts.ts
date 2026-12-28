@@ -1224,9 +1224,9 @@ const offers = (choice: Choice | null, to: string): boolean =>
 const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || show === 'waiting'
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
- *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
- *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
-const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
+ *  Sent as no row from here, every app shows none for it, older ones too. So does one a Now made, as the agent is told to go
+ *  on by itself (#5926, #6380): only a command that outlived the stop is said (#5869). */
+const isDone = ({ show, why, survivors }: AccountState): boolean => show === 'moved' && why === undefined && !survivors
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason: `busy` as its turn runs, as its switch says (#6005). With a
  *  switch's `resetsAt` and `commands` where it says them. */

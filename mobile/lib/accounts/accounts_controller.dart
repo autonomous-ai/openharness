@@ -947,7 +947,10 @@ class AccountsController extends ChangeNotifier {
     final error = answer['error'];
     agent
       ..held = _goesOn(error, tap)
-      ..isOver = error == 'STALE_STOP';
+      ..isOver =
+          error == 'STALE_STOP' ||
+          // A line that was only to be read: its Harness is from before #6380 and keeps the row.
+          error == 'NOT_FOUND' && state.show == AgentAccountShow.moved;
     // Another account is offered by now: the agent's own frame says which.
     if (!agent.held && error != 'STALE_STOP' && error != 'STALE_OFFER') {
       final refused = error == 'REFUSED'

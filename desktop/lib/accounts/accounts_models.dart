@@ -71,7 +71,6 @@ class AgentAccountState {
     this.resetsAt,
     this.commands = 0,
     this.uncounted = false,
-    this.stoppedTurn = false,
     this.survivors = 0,
     this.paused = false,
     this.back = false,
@@ -92,9 +91,6 @@ class AgentAccountState {
 
   /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
   final bool uncounted;
-
-  /// A switch was made at once: the agent's turn was stopped for it, and it is told to go on (#5926).
-  final bool stoppedTurn;
 
   /// The background commands still running after a switch made at once.
   final int survivors;
@@ -121,15 +117,14 @@ class AgentAccountState {
         ? SwitchWhy.newer
         : null;
     if (show == null || said != null && why == null) return null;
-    // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
-    // release's daemon sends none; an older one's is none here too, wherever it runs.
-    // One a Now made stays: its turn was stopped (#5869).
-    if (show == AgentAccountShow.moved &&
-        why == null &&
-        value['stoppedTurn'] != true)
-      return null;
     final commands = _number(value['commands']) ?? 0;
     final survivors = _number(value['survivors']) ?? 0;
+    // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
+    // release's daemon sends none; an older one's is none here too, wherever it runs, a Now's as well (#6380): only a
+    // command that outlived it is said.
+    if (show == AgentAccountShow.moved && why == null && survivors <= 0) {
+      return null;
+    }
     return AgentAccountState(
       show: show,
       stop: _text(value['stop']),
@@ -139,7 +134,6 @@ class AgentAccountState {
       resetsAt: _time(value['resetsAt']),
       commands: commands > 0 ? commands : 0,
       uncounted: value['uncounted'] == true,
-      stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
       paused: value['paused'] == true,
       back: value['back'] == true,
@@ -187,7 +181,6 @@ class AgentAccountState {
     resetsAt: resetsAt,
     commands: commands,
     uncounted: uncounted,
-    stoppedTurn: stoppedTurn,
     survivors: survivors,
     paused: paused,
     back: back,
@@ -202,7 +195,6 @@ class AgentAccountState {
     resetsAt,
     commands,
     uncounted,
-    stoppedTurn,
     survivors,
     paused,
     back,

@@ -1042,7 +1042,11 @@ class AccountsController extends ChangeNotifier {
       if (switching.isOpen) {
         agent
           ?..held = _goesOn(error, action)
-          ..isOver = error == 'STALE_STOP';
+          ..isOver =
+              error == 'STALE_STOP' ||
+              // A line that was only to be read: its Harness is from before #6380 and keeps the row.
+              error == 'NOT_FOUND' &&
+                  agent.state.show == AgentAccountShow.moved;
         _changed();
       }
       // Another account is offered by now: the agent's own frame says which.

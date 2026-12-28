@@ -355,6 +355,7 @@ void main() {
     'Now names the background commands it stops, and says what outlived it',
     (tester) async {
       final page = _Page(tester);
+      await loadPictureFonts(tester);
       await page.open(choiceState);
       await page.frame({...choiceState, 'show': 'waiting', 'commands': 1});
       expect(page.shown, endsWith('| Now · stops 1 command | Cancel'));
@@ -369,6 +370,7 @@ void main() {
         'survivors': 2,
       });
       expect(page.shown, "On Work · 2 commands didn't stop | Close");
+      await takePicture(tester, 'account-command-left');
       await page.tap('Close');
       expect(page.sent.last, {
         'agentId': 'b',
@@ -393,11 +395,9 @@ void main() {
         'commands': 1,
         'survivors': 1,
       };
-      await loadPictureFonts(tester);
       await page.open(choiceState);
       await page.frame(moved);
       expect(page.shown, endsWith("1 command didn't stop | Close"));
-      await takePicture(tester, 'account-command-left');
       page.answer = const {'error': 'NOT_FOUND'};
       await page.tap('Close');
       expect(page.sent.single, {'agentId': 'b', 'action': 'cancel'});

@@ -1594,7 +1594,15 @@ export function createSwitcher(deps: SwitchDeps): {
     },
     dismiss(agentId, stopId) {
       const was = states.get(agentId)
-      if (!was || jobs.has(agentId) || was.state.stop !== stopId || stopId === undefined && was.state.show !== 'refused') return false
+      if (!was || jobs.has(agentId) || was.state.stop !== stopId) return false
+      if (was.state.survivors) {
+        // Its count alone: what comes of the first turn on the new account is still to be told.
+        const { survivors: _, ...state } = was.state
+        was.state = state
+        deps.changed(agentId)
+        return true
+      }
+      if (stopId === undefined && was.state.show !== 'refused') return false
       if (was.state.why === 'login_expired' && was.state.to) {
         putOff.delete(agentId)
         putOff.set(agentId, was.state.to)
