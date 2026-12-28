@@ -7,6 +7,24 @@ import { mkdtempSync } from 'node:fs'
 
 afterEach(() => vi.useRealTimers())
 const pair = (i: number) => ({ prompt: 'Decision ' + i, chosen: 'Wait', rejected: 'Notify now' })
+it('teaches the two choices the scorer can make while preserving the spoken correction', async () => {
+  const run = vi.fn(async (_job: unknown) => ({ ok: true, promoted: true }))
+  const learning = new ChiefLearning('owner', run, vi.fn())
+  const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'learn-')), 'state'), learning)
+  for (let i = 0; i < 12; i++) {
+    policy.proposed('Delivery ' + i, 'Notify now')
+    policy.feedback(i % 2 ? 'Too early.' : 'Too late.')
+  }
+  policy.record('Edited reply', { prompt: 'Report?', chosen: 'Check first', rejected: 'Proceed' })
+  await learning.train()
+  const examples = (run.mock.calls[0][0] as { examples: unknown[] }).examples
+  expect(examples[0]).toEqual({ prompt: 'Delivery 0', chosen: 'Notify now', rejected: 'Wait' })
+  expect(examples[1]).toEqual({ prompt: 'Delivery 1', chosen: 'Wait', rejected: 'Notify now' })
+  expect(examples.at(-1)).toEqual({ prompt: 'Report?', chosen: 'Check first', rejected: 'Proceed' })
+  expect(policy.examples()[0].chosen).toBe('Notify earlier')
+  policy.close()
+})
+
 it('trains once overnight, isolates versions, orders alerts by the within-row difference and purges discarded examples', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date(2026, 10, 2, 1, 55))
@@ -28,14 +46,16 @@ it('trains once overnight, isolates versions, orders alerts by the within-row di
   policy.edit({op:'forget',id:view.history[0].id,revision:view.revision})
   expect(await policy.rank(['question','deadline'])).toBeUndefined()
   expect(run.mock.calls.at(-1)?.[0]).toEqual({op:'forget',owner:trained.owner})
-  learning.close()
+  policy.setLearning(undefined)
+  expect(vi.getTimerCount()).toBe(0)
 })
 it('keeps the local order on insufficient or rejected data and transport errors', async () => {
   vi.useFakeTimers()
   const run = vi.fn(async () => ({ok:true,promoted:false}))
   const worker = new ChiefLearning('other', run, vi.fn())
   const examples = Array.from({length:12},(_,i)=>pair(i))
-  worker.changed(examples.slice(0, 4))
+  worker.changed(examples.slice(0, 11))
+  expect(vi.getTimerCount()).toBe(0)
   await worker.train()
   expect(run).not.toHaveBeenCalled()
   worker.changed(examples)
@@ -49,6 +69,80 @@ it('keeps the local order on insufficient or rejected data and transport errors'
 })
 
 const dozen = Array.from({ length:12 }, (_, i) => pair(i))
+async function scoreAcrossTwo(fail = false) {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 0, 2, 1, 59, 59, 900))
+  let finish!: () => void
+  const score = new Promise((resolve, reject) => {
+    finish = () => fail ? reject(Error('offline')) : resolve({ ok: true, scores: [[1, 0]] })
+  })
+  const run = vi.fn().mockReturnValueOnce(score).mockResolvedValue({ ok: true, promoted: true })
+  const persist = vi.fn(), stop = vi.fn()
+  const worker = new ChiefLearning('owner', run, vi.fn(), stop)
+  worker.restore({ active: 'model' }, persist)
+  worker.changed(dozen)
+  const rank = worker.rank(['question'])
+  await vi.advanceTimersByTimeAsync(101)
+  expect(run.mock.calls.map(([job]) => job.op)).toEqual(['score'])
+  return { worker, run, persist, stop, rank, finish }
+}
+
+it.each(['succeeds', 'fails'])('trains once after a score spanning 2 a.m. %s', async outcome => {
+  const { worker, run, persist, rank, finish } = await scoreAcrossTwo(outcome === 'fails')
+  finish()
+  expect(await rank).toBe(outcome === 'fails' ? undefined : 1)
+  await vi.advanceTimersByTimeAsync(0)
+  const training = run.mock.calls[1]?.[0]
+  expect(training).toMatchObject({ op: 'train', examples: dozen })
+  expect(persist).toHaveBeenCalledExactlyOnceWith({ attempted: training.version, active: training.version })
+  expect(vi.getTimerCount()).toBe(1)
+  await vi.advanceTimersToNextTimerAsync()
+  expect(new Date()).toEqual(new Date(2026, 0, 3, 2))
+  expect(run).toHaveBeenCalledTimes(2)
+  worker.close()
+})
+
+it('drops the late score and purges forgotten examples without training', async () => {
+  const { worker, run, persist, rank, finish } = await scoreAcrossTwo()
+  worker.changed([], true)
+  expect(run).toHaveBeenCalledOnce()
+  finish()
+  expect(await rank).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(86_400_000)
+  expect(run.mock.calls.map(([job]) => job.op)).toEqual(['score', 'forget'])
+  expect(persist).toHaveBeenCalledExactlyOnceWith({})
+  worker.close()
+})
+
+it('cancels deferred training when the worker closes before the score arrives', async () => {
+  const { worker, run, persist, stop, rank, finish } = await scoreAcrossTwo()
+  worker.close()
+  finish()
+  expect(await rank).toBeUndefined()
+  expect(stop).toHaveBeenCalledOnce()
+  expect(vi.getTimerCount()).toBe(0)
+  expect(run).toHaveBeenCalledOnce()
+  expect(persist).not.toHaveBeenCalled()
+})
+
+it('after a restart past the spring clock change, waits for 2 a.m. local time tomorrow', async () => {
+  vi.useFakeTimers()
+  vi.stubEnv('TZ', 'America/New_York')
+  const run = vi.fn().mockResolvedValue({ ok: true })
+  const worker = new ChiefLearning('owner', run, vi.fn())
+  try {
+    vi.setSystemTime(new Date(2026, 2, 8, 3))
+    worker.changed(dozen)
+    await vi.advanceTimersByTimeAsync(+new Date(2026, 2, 9, 2) - Date.now() - 1)
+    expect(run).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledOnce()
+  } finally {
+    worker.close()
+    vi.unstubAllEnvs()
+  }
+})
+
 it('drops a candidate erased while training, retries a failed purge and honors shutdown', async () => {
   vi.useFakeTimers()
   const log = vi.fn(), persist = vi.fn()

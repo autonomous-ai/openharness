@@ -81,6 +81,7 @@ export class ChiefLearning {
   private job?: Promise<void>
   private closed = false
   private scoring = false
+  private trainAfterScore = false
   constructor(owner: string, private readonly run: Run, private readonly log: (message: string) => void,
     private readonly stop?: () => void) {
     this.owner = digest(owner)
@@ -90,7 +91,10 @@ export class ChiefLearning {
     this.persist = persist
   }
   changed(examples: Comparison[], erase = false) {
-    this.examples = examples
+    // The trainer must see both directions of the same comparison. A late
+    // alert means the owner would have wanted it now instead of waiting.
+    this.examples = examples.map(pair => pair.chosen === 'Notify earlier' && pair.rejected === 'Notify now'
+      ? { prompt: pair.prompt, chosen: 'Notify now', rejected: 'Wait' } : pair)
     if (erase || this.state.erase) {
       this.state = { erase: true }
       void this.purge()
@@ -100,10 +104,12 @@ export class ChiefLearning {
   private schedule() {
     clearTimeout(this.timer)
     if (this.closed || (!this.state.erase && this.examples.length < 12)) return
-    const time = new Date()
+    const now = Date.now()
+    const time = new Date(now)
+    // Choose the day first. A skipped 02:00 can otherwise carry 03:00 into tomorrow.
+    if (time.getHours() >= 2) time.setDate(time.getDate() + 1)
     time.setHours(2, 0, 0, 0)
-    if (+time <= Date.now()) time.setDate(time.getDate() + 1)
-    this.timer = setTimeout(() => void this.train().finally(() => this.schedule()), +time - Date.now())
+    this.timer = setTimeout(() => void this.train().finally(() => this.schedule()), +time - now)
     this.timer.unref()
   }
   private async purge() {
@@ -116,7 +122,12 @@ export class ChiefLearning {
     await this.job
   }
   async train() {
-    if (this.closed || this.job || this.scoring) return
+    if (this.closed || this.job) return
+    // A score can hold the worker at 02:00. Resume once it finishes, even on failure.
+    if (this.scoring) {
+      this.trainAfterScore = true
+      return
+    }
     if (this.state.erase) await this.purge()
     if (this.state.erase || this.examples.length < 12 || this.closed) return
     const version = digest(JSON.stringify(this.examples))
@@ -150,6 +161,8 @@ export class ChiefLearning {
     } finally {
       this.scoring = false
       if (this.state.erase) void this.purge()
+      else if (this.trainAfterScore) void this.train()
+      this.trainAfterScore = false
     }
   }
   close() {

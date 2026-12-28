@@ -103,7 +103,10 @@ instant preferences and Qwen ranking only.
 
 After twelve comparisons, at 02:00 local time the coordinator submits a changed
 dataset once. The worker checks a chronological holdout and accepts only an
-improvement. Scoring compares “Notify now” with “Wait” within each row. A slow
+improvement. Scoring compares “Notify now” with “Wait” within each row. For
+training, “too late” favors notifying and “too early” favors waiting. The
+original correction stays available to the owner. If a score is still running
+at 02:00, the trainer starts after it finishes and checks consent again. A slow
 worker cannot extend the grouping deadline. Removal invalidates the active
 version and queues a purge before another training run. A worker outage leaves
 the old model unavailable until the purge succeeds.
