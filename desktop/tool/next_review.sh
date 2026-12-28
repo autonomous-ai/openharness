@@ -12,7 +12,13 @@ if [[ "$(uname -s)" == Darwin ]]; then
   ditto build/macos/Build/Products/Debug/Harness.app "$APP"
   # Not the installed app's name to macOS, so none of its settings are read or written.
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier ai.autonomous.harness.next-review.$(basename "$OUT")" "$APP/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c 'Set :CFBundleName Next Review' "$APP/Contents/Info.plist"
+  for f in "$APP/Contents/Info.plist" "$APP"/Contents/Resources/*.lproj/InfoPlist.strings; do
+    [[ -f "$f" ]] || continue
+    plutil -convert binary1 "$f"
+    plutil -replace CFBundleName -string 'Next Review' "$f"
+    plutil -replace CFBundleDisplayName -string 'Next Review' "$f"
+  done
+  /usr/libexec/PlistBuddy -c 'Delete :CFBundleURLTypes' "$APP/Contents/Info.plist"
   codesign --force --sign - --preserve-metadata=entitlements,requirements,flags,runtime "$APP"
   RUN="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
 else
