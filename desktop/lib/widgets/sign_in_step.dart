@@ -132,6 +132,8 @@ class SignInStep extends StatelessWidget {
   final bool signingOut;
   final String? signOutError;
   final VoidCallback? onRetrySignOut;
+
+  /// What helps after [error], under it: the sign-in link to copy.
   final Widget? recovery;
 
   /// The bottom bar's line while nothing is under way
@@ -329,22 +331,29 @@ class SignInStep extends StatelessWidget {
             ],
           ],
           if ((signOutError ?? error) case final error?)
-            // Each new reason is brought into view: the smallest window ends
-            // above it.
+            // Each new reason is brought into view, with the link it may name:
+            // the smallest window ends above them.
             RevealOnShow(
               key: ValueKey(error),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  error,
-                  key: const Key('sign-in-step-error'),
-                  style: grid.AppType.label(
-                    color: Theme.of(context).colorScheme.error,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 12,
+                children: [
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      error,
+                      key: const Key('sign-in-step-error'),
+                      style: grid.AppType.label(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
                   ),
-                ),
+                  ?recovery,
+                ],
               ),
             ),
-          if (recovery case final recovery?) recovery,
         ],
       ),
     ),
