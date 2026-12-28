@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../logging/app_log.dart';
+import 'app_version.dart';
 import 'runtime_platform.dart';
 
 /// The window's app id (`APPLICATION_ID` in linux/CMakeLists.txt). A launcher
@@ -40,6 +41,8 @@ Future<void> registerAppImageLauncher({
     if (!await File(appImage).exists()) return;
     final entry = File('$dataHome/applications/harness.desktop');
     final icon = File('$dataHome/icons/harness.png');
+    final program = executable ?? Platform.resolvedExecutable;
+    final version = stampedLinuxVersion(program);
     final wanted =
         '[Desktop Entry]\n'
         'Type=Application\n'
@@ -50,12 +53,12 @@ Future<void> registerAppImageLauncher({
         'Icon=${icon.path}\n'
         'Terminal=false\n'
         'Categories=Development;\n'
-        'StartupWMClass=$kLinuxAppId\n';
+        'StartupWMClass=$kLinuxAppId\n'
+        // The CLI reads the installed version here, without starting Tim; an
+        // entry without the line is an older Tim's (#6375).
+        '${version == null ? '' : 'X-Harness-Version=$version\n'}';
     // The bundle's icon sits beside the executable, inside the mounted image.
-    final bundleIcon = File(
-      '${File(executable ?? Platform.resolvedExecutable).parent.path}'
-      '/harness.png',
-    );
+    final bundleIcon = File('${File(program).parent.path}/harness.png');
     final iconBytes = await bundleIcon.exists()
         ? await bundleIcon.readAsBytes()
         : null;
