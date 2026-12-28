@@ -3587,8 +3587,8 @@ export class CableSession {
     if (!current()) return
     // Speech the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
     // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
-    // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered is not, as it
-    // would be the same request (#5340). Lengths only in the log.
+    // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered, here or in
+    // a stream before it, is not, as it would be the same request (#5340). Lengths only in the log.
     const retry = !transcript && level.speech ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry

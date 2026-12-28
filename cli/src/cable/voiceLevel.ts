@@ -40,7 +40,8 @@ export class VoiceLevel {
   // `speech` parts from the gate, which wants 320 ms with no 10 ms dip under a fixed mean: short words, words between
   // pauses and a quiet voice miss it, and were dropped or never tried again (#6372). It asks half the run, of 20 ms
   // frames, over a bar the recording's own room sets, so it is judged in read(), once the room is known. Each whole
-  // frame's RMS is kept, in order: a recording is at most 615 s, about 30,750 numbers. The frame under way carries
+  // frame's RMS is kept, in order: a recording is at most 615 s at 16 kHz, about 30,750 numbers,
+  // and twice that at the lowest rate, 8 kHz. The frame under way carries
   // across add() calls as the block does.
   private readonly frame: number
   private frameSquares = 0
