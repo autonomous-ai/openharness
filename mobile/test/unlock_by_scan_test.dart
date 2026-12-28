@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:harness_mobile/phone/tty_controls.dart';
 import 'package:harness_mobile/phone/welcome/connect_code.dart';
 import 'package:harness_mobile/phone/welcome/scan_to_connect.dart';
 import 'package:harness_mobile/phone/welcome/unlock_computer.dart';
+import 'package:harness_mobile/shared/theme/appearance_prefs_store.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart' show LinkAsk;
 import 'package:harness_mobile/viewer/direct_link.dart' show tooManyDevices;
@@ -47,6 +50,25 @@ class _Links implements PeerLinkClient {
 
   @override
   Future<String?> unlink(String machineId) async => null;
+}
+
+/// A link by password that is still being made: it says each stage when told to, and never ends.
+class _Linking extends _Links {
+  _Linking() : super(const CliLinkConnectResult());
+
+  late void Function(String stage) say;
+
+  @override
+  Future<CliLinkConnectResult> connect(
+    String machineId,
+    String password, {
+    void Function(String stage)? onProgress,
+    String? displayName,
+    String? label,
+  }) {
+    say = onProgress!;
+    return Completer<CliLinkConnectResult>().future;
+  }
 }
 
 /// A locked computer is unlocked the way the first one was added: scan the QR its Add Phone
@@ -208,6 +230,58 @@ void main() {
         find.byKey(const Key('remote-password-connect-field')),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'every button is whole at the largest text on the narrowest phone, while it unlocks too',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(320, 1600)
+        ..devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue =
+          AppearancePrefs.uiSizeMax / AppearancePrefs.uiSizeDefault;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      final links = _Linking();
+      final (app, _) = await pump(tester, links);
+      app.deviceListTooManyForTest = true;
+      await tester.pump();
+
+      void expectWhole(String words) {
+        final label = tester.renderObject<RenderParagraph>(find.text(words));
+        expect(
+          label.size.width,
+          greaterThanOrEqualTo(label.getMaxIntrinsicWidth(double.infinity)),
+          reason: words,
+        );
+        final box = tester.getRect(find.text(words));
+        expect((box.left >= 0, box.right <= 320), (true, true), reason: words);
+      }
+
+      for (final words in [
+        'Your devices',
+        'Scan its code',
+        'Show',
+        'Unlock',
+        'Copy',
+      ]) {
+        expectWhole(words);
+      }
+      await tester.enterText(find.byType(TextField), 'secret');
+      await tester.tap(find.text('Unlock'));
+      await tester.pump();
+      expectWhole('Unlocking…');
+      for (final (stage, words) in [
+        ('connecting', 'Reaching the computer…'),
+        ('deriving_key', 'Checking the password…'),
+        ('exchanging', 'Making a secure link…'),
+        ('verifying', 'Almost there…'),
+      ]) {
+        links.say(stage);
+        await tester.pump();
+        expectWhole(words);
+      }
     },
   );
 

@@ -306,11 +306,15 @@ class _UnlockComputerState extends State<UnlockComputer> {
       const SizedBox(height: 4),
       Align(
         alignment: Alignment.centerRight,
-        child: TtyTextButton(
-          label: _busy
-              ? (_stage == null ? 'Unlocking…' : _say(_stage!))
-              : 'Unlock',
-          onPressed: _busy || _pairing ? null : _unlock,
+        // On one line at the largest text too.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: TtyTextButton(
+            label: _busy
+                ? (_stage == null ? 'Unlocking…' : _say(_stage!))
+                : 'Unlock',
+            onPressed: _busy || _pairing ? null : _unlock,
+          ),
         ),
       ),
       const SizedBox(height: 32),
