@@ -114,11 +114,19 @@ describe('Claude Code\'s `N background tasks` in its footer', () => {
     expect(made(at(/2 background tasks/), rows[at(/2 background tasks/)]!, '  ● main', '  ◯ general-purpose  waiting on 1 agent · h · since 2:50 PM').busy).toBe(true)
   })
   // Real screens whose footer had no count, with one put in it.
-  it.each(['limit-wait-2.1.354-80x24', 'stop-draft-question-ended-2.1.358-80x24'])('made: %s, a turn that ended another way', (name) => {
+  it.each(['limit-wait-2.1.354-80x24', 'limit-wait-2.1.353-transcribed', 'stop-draft-question-ended-2.1.358-80x24'])('made: %s, a turn that ended another way', (name) => {
     const its = readFileSync(new URL(`./__fixtures__/${name}.txt`, import.meta.url), 'utf8').split('\n')
     const footer = its.findLastIndex((line) => /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/.test(stripVTControlCharacters(line)))
     its[footer] = '  ⏸ manual mode on · 2 background tasks'
     expect(screen.inspect(its.join('\n'))).toMatchObject({ busy: false, background: 2 })
+  })
+  it('made: a list open over the box may cover a turn that has begun', () => {
+    const its = readFileSync(new URL('./__fixtures__/stop-list-2.1.358-80x24.txt', import.meta.url), 'utf8').split('\n')
+    const at = (row: RegExp) => its.findLastIndex((line) => row.test(stripVTControlCharacters(line)))
+    its[at(/^ {2}(?:[⏵⏸]+ |\? for shortcuts)/)] = '  ⏸ manual mode on · 2 background tasks'
+    const message = its.findIndex((line, index) => index > at(/^✻ .* for \d/) && /^❯ /.test(stripVTControlCharacters(line)))
+    its[message] = '✻ Worked for 0s · done 3:17 PM'
+    expect(screen.inspect(its.join('\n')).busy).toBe(true)
   })
   it('made: a goal beside the tasks is work', () => {
     expect(made(at(/2 background tasks/), rows[at(/2 background tasks/)]!, '  ◎ /goal active (41m)').busy).toBe(true)

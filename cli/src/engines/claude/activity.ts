@@ -29,19 +29,25 @@ const LISTED = /^ {0,2}[^\s\p{L}]/u
 /** What the row that ends a turn says it left running. */
 const LEFT = / · (\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*) still running/
 
+/** Whether a list for the `/` or `@` typed in the box is open over it, which may cover what was said last. */
+function listOpen(lines: string[], top: number, bottom: number): boolean {
+  const over = lines.slice(0, top)
+  return /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim())) && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
+}
+
 /** The row its last turn ended with, with those a narrow pane wraps it onto; none where anything came after it that is no
  *  end: a sub-agent it waits for, an answer, the person's next message. A command of its own that has said something under it
  *  began no turn, and leaves the end over it. Empty in a new conversation. In a view scrolled up the last row isn't the last
- *  one said. */
+ *  one said, nor may it be under an open list. */
 function endRow({ lines, raw }: ReturnType<typeof screenLines>): string | undefined {
-  const over = lines.slice(0, claudeBox(raw)?.top ?? 0)
-  if (over.some((line) => SCROLLED.test(line))) return undefined
+  const top = claudeBox(raw)?.top ?? 0, over = lines.slice(0, top)
+  if (over.some((line) => SCROLLED.test(line)) || listOpen(lines, top, claudeBoxBottom(lines))) return undefined
   for (let at = over.length - 1, end = over.length; at >= 0; at--) {
     if (BANNER.test(over[at]!)) return ''
     if (/^(?: |$)/.test(over[at]!)) continue
     // Any other row at the edge can be work it doesn't know, and so is a message that waits.
     if (!AT_EDGE.test(over[at]!) || over.slice(at + 1, end).some((line) => QUEUED.test(line))) return undefined
-    const own = (sign: RegExp) => over.some((line, index) => index > at && index < end && UNDER.test(line) && sign.test(raw[index]!))
+    const own = (sign: RegExp) => over.slice(at + 1, end).some((line, index) => UNDER.test(line) && sign.test(raw[at + 1 + index]!))
     if (!DONE.test(over[at]!) && !STOPPED.test(over[at]!) && !LIMITED.test(over[at]!) && !own(STOPPED_UNDER) && !(DECLINED.test(over[at]!) && own(OWN_UNDER))) {
       if (!COMMAND.test(over[at]!) || !own(OWN_UNDER)) return undefined
       end = at
@@ -127,7 +133,7 @@ const SCROLLED = / (?:Jump to bottom|\d+ new messages?) \([^)]+\) ↓(?: |$)/
 /** What it says at the edge once a Stop, or its key, ended a turn or its sub-agents. */
 const STOPPED = /^∷ (?:Interrupted\b|Background agents stopped)/u
 /** A turn its account's limit ended, which goes on by itself once that resets. */
-const LIMITED = /^∷ Usage limit reached · /u
+const LIMITED = /^∷ Usage limit reached(?: again)? · /u
 /** A row under one at the edge, drawn as any of the next two. */
 const UNDER = /^ {2}⎿ /
 /** The same as [STOPPED] said under the last row there, its words in the colour of its `⎿`: a tool's output has another. */
@@ -166,8 +172,7 @@ export function ownTurn(capture: string): ScreenReading['turn'] {
   // The row right over the box is Claude Code's for its notices, the effort level or a hint it may cut with `…`: none of its
   // turn's. [near]: the rows over that one up to a blank, a mod's band among them.
   const over = lines.slice(0, top), near = over.slice(over.lastIndexOf('', -2) + 1, -1)
-  const list = /^[/@]/.test(typedToken(lines.slice(top + 1, bottom).join(' ').trim()))
-    && over.slice(over.lastIndexOf('') + 1).some((line) => PICKED.test(line))
+  const list = listOpen(lines, top, bottom)
   const last = over.findLastIndex((line) => AT_EDGE.test(line))
   // With the rows a narrow pane wraps it onto, and none of what is drawn under it. Its `…` is looked for in all of them: a
   // step's name can wrap onto a row that starts as those do, or read as a finished turn's, which has none.
