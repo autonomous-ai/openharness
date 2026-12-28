@@ -383,6 +383,44 @@ describe('two computers and the backend', () => {
     expect(registrations()).toEqual([own.client_id, own.client_id])
   })
 
+  it('sends once a registration the account\'s copy lacks, so a new computer can renew (#6396)', async () => {
+    const backend = new FakeBackend()
+    backend.machines = ['A', 'B', 'C']
+    const a = computer('A', backend), b = computer('B', backend), c = computer('C', backend)
+    a.vault.save('linear', token('t1', 100))
+    b.vault.save('linear', token('t1', 100), client('c-b'))
+    await a.sync.run(); await b.sync.run(); await c.sync.run()
+    expect(snapshotOf(c.vault).connections.linear).toEqual({ token: token('t1', 100), client: client('c-b') })
+    for (let i = 0; i < 3; i++) for (const side of [a, b, c]) await side.sync.run()
+    expect(backend.writes).toBe(2)
+  })
+
+  it('keeps the account\'s registration for a token when another service is sent (#6396)', async () => {
+    const backend = new FakeBackend()
+    backend.machines = ['A', 'B', 'C']
+    const a = computer('A', backend), b = computer('B', backend), c = computer('C', backend)
+    a.vault.save('linear', token('t1', 100), client('c-a'))
+    b.vault.save('linear', token('t1', 100), client('c-b'))
+    b.vault.save('notion', token('n1', 100, { issuer: 'https://mcp.notion.com' }), client('c-n'))
+    await a.sync.run(); await b.sync.run(); await c.sync.run()
+    expect(snapshotOf(c.vault).connections).toEqual({
+      linear: { token: token('t1', 100), client: client('c-a') },
+      notion: { token: token('n1', 100, { issuer: 'https://mcp.notion.com' }), client: client('c-n') },
+    })
+    expect(b.vault.client('https://mcp.linear.app')).toEqual(client('c-b'))
+    for (let i = 0; i < 3; i++) for (const side of [a, b, c]) await side.sync.run()
+    expect(backend.writes).toBe(2)
+  })
+
+  it('does not send a registration no other computer would take (#6396)', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend)
+    a.vault.save('linear', token('t1', 100), { ...client('c-a'), token_endpoint: 'http://127.0.0.1:8080/token' })
+    for (let i = 0; i < 3; i++) await a.sync.run()
+    expect(JSON.parse(backend.envelope!.plaintext).connections.linear).toEqual({ token: token('t1', 100) })
+    expect(backend.writes).toBe(1)
+  })
+
   it('waits for a connection that is being saved, and sends it whole (#6396)', async () => {
     const backend = new FakeBackend()
     const a = computer('A', backend)
