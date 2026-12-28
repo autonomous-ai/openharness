@@ -23,6 +23,17 @@ const List<_Field> _sent = [
         'instead of your account, kept 10 days, then only as combined totals.',
   ),
   (
+    label: 'Daily counts, by account',
+    text:
+        'For each computer that has had a dial: its system and Harness version; '
+        'the dial’s model and firmware; how often you spoke, answered, tapped and pressed each button; '
+        'how many agents and which apps; how long your voice messages were, as short, middle or long; '
+        'and how many turns your agents took, as a range. '
+        'Kept 10 weeks; the first and last day of each dial, 13 months after its last. '
+        'A few people at Autonomous can read them, and each reading is logged. '
+        'Deleted when you turn sharing off.',
+  ),
+  (
     label: 'Turns',
     text:
         'Started/ended/interrupted (including automation), and duration buckets '
@@ -78,14 +89,14 @@ const List<_Field> _kept = [
         'are not stored with the combined totals.',
   ),
   (
-    label: 'Daily records',
+    label: '10-day records',
     text: 'Use a coded ID instead of your account and are deleted when you turn sharing off.',
   ),
   (
     label: 'Expiry',
     text:
         'Queued local counters older than 35 days are discarded when Tim next runs. '
-        'Server retry receipts are scheduled to expire after 36 days; combined totals after 13 months. '
+        'Server retry receipts are scheduled to expire 4 to 5 days after the report day; combined totals after 13 months. '
         'Background cleanup may lag. Previously collected activity records expire after 35 days.',
   ),
   (

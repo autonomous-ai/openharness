@@ -79,8 +79,8 @@ which forwards them to the backend without cookies or auth, so the backend never
 credential (see the Hub endpoint below). These untrusted setup counts are
 a separate population from signed-in app/daemon reports; older clients and opt-outs affect coverage. They
 show observed friction at each step, **not** unique signup conversion or a linked user funnel.
-Reproduce those paths with test accounts and synthetic inputs. No screen recordings,
-click trails, stable analytics identifiers, locations, content or arbitrary properties are added.
+Reproduce those paths with test accounts and synthetic inputs. Setup counts add no screen recordings,
+click trails, stable analytics identifiers, locations, content or arbitrary properties.
 The exact counter vocabulary is in [productUsage.ts](../backend/src/types/productUsage.ts); the Hub's is in
 [hubMetricsContract.ts](../backend/src/lib/hubMetricsContract.ts).
 
@@ -120,16 +120,29 @@ Reading the phone apart:
   team's, but never under `testing:`, even from a TestFlight phone. On Android a Play test track installs as the store release does
   and cannot be told apart.
 - The counts are UTC-day totals in `product_usage_totals` (`dayUtc`, `metric`, `value`): none names a
-  person, a device or a computer (the 10-day people marks below are kept apart).
+  person, a device or a computer (the 10-day people marks below and the
+  [daily counts by account](#daily-counts-by-account) are kept apart).
 
 Daemon reports combine participating signed-in installations, both environments.
 App reports are surface-specific operation totals; never add them to daemon or relay counts.
 They are not all-user counts and are not directly comparable with earlier account-cohort reports
-or industry retention benchmarks. Apart from the 10-day people marks below (a keyed pseudonym, deleted on opt-out), no per-person analytics
-history or joining key is stored.
+or industry retention benchmarks. Apart from the 10-day people marks below (a keyed pseudonym, deleted on opt-out) and, once they are on, the
+[daily counts by account](#daily-counts-by-account), no per-person analytics history or joining key is stored.
 Authenticated requests still reach the service; infrastructure request logs and backups have their
 own retention, which the release owner must verify separately. The account preference remains
 linked to the account so the switch works everywhere.
+
+## Daily counts by account
+
+Off until the backend's switch for them is on. The combined totals name nobody and go on unchanged. Beside them,
+while an account shares product usage, Harness will keep:
+
+- a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
+- a record of each dial's first and last day, kept until 13 months after its last.
+
+A dial's id is made up on the computer, never its serial or MAC. A few named people can read them, and each reading
+is logged. Turning sharing off deletes both. Deleting an account at Autonomous does not reach Harness today, so the
+apps must not promise that it deletes them. "See what's shared" on the phone and the web lists what a row holds.
 
 ## The dial's counts
 
@@ -520,7 +533,7 @@ No account deduplication markers or stable hashes enter these totals. People-bas
 D1/D2/D3/D7 returns come from one mark per sharing person per day under an HMAC pseudonym (no time,
 machine, agent, device, country or content), kept 10 days and then only as anonymous `people_*` totals;
 turning sharing off deletes the person's marks at once. Weekly/monthly people counts and longer returns
-are not collected.
+are not collected from these marks. The [daily counts by account](#daily-counts-by-account) are a separate record.
 
 ## Each daily review
 
@@ -616,6 +629,9 @@ are written); release desktop, phone and CLI with the updated "See what's shared
 later. Rotating the key: delete every `product_usage_activity` document first. Losing the key while
 marks live prevents deleting a person's marks when they turn sharing off.
 
+The daily counts by account roll out words first: release desktop, phone and CLI with their text, then turn the
+backend's switch on.
+
 Suggested visible release note:
 
 > Harness now shares limited product usage counts by default to help us find broken or slow flows.
@@ -624,6 +640,11 @@ Suggested visible release note:
 > Existing opt-outs stay off. Optional feedback sends only the answer you choose.
 > With sharing on, Harness also keeps which days you used it and through which app, under an
 > coded ID instead of your account, for 10 days, then only as combined totals.
+
+For the release that carries the daily counts by account:
+
+> Usage counts are now kept with your account, not only as totals. A few people at Autonomous can read them, and
+> each reading is logged. Never your prompts, code or files. Turn it off in Settings → Experimental.
 
 Sharing off prevents subsequent admission of new reports and clears local queues at the next
 successful preference check. An already admitted operation may finish. Combined totals cannot be

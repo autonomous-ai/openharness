@@ -203,7 +203,14 @@ to confirm its agent is kept in memory for up to two minutes.
 an existing legacy opt-out stays off until the person explicitly enables sharing. Guest computers
 send no product reports. This control does not disable operational records needed to run the service.
 
-The gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
+This section describes the combined totals, which name nobody, and the 10-day people marks. Beside them, once the
+backend's switch for it is on (it is off), Harness keeps a row for each account, computer and UTC day, only for
+computers that have had a dial, for 10 weeks, and a record of each dial's first and last day until 13 months after its
+last. A dial's id is made up on the computer, never its serial or MAC. A few named people can read them, each reading
+is logged, and turning sharing off deletes both. A deletion at Autonomous does not reach Harness today, so the apps
+must not promise it ([daily counts by account](../docs/product-measurement.md#daily-counts-by-account)).
+
+For the combined totals, the gateway reduces lifecycle signals locally to a fixed vocabulary: active/working installation
 days, first measured work and response, repeat work, D1/D7 and consecutive-week returns, app opens,
 launch attempts and outcomes, request refusals, response waits, matched turn ends/interruption,
 error-event counts, and coarse duration buckets. A first-launch cohort counts work and a text response
@@ -227,8 +234,8 @@ Its counters go in reports of their own, so a backend without the `tui` names re
 daemon then drops them until the next UTC day or its restart, and records no delivery failure for it.
 
 No prompt, response text, transcript, code, file or project name, path, tool argument, error text,
-engine name, or stable user/device/agent identifier is a report field. Agent and launch identifiers
-exist only in bounded in-memory maps (1,000 entries each) and never enter disk queues or HTTP reports.
+engine name, or stable user/device/agent identifier is a field of a report for
+the combined totals. Agent and launch identifiers exist only in bounded in-memory maps (1,000 entries each) and never enter disk queues or HTTP reports.
 The server authenticates requests to check the preference; this is **not anonymous network traffic**.
 No analytics SDK, session replay, fingerprinting, or third-party destination is added.
 

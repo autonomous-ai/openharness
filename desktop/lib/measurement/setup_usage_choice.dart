@@ -6,8 +6,9 @@ import 'product_measurement.dart';
 /// What sharing product usage data means, said the same wherever its switch is: Settings ▸ Experimental's row, signed
 /// in or not, and the web's Privacy page.
 const productUsageDetail =
-    'Help improve Harness by sharing usage counts and duration statistics. '
-    'Your prompts, code, files, and conversations are never included.';
+    'Help improve Harness by sharing usage counts, kept with your account. '
+    'A few people at Autonomous can read them. '
+    'Your prompts, code, files and conversations are never included.';
 
 /// Settings-only control for this computer before an account preference is known.
 class SetupUsageChoice extends StatefulWidget {
