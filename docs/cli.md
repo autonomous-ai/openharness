@@ -273,6 +273,10 @@ harness new codex my-game                     codex, in a new project ~/harnesse
 harness new --plan --prompt "fix the flaky login test"
 ```
 
+Use `harness new codex --model org/model` to pick a model on the configured provider for one session.
+The model name does not switch providers or change Codex defaults. `harness ensure` accepts the same
+`--model` when creating a conversation. A live or resumed conversation keeps its existing model.
+
 Words may come in any order: a path looks like a path, the first other word is the agent and a
 second names a new project. `--machine <name>` picks the machine (id, name, or an unambiguous start
 of a word in it); `@mini`, the old way, is refused with what to type instead. `--mode

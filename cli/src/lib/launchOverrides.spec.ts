@@ -561,13 +561,17 @@ describe('buildLaunchOverrides — the model the session was launched with', () 
     expect(result).toMatchObject({ ok: true, overrides: { extraArgs: ['--model', 'opus', '--effort', 'xhigh'] } })
   })
 
-  it('leaves it to a grid launch, and to an engine with no launch flags', async () => {
+  it('leaves it to a grid launch and restores a Codex model after the provider', async () => {
     const grid = await buildLaunchOverrides(deps().d, 'claude', { gridLaunch: GRID, launchModel: { model: 'opus', effort: 'xhigh' } }, 'a')
     expect(grid.ok && grid.overrides.extraArgs).not.toContain('--effort')
     const codex = await buildLaunchOverrides(deps().d, 'codex', { launchModel: { model: 'gpt-6', effort: 'high' } }, 'a')
-    expect(codex).toMatchObject({ ok: true, overrides: { extraArgs: ['-c', 'model_provider="openai"'] } })
+    const expected = ['-c', 'model_provider="openai"', '--model', 'gpt-6', '-c', 'model_reasoning_effort="high"']
+    expect(codex).toMatchObject({ ok: true, overrides: { extraArgs: expected } })
     const codexHome = await buildLaunchOverrides(deps().d, 'codex', { subscriptionModel: 'gpt-5-codex', launchModel: { model: 'gpt-6', effort: 'high' } }, 'a')
-    expect(codexHome).toMatchObject({ ok: true, overrides: { extraArgs: ['-c', 'model_provider="openai"', '-m', 'gpt-5-codex'] } })
+    expect(codexHome).toMatchObject({ ok: true, overrides: { extraArgs: expected } })
+    const local = await buildLaunchOverrides(deps({ readCodexConfig: () => 'model_provider = "local"' }).d,
+      'codex', { launchModel: { model: 'qwen/qwen4-35b-a3b', effort: null } }, 'b')
+    expect(local).toMatchObject({ ok: true, overrides: { extraArgs: ['-c', 'model_provider="local"', '--model', 'qwen/qwen4-35b-a3b'] } })
   })
 
   // Task #3449: the model remembered when the session left for a grid is a model alone, and it stays after the move home.

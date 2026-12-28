@@ -746,6 +746,15 @@ describe('agent_create, launched', () => {
     expect(Object.keys(plain!)).not.toContain('launchModel')
   })
 
+  it('routes a qualified model to one Codex launch and leaves the next at its default', async () => {
+    const { ask, create } = setup()
+    await ask({ engine: 'codex', cwd: '/w', model: 'qwen/qwen4-35b-a3b' })
+    await ask({ engine: 'codex', cwd: '/w' })
+    const [first, next] = vi.mocked(create!).mock.calls.map(([input]) => input)
+    expect(first).toMatchObject({ engine: 'codex', launchModel: { model: 'qwen/qwen4-35b-a3b', effort: null } })
+    expect(next).not.toHaveProperty('launchModel')
+  })
+
   it('refuses a launch model before any receipt when the installed engine lacks a flag, and proceeds when it has them', async () => {
     const { ask, create, deps } = setup()
     vi.mocked(unsupportedLaunchModelFlag).mockResolvedValueOnce('--effort')
@@ -764,7 +773,7 @@ describe('agent_create, launched', () => {
 
   it('refuses a launch model its engine cannot take, a malformed one, and one beside a grid or a resumed conversation', async () => {
     const { ask, create } = setup()
-    expect(await ask({ engine: 'codex', cwd: '/w', model: 'gpt-5', effort: 'high' })).toMatchObject({ error: 'LAUNCH_MODEL_UNSUPPORTED', detail: expect.stringContaining('codex') })
+    expect(await ask({ engine: 'opencode', cwd: '/w', model: 'gpt-5' })).toMatchObject({ error: 'LAUNCH_MODEL_UNSUPPORTED', detail: expect.stringContaining('opencode') })
     expect(await ask({ engine: 'claude', cwd: '/w', model: 'opus; ls' })).toMatchObject({ error: 'INVALID_LAUNCH_MODEL' })
     expect(await ask({ engine: 'claude', cwd: '/w', effort: 'enormous' })).toMatchObject({ error: 'INVALID_LAUNCH_MODEL' })
     vi.mocked(parseGridLaunchOverride).mockReturnValueOnce({ state: 'ok', override: { networkName: 'g' } } as never)

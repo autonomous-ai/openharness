@@ -45,6 +45,8 @@ describe('harness new: the words', () => {
     const args = parseNewArgs(['claude', '--model', 'haiku', 'snake', '--', 'build', 'it'], env)
     expect(args).toMatchObject({ agent: 'claude', model: 'haiku', projectName: 'snake', prompt: 'build it' })
     expect(newAgentPayload(args, null)).toMatchObject({ engine: 'claude', model: 'haiku', projectSource: 'new', projectName: 'snake' })
+    const chosen = parseNewArgs(['codex', '--model', 'qwen/qwen4-35b-a3b', '--', 'check'], env)
+    expect(newAgentPayload(chosen, '/work/repo')).toMatchObject({ engine: 'codex', model: 'qwen/qwen4-35b-a3b' })
     expect(newAgentPayload(parseNewArgs(['claude'], env), '/work/repo')).not.toHaveProperty('model')
     expect(() => parseNewArgs(['claude', '--model'], env)).toThrow('--model needs a value.')
     expect(() => parseNewArgs(['terminal', '--model', 'haiku'], env)).toThrow('A terminal runs no model')

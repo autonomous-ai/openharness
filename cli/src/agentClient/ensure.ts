@@ -22,11 +22,12 @@ import { refusedFlag, refusedFolder } from '../config/localPath.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { windowsProgram, type Program } from '../lib/windows/program.js'
 
-export const ENSURE_USAGE = `Usage: harness ensure <engine> --name <name> ${PROGRAM_TOKEN_FLAG} <path> [--local <dir>] [--fresh] [<folder>] [--json]
+export const ENSURE_USAGE = `Usage: harness ensure <engine> --name <name> ${PROGRAM_TOKEN_FLAG} <path> [--local <dir>] [--model <m>] [--fresh] [<folder>] [--json]
 
 One call that keeps a program's own harness (#4393): the live one by that name and token, else the closed one opened
 again with its conversation (OpenClaw keeps its --session key, Hermes its resume id), else a new one, started exactly as
-harness new starts it. --fresh closes the one there is and starts a new conversation. A name held by a harness without
+harness new starts it. --model selects the model for a new conversation. An existing one keeps its model.
+--fresh closes the one there is and starts a new conversation. A name held by a harness without
 that token is refused NAME_TAKEN. Two ensures of one name at once make one harness.
 The token file is 0600, yours, and holds 32 or more bytes; the token never reaches the harness's terminal.
 --json answers {"result":"live"|"resumed"|"new","id","name","engine","engineSession",
@@ -69,7 +70,7 @@ function engineSession(frame: Frame): string | null {
 
 export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promise<number> {
   return run(ENSURE_USAGE, deps, wantsJson, argv, async (s) => {
-    const { names, flags, machine } = words(argv, { '--name': 'value', [PROGRAM_TOKEN_FLAG]: 'value', '--local': 'value', '--fresh': 'flag', '--json': 'flag' })
+    const { names, flags, machine } = words(argv, { '--name': 'value', [PROGRAM_TOKEN_FLAG]: 'value', '--local': 'value', '--model': 'value', '--fresh': 'flag', '--json': 'flag' })
     if (machine !== null) throw new UsageError('harness ensure keeps a harness on this computer: leave out --machine.')
     if (!names.length || names.length > 2) throw new UsageError(names.length ? 'Name the engine, then at most one folder.' : 'Name the engine: harness ensure openclaw --name <name> …')
     const name = String(flags.get('--name') ?? '').trim()
@@ -210,8 +211,10 @@ export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promis
 
         async function created(why?: { text: string; code: WhyCode }): Promise<number> {
           const local = flags.get('--local')
+          const model = flags.get('--model')
           const made = await deps.create([engine, ...(folder ? [folder] : []), '--name', name, PROGRAM_TOKEN_FLAG, p.file,
-            ...(typeof local === 'string' ? ['--local', local] : []), '--json'])
+            ...(typeof local === 'string' ? ['--local', local] : []),
+            ...(typeof model === 'string' ? ['--model', model] : []), '--json'])
           const line = made.lines.map((l) => { try { return JSON.parse(l) as Record<string, unknown> } catch { return null } }).find((x) => x) ?? null
           if (made.code !== 0 || !line || line.ok !== true) {
             const code = typeof line?.code === 'string' ? line.code : 'FAILED'

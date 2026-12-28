@@ -4,10 +4,11 @@
  * session. The fake engines answer by echoing (harness/fakeEngine.mjs).
  */
 import { spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
-import { CLI_ROOT, IsolatedDaemon } from './harness/daemon.js'
+import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { launchesOf } from './harness/movedHomes.js'
 
 function harness(d: IsolatedDaemon, args: string[]): Promise<{ code: number; out: string; err: string }> {
   return new Promise((done) => {
@@ -24,6 +25,39 @@ function harness(d: IsolatedDaemon, args: string[]): Promise<{ code: number; out
 describe('a program-owned harness, end to end', () => {
   let daemon: IsolatedDaemon | undefined
   afterEach(async () => { await daemon?.close(); daemon = undefined })
+
+  it('new and ensure pass one qualified Codex model and keep the configured provider and default', async () => {
+    const d = await IsolatedDaemon.create()
+    daemon = d
+    const config = join(d.engineConfig.codexHome, 'config.toml')
+    const defaults = 'model_provider = "local"\nmodel = "saved-model"\n'
+    writeFileSync(config, defaults)
+    const token = join(d.root, 'program-token')
+    writeFileSync(token, 'k'.repeat(48), { mode: 0o600 })
+    await d.start()
+
+    const launch = async (verb: 'new' | 'ensure', name: string, ...flags: string[]) => {
+      const dir = join(d.projectsDir, name)
+      mkdirSync(dir)
+      const before = launchesOf(d).length
+      const { code, out, err } = await harness(d, [verb, 'codex', ...flags, dir, '--name', name, '--json'])
+      expect(code, out + err).toBe(0)
+      if (verb === 'ensure') expect(JSON.parse(out).result).toBe('new')
+      const started = await until(`Codex to record ${name}'s arguments`, () => launchesOf(d)[before], 60_000)
+      expect(started.engine).toBe('codex')
+      return started.args
+    }
+
+    const model = 'qwen/qwen4-35b-a3b'
+    const chosen = await launch('new', 'chosen', '--model', model)
+    const ensured = await launch('ensure', 'kept', '--model', model, '--program-token-file', token)
+    const plain = await launch('new', 'plain')
+    // Fresh sessions take their provider from config.toml. Only the requested model should differ.
+    expect(plain.filter((arg) => arg === model || /^(?:--model|-m|model(?:_providers?)?)\b/.test(arg))).toEqual([])
+    expect(chosen).toEqual([...plain, '--model', model])
+    expect(ensured).toEqual(chosen)
+    expect(readFileSync(config, 'utf8')).toContain(defaults)
+  }, 240_000)
 
   it('signed out, ten replies in a row into one session are each answered taken', async () => {
     const d = await IsolatedDaemon.create()

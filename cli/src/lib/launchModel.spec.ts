@@ -30,8 +30,20 @@ describe('parseLaunchModel', () => {
   })
 
   it('refuses an engine that cannot take a launch model', () => {
-    expect(parseLaunchModel('codex', { model: 'gpt-5', effort: 'high' })).toMatchObject({ state: 'unsupported', detail: expect.stringContaining('codex') })
+    expect(parseLaunchModel('opencode', { model: 'demo', effort: 'high' })).toMatchObject({ state: 'unsupported', detail: expect.stringContaining('opencode') })
     expect(parseLaunchModel('terminal', { model: 'opus' })).toMatchObject({ state: 'unsupported' })
+  })
+
+  it.each(['qwen/qwen4-35b-a3b', 'provider/team/name:1', 'local-v1'])('accepts a Codex model named %s across a relaunch', model => {
+    const launchModel = { model, effort: null }
+    expect(parseLaunchModel('codex', { model })).toEqual({ state: 'ok', launchModel })
+    expect(storedLaunchModel(launchModel)).toEqual(launchModel)
+    expect(launchModelArgs('codex', launchModel)).toEqual(['--model', model])
+  })
+
+  it.each(['/path', './x', 'a//b', 'model/', 'foo/../bar', 'team/--flag', 'https://example/model', 'a/b x', 'a/b;id'])('refuses %s in the request and the registry', model => {
+    expect(parseLaunchModel('codex', { model }).state).toBe('invalid')
+    expect(storedLaunchModel({ model, effort: null })).toBeUndefined()
   })
 
   it('checks the shape before the engine, so a malformed value is never called unsupported', () => {
@@ -58,7 +70,7 @@ describe('launchModelArgs', () => {
   })
 
   it('names nothing for an engine without support', () => {
-    expect(launchModelArgs('codex', { model: 'gpt-5', effort: 'high' })).toStrictEqual([])
+    expect(launchModelArgs('terminal', { model: 'gpt-5', effort: 'high' })).toStrictEqual([])
   })
 })
 
@@ -76,6 +88,7 @@ describe('storedLaunchModel and pickedLaunchModel', () => {
     expect(pickedLaunchModel('claude', 'sonnet', 'high')).toEqual({ model: 'sonnet', effort: 'high' })
     expect(pickedLaunchModel('claude', 'opus', 'ultracode')).toEqual({ model: 'opus', effort: null })
     expect(pickedLaunchModel('claude', 'opus', 'auto')).toEqual({ model: 'opus', effort: null })
-    expect(pickedLaunchModel('codex', 'gpt-6', 'high')).toBeNull()
+    expect(pickedLaunchModel('codex', 'gpt-6', 'high')).toEqual({ model: 'gpt-6', effort: 'high' })
+    expect(pickedLaunchModel('terminal', 'gpt-6', 'high')).toBeNull()
   })
 })
