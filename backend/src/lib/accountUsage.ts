@@ -2,8 +2,9 @@ import { env } from '../config/env.js'
 import { ACCOUNT_USAGE_DAYS, ACCOUNT_USAGE_DIALS_MAX, ACCOUNT_USAGE_PAIRS_MAX, type AccountUsageDay } from '../types/dialUsage.js'
 import type { ProductUsageChoice } from '../types/productUsage.js'
 import { agentPairs, deleteAccountUsage, eraseAccountUsage, writeAccountDays } from './accountUsageRows.js'
+import { machineBillingAllowsDataPlane } from './billingState.js'
 import { productUsageChoice } from './productUsage.js'
-import { prisma } from './prisma.js'
+import { machineAlive, prisma } from './prisma.js'
 import { saveChoice } from './saveChoice.js'
 
 export { eraseAccountUsage }
@@ -11,6 +12,8 @@ export { eraseAccountUsage }
 const DAY = 86_400_000
 /** Dials an account may have records of: ids are made up by its computers, so nothing else bounds them. */
 const DIALS_AN_ACCOUNT = 32
+/** Days an account may have, over 70 days of its 20 computers. */
+export const ROWS_AN_ACCOUNT = 1_500
 /** The account index's own order: without one Prisma sorts a limited read by _id, which reads every account's. */
 const BY_DIAL = [{ userId: 'asc' as const }, { dial: 'asc' as const }]
 /** A person's own reading: 70 days of seven computers, newest first. */
@@ -31,25 +34,39 @@ export async function acceptAccountDays(userId: string, { revision, machineId, d
   if (!on) return { accepted: false, reason: 'OFF' }
   const choice = await productUsageChoice(userId)
   if (!choice.enabled || choice.revision !== revision) return { accepted: false, reason: 'CHOICE_CHANGED', ...choice }
-  const machine = await prisma.machine.findUnique({ where: { machineId }, select: { id: true, userId: true } })
-  if (machine?.userId !== userId) return { accepted: false, reason: 'NOT_YOURS' }
+  // A computer that was removed, or one never paid for, is no computer of the account's.
+  const machine = await prisma.machine.findFirst({ where: { machineId, userId, ...machineAlive }, select: { id: true, authMode: true, billingStatus: true } })
+  if (!machine || !machineBillingAllowsDataPlane(machine)) return { accepted: false, reason: 'NOT_YOURS' }
   const from = await startDay(userId, revision, now)
   if (!from) return { accepted: false, reason: 'CHOICE_CHANGED', ...await productUsageChoice(userId) }
   const today = Math.floor(now.getTime() / DAY) * DAY
   const open = days.filter(({ day }) => Date.parse(day) >= from.getTime() && Date.parse(day) <= today && Date.parse(day) > today - ACCOUNT_USAGE_DAYS * DAY)
-  if (open.length) {
-    await writeAccountDays(userId, machine.id, await withRoom(userId, machine.id, open))
-    // Sharing may have been turned off, or the account deleted, and the rows with it, while this write was under way.
-    const [saved, user] = await Promise.all([
-      prisma.productUsagePreference.findUnique({ where: { userId }, select: { enabled: true, accountUsageFrom: true } }),
-      prisma.user.findUnique({ where: { id: userId }, select: { id: true } }),
-    ])
-    if (!user || !saved?.enabled || saved.accountUsageFrom?.getTime() !== from.getTime()) {
-      await deleteAccountUsage(userId)
-      return { accepted: false, reason: 'CHOICE_CHANGED', ...await productUsageChoice(userId) }
-    }
+  if (!open.length) return { accepted: true, from: dayName(from), taken: [] }
+  const kept = await withRoom(userId, machine.id, open)
+  let failed: unknown
+  try { await writeAccountDays(userId, machine.id, kept) } catch (error) { failed = error ?? new Error('usage days not written') }
+  // Sharing may have been turned off, or the account deleted, and the rows with it, while this write was under way. A write that
+  // failed may have written a part.
+  if (!(await stillFrom(userId, from))) {
+    await deleteAccountUsage(userId)
+    if (!failed) return { accepted: false, reason: 'CHOICE_CHANGED', ...await productUsageChoice(userId) }
   }
-  return { accepted: true, from: dayName(from), taken: open.map(({ day }) => day) }
+  if (failed) throw failed
+  return { accepted: true, from: dayName(from), taken: kept.map(({ day }) => day) }
+}
+
+/** Whether the account is there, shares, and still counts from [from]: off and on again gives it another day. */
+async function stillFrom(userId: string, from: Date): Promise<boolean> {
+  return (await accountUsageFrom(userId))?.getTime() === from.getTime()
+}
+
+/** The first day whose rows an account may have now; null for one that is gone, has sharing off or has not started. */
+export async function accountUsageFrom(userId: string): Promise<Date | null> {
+  const [saved, user] = await Promise.all([
+    prisma.productUsagePreference.findUnique({ where: { userId }, select: { enabled: true, accountUsageFrom: true } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { id: true } }),
+  ])
+  return user && saved?.enabled ? saved.accountUsageFrom : null
 }
 
 /** The account's start day: the next whole UTC day for one that has none. Null when the choice changed meanwhile. */
@@ -71,12 +88,15 @@ async function startDay(userId: string, revision: number, now: Date): Promise<Da
 
 /** [days] without what is past a row's or an account's limit: the dials' ids are the sender's own. */
 async function withRoom(userId: string, computer: string, days: AccountUsageDay[]): Promise<AccountUsageDay[]> {
-  const [records, rows] = await Promise.all([
+  const [records, held, rows] = await Promise.all([
     prisma.accountUsageDial.findMany({ where: { userId }, orderBy: BY_DIAL, select: { dial: true }, take: DIALS_AN_ACCOUNT }),
+    prisma.$runCommandRaw({ count: 'account_usage_days', query: { userId }, limit: ROWS_AN_ACCOUNT }) as Promise<unknown> as Promise<{ n: number }>,
     Promise.all(days.map(({ day }) => prisma.accountUsageDay.findUnique({ where: { dayUtc_userId_computer: { dayUtc: new Date(day), userId, computer } }, select: { dials: true, agents: true } }))),
   ])
   const known = new Set(records.map(({ dial }) => dial))
-  return days.map((day, i) => {
+  let room = ROWS_AN_ACCOUNT - held.n
+  return days.flatMap((day, i) => {
+    if (!rows[i] && room-- <= 0) return []
     const row = new Set(Object.keys((rows[i]?.dials ?? {}) as object))
     const dials = Object.entries(day.dials).filter(([id]) => {
       if ((!row.has(id) && row.size >= ACCOUNT_USAGE_DIALS_MAX) || (!known.has(id) && known.size >= DIALS_AN_ACCOUNT)) return false
@@ -91,18 +111,20 @@ async function withRoom(userId: string, computer: string, days: AccountUsageDay[
       const [engine, app] = pair.split('.') as [string, string]
       ;(agents[engine] ??= {})[app] = n
     }
-    return { ...day, dials: Object.fromEntries(dials), agents }
+    return [{ ...day, dials: Object.fromEntries(dials), agents }]
   })
 }
 
 /** What is kept about one person, for that person: their rows as they are. */
 export async function accountUsageOf(userId: string) {
   const [days, dials] = await Promise.all([
-    prisma.accountUsageDay.findMany({ where: { userId }, orderBy: [{ userId: 'desc' }, { dayUtc: 'desc' }], take: OWN_ROWS }),
+    prisma.accountUsageDay.findMany({ where: { userId }, orderBy: [{ userId: 'desc' }, { dayUtc: 'desc' }], take: OWN_ROWS + 1 }),
     prisma.accountUsageDial.findMany({ where: { userId }, orderBy: BY_DIAL, take: DIALS_AN_ACCOUNT }),
   ])
   return {
-    days: days.map(({ computer, dayUtc, system, cli, turns, dials, agents }) => ({ day: dayName(dayUtc), computer, system, cli, turns, dials, agents })),
+    // More are kept than are shown here.
+    more: days.length > OWN_ROWS,
+    days: days.slice(0, OWN_ROWS).map(({ computer, dayUtc, system, cli, turns, dials, agents }) => ({ day: dayName(dayUtc), computer, system, cli, turns, dials, agents })),
     dials: dials.map(({ dial, board, firstDay, lastDay, earlier }) => ({ dial, board, firstDay: dayName(firstDay), lastDay: dayName(lastDay), earlier })),
   }
 }

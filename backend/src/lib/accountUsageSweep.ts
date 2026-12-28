@@ -1,16 +1,18 @@
 import type { PrismaClient } from '@prisma/client'
 import { logger } from '../utils/logger.js'
+import { accountUsageFrom } from './accountUsage.js'
 import { deleteAccountUsage } from './accountUsageRows.js'
-import { productUsageChoice } from './productUsage.js'
 
 /**
- * The last guard of a dial's use by account: once a day it looks at every account with a row or a record, and removes those of an
- * account that is gone or has sharing off. Turning off and deleting an account remove them at once; this is for one a crash cut
- * short, or an older backend's off. A few accounts a minute, and none near the turn of the UTC day.
+ * The last guard of a dial's use by account: once a day it looks at every account with a row or a record, and removes what that
+ * account may not have: all of it when it is gone or has sharing off, and what is from before its start day, which off and on again
+ * or a deletion moves. Those remove the rows at once themselves; this is for one a crash or a lost connection cut short, or an older
+ * backend's off. A few accounts a minute, and none near the turn of the UTC day.
  */
 const DAY = 86_400_000
-/** 20 accounts a minute: over 27,000 in the 23 hours a day leaves it. */
-export const ACCOUNT_USAGE_SWEEP = { accounts: 20, everyMs: 60_000 } as const
+/** 40 a minute, and an account is looked at once for its rows and once for its records: over 27,000 accounts in the 23 hours a day
+ *  leaves it. */
+export const ACCOUNT_USAGE_SWEEP = { accounts: 40, everyMs: 60_000 } as const
 /** Before and after the turn of the UTC day. */
 const QUIET_MS = 30 * 60_000
 
@@ -36,10 +38,7 @@ export function accountUsagePass(db: PrismaClient, accounts: number): () => Prom
       const userId = await nextAccount(db, COLLECTIONS[collection]!, after)
       if (userId === null) { collection++; after = ''; continue }
       seen++
-      if (!(await productUsageChoice(userId)).enabled || !(await db.user.findUnique({ where: { id: userId }, select: { id: true } }))) {
-        await deleteAccountUsage(userId)
-        removed++
-      }
+      removed += await deleteAccountUsage(userId, await accountUsageFrom(userId) ?? undefined)
       after = userId
     }
     if (collection < COLLECTIONS.length) return { accounts: seen, removed, done: false }
@@ -71,7 +70,7 @@ export function startAccountUsageSweep(db: PrismaClient, settings: Partial<{ acc
       removed += taken.removed
       if (taken.done) {
         step = null
-        if (accountsSeen) log.info('[account-usage] daily pass: accounts looked at, those removed as gone or with sharing off, and rows kept', { accounts: accountsSeen, removed, ...taken.rows })
+        if (accountsSeen) log.info('[account-usage] daily pass: accounts looked at, rows and records removed as not theirs to have, and those kept', { accounts: accountsSeen, removed, ...taken.rows })
       }
     } catch {
       log.error('[account-usage] the daily pass failed and tries again in a minute: until it runs, rows of an account deleted or turned off during a crash stay')

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { env } from '../config/env.js'
 import { acceptAccountDays, accountUsageOf } from '../lib/accountUsage.js'
+import { createRateLimiter } from '../lib/rateLimit.js'
 import { ingestProductUsage, ingestSetupUsage, productUsageChoice, setProductUsageChoice } from '../lib/productUsage.js'
 import { PRODUCT_FEEDBACK, PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_SETUP_METRICS } from '../types/productUsage.js'
 import { ACCOUNT_DIAL_BOARDS, ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_TURN_RANGES, ACCOUNT_USAGE_DAYS, ACCOUNT_USAGE_DIALS_MAX,
@@ -59,6 +60,9 @@ const named = <Name extends string, Value extends z.ZodType>(names: readonly Nam
   z.partialRecord(z.enum(names), value))
 const release = z.string().max(64).transform(releaseBucket)
 const count = z.number().int().min(0).max(DIAL_USAGE_MAX_COUNT)
+/** An account's own allowance, before the budget all share: its computers send a few times a day each. */
+export const accountDaysLimiter = createRateLimiter('account-days', 60_000, 60)
+export const ownDaysLimiter = createRateLimiter('own-account-days', 60_000, 20)
 /** One computer's days of a dial's use, for its account (#6375). The account is the signed-in one, never a field. */
 export const accountDaysSchema = z.strictObject({
   schemaVersion: z.literal(1), revision: z.number().int().nonnegative(), machineId: z.string().min(1).max(64),
@@ -174,6 +178,7 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/product-usage/days', { bodyLimit: 32_768 }, async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
     const userId = req.user.sub
+    if (!(await accountDaysLimiter.allows(userId))) return sendBusy(reply, 'Usage measurement busy', 'USAGE_BUSY')
     const parsed = accountDaysSchema.safeParse(req.body)
     if (!parsed.success) return sendError(reply, 'Invalid usage days', 'INVALID_USAGE_DAYS', 400)
     const { revision, machineId, days } = parsed.data
@@ -190,6 +195,7 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   // "See what's shared": the person's own rows, as they are kept.
   app.get('/api/product-usage/days', async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
+    if (!(await ownDaysLimiter.allows(req.user.sub))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
     return sendSuccess(reply, await accountUsageOf(req.user.sub))
   })
   app.post('/api/product-usage/feedback', { bodyLimit: 256 }, async (req, reply) => {

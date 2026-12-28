@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-vi.mock('./productUsage.js', () => ({ productUsageChoice: vi.fn() }))
+vi.mock('./accountUsage.js', () => ({ accountUsageFrom: vi.fn() }))
 vi.mock('./accountUsageRows.js', () => ({ deleteAccountUsage: vi.fn() }))
 import { startAccountUsageSweep, type SweepStep } from './accountUsageSweep.js'
 
@@ -21,7 +21,7 @@ it('takes one small step a minute until the walk ends, then waits for the next d
   expect(taken).not.toHaveBeenCalled() // never at the start: every release restarts the worker
   await vi.advanceTimersByTimeAsync(10 * MINUTE)
   expect(taken).toHaveBeenCalledTimes(3)
-  expect(pass).toHaveBeenCalledExactlyOnceWith({}, 20)
+  expect(pass).toHaveBeenCalledExactlyOnceWith({}, 40)
   expect(log.info).toHaveBeenCalledExactlyOnceWith(expect.any(String), { accounts: 60, removed: 3, account_usage_days: 7, account_usage_dials: 1 })
   await vi.advanceTimersByTimeAsync(13 * HOUR)
   expect(taken).toHaveBeenCalledTimes(6)

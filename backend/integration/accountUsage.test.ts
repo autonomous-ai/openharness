@@ -103,6 +103,10 @@ it('refuses another account\'s computer and one that is not there', async () => 
   const who = await account(5), other = await account(5)
   expect(await send({ id: who.id, machineId: other.machineId }, [aDay(0)])).toEqual({ accepted: false, reason: 'NOT_YOURS' })
   expect(await send({ id: who.id, machineId: 'none' }, [aDay(0)])).toEqual({ accepted: false, reason: 'NOT_YOURS' })
+  for (const data of [{ deletedAt: new Date() }, { deletedAt: null, billingStatus: 'pending' }]) {
+    await prisma.machine.update({ where: { machineId: who.machineId }, data })
+    expect(await send(who, [aDay(0)])).toEqual({ accepted: false, reason: 'NOT_YOURS' })
+  }
   expect(await left()).toEqual([0, 0])
 })
 
@@ -121,6 +125,15 @@ it('keeps at most 40 pairs of an engine and an app in a row', async () => {
   const pairs = (engines: readonly string[]) => Object.fromEntries(engines.map(engine => [engine, Object.fromEntries(DIAL_USAGE_HOSTS.map(app => [app, 1]))]))
   await send(who, [aDay(0, { agents: pairs(['claude', 'codex']) })]); await send(who, [aDay(0, { agents: pairs(['codex', 'cursor']) })])
   expect((await prisma.accountUsageDay.findFirst())!.agents).toEqual(pairs(['claude', 'codex']))
+})
+
+it('takes no new row from an account at its limit', async () => {
+  const who = await account(5)
+  await send(who, [aDay(0)])
+  await prisma.accountUsageDay.createMany({ data: Array.from({ length: usage.ROWS_AN_ACCOUNT - 1 }, (_, i) => ({ userId: who.id, computer: `c${i}`, dayUtc: date(1), system: 'macos',
+    cli: '0.9.0', turns: 0, dials: {}, agents: {}, expiresAt: new Date('2099-01-01') })) })
+  expect(await send(who, [aDay(1)])).toMatchObject({ accepted: true, taken: [] })
+  expect((await left(who.id))[0]).toBe(usage.ROWS_AN_ACCOUNT)
 })
 
 it('off removes the rows and records at once, and refuses what comes later, also once sharing is on again', async () => {
@@ -165,6 +178,19 @@ it('off while a send is under way leaves no row and no record', async () => {
   expect(await left(who.id)).toEqual([0, 0])
 })
 
+it('off while a send fails halfway leaves no record', async () => {
+  const who = await account(5)
+  const real = prisma.$runCommandRaw.bind(prisma)
+  const spy = vi.spyOn(prisma, '$runCommandRaw').mockImplementation(((command: Record<string, unknown>) => (async () => {
+    if (command.update !== 'account_usage_days') return real(command as never)
+    await prisma.productUsagePreference.update({ where: { userId: who.id }, data: { enabled: false, revision: 1, accountUsageFrom: null } })
+    throw new Error('connection reset')
+  })()) as never)
+  await expect(send(who, [aDay(0)])).rejects.toThrow('connection reset')
+  spy.mockRestore()
+  expect(await left(who.id)).toEqual([0, 0])
+})
+
 it('an account removed while a send is under way leaves no row and no record', async () => {
   const who = await account(5)
   await during(() => prisma.user.delete({ where: { id: who.id } }), () => send(who, [aDay(0)]))
@@ -175,7 +201,11 @@ it('removing an account, merging a device\'s temporary one and the older delete 
   const { userService } = await import('../src/services/UserService.js')
   const removed = await account(5), erased = await account(5)
   await send(removed, [aDay(0)]); await send(erased, [aDay(0)])
+  // A send that ends while the account is being deleted: its own check still saw the account.
+  const deletion = prisma.user.delete.bind(prisma.user)
+  const spy = vi.spyOn(prisma.user, 'delete').mockImplementationOnce(((args: never) => (async () => { await send(removed, [aDay(1)]); return deletion(args) })()) as never)
   await userService.remove(removed.id)
+  spy.mockRestore()
   expect(await left(removed.id)).toEqual([0, 0])
   expect(await left(erased.id)).toEqual([1, 1])
   await product.deleteLegacyProductUsage(erased.id)
@@ -198,12 +228,16 @@ it('a person reads their own rows alone', async () => {
   const own = await usage.accountUsageOf(who.id)
   expect(own.days.map(row => [row.day, row.computer])).toEqual([[day(0), who.computer], [day(1), who.computer]])
   expect(own.dials).toEqual([{ dial: DIAL, board: 'pro', firstDay: day(1), lastDay: day(0), earlier: false }])
+  expect(own.more).toBe(false)
   expect(JSON.stringify(own)).not.toContain(who.id)
 })
 
 it('the daily pass removes what a crash left behind, in small steps, and nobody else\'s', async () => {
-  const kept = await account(5), off = await account(5), gone = await account(5), dialOnly = await account(5)
-  for (const who of [kept, off, gone, dialOnly]) await send(who, [aDay(0), aDay(1)])
+  const kept = await account(5), off = await account(5), gone = await account(5), dialOnly = await account(5), again = await account(5), erased = await account(5)
+  for (const who of [kept, off, gone, dialOnly, again, erased]) await send(who, [aDay(0), aDay(1)])
+  // Off and on again since, and deleted with sharing on: a row from before the new start day was left behind.
+  await prisma.productUsagePreference.update({ where: { userId: again.id }, data: { accountUsageFrom: date(0) } })
+  await prisma.productUsagePreference.update({ where: { userId: erased.id }, data: { accountUsageFrom: null } })
   await prisma.productUsagePreference.update({ where: { userId: off.id }, data: { enabled: false } })
   await prisma.user.deleteMany({ where: { id: { in: [gone.id, dialOnly.id] } } })
   await prisma.accountUsageDay.deleteMany({ where: { userId: dialOnly.id } })
@@ -211,18 +245,21 @@ it('the daily pass removes what a crash left behind, in small steps, and nobody 
   const steps = []
   for (let step = await pass(); ; step = await pass()) { steps.push(step); if (step.done) break }
   expect(Math.max(...steps.map(step => step.accounts))).toBeLessThanOrEqual(2)
-  expect(steps.reduce((sum, step) => sum + step.removed, 0)).toBe(3)
-  expect(steps.at(-1)!.rows).toEqual({ account_usage_days: 2, account_usage_dials: 1 })
+  expect(steps.reduce((sum, step) => sum + step.removed, 0)).toBe(12) // rows and records: 3 each of off, gone and erased, 1 of dialOnly, 2 of again
+  expect(steps.at(-1)!.rows).toEqual({ account_usage_days: 3, account_usage_dials: 1 })
   expect(await left(kept.id)).toEqual([2, 1])
-  expect(await left()).toEqual([2, 1])
+  expect(await left(again.id)).toEqual([1, 0])
+  expect(await left()).toEqual([3, 1])
 })
 
 it('uses an index for every read and write', async () => {
   for (let i = 0; i < 30; i++) await send(await account(5), [aDay(0), aDay(1)])
   const who = await account(5)
   await send(who, [aDay(0), aDay(1)])
+  const counted = await prisma.$runCommandRaw({ explain: { count: 'account_usage_days', query: { userId: who.id }, limit: 1_500 } }) as { queryPlanner: { winningPlan: unknown } }
+  expect(JSON.stringify(counted.queryPlanner.winningPlan)).toMatch(/COUNT_SCAN|IXSCAN/)
   const entries = await profiled(prisma, async () => {
-    await send(who, [aDay(0)])
+    await send(who, Array.from({ length: 6 }, (_, i) => aDay(i)))
     await usage.accountUsageOf(who.id)
     await sweep.accountUsagePass(prisma, 5)()
     await usage.eraseAccountUsage(who.id)
@@ -232,7 +269,7 @@ it('uses an index for every read and write', async () => {
     expect(found.length, collection).toBeGreaterThan(3)
     for (const entry of plan(found)) {
       expect(entry.plan, JSON.stringify(entry)).toMatch(/^IXSCAN/)
-      expect(entry.docsExamined ?? 0, JSON.stringify(entry)).toBeLessThanOrEqual(3)
+      expect(entry.docsExamined ?? 0, JSON.stringify(entry)).toBeLessThanOrEqual(6)
     }
   }
 })

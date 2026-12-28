@@ -251,8 +251,8 @@ The product usage collections have distinct purposes:
 **Counts by account** (#6375) are off until `ACCOUNT_USAGE_ON=true`. A computer sends its days to
 `POST /api/product-usage/days`; `GET` answers a person their own rows. An account's first day is the whole UTC
 day after one of its computers first asks. Turning `ACCOUNT_USAGE_ON` off refuses every send at once and leaves the
-rows to expire. **Before rolling back to a backend older than this**, empty both collections: the older one
-would not delete them when a person turns sharing off.
+rows to expire. **Before rolling back to a backend older than this**, empty both collections and unset
+`accountUsageFrom` on every preference: the older one would do neither when a person turns sharing off.
 
 No individual report body or arrival timestamp is stored. Receipt insertion and increments share a
 Mongo transaction so ambiguous retries cannot count twice. Saving a preference advances its revision;

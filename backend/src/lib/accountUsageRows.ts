@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client'
 import type { AccountUsageDay } from '../types/dialUsage.js'
+import { logger } from '../utils/logger.js'
 import { ensureIndex } from './db/indexes.js'
 import { prisma } from './prisma.js'
 
@@ -17,18 +18,32 @@ const date = (ms: number) => ({ $date: new Date(ms).toISOString() })
 /** Spread over a day, so no midnight removes every computer's rows at once. */
 const spread = () => Math.floor(Math.random() * DAY)
 
-/** Made before the schema push (lib/db/schemaRelease.ts), so the push finds them with their expiry and keeps them. */
-export async function ensureAccountUsageExpiry(db: PrismaClient): Promise<void> {
+/** Made before the schema push (lib/db/schemaRelease.ts), so the push finds the expiry indexes with their expiry and keeps them. The
+ *  others too: a push may be declined, and without them a write could make a second row and a deletion would read every one. */
+export async function ensureAccountUsageIndexes(db: PrismaClient): Promise<void> {
+  await ensureIndex(db, 'account_usage_days', { key: { dayUtc: 1, userId: 1, computer: 1 }, name: 'account_usage_days_dayUtc_userId_computer_key', unique: true })
+  await ensureIndex(db, 'account_usage_days', { key: { userId: 1, dayUtc: 1 }, name: 'account_usage_days_userId_dayUtc_idx' })
+  await ensureIndex(db, 'account_usage_dials', { key: { userId: 1, dial: 1 }, name: 'account_usage_dials_userId_dial_key', unique: true })
   for (const collection of ['account_usage_days', 'account_usage_dials']) {
     await ensureIndex(db, collection, { key: { expiresAt: 1 }, name: 'account_usage_expiry', expireAfterSeconds: 0 })
   }
 }
 
-/** For a transaction that also deletes the account. */
-export const accountUsageDeletions = (userId: string) => [
-  prisma.accountUsageDay.deleteMany({ where: { userId } }), prisma.accountUsageDial.deleteMany({ where: { userId } })]
+/** Removes an account's rows and records, or only those from before [before]. How many went. */
+export async function deleteAccountUsage(userId: string, before?: Date): Promise<number> {
+  const old = before && { lt: before }
+  const gone = await Promise.all([
+    prisma.accountUsageDay.deleteMany({ where: { userId, dayUtc: old } }), prisma.accountUsageDial.deleteMany({ where: { userId, firstDay: old } })])
+  return gone[0].count + gone[1].count
+}
 
-export async function deleteAccountUsage(userId: string): Promise<void> { await Promise.all(accountUsageDeletions(userId)) }
+/** Once the account itself is deleted, never before or with it: a send under way sees it gone, or has ended and is removed here.
+ *  A failure does not undo the account's deletion; the daily pass removes what is left. */
+export async function deleteGoneAccountUsage(userId: string): Promise<void> {
+  try { await deleteAccountUsage(userId) } catch {
+    logger.error('[account-usage] rows of a deleted account were not removed; the daily pass removes them (lib/accountUsageSweep.ts)')
+  }
+}
 
 /** Deletes them with sharing left on: the next counts start on a new day, so what a computer still holds stays out. */
 export async function eraseAccountUsage(userId: string): Promise<void> {

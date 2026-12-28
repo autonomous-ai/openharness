@@ -5,7 +5,7 @@ import { ADMIN_EMAILS } from '../config/env.js'
 import { hashPassword } from '../lib/password.js'
 import { signInsChanged } from '../lib/harnessAuthCache.js'
 import { ConflictError, NotFoundError } from '../errors/index.js'
-import { accountUsageDeletions } from '../lib/accountUsageRows.js'
+import { deleteGoneAccountUsage } from '../lib/accountUsageRows.js'
 import type { AutonomousEnvironment } from '../lib/autonomousEnvironment.js'
 import type { SignInAttribution } from '../lib/signInAttribution.js'
 
@@ -57,8 +57,8 @@ async function mergeProdProvisionalUser(provisional: User, user: User): Promise<
       data: { userId: user.id },
     }),
     prisma.user.delete({ where: { id: provisional.id } }),
-    ...accountUsageDeletions(provisional.id),
   ])
+  await deleteGoneAccountUsage(provisional.id)
   await signInsChanged(provisional.id)
 }
 
@@ -282,7 +282,8 @@ export const userService = {
 
   async remove(id: string): Promise<void> {
     if (!(await prisma.user.findUnique({ where: { id } }))) throw new NotFoundError('User')
-    await prisma.$transaction([prisma.user.delete({ where: { id } }), ...accountUsageDeletions(id)])
+    await prisma.user.delete({ where: { id } })
+    await deleteGoneAccountUsage(id)
     await signInsChanged(id)
   },
 }

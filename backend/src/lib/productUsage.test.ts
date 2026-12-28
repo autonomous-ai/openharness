@@ -56,6 +56,7 @@ beforeEach(() => {
   db.productUsagePreference.findMany.mockResolvedValue([])
   db.analyticsMachineState.findMany.mockResolvedValue([])
   db.productUsageReceipt.findMany.mockResolvedValue([])
+  for (const rows of [db.accountUsageDay, db.accountUsageDial]) rows.deleteMany.mockResolvedValue({ count: 0 })
   db.productUsageReceipt.createMany.mockImplementation(async ({ data }) => ({ count: data.length }))
   accounts('person@example.com')
   forgetWritesForTests()

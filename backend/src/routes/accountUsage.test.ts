@@ -7,12 +7,13 @@ vi.mock('../lib/productUsage.js', () => ({ productUsageChoice: async () => ({ en
 vi.mock('../config/env.js', () => ({ env: settings }))
 import { VOICE_LANGS } from '../lib/deepgram.js'
 import { ACCOUNT_DIAL_COUNTS, ACCOUNT_VOICE_LANGS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS } from '../types/dialUsage.js'
-import { productUsageRoutes } from './productUsage.js'
+import { accountDaysLimiter, ownDaysLimiter, productUsageRoutes } from './productUsage.js'
 
 let app: ReturnType<typeof Fastify>
 beforeEach(async () => {
   vi.resetAllMocks()
   settings.ACCOUNT_USAGE_ON = true
+  accountDaysLimiter.reset(); ownDaysLimiter.reset()
   app = Fastify({ logger: false })
   app.addHook('onRequest', async (req: FastifyRequest) => { if (req.headers.authorization === 'fixture') req.user = { sub: 'account' } as typeof req.user })
   await app.register(productUsageRoutes)
@@ -90,6 +91,18 @@ it('sends a computer back later when busy, and names no error', async () => {
   const down = await submit(good)
   expect(down.statusCode).toBe(503)
   expect(down.body).not.toContain('CANARY')
+})
+
+it('one account asking too often is sent back alone', async () => {
+  const from = (sub: string) => { app.addHook('preHandler', async (req: FastifyRequest) => { if (req.headers['x-as'] === sub) req.user = { sub } as typeof req.user }) }
+  await app.close(); app = Fastify({ logger: false }); from('one'); from('two'); await app.register(productUsageRoutes)
+  const ask = async (sub: string, method: 'POST' | 'GET') => (await app.inject({ method, url: '/api/product-usage/days', headers: { 'x-as': sub }, ...method === 'POST' ? { payload: good } : {} })).statusCode
+  methods.accountUsageOf.mockResolvedValue({ days: [], dials: [], more: false })
+  for (const [method, allowed] of [['POST', 60], ['GET', 20]] as const) {
+    for (let i = 0; i < allowed; i++) expect(await ask('one', method)).toBe(200)
+    expect(await ask('one', method)).toBe(429)
+    expect(await ask('two', method)).toBe(200)
+  }
 })
 
 it('answers a person their own rows alone', async () => {
