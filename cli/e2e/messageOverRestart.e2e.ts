@@ -95,9 +95,10 @@ function shared(b: Boot, id: string, pane: string, submits: () => string[]) {
   const { d, clients, connect } = b
   const rig = {
     ...b, id, pane, submits,
-    send: (content: string): string => {
+    /** [marksPuts]: as an app that marks its own puts does, as each does now (#6217). */
+    send: (content: string, marksPuts = false): string => {
       const messageId = randomUUID()
-      clients.at(-1)!.send('message', { agentId: id, content, messageId })
+      clients.at(-1)!.send('message', { agentId: id, content, messageId, ...marksPuts && { marksPuts } })
       return messageId
     },
     /** What the app was told became of that message, over every connection it had. */
@@ -364,23 +365,97 @@ async function neverJoined(rig: Awaited<ReturnType<typeof fake>>) {
   expect(got, 'the next message, as the engine got it').toEqual([AFTER])
 }
 
-it('a teammate\'s message waiting for Command Code when Harness restarts: is typed once', async () => {
-  const rig = await commandCode('busy', {}, true)
+/** The rig's agent in a tab with a lead, a fake Claude Code, whose messages to it go through its mailbox. */
+async function teammates(rig: Boot & { id: string }) {
   const lead = await createFake(rig, rig.clients[0], 'claude')
   rig.backend!.agentMessages = { revision: 1, machines: [{ machineId: ME.machineId, name: ME.name }],
     tabs: [{ id: 'app', name: 'app', panes: [lead.id, rig.id].map((agentId) => ({ machineId: ME.machineId, agentId })) }] }
   const ask = (payload: Row) => rig.clients.at(-1)!.request('agent_messages', payload, 40_000)
   const roster = await until('the teammates', async () => { const said = await ask({ action: 'send', pane: lead.tmuxPane }); return said.roster ? String(said.roster) : null }, 30_000, 250)
-  const sent = await ask({ action: 'send', pane: lead.tmuxPane, to: [roster.split('\n')[1].trim().split(/\s{2,}/)[0]], text: MESSAGE })
-  expect(sent.error, JSON.stringify(sent)).toBeUndefined()
-  const state = async () => ((await ask({ action: 'history' })).messages as Row[]).find((m) => m.id === sent.id)?.statuses[0]?.state
-  expect(await state()).toBe('queued')
+  const to = roster.split('\n')[1].trim().split(/\s{2,}/)[0]
+  const status = async (id: string): Promise<Row | undefined> => ((await ask({ action: 'history' })).messages as Row[]).find((m) => m.id === id)?.statuses[0]
+  return {
+    send: async (text: string): Promise<string> => {
+      const sent = await ask({ action: 'send', pane: lead.tmuxPane, to: [to], text })
+      expect(sent.error, JSON.stringify(sent)).toBeUndefined()
+      return String(sent.id)
+    },
+    status,
+    /** What became of it, once it has an end. */
+    ended: (id: string) => until('the message at its end', async () => { const now = await status(id); return now && now.state !== 'queued' ? now : null }, 60_000, 250),
+  }
+}
+
+it('a teammate\'s message waiting for Command Code when Harness restarts: is typed once', async () => {
+  const rig = await commandCode('busy', {}, true)
+  const mates = await teammates(rig)
+  const id = await mates.send(MESSAGE)
+  expect((await mates.status(id))?.state).toBe('queued')
   await rig.restart()
   expect(rig.submits()).toEqual([])
   await rig.endTurn()
   // Delivered is its end: its mailbox types it no more.
-  await until('it delivered', async () => await state() === 'delivered' || null, 60_000, 250)
+  expect((await mates.ended(id)).state).toBe('delivered')
   expect(rig.submits().filter((line) => line.includes(MESSAGE))).toHaveLength(1)
+})
+
+/** MESSAGE, sent by [send], pasted into the box and short of its Enter as Harness goes, then Harness started again. */
+async function cutShort<T>(rig: Awaited<ReturnType<typeof fake>>, how: 'stop' | 'kill', send: () => T | Promise<T>): Promise<T> {
+  const { d, pane, engine } = rig
+  const worker = harnessdProcesses(d).get(`engine-${engine}`)!, core = d.corePid()!
+  const resume = () => { try { process.kill(worker, 'SIGCONT') } catch { /* gone with its daemon */ } }
+  opened.push(resume)
+  const sending = send()
+  // Its engine's reader stands still from the paste on, so the read before its Enter has no answer. Looked for before its
+  // sender is answered: a paste of two rows has 400 ms before its Enter.
+  await until('the words in the box', async () => (await d.capture(pane)).includes(MESSAGE) || null, 15_000, 1)
+  process.kill(worker, 'SIGSTOP')
+  const id = await sending
+  const gone = () => until('the core gone', () => !IsolatedDaemon.alive(core) || null, 20_000, 25)
+  if (how === 'stop') {
+    const stopped = d.stop()
+    try { await gone() } finally { resume() }
+    await stopped
+  } else {
+    const master = d.child!, exited = new Promise<void>((done) => master.once('exit', () => done()))
+    IsolatedDaemon.killGroup(master)
+    await exited
+    await gone()
+  }
+  expect(rig.submits().filter((line) => line.includes(MESSAGE)), 'not entered before Harness went').toEqual([])
+  await d.start()
+  await rig.back()
+  return id
+}
+
+describe.each(FAKES)('%s, a person\'s message pasted and not entered as Harness goes (#6394)', (engine) => {
+  it.each(['stop', 'kill'] as const)(`${engine}, a %s: sent again it goes once, and the next one goes`, async (how) => {
+    const rig = await fake(engine)
+    await cutShort(rig, how, () => rig.send(MESSAGE, true))
+    const again = rig.send(MESSAGE, true)
+    await until('the app told that it went', () => rig.outcomes(again).some(({ state }) => state === 'sent') || null, 45_000, 50)
+    rig.send(AFTER, true)
+    await rig.typed(AFTER)
+    expect(rig.submits()).toEqual(['hello', MESSAGE, AFTER])
+  })
+})
+
+/** A first message before it took the note of who is in the tab: MESSAGE is the same words when its mailbox gives it again. */
+describe.each(FAKES)('%s, a teammate\'s message pasted and not entered as Harness goes (#6394)', (engine) => {
+  it.each(['stop', 'kill'] as const)(`${engine}, a %s: it arrives once, and the next one goes`, async (how) => {
+    const rig = await fake(engine, true)
+    const mates = await teammates(rig)
+    await mates.ended(await mates.send('the one before it'))
+    await rig.typed('the one before it')
+    const id = await cutShort(rig, how, () => mates.send(MESSAGE))
+    expect((await mates.ended(id)).state).toBe('delivered')
+    await rig.typed(MESSAGE)
+    expect((await mates.ended(await mates.send(AFTER))).state).toBe('delivered')
+    await rig.typed(AFTER)
+    const got = (text: string) => rig.submits().filter((line) => line.includes(text))
+    expect([got(MESSAGE).length, got(AFTER).length]).toEqual([1, 1])
+    expect(got(MESSAGE)[0]).not.toContain(AFTER)
+  })
 })
 
 describe('words spoken into the dial, waiting when Harness restarts', () => {

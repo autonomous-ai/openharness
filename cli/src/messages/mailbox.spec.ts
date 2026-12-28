@@ -1191,6 +1191,7 @@ describe('a Stop while a message is on its way into the pane', () => {
       terminal: {
         validateTerminal: async () => { at('its process is checked', seen.checks++ === 0); await wait(10); return true },
         terminalGone: async () => false,
+        captureSized: async () => null,
         captureTerminal: async () => {
           const look = ++seen.looks
           at('its pane is looked at', look === 1); at('its write reads the pane', look === 2)

@@ -58,7 +58,7 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     sendKey: async (id, key, allowed) => { if (allowed?.() === false) return false; t.keys.push(key); return t.sendKey(id, key) },
     onError: (_id, words) => { t.errors.push(words) },
     onDelivery: ({ deliveryId, state, reason }) => { t.deliveries.push({ deliveryId, state, ...(reason ? { reason } : {}) }) },
-    left: { look: t.look, has: (id) => left.has(id), stopped: () => false, entered: () => true, turnStarted: async () => {},
+    left: { look: t.look, touch: () => {}, has: (id) => left.has(id), stopped: () => false, entered: () => true, turnStarted: async () => {},
       keep: (id, text) => { t.leftCalls.push(`keep ${id} ${text}`) }, stop: (id) => { t.leftCalls.push(`stop ${id}`); stops.set(id, {}) },
       going: (id) => { const last = stops.get(id); return () => stops.get(id) === last },
       back: (session, texts) => { t.leftCalls.push(`back ${session.agentId} ${texts.join('+')}`) }, holds: async () => null, forget: (id) => { t.leftCalls.push(`forget ${id}`) } },

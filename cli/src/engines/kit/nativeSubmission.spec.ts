@@ -104,6 +104,34 @@ describe('claude: a prompt its box wraps, to the letter', () => {
   })
 })
 
+// In shell mode the same words would run as a command (#6394).
+it('claude: the words of its shell mode are never a prompt, and are one in its own box', () => {
+  const read = (name: string) => claude.read(fixture('claude', name), 'ls -la')
+  expect(read('shell-draft-2.1.358-80x24.txt')).toMatchObject({ box: 'unreadable', pictures: null })
+  expect(read('shell-draft-2.1.358-80x24.txt').exact).toBeUndefined()
+  expect(read('draft-shell-words-2.1.358-80x24.txt')).toMatchObject({ box: 'own', exact: true })
+})
+
+// Codex 0.180 shades its box and rules it no more: a blank row of the shade stands under the words, and the pane's width says
+// where they wrap (#6394).
+describe('codex: a shaded box, to the letter', () => {
+  const SENT = 'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.'
+  const exact = (capture: string, prompt: string, columns?: number) => codex.read(capture, prompt, columns).exact === true
+  const one = fixture('codex', 'codex-0.180.0-draft-40x24.txt'), many = fixture('codex', 'codex-0.180.0-draft-paragraphs-40x24.txt')
+  it.each([['with the shade kept to the pane\'s edge', (capture: string) => capture], ['as tmux leaves off a row\'s blanks', (capture: string) => capture.replace(/ +$/gm, '')]] as const)('%s', (_how, cut) => {
+    expect(exact(cut(one), 'fix the login bug')).toBe(true)
+    for (const near of ['fix the login bug\n', 'fix the  login bug', 'fix the login bugs', 'fix the login', 'fix the login bugfix the login bug']) expect(exact(cut(one), near, 40), near).toBe(false)
+    expect(exact(cut(many), SENT, 40)).toBe(true)
+    for (const columns of [undefined, 50, 80]) expect(exact(cut(many), SENT, columns), String(columns)).toBe(false)
+    for (const near of [SENT.replace('the cleanup', 'the  cleanup'), SENT.replace('the cleanup', 'thecleanup'), SENT.replace('\n\n', '\n'), SENT.replace('\n\n', ' '), `${SENT}\n`]) expect(exact(cut(many), near, 40), near).toBe(false)
+  })
+  it('its hint is none', () => {
+    const hint = fixture('codex', 'codex-0.180.0-titled-40x24.txt')
+    expect(codex.read(hint, 'Ask Codex to do anything', 40)).toMatchObject({ box: 'empty', draft: false })
+    expect(exact(hint, 'Ask Codex to do anything', 40)).toBe(false)
+  })
+})
+
 /** What the box holds against the words Harness typed into it (#5716): its Enter is pressed later on `own` alone. */
 describe.each(['claude', 'codex'] as const)('%s: the box against the words typed', (engine) => {
   const read = (capture: string, prompt: string) => engines[engine].read(capture, prompt).box
@@ -135,6 +163,17 @@ describe.each(['claude', 'codex'] as const)('%s: the box against the words typed
     }
     expect(exact(box('fix the login bug'), 'fix the login bug ')).toBe(false)
     expect(exact('no box here', 'no box here')).toBe(false)
+  })
+
+  // A suggestion drawn in an empty box reads like words typed there; Enter on it sends none, or what nobody asked (#6394).
+  it('is never exactly them where they are drawn as a hint, over two rows too, or in part', () => {
+    const exact = (capture: string, prompt: string) => engines[engine].read(capture, prompt).exact === true
+    for (const hint of [box('\u001b[2mfix the login bug\u001b[22m'), box('\u001b[7mf\u001b[0;2mix the login bug\u001b[0m'), box('fix the \u001b[2mlogin bug\u001b[0m')]) {
+      expect(exact(hint, 'fix the login bug')).toBe(false)
+    }
+    for (const hint of [box('\u001b[2mfix the login', 'bug\u001b[22m'), box('\u001b[7mf\u001b[0;2mix the login\u001b[0m', '\u001b[2mbug\u001b[0m')]) {
+      expect(exact(hint, 'fix the login\nbug')).toBe(false)
+    }
   })
 
   it('is empty with nothing typed', () => {

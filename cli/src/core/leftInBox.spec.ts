@@ -36,11 +36,12 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
   const t = { box: '', /** What a connected IDE has open, drawn before what the box holds. */ chip: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[], captures: 0,
     working: false, queue: [] as string[], began: undefined as ((text: string) => void) | undefined, stopped: undefined as ((key: string) => void) | undefined,
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
-    enterLease: true, deaf: false, leased: undefined as (() => void) | undefined,
+    enterLease: true, deaf: false, leased: undefined as (() => void) | undefined, /** The box is read, before its one Enter as words sent again (#6394). */ sized: undefined as (() => void) | undefined,
     /** The transcript's lines not yet read, read now (Watcher.pollSession): the turn's record as the core sees it. */
     drain: async (_sessionId: string): Promise<void> => {},
     /** A message's paste gets the pane's lease. `at`: told of each step on its way there. */
-    lease: true, at: undefined as ((step: 'checked' | 'read' | 'pasted') => void) | undefined, /** Pictures it numbered. */ pictures: 0 }
+    lease: true, at: undefined as ((step: 'checked' | 'read' | 'pasted') => void) | undefined, /** Pictures it numbered. */ pictures: 0,
+    /** Its rows as they wrap in the box. */ wraps: (box: string): string => box }
   const press = (): void => {
     if (t.deaf) return
     const { box } = t
@@ -49,7 +50,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     else if (box) { t.sent.push(box); t.began?.(box) }
   }
   const drawn = (): string => {
-    const screen = screens[engine](...(t.chip + t.box).split('\n'))
+    const screen = screens[engine](...t.wraps(t.chip + t.box).split('\n'))
     // Between what it said and its box: its Stop reads up from the box, and a row of the conversation ends that read.
     return t.working ? screen.replace(/^(.*Done\.\n\n)(?:✻ Brewed.*\n\n)?/, (_all, said: string) => said + atWorkOf[engine](t.queue)) : screen
   }
@@ -64,6 +65,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     terminal: {
       validateTerminal: async () => { t.at?.('checked'); return true },
       captureTerminal: async () => { t.captures++; t.at?.('read'); return !t.readable ? null : t.dialog ?? drawn() },
+      captureSized: async () => { t.sized?.(); return !t.readable ? null : { text: t.dialog ?? drawn(), pane: { cols: 60, rows: 24, alternate: false } } },
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
         // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
         if (key === 'Enter') t.leased?.()
@@ -459,10 +461,15 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start })
   })
 
-  it('an Enter never seen taken marks the row', () => {
+  it('an Enter never seen taken marks the row, and no daemon after presses another', async () => {
     const a = agent(engine)
     a.left.keep('a1', 'go on')
-    expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start })
+    expect(a.t.session.wordsInBox).toEqual({ process: a.t.session.processIdentity, at: start, entered: true })
+    const b = restarted()
+    b.t.session.wordsInBox = a.t.session.wordsInBox
+    b.t.box = 'go on'
+    expect(await b.write('a1', 'go on')).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNKNOWN })
+    expect(b.t).toMatchObject({ box: 'go on', keys: [], sent: [] })
   })
 
   it('a row with no process yet is not marked, its words known in memory and sent from there', async () => {
@@ -496,13 +503,13 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     expect(b.t.session.wordsInBox).toBeUndefined()
   })
 
-  it.each(['go on', 'a draft of the person\'s'])('after a restart, "%s" in the box makes the next message wait, and gets no Enter', async (box) => {
+  it.each(['go on', 'a draft of the person\'s'])('after a restart, "%s" in the box makes any other message wait, and gets no Enter', async (box) => {
     const b = restarted()
     b.t.box = box
     expect(b.left.has('a1')).toBe(true)
     expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNKNOWN })
-    expect(await b.write('a1', 'go on')).toMatchObject({ dispatch: 'not_started' })
-    // Neither a turn nor the same words sent again says whose they are.
+    expect(await b.write('a1', 'go on then')).toMatchObject({ dispatch: 'not_started' })
+    // Neither a turn nor a message given up says whose they are.
     await b.left.turnStarted('a1', 'go on')
     expect(b.left.again('a1', 'go on')).toBe(false)
     b.left.keep('a1', 'go on')
@@ -847,9 +854,12 @@ it.each(['claude', 'codex'] as const)('%s: the person wrote on behind words not 
   expect(await a.left.holds('a1', ['see the log'])).toBeNull()
 })
 
+/** Whether what [left] keeps are a teammate's words that a Stop left there, which the next message sends. */
+const back = (left: LeftInBox): boolean => left['left'].get('a1')?.back === true
+
 it('what the box no longer holds gives way to the others, or to nothing; words the dial typed there since stay the ones kept', () => {
   const { t, left } = agent('claude')
-  const kept = () => [left.has('a1'), left.hasBack('a1')]
+  const kept = () => [left.has('a1'), back(left)]
   left.typed(t.session, 'see the log', { stopped: true })
   left.back(t.session, ['review 3f2a9c1'], 'see the log')
   expect(kept()).toEqual([true, true])
@@ -869,7 +879,7 @@ it('what a Stop put back or let go of never passes for words a daemon before thi
   for (const texts of [[], ['review 3f2a9c1']]) {
     const fresh = new LeftInBox(deps as never)
     fresh.back(t.session, texts)
-    expect([fresh.has('a1'), fresh.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, mark])
+    expect([fresh.has('a1'), back(fresh), t.session.wordsInBox]).toEqual([true, false, mark])
   }
 })
 
@@ -892,7 +902,7 @@ it('words the box let go of, found gone before the Stop says so: nothing is kept
   left.back(t.session, [], 'see the log')
   expect([left.has('a1'), t.session.wordsInBox]).toEqual([false, undefined])
   left.typed(t.session, 'from the dial')
-  expect([left.has('a1'), left.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, expect.anything()])
+  expect([left.has('a1'), back(left), t.session.wordsInBox]).toEqual([true, false, expect.anything()])
 })
 
 it('a message stopped as it is typed gets no Enter though its agent is closed meanwhile', async () => {
@@ -938,6 +948,201 @@ const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a = agent(engine)) 
   return { ...a, input, deviceInput, messageRequest, said, events, outcomes, ask }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+// A daemon that goes between a message's paste and its Enter leaves it in the box: killed, with nothing said of it on the row;
+// stopped, with the row's mark. Sent again, it waited behind its own words for ever, or went in twice in one message.
+describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon left in the box, sent again (#6394)', (engine) => {
+  const WORDS = 'fix the login page'
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const left = (box = WORDS, marked = false) => {
+    const r = build(engine)
+    r.t.box = box
+    if (marked) r.t.session.wordsInBox = { process: r.t.session.processIdentity!, at: Date.now() - 60_000 }
+    return r
+  }
+  const end = (r: ReturnType<typeof build>) => { r.input.forget('a1'); r.deviceInput.forget('a1') }
+  /** As a teammate's: typed into an empty box alone. An app's goes behind a draft nobody has marked since the start (#6217). */
+  const send = (r: ReturnType<typeof build>, text = WORDS) => { r.input.submit('a1', text, `team:msg:${randomUUID()}:1`) }
+
+  it.each([['an app', false, true], ['an app, the row marked', true, true], ['an older app', false, false], ['an older app, the row marked', true, false]] as const)(
+    'from %s: they go once, by their own Enter, and the next message after them', async (_from, marked, marksPuts) => {
+    const r = left(WORDS, marked)
+    r.t.began = (text) => { r.input.onTurnStarted('a1', text) }
+    const sent = await r.ask(WORDS, marksPuts)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [WORDS], keys: ['Enter'] })
+    expect(sent.told()).toEqual([['sent']])
+    expect(r.t.session.wordsInBox).toBeUndefined()
+    await r.ask('and the next one', marksPuts)
+    await pass(5_000)
+    expect(r.t.sent).toEqual([WORDS, 'and the next one'])
+    end(r)
+  })
+
+  it.each([false, true])('from the dial, and a teammate\'s (the row marked: %s): once too', async (marked) => {
+    const dial = left(WORDS, marked)
+    dial.deviceInput.submit('a1', WORDS, 'd1')
+    await pass(5_000)
+    expect(dial.t.sent).toEqual([WORDS])
+    end(dial)
+    const mate = left(WORDS, marked)
+    mate.input.submit('a1', WORDS, 'team:msg:1:1')
+    await pass(5_000)
+    expect(mate.t.sent).toEqual([WORDS])
+    end(mate)
+  })
+
+  it.each([
+    ['wrapped', 'please look at the deploy script before tomorrow, then run every test there is'],
+    ['in paragraphs', 'the first line\n\nthe second one'],
+  ])('%s over rows: once too', async (_what, words) => {
+    // As each engine wraps them in a pane of 60 columns.
+    const r = left(words)
+    r.t.wraps = (box) => box.replace('then run every', 'then\nrun every')
+    send(r, words)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ sent: [words], keys: ['Enter'] })
+    end(r)
+  })
+
+  // Whoever typed them: only the words being sent now ever go.
+  it.each([
+    ['one letter more', `${WORDS}s`], ['twice', WORDS + WORDS], ['a blank more', 'fix the  login page'], ['a blank less', 'fix thelogin page'],
+    ['a line break for a blank', 'fix the\nlogin page'], ['their start alone', 'fix the login'], ['other words', 'my own draft'],
+  ])('%s in the box: no Enter, nothing typed, and it stays', async (_what, box) => {
+    for (const marked of [false, true]) {
+      const r = left(box, marked)
+      send(r)
+      if (marked) await r.ask(WORDS, true)
+      await pass(20_000)
+      expect(r.t).toMatchObject({ box, sent: [], keys: [] })
+      end(r)
+    }
+  })
+
+  it.each<[string, (r: ReturnType<typeof build>) => void]>([
+    ['a key on the computer', (r) => r.input.personTyped('a1')],
+    ['a put of an app\'s', (r) => r.input.appPut('a1', 'another')],
+    ['an arrow there', (r) => r.input.arrowPressed('a1')],
+    ['a Stop', (r) => r.left.stop('a1')],
+  ])('%s since this daemon started: no Enter', async (_what, comes) => {
+    const r = left()
+    // Kept by the input's own memory of the box, a Stop's too.
+    if (_what === 'a Stop') r.input.cancel('a1'); else comes(r)
+    await pass(20_000)
+    send(r)
+    await pass(20_000)
+    expect(r.t).toMatchObject({ box: WORDS, sent: [], keys: [] })
+    end(r)
+  })
+
+  it.each([false, true])('two restarts, the message given again after each (the row marked: %s): one Enter in all', async (marked) => {
+    const first = left(WORDS, marked)
+    // Its Enter goes in and Harness goes too, the box still showing the words.
+    first.t.leased = () => { first.t.deaf = true }
+    send(first)
+    await pass(100)
+    expect(first.t).toMatchObject({ box: WORDS, keys: ['Enter'], session: { wordsInBox: { entered: true } } })
+    end(first)
+    first.t.leased = undefined
+    first.t.deaf = false
+    const second = build(engine, first)
+    send(second)
+    await second.ask(WORDS, true)
+    await pass(20_000)
+    expect(second.t).toMatchObject({ box: WORDS, sent: [], keys: ['Enter'] })
+    // The engine takes it after all: the box is empty, and the next message goes.
+    second.t.box = ''
+    await second.ask('and the next one', true)
+    await pass(20_000)
+    expect(second.t.keys).toEqual(['Enter'])
+    expect(second.t.sent).toContain('and the next one')
+    expect(second.t.session.wordsInBox).toBeUndefined()
+    end(second)
+  })
+
+  it('its Enter refused by the pane: the row says what it said, and the next look presses it', async () => {
+    for (const marked of [false, true]) {
+      const r = left(WORDS, marked), before = structuredClone(r.t.session.wordsInBox)
+      r.t.enterLease = false
+      send(r)
+      await pass(1)
+      expect([r.t.keys, r.t.session.wordsInBox]).toEqual([[], before])
+      r.t.enterLease = true
+      send(r)
+      await pass(20_000)
+      expect(r.t).toMatchObject({ sent: [WORDS], keys: ['Enter'] })
+      end(r)
+    }
+  })
+
+  it('a key that comes between the look and the Enter: none is pressed', async () => {
+    const r = left()
+    r.t.leased = () => { r.input.personTyped('a1') }
+    send(r)
+    await pass(20_000)
+    expect(r.t).toMatchObject({ box: WORDS, sent: [], keys: [] })
+    end(r)
+  })
+
+  it('a look answered late: its Enter goes on a new one', async () => {
+    const r = left(), now = vi.spyOn(performance, 'now')
+    let clock = 1_000, looks = 0
+    now.mockImplementation(() => clock)
+    r.t.sized = () => { if (!looks++) clock += 1_000 }
+    await r.ask(WORDS, true)
+    await pass(5_000)
+    expect([looks, r.t.keys, r.t.sent]).toEqual([2, ['Enter'], [WORDS]])
+    now.mockRestore()
+    end(r)
+  })
+
+  // An empty box may offer the very words: nothing was typed there, so no Enter is theirs, and they are typed as ever.
+  it.each([1, 2])('offered as a hint in an empty box, over %s rows: no Enter on them', async (rows) => {
+    for (const marked of [false, true]) {
+      const r = left('', marked)
+      r.t.wraps = (box) => box || `\u001b[2;90m${rows === 1 ? WORDS : WORDS.replace(' login', '\nlogin')}\u001b[0m`
+      send(r)
+      await pass(20_000)
+      expect(r.t).toMatchObject({ box: '', keys: [] })
+      // The hint of agy here has none of its idle footer, by which its box is read as empty.
+      if (rows === 1 && engine !== 'agy') expect(r.t.sent).toEqual([WORDS])
+      end(r)
+    }
+  })
+
+  it('a dialog open over them: refused as ever, and sent once more after it they go once', async () => {
+    const r = left()
+    r.t.dialog = permissionOf(engine)
+    const refused = await r.ask(WORDS, true)
+    await pass(5_000)
+    expect([refused.told()[0]![0], r.t.keys]).toEqual(['refused', []])
+    r.t.dialog = null
+    await r.ask(WORDS, true)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ sent: [WORDS], keys: ['Enter'] })
+    end(r)
+  })
+
+  it('typed by this daemon and still shown there, the same words sent twice are two messages', async () => {
+    const r = build(engine)
+    send(r)
+    await pass(1_000)
+    r.input.onTurnStarted('a1', WORDS)
+    // Its Enter is in, the box not drawn empty yet.
+    r.t.box = WORDS
+    send(r)
+    await pass(3_000)
+    expect(r.t.sent).toEqual([WORDS])
+    r.t.box = ''
+    // Its mailbox tries one it has again.
+    send(r)
+    await pass(5_000)
+    expect(r.t.sent).toEqual([WORDS, WORDS])
+    end(r)
+  })
+})
 
 describe('the two routes into one box', () => {
   beforeEach(() => { vi.useFakeTimers() })
@@ -1670,7 +1875,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
 
     it('their row says so, without a word of them; nothing is sent on them, and the next message waits until they are gone', async () => {
       const r = await putBack()
-      expect(r.t.session.wordsInBox).toEqual({ process: r.t.session.processIdentity, at: expect.any(Number) })
+      expect(r.t.session.wordsInBox).toEqual({ process: r.t.session.processIdentity, at: expect.any(Number), entered: true })
       const b = await restarted(r), next = await b.ask('go on')
       await pass(60_000)
       expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: [queuedKey[engine]] })
