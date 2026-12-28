@@ -236,6 +236,18 @@ export function chiefProvision(mac?: string): { key: string; training?: boolean 
   } catch { return }
 }
 
+// Text clients have a read-only turn. Model output never crosses a delivery boundary.
+export async function askChiefQuestion(key: string, text: string, policy: ChiefPolicy, agents: PlayerSession[],
+  access: ProjectAccess, needs: NeedRow[], signal: AbortSignal) {
+  const relay = createRelay(key, fetch, query => lookupSessions(query, agents, access, undefined, clean, signal))
+  const input = JSON.stringify({
+    user: clean(text, 1600), personal: policy.context(), workspace: chiefContext(agents, needs, new Map()),
+  })
+  const result = await relay.ask(input, signal, 'project')
+  if (result.message || result.to.length || result.watch?.length) return 'Use the Pro to review and send.'
+  return result.answer
+}
+
 export function configuredChief(mac: string, port: Port): Chief | undefined {
   try {
     const settings = chiefProvision(mac)

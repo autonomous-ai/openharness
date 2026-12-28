@@ -30,6 +30,15 @@ describe('owner device management', () => {
     const service: HarnessDevicesService = { status: () => ({ attached: true, devices }), revision: () => 4, set, ...petStubs() }
     return { service, set }
   }
+  it('validates a read-only Chief question before crossing the owner boundary', async () => {
+    const { service, set } = fixture()
+    const ask = vi.fn(async () => 'Waiting for a check.')
+    const send = (chief: unknown) => harnessDevicesRequest({...service, askChief: ask}, 'harness_device_settings', {id:'chief', patch:{chief}})
+    expect(await send({op:'ask',text:'What changed?',mode:'act'})).toEqual({error:'BAD_DEVICE_SETTINGS'})
+    expect(await send({op:'ask',text:'What changed?'})).toEqual({ok:true,answer:'Waiting for a check.'})
+    expect(ask).toHaveBeenCalledExactlyOnceWith('What changed?')
+    expect(set).not.toHaveBeenCalled()
+  })
   it('reads the owner policy separately from device inventory without sending firmware settings', async () => {
     const { service, set } = fixture()
     expect(await harnessDevicesRequest(service, 'harness_device_settings', { id: 'chief', patch: { chief: { op: 'get' } } }))

@@ -50,6 +50,11 @@ and returns up to six masked results in 8 KiB. Offline sources and partial
 coverage stay explicit. A message receipt supplies evidence of coordination.
 A title does not establish authority.
 
+With the Pro unplugged, use `harness hardware list --json` to find the paired
+computer, then `harness hardware chief --machine ID --ask "What needs a decision?"`.
+An owned, online coordinator answers through the same read-only tools. Text
+requests cannot authorize or send messages.
+
 A spoken “Remember that …” applies to the next request. “Instead, …” corrects
 the most recent suggestion for two minutes. “Just this time” adds no example.
 Changing a draft supplies a preference pair only after the edited reply was

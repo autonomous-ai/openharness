@@ -29,6 +29,17 @@ function fixture() {
 }
 
 describe('Devices DSH commands', () => {
+  it('asks the owned Chief coordinator without touching hardware or a shared machine', async () => {
+    const { deps, request } = fixture()
+    request.mockResolvedValueOnce({ok:true,answer:'Review pending.'})
+    const ask = ['chief', '--machine', 'remote', '--ask', 'What changed?']
+    expect(await devicesCommand(ask, deps)).toEqual({ok:true,answer:'Review pending.'})
+    expect(request).toHaveBeenCalledExactlyOnceWith('remote','harness_device_settings',{id:'chief',patch:{chief:{op:'ask',text:'What changed?'}}})
+    for (const machine of ['shared','offline','unknown']) await expect(devicesCommand(['chief','--machine',machine,'--ask','Status?'],deps)).rejects.toThrow()
+    await expect(devicesCommand(['chief','--ask','a'.repeat(1601)],deps)).rejects.toThrow()
+    await expect(devicesCommand(['set','--ask','oops'],deps)).rejects.toThrow()
+    expect(request).toHaveBeenCalledTimes(1)
+  })
   it('lists owned hosts, keeps offline presence, and reports unreachable hosts without inventing devices', async () => {
     const { deps, request } = fixture()
     request.mockRejectedValueOnce(new Error('unavailable'))

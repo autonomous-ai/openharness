@@ -10,6 +10,7 @@ import { PetStoreError, type PetMapping, type PetStore } from '../cable/pets/sto
 
 export interface HarnessDevicesService {
   chief?(): ChiefPolicy | undefined
+  askChief?(text: string): Promise<string | undefined>
   status(): DialStatus
   revision?(): number
   set(id: string, patch: DeviceSettingsPatch): Promise<{ ok: boolean; error?: string }>
@@ -119,6 +120,12 @@ export async function harnessDevicesRequest(
   if (type === 'harness_device_settings' && payload.id === 'chief') {
     const patch = z.object({ chief: z.record(z.string(), z.unknown()) }).strict().safeParse(payload.patch)
     if (!patch.success) return { error: 'BAD_DEVICE_SETTINGS' }
+    if (patch.data.chief.op === 'ask') {
+      const question = z.object({ op: z.literal('ask'), text: z.string().trim().min(1).max(1600) }).strict().safeParse(patch.data.chief)
+      if (!question.success) return { error: 'BAD_DEVICE_SETTINGS' }
+      const answer = await service.askChief?.(question.data.text).catch(() => undefined)
+      return answer ? { ok: true, answer } : { error: 'CHIEF_UNAVAILABLE' }
+    }
     return policyRequest(async () => service.chief?.(), patch.data.chief)
   }
   const parsed = change.safeParse({ id: payload.id, patch: payload.patch })

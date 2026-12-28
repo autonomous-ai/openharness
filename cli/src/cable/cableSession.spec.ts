@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi, type Mock } from 'vitest'
 
+import { askCodex } from './chiefCodex.js'
+vi.mock('./chiefCodex.js', () => ({askCodex:vi.fn()}))
 import { heardClip } from './__fixtures__/heardClip.js'
 import { CABLE_MAX_FRAME, CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DaemonCableHost } from './cableHost.js'
@@ -1028,9 +1030,10 @@ describe('cable session', () => {
     mkdirSync(folder, { recursive: true, mode: 0o700 })
     writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({mac, key: 'Lamp_' + 'x'.repeat(32)}), { mode: 0o600 })
     const draft = { answer: 'For Sparrow.', to: [1], message: 'Check the tests.' }
+    vi.mocked(askCodex).mockResolvedValueOnce(JSON.stringify(draft))
     const request = vi.fn(async (url: string) => url.includes('/elevenlabs/')
       ? new Response(Buffer.alloc(320), { headers: { 'Content-Type': 'audio/pcm' } })
-      : Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] }))
+      : new Response(null, {status: 403}))
     vi.stubGlobal('fetch', request)
     const chiefSessions = vi.fn(() => new Map([['a2', { session: 's2' }]]))
     const ids = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7']
@@ -1059,6 +1062,7 @@ describe('cable session', () => {
       await vi.waitFor(() => expect(pcm()).toBeDefined(), NEXT_TICKS)
       const answer = port.sent.find(m => m.t === 'chief.answer')!
       expect(port.sent.find(m => m.t === 'voice.transcript')).toMatchObject({uploadId: 'dial', text: '', agentId: ''})
+      expect(askCodex).toHaveBeenCalled()
       expect(answer).toMatchObject({target: 'Sparrow', text: draft.message})
       expect(Buffer.from(pcm()!).readUInt32LE(6)).toBe(answer.id)
       expect(host.sendTurn).not.toHaveBeenCalled()

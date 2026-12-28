@@ -33,7 +33,8 @@ import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
-import { chiefProvision } from './chief.js'
+import { askChiefQuestion, chiefProvision } from './chief.js'
+import { projectEvidence } from './chiefProjects.js'
 import { ChiefLearning, rewardWorker } from './chiefLearning.js'
 import { ChiefPolicy, chiefFile } from './chiefPolicy.js'
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
@@ -369,6 +370,26 @@ export class DaemonCableHost implements CableHost {
       this.personal = { owner, policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner), learning) }
     }
     return this.personal.policy
+  }
+  private readingChief = false
+  readonly askChief = async (text: string) => {
+    const provision = chiefProvision()
+    const policy = this.chiefPolicy()
+    if (this.readingChief || !policy || !provision) return
+    this.readingChief = true
+    const signal = AbortSignal.timeout(10500)
+    try {
+      const agents = await this.playerLibrary()
+      if (signal.aborted || policy !== this.chiefPolicy()) return
+      const answer = await askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
+        read: projectEvidence, selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
+        update: async id => (await this.activitySnapshot(id))?.action,
+        reports: id => this.recentSummaries(id),
+      }, this.needRows('walk').slice(0, 1000), signal)
+      if (!signal.aborted && policy === this.chiefPolicy()) return answer
+    } finally {
+      this.readingChief = false
+    }
   }
   readonly chiefRead = readTeam
   /**
