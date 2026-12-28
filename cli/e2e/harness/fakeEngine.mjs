@@ -184,6 +184,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { claudeDisplay, claudeModelId, claudeReplyModel, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
+import { KEY_TOKENS, wholeKeys } from './fakeEngineKeys.mjs'
 import { CLAUDE_AT_WORK, codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
@@ -252,8 +253,6 @@ const heldHookUrl = new URL('./heldHook.mjs', import.meta.url).href
 /** Shift+Left and Shift+Right as a terminal sends them: the keys of a question Codex queued while it works (#5520). */
 const QUEUED_LEFT = '\x1b[1;2D'
 const QUEUED_RIGHT = '\x1b[1;2C'
-/** Input as keys: a bracketed paste whole, an escape sequence, a lone Esc, or one character. */
-const KEY_TOKENS = /\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1b|[\s\S]/g
 
 /** The latest name a Claude Code transcript gives its conversation (a `custom-title` record); undefined when it gives
  *  none or is not there yet. */
@@ -637,6 +636,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // terminal still in line mode keeps at most 1 KiB of a line, so a paste that arrived before the
   // engine was ready lost the rest of itself (measured: 1,018 of 2,406 characters).
   process.stdin.setRawMode?.(true)
+  // Every reader of stdin below takes its reads through this one, so a key or paste a read cuts reaches each whole.
+  const stdinKeys = wholeKeys()
   if (config.unreadableDescriptorMs) holdUnreadableDescriptor(config, config.unreadableDescriptorMs)
   // Slow to start, as an engine is on its first run after an update: the process is there and holds
   // the terminal, and nothing is drawn, announced or read until it is ready.
@@ -669,7 +670,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     while (process.stdin.read() !== null) { /* discarded */ }
     const updateNow = await new Promise((resolve) => {
       const keys = (chunk) => {
-        for (const token of String(chunk).match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1b|[\s\S]/g) ?? []) {
+        for (const token of stdinKeys(String(chunk)).match(KEY_TOKENS) ?? []) {
           if (token === '\r' || token === '\n' || token === '1') { process.stdin.off('data', keys); resolve(true); return }
           if (token === '\x1b' || token === '2' || token === '3' || token === '\x03') { process.stdin.off('data', keys); resolve(false); return }
         }
@@ -772,7 +773,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       process.stdin.resume()
       await new Promise(resolve => {
         const retry = data => {
-          if (/r/i.test(String(data)) && !locked()) { process.stdin.off('data', retry); resolve() }
+          if (/r/i.test(stdinKeys(String(data))) && !locked()) { process.stdin.off('data', retry); resolve() }
         }
         process.stdin.on('data', retry)
       })
@@ -830,7 +831,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
           + '\x1b[36m› 1. Trust and continue\x1b[39m\r\n  2. Quit\r\n\r\n  enter\x1b[2m continue · \x1b[0mesc\x1b[2m quit\x1b[0m\r\n')
       const trust = await new Promise((resolve) => {
         const keys = (chunk) => {
-          for (const token of String(chunk).match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]/g) ?? []) {
+          for (const token of stdinKeys(String(chunk)).match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[0-9;]*[A-Za-z~]|\x1bO[A-Za-z]|\x1b|[\s\S]/g) ?? []) {
             if (engine === 'claude') {
               // Down or Up, in either cursor-key mode, moves the highlight to its other row.
               if (/^\x1b[[O][AB]$/.test(token)) { yes = token.endsWith('B'); process.stdout.write(claudeDialog()); continue }
@@ -873,7 +874,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (signedIn && sourceOwner && sourceOwner !== signedIn && process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG !== '1') {
     process.stdout.write(`\x1b[H\x1b[2J${accountScreen(sourceOwner, signedIn).join('\r\n')}\r\n`)
     await new Promise((resolve) => {
-      process.stdin.on('data', (chunk) => { if (['\r', '\n', '\x1b', '\x03'].includes(String(chunk))) resolve() })
+      process.stdin.on('data', (chunk) => { if (['\r', '\n', '\x1b', '\x03'].includes(stdinKeys(String(chunk)))) resolve() })
     })
     process.exit(0)
   }
@@ -1849,14 +1850,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // Accept). In a question, Claude Code drops the paste the same way and Enter picks the focused option;
   // Codex takes a paste as notes on the focused option (request_user_input `handle_paste`) and Enter
   // submits it. Digits pick a row; Codex's `y` approves; arrows move; Esc declines or cancels.
-  // A paste split across reads is one paste: its start is held until its end arrives.
-  let dialogPaste = ''
+  // A paste split across reads reaches it whole (`stdinKeys`, which every reader of stdin takes its reads through).
   const dialogKeys = (input) => {
-    let chunk = dialogPaste + input
-    dialogPaste = ''
-    const opened = chunk.lastIndexOf('\x1b[200~')
-    if (opened >= 0 && chunk.indexOf('\x1b[201~', opened) < 0) { dialogPaste = chunk.slice(opened); chunk = chunk.slice(0, opened) }
-    for (const key of chunk.match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[ABCD]|\x1b|\r|\n|\x7f|./gs) ?? []) {
+    for (const key of input.match(/\x1b\[200~[\s\S]*?(?:\x1b\[201~|$)|\x1b\[[ABCD]|\x1b|\r|\n|\x7f|./gs) ?? []) {
       if (!dialog) return
       noteDialogKey(key)
       dialog.idle?.refresh()
@@ -3247,11 +3243,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // the terminal is in whatever modes the shell that resumed it left (an interactive bash puts back its
   // own, line mode), as it is for the real CLIs.
   process.on('SIGCONT', () => draw())
-  process.stdin.on('data', (input) => {
+  // Keys handed back to it, the rest of a read a picker did not take, are whole already: they skip `stdinKeys`, which
+  // would put a later read's held bytes in front of them.
+  const takeKeys = (input) => {
     // `!queued`'s turn notes every key it takes, whatever it reaches, so a test sees all that was typed (#5520).
     if (queuedTurn && queuedTurn === open) for (const key of input.match(KEY_TOKENS) ?? []) noteDialogKey(key)
-    // The key, not the byte: a Ctrl+Z inside a paste is pasted text.
-    if (input.includes('\x1a') && !pasting && !input.includes('\x1b[200~')) { suspend(); return }
+    // The key, not the byte: a Ctrl+Z inside a paste is pasted text, and a paste comes whole.
+    if (input.includes('\x1a') && !input.includes('\x1b[200~')) { suspend(); return }
     if (dialog) { dialogKeys(input); return }
     let chunk = input
     if (picker) {
@@ -3386,7 +3384,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
           void modelGate('/model').then(() => {
             openModelPicker()
             const rest = parts.slice(index + 1).join('')
-            if (rest && picker) { const left = pickerKeys(rest); if (left) process.stdin.emit('data', left) }
+            if (rest && picker) { const left = pickerKeys(rest); if (left) takeKeys(left) }
           })
           return
         }
@@ -3425,7 +3423,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
           void modelGate('/model').then(() => {
             openModelPicker()
             const rest = parts.slice(index + 1).join('')
-            if (rest && picker) { const left = pickerKeys(rest); if (left) process.stdin.emit('data', left) }
+            if (rest && picker) { const left = pickerKeys(rest); if (left) takeKeys(left) }
           })
           return
         }
@@ -3443,6 +3441,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
         draw()
       }
     }
+  }
+  process.stdin.on('data', (read) => {
+    const input = stdinKeys(read)
+    if (input) takeKeys(input)
   })
   // A first message on the command line (`claude "…"`, `codex "…"`, the daemon's `firstPromptArgs`) is sent as the
   // session starts, as both CLIs send theirs. The fake used to drop it, so a harness started with a task never
