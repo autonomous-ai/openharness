@@ -125,6 +125,15 @@ describe('codex: a shaded box, to the letter', () => {
     for (const columns of [undefined, 50, 80]) expect(exact(cut(many), SENT, columns), String(columns)).toBe(false)
     for (const near of [SENT.replace('the cleanup', 'the  cleanup'), SENT.replace('the cleanup', 'thecleanup'), SENT.replace('\n\n', '\n'), SENT.replace('\n\n', ' '), `${SENT}\n`]) expect(exact(cut(many), near, 40), near).toBe(false)
   })
+  // With neither shade nor rule (0.172, 0.174 on Windows) nothing says where the box ends but its footer's one row.
+  it('never with neither shade nor rule, and more than a footer\'s row under it', () => {
+    const bare = (...rows: string[]) => ['• Done.', '', '\u001b[1m›\u001b[22m hello', '', ...rows].join('\n')
+    expect(exact(bare('  gpt-5.2 default · ~/work'), 'hello', 60)).toBe(true)
+    for (const foot of ['  ? for shortcuts', '  gpt-5.2 default · ~/work']) expect(exact(bare('  1. foo · bar', '', foot), 'hello', 60), foot).toBe(false)
+  })
+  it.each([0, 3])('a pane told %d columns wide says nothing of a wrap', (columns) => {
+    expect(exact(many, SENT, columns)).toBe(false)
+  })
   it('its hint is none', () => {
     const hint = fixture('codex', 'codex-0.180.0-titled-40x24.txt')
     expect(codex.read(hint, 'Ask Codex to do anything', 40)).toMatchObject({ box: 'empty', draft: false })

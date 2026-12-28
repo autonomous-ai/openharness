@@ -2814,6 +2814,8 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
       } }) })
   const terminal = {
     validateTerminal: async () => true,
+    // The look for words an earlier daemon left: none here, and not one of the looks these tests count.
+    captureSized: async () => null,
     captureTerminal: vi.fn(async () => {
       if (enteredAt === null) return 'before'
       const look = shown[Math.min(t.looks.length, shown.length - 1)]!
