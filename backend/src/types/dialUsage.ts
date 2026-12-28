@@ -119,6 +119,9 @@ export const ACCOUNT_DIAL_BOARDS = ['round', 'pro', 'max', 'other'] as const
 export const ACCOUNT_DIAL_FLAGS = ['connected', 'used'] as const
 /** A voice message's length: under 5 s, 5 to 20 s, longer. */
 export const ACCOUNT_VOICE_LENGTHS = ['short', 'middle', 'long'] as const
+/** The language set on the dial for the messages it delivered, never one heard in the words: VOICE_LANGS of lib/deepgram.ts, any
+ *  other code, and none told. */
+export const ACCOUNT_VOICE_LANGS = ['en', 'vi', 'es', 'fr', 'ja', 'it', 'de', 'other', 'unknown'] as const
 export const ACCOUNT_DIAL_BUTTONS = ['reply', 'clarify', 'dismiss', 'allow', 'deny'] as const
 /** What is counted for each dial. Each number only grows within its day. */
 export const ACCOUNT_DIAL_COUNTS = [
@@ -126,6 +129,7 @@ export const ACCOUNT_DIAL_COUNTS = [
   ...DIAL_VOICE_OUTCOMES.map(o => `voice_${o}` as const),
   ...DIAL_VOICE_FAILURES.map(f => `voice_failed_${f}` as const),
   ...ACCOUNT_VOICE_LENGTHS.map(l => `voice_${l}` as const),
+  ...ACCOUNT_VOICE_LANGS.map(l => `voice_lang_${l}` as const),
   'rings',
   ...DIAL_WAIT_BUCKETS.map(b => `answered_dial_${b}` as const),
   ...DIAL_WAIT_BUCKETS.map(b => `answered_elsewhere_${b}` as const),
@@ -136,8 +140,11 @@ export const ACCOUNT_DIAL_COUNTS = [
 /** The computer's turns that day as a range, sent and kept as its place in this list: 0, 1 to 9, 10 to 49, 50 or more. */
 export const ACCOUNT_TURN_RANGES = ['none', '1_9', '10_49', '50_up'] as const
 export const ACCOUNT_USAGE_DIALS_MAX = 4
+/** Pairs of an engine and an app a row keeps. */
+export const ACCOUNT_USAGE_PAIRS_MAX = 40
 /** A day is taken until it is this old, so a computer that was away loses nothing. */
 export const ACCOUNT_USAGE_DAYS = 14
+export type AccountVoiceLang = typeof ACCOUNT_VOICE_LANGS[number]
 export type AccountDialBoard = typeof ACCOUNT_DIAL_BOARDS[number]
 export type AccountDialCount = typeof ACCOUNT_DIAL_COUNTS[number]
 /** One dial's part of a day, under an id the computer made up for this account, 16 hex digits. */
@@ -154,8 +161,8 @@ export interface AccountUsageDay {
   cli: string
   turns: number
   dials: Record<string, AccountDialDay>
-  engines: Partial<Record<DialUsageEngine, number>>
-  apps: Partial<Record<DialUsageHost, number>>
+  /** How many agents of each engine ran in each app: the agents by engine, and by app, are its sums. */
+  agents: Partial<Record<DialUsageEngine, Partial<Record<DialUsageHost, number>>>>
 }
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
