@@ -21,6 +21,8 @@ import 'package:flutter/semantics.dart'
 import 'package:xterm/xterm.dart' show Terminal, TerminalKey, TerminalStyle;
 
 import 'package:harness_mobile/accounts/account_choice_card.dart';
+import 'package:harness_mobile/accounts/accounts_controller.dart'
+    show AccountsStatus;
 import 'package:harness_mobile/accounts/agent_account_line.dart';
 import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
@@ -5206,8 +5208,8 @@ class _TerminalPageState extends State<TerminalPage>
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
     // The account it runs on: the phone has no footer to say it, and a switch that went through leaves the page no line
-    // (#5852). A door to its accounts, there from the start or not at all (#6277): where the phone knows already that its
-    // computer has two ([_readAccounts]). Its value fills in once its computer has said it.
+    // (#5852). There from the first opening, whatever is read by then (#6347), and staying while the menu is open (#6277):
+    // only a computer already known to have no accounts goes without. Its value fills in once its computer has said it.
     final account = shared
         ? null
         : AgentAccountLine.of(
@@ -5218,7 +5220,10 @@ class _TerminalPageState extends State<TerminalPage>
                 widget.notifier.stateOf(widget.machineId)?.machine.isOwn ??
                 false,
           );
-    final hasAccount = account?.hasChoice ?? false;
+    final hasAccount =
+        account != null &&
+        widget.notifier.accounts.statusOf(widget.machineId) !=
+            AccountsStatus.unsupported;
     // Handed on to its accounts' sheet, which closes it.
     var accountHandedOn = false;
     // Another account's agent: chat or terminal, and Paste while this phone controls it. Nothing
@@ -5242,13 +5247,14 @@ class _TerminalPageState extends State<TerminalPage>
         PhoneSheetAction(
           icon: LucideIcons.userRound300,
           label: 'Account',
-          value: account!.line(DateTime.now()),
+          value: account.line(DateTime.now()),
           chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them: where its
-          // computer doesn't say they switch (#5982), or hasn't said which it runs on.
+          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them: with one
+          // account, where its computer doesn't say they switch (#5982), or hasn't said which it runs on.
           onTap: () {
             final engine = account.engine;
-            if (account.line(DateTime.now()) != null &&
+            if (account.hasChoice &&
+                account.line(DateTime.now()) != null &&
                 widget.notifier.accounts.switchesAgents(
                   widget.machineId,
                   engine,

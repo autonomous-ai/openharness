@@ -421,7 +421,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        # Four reached 595 of their 600 s (#6343). Split by measured file times (cli/ci-test-durations.json).
+        shard: [1, 2, 3, 4, 5]
     # 24.04 for clang-18, as firmware-checks: the Pro sim is built with the compiler the firmware's host checks use.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -463,7 +464,7 @@ jobs:
       - name: Discover the complete default-suite inventory
         run: npx vitest list --config vitest.ci.config.ts --filesOnly --json="$RUNNER_TEMP/inventory-${{ matrix.shard }}.json"
       - name: Run default-suite shard
-        run: npx vitest run --config vitest.ci.config.ts --shard=${{ matrix.shard }}/4 --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/result-${{ matrix.shard }}.json"
+        run: npx vitest run --config vitest.ci.config.ts --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/result-${{ matrix.shard }}.json"
       - name: Preserve inventory and test results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4

@@ -14,6 +14,7 @@ const m = vi.hoisted(() => {
     readDials: vi.fn(async (_ids: readonly string[]) => new Map<string, number>()),
     publishListChanged: vi.fn(async () => {}),
     status: new Map<string, (frame: unknown) => void>(),
+    command: vi.fn(async (_command: { findAndModify: string; query: unknown }) => ({ ok: 1, value: {} })),
   }
 })
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
@@ -29,7 +30,7 @@ vi.mock('../services/index.js', () => ({
     setActiveMachine: vi.fn(async () => {}), recordHello: vi.fn(async () => {}),
   },
 }))
-vi.mock('./prisma.js', () => ({ prisma: { machine: { findUnique: vi.fn(async () => null) } }, machineAlive: {} }))
+vi.mock('./prisma.js', () => ({ prisma: { $runCommandRaw: m.command, machine: { findUnique: vi.fn(async () => null) } }, machineAlive: {} }))
 vi.mock('./machineLifecycle.js', () => ({ ensureMachineReady: vi.fn(async () => {}), getMachineLifecycleStatus: vi.fn(async () => 'stopped') }))
 vi.mock('./bus.js', () => ({
   getAgentPresence: vi.fn(async () => null), getAgentPresenceMany: vi.fn(async () => new Map([['mac', true]])), getMachineAppStateMany: vi.fn(async () => new Map()),
@@ -50,6 +51,7 @@ vi.mock('./hub.js', async original => ({
 }))
 
 import { handleDeviceUpgrade } from './deviceWs.js'
+import { forgetWritesForTests } from './writeOnce.js'
 
 class Socket extends EventEmitter {
   readyState = 1; bufferedAmount = 0
@@ -123,4 +125,14 @@ it('publishes nothing when a socket starts or stops saying a dial', async () => 
   expect(m.publishListChanged).not.toHaveBeenCalled()
   expect(device.lists()).toEqual([])
   expect(m.readDials).not.toHaveBeenCalled()
+})
+
+it('stamps the dial once a minute at its closes, however often it comes and goes', async () => {
+  forgetWritesForTests()
+  m.command.mockClear()
+  for (let i = 0; i < 5; i++) { (await open()).close(); await flush() }
+  expect(m.command.mock.calls.map(([command]) => [command.findAndModify, command.query])).toEqual([['device_bindings', { deviceId: 'dial-1' }]])
+  vi.advanceTimersByTime(60_000);
+  (await open()).close(); await flush()
+  expect(m.command).toHaveBeenCalledTimes(2)
 })
