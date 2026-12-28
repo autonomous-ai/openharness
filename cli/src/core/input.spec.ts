@@ -613,13 +613,20 @@ describe('the session input controller\'s dependencies', () => {
   })
 
   // Refused as a draft before its write, a teammate's message never came to the look that sends those words first (#6050).
-  it('lets a team turn come to its write past words in the box, which that write reads itself, and past nothing else', async () => {
-    const run = deps(), a1 = agents.get('a1')!
-    const wired = sessionInputDeps(run.deps, () => lock([]))
+  it('lets a team turn come to its write past a teammate\'s words a Stop put back in the box, or what may be left from before a restart, and past nothing else there', async () => {
+    const run = deps(), left = new LeftInBox({ ...run.deps, mark: () => {} }), a1 = agents.get('a1')!
+    const wired = sessionInputDeps(run.deps, () => lock([]), left)
     const box = (text: string) => ['────────────', `❯ ${text}`, '────────────', '  ? for shortcuts', ''].join('\n')
     run.setPane(box('review 3f2a9c1'))
+    // Nothing went in since the start: its write looks, and refuses another's words.
     expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBeNull()
     expect(await wired.injectTeam!('a1', 'another message', 'team:1')).toMatchObject({ dispatch: 'not_started', reason: 'team_waiting_draft' })
+    left.touch('a1')
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBe('team_waiting_draft')
+    left.typed(a1, 'review 3f2a9c1', { stopped: true })
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBe('team_waiting_draft')
+    wired.left!.back(a1, ['review 3f2a9c1'])
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBeNull()
     run.setPane(null)
     expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBe('team_waiting_unavailable')
   })

@@ -972,6 +972,32 @@ describe('words an earlier daemon left in the box, on a screen that says more', 
     end(r)
   })
 
+  it.each(['a teammate', 'a delivery', 'the dial'])('nor where its first row is empty, for %s', async (from) => {
+    const words = '\nfix the login page', limit = claude('limit-wait-2.1.354-80x24.txt'), at = limit.lastIndexOf('❯')
+    const r = shown('claude', words, `${limit.slice(0, at)}❯ \n  fix the login page${limit.slice(at + 1).replace(/^[^\n]*/, '')}`)
+    if (from === 'the dial') r.deviceInput.submit('a1', words, 'd1')
+    else r.input.submit('a1', words, from === 'a teammate' ? 'team:msg:1:1' : 'd9')
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: words, keys: [], sent: [] })
+    end(r)
+  })
+
+  // Nothing was typed there: the message is, as today.
+  it.each(['claude', 'codex'] as const)('%s, a suggestion over two rows that reads as the message, or a part of it: it is typed', async (engine) => {
+    for (const words of ['run the uploader tests and fix the ones that fail', 'please run the uploader tests and fix the ones that fail today']) for (const unseen of [false, true]) {
+      const [marker, foot] = engine === 'claude' ? ['❯', '  ? for shortcuts'] : ['\u001b[1m›\u001b[22m', '  gpt-5.2 default · ~/work']
+      const a = shown(engine, '', ['● Done.', '', '─'.repeat(32), `${marker} \u001b[2mrun the uploader tests and\u001b[22m`, '  \u001b[2mfix the ones that fail\u001b[22m', '─'.repeat(32), foot].join('\n'))
+      const { submitTerminalAction, captureSized } = a.deps.terminal
+      a.deps.terminal.submitTerminalAction = async (...args) => { a.t.dialog = null; return submitTerminalAction(...args) }
+      if (unseen) a.deps.terminal.captureSized = async () => { a.deps.terminal.captureSized = captureSized; return null }
+      const r = build(engine, a)
+      await r.ask(words, true)
+      await pass(3_000)
+      expect(r.t).toMatchObject({ box: '', sent: [words] })
+      end(r)
+    }
+  })
+
   it.each([true, false])('a message its box is too short to show whole: nothing is typed behind it (an app that marks its puts: %s)', async (marksPuts) => {
     const unit = 'Please review the retry change in the uploader, then run the tests for the queue and tell me which ones fail; kiểm tra lại giúp em phần thử lại → rồi báo kết quả. '
     const words = `${unit.repeat(12)}Please review the retry change in`, r = shown('claude', words, claude('capped-draft-2.1.339-100x27.txt'))
@@ -1003,6 +1029,42 @@ describe('words an earlier daemon left in the box, on a screen that says more', 
     r.t.box = '[Image #1]look at it'
     expect(await r.write('a1', '[Image #]look at it', undefined, undefined, { goes: () => true, at: () => {}, pictures })).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNKNOWN })
     expect(r.t).toMatchObject({ box: '[Image #1]look at it', keys: [] })
+  })
+
+  it('a person\'s message a No put back in Codex\'s box: a teammate\'s message does not send it', async () => {
+    const r = build('codex')
+    r.t.working = true
+    r.input.onTurnStarted('a1', 'earlier work')
+    await r.ask('fix the login page', true)
+    Object.assign(r.t, { working: false, box: r.t.queue.join('\n'), queue: [] })
+    r.input.onTurnEnded('a1', true, true)
+    await pass(3_000)
+    r.input.submit('a1', 'a note', 'team:msg:1:1')
+    await pass(900)
+    expect(r.t).toMatchObject({ box: 'fix the login page', sent: [] })
+    end(r)
+  })
+
+  // Not finished when left from before a restart, such a prompt is still the app's own to take the place of (#6252).
+  it.each(['use [...new Set(ids)] in the loader', 'why does it draw [Pasted text]?'])('Claude Code, "%s" put back by a Stop: the next message takes its place', async (prompt) => {
+    const r = build('claude')
+    let escaped: number | undefined
+    r.t.began = (text) => { r.t.working = true; setTimeout(() => { r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text) }, 50) }
+    r.t.stopped = (key) => {
+      const last = escaped
+      if (key === 'Escape') escaped = Date.now()
+      if (r.t.working) Object.assign(r.t, { working: false, box: r.t.box || r.t.sent.at(-1)! })
+      else if (last !== undefined && Date.now() - last < 800) r.t.box = ''
+    }
+    const send = async (text: string) => { r.input.submit('a1', text, undefined, undefined, { client: 'identity-app' }); await pass(1_000) }
+    await send(prompt)
+    r.input.cancel('a1')
+    await pass(1_000)
+    expect(r.t.box).toBe(prompt)
+    await send('go on')
+    await pass(5_000)
+    expect(r.t.sent).toEqual([prompt, 'go on'])
+    end(r)
   })
 
   // Codex draws a draft that starts with a number as it does a picker's row, and the last message over it as a box.
@@ -1424,6 +1486,29 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
     await written(r.write('a1', WORDS))
     expect(r.t).toMatchObject({ box: '', queue: [WORDS] })
     expect(r.t.session.wordsInBox).toBeUndefined()
+  })
+
+  it('so it does with the row marked before, read again by another turn as the key waits', async () => {
+    const r = left(WORDS, true), { keyTerminalAction } = r.deps.terminal
+    r.deps.terminal.keyTerminalAction = async (...args) => { r.t.deaf = true; await r.left.glance('a1'); return keyTerminalAction(...args) }
+    await written(r.write('a1', WORDS))
+    expect(r.t.keys).toEqual(['Enter'])
+    expect(r.t.session.wordsInBox).toMatchObject({ entered: true })
+    end(r)
+  })
+  // A person's own words, this daemon's to know: theirs to send, never a teammate's message's.
+  it('a person\'s message given up in the box: a teammate\'s message does not press its Enter', async () => {
+    const r = build(engine)
+    r.t.deaf = true
+    await r.ask(WORDS, true)
+    await pass(120_000)
+    const pressed = r.t.keys.length
+    r.t.deaf = false
+    send(r, 'a note')
+    await pass(900)
+    expect(r.t).toMatchObject({ box: WORDS, sent: [] })
+    expect(r.t.keys.length).toBe(pressed)
+    end(r)
   })
 
   it('a message its mailbox took back meanwhile: no Enter', async () => {
