@@ -11711,6 +11711,12 @@ class AppNotifier extends ChangeNotifier {
     return saved;
   }
 
+  /// [d] was set up again and waits for its link here: "It's mine" would not let it in. One that is
+  /// suspended waits for that first.
+  bool waitsForLink(AccountDevice d) =>
+      !d.suspended &&
+      (d.waits ?? machineStates[d.machineId]?.linkAsk == LinkAsk.setUpAgain);
+
   /// "It's mine" on [pub]: the account's other devices are told, and stop showing it as new. Only where
   /// its suspension is shown does it lift one ([liftSuspension]).
   Future<bool> dismissNewDevice(String pub, {bool liftSuspension = false}) =>

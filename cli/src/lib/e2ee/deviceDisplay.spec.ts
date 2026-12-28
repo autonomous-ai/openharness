@@ -266,6 +266,20 @@ describe('pending, taken and history display', () => {
     expect(susp).toContain('Not trusted here until you review the list: old-mac')
     expect(susp).toMatch(/old-mac.*  suspended/)
   })
+  it('a computer that waits for its link: new, with what it waits for, and no word to mark it seen', () => {
+    const [holder] = listing().members
+    const row = { ...holder, kind: 'machine', machineId: 'm_old0000000', label: 'old-mac', pending: true, waits: true }
+    const lines = formatDeviceList({ members: [row] }, NOW)
+    expect(lines).toContain('  ⚠ old-mac was set up again. Link it again to open it: harness link connect m_old0000000')
+    expect(lines.find((l) => /^ +\d+\. /.test(l))).toMatch(/  new$/)
+    expect(lines.join('\n')).not.toContain('mark them seen')
+    expect(formatDeviceList({ members: [row, { ...holder, pub: 'b', pending: true }] }, NOW).join('\n')).toContain('mark them seen: harness devices dismiss')
+    expect(formatDeviceDetail(row, undefined, NOW)).toContain('  old-mac was set up again. Link it again to open it: harness link connect m_old0000000')
+    expect(formatDeviceDetail({ ...row, waits: false }, undefined, NOW).join('\n')).not.toContain('set up again')
+    const other = 'Another key holds old-mac’s place on your account.'
+    expect(formatDeviceList({ members: [{ ...row, otherKey: true }] }, NOW)).toContain(`  ⚠ ${other}`)
+    expect(formatDeviceDetail({ ...row, otherKey: true }, undefined, NOW)).toContain(`  ${other}`)
+  })
   it("names the row of the key that holds this computer's place, and shows this computer's own code first", () => {
     const [holder] = listing().members
     const lines = formatDeviceList({

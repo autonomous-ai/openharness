@@ -136,7 +136,9 @@ export interface DeviceLogListing {
   frozen: DevLogFreeze | null
   self: string
   /** `confirmed`: another trusted device said "It's mine" for it while it was new here — which, and when. */
-  members: Array<DevLogMember & { fingerprint: string; self: boolean; firstSeen?: number; pending: boolean; suspended: boolean; confirmed?: DevLogConfirmed }>
+  /** `waits`: a computer set up again that waits for the person's link here ([waits]); left out while that cannot be told.
+   *  `otherKey`: the person linked it with another key than this one. */
+  members: Array<DevLogMember & { fingerprint: string; self: boolean; firstSeen?: number; pending: boolean; suspended: boolean; waits?: boolean; otherKey?: true; confirmed?: DevLogConfirmed }>
   /** Machines whose own copy of the log is frozen, as their last `group_sync` said. */
   frozenPeers: string[]
   /** Keys that joined after this machine did and nobody has marked as seen. */
@@ -384,9 +386,47 @@ export class DeviceLogSyncer {
     }
   }
 
+  /** The file, every computer that waits for its link new in it: it stays so as it comes in, until the person says it
+   *  is theirs. Nothing is marked while the machines' keys cannot be read. */
+  private marks(): DevLogFile {
+    const file = this.joinedFile()
+    const keys = file.state && this.readableKeys()
+    if (!keys) return file
+    const pending = file.pending ?? []
+    const more = this.notTaken(file.state!, keys).filter((k) => !pending.includes(k))
+    if (!more.length) return file
+    const next: DevLogFile = { ...file, pending: [...pending, ...more] }
+    this.deps.store.write(next)
+    this.deps.changed?.()
+    return next
+  }
+
+  /** The computers on `state` whose key is not the one known here, nor let go for it: only the person's link lets them in. */
+  private notTaken(state: DevLogState, keys: MachineKeys): string[] {
+    const selfPub = this.deps.identity().pub
+    return Object.values(state.active)
+      .filter((m) => m.kind === 'machine' && m.pub !== selfPub && !keys.takes(m.machineId, m.pub, true)).map((m) => m.pub)
+  }
+
+  /** Whether `pub` is a computer that waits for the person's link here. A suspended one waits for the review first. */
+  waits(pub: string): boolean {
+    const { state } = this.deps.store.read()
+    return !!state && !this.suspendedKeys().includes(pub) && this.notTaken(state, this.deps.machineKeys()).includes(pub)
+  }
+
+  /** The machines that what the account keeps for its own is sealed for, and opened from: on the verified list, this one
+   *  too, and none that is suspended, new, waits for its link, or was removed or unpaired here. */
+  sealsFor(): string[] {
+    const { state, pending = [] } = this.marks()
+    if (!state) return []
+    const not = new Set([...pending, ...this.suspendedKeys(), ...this.notTaken(state, this.deps.machineKeys())])
+    return Object.values(state.active)
+      .filter((m) => m.kind === 'machine' && !not.has(m.pub) && !this.deps.blocked(m.pub) && !this.deps.tombstoned(m.pub)).map((m) => m.pub)
+  }
+
   /** The file, with the joined point filled in for one written before it existed (or by a client that
    *  dropped it): everything up to what was already announced is then known, as it was. */
-  private marks(): DevLogFile {
+  private joinedFile(): DevLogFile {
     const file = this.deps.store.read()
     if (!file.state || file.joinedSeq !== undefined) return file
     const next: DevLogFile = {
@@ -714,11 +754,11 @@ export class DeviceLogSyncer {
    *
    * The backend's word counts for nothing: each acknowledgement must check out against the log as THIS
    * machine verified it (signature, a signer active on it, the key added at the entry it names), and
-   * against this machine's own marks. The key must still be new here and not suspended — an
+   * against this machine's own marks. The key must still be new here, not waiting for its link and not suspended — an
    * acknowledgement never lifts a suspension; only the person does, on this machine, with "It's mine" on
    * that very device. The signer must be a device this machine trusts: not new here itself (two new
-   * devices must not vouch for each other), not suspended, not removed (a departed key is not active),
-   * not unpaired or tombstoned here, and not this machine (its own "It's mine" already took the key off).
+   * devices must not vouch for each other), not suspended, not waiting for its link, not removed (a departed key is
+   * not active), not unpaired or tombstoned here, and not this machine (its own "It's mine" already took the key off).
    * Nothing is read while the log is frozen or not yet this sign-in's. Never throws.
    */
   private async applyAcks(): Promise<void> {
@@ -738,13 +778,14 @@ export class DeviceLogSyncer {
       const selfPub = this.deps.identity().pub
       const pending = new Set(file.pending ?? [])
       const suspended = new Set(this.suspendedKeys())
+      const held = this.heldBack(state)
       const confirmed: Record<string, DevLogConfirmed> = {}
       for (const r of raw) {
         const checked = checkDevAck(state, r)
         if (!checked.ok) continue
         const { ack } = checked
         if (!open.has(ack.pub) || confirmed[ack.pub]) continue
-        if (ack.signer === selfPub || pending.has(ack.signer) || suspended.has(ack.signer)
+        if (ack.signer === selfPub || pending.has(ack.signer) || suspended.has(ack.signer) || held.has(ack.signer)
           || this.deps.blocked(ack.signer) || this.deps.tombstoned(ack.signer)) continue
         confirmed[ack.pub] = { by: ack.signer, label: state.active[ack.signer].label, at: this.now() }
       }
@@ -768,13 +809,22 @@ export class DeviceLogSyncer {
   }
 
   /** The keys an acknowledgement could take off `pending` in `file`: new here, still active, not
-   *  suspended, not this machine — and none at all from a log that is frozen or not this sign-in's. */
+   *  suspended or waiting for a link, not this machine — and none at all from a log that is frozen or not this sign-in's. */
   private ackable(file: DevLogFile): DevLogMember[] {
     const state = file.state
     if (!state || file.frozen || !this.ownsFile(file)) return []
     const selfPub = this.deps.identity().pub
-    const suspended = new Set(this.suspendedKeys())
-    return uniq(file.pending ?? []).map((k) => state.active[k]).filter((m): m is DevLogMember => !!m && m.pub !== selfPub && !suspended.has(m.pub))
+    const not = new Set(this.suspendedKeys())
+    const open = uniq(file.pending ?? []).map((k) => state.active[k]).filter((m): m is DevLogMember => !!m && m.pub !== selfPub && !not.has(m.pub))
+    if (!open.length) return open
+    const held = this.heldBack(state)
+    return open.filter((m) => !held.has(m.pub))
+  }
+
+  /** The computers that wait for the person's link, or may: every one while the machines' keys cannot be read. */
+  private heldBack(state: DevLogState): Set<string> {
+    const keys = this.readableKeys()
+    return new Set(keys ? this.notTaken(state, keys) : Object.values(state.active).filter((m) => m.kind === 'machine').map((m) => m.pub))
   }
 
   /** The notice for a `remove` that took `gone` out, or null when there is nothing to say: this
@@ -1395,6 +1445,7 @@ export class DeviceLogSyncer {
    * when it is only part of a list that was looked at; `pub` — "It's mine" on that very device — is the
    * person vouching for it, and lifts its suspension here (and in every kept account's log). A key that
    * joined and left before anyone looked (`departed`) is cleared the same way: named, or every one.
+   * A computer that waits for its link stays new, whoever names it: that word would not let it in.
    *
    * `confirm` — "It's mine", pressed for ONE device (`pub`, or `pubs` naming only it) — also tells the
    * account's other devices, with an acknowledgement this machine signs (deviceAck.ts): they stop showing
@@ -1407,8 +1458,8 @@ export class DeviceLogSyncer {
     const wasNew = one !== undefined && (this.marks().pending ?? []).includes(one)
     this.markSeen(opts)
     // Only a key that was new here, and that this machine trusts now: one a fork suspended here (and
-    // "It's mine" did not lift) is not this machine's to vouch for.
-    if (!opts.confirm || opts.baseline || one === undefined || !wasNew || this.suspendedKeys().includes(one)) return Promise.resolve(false)
+    // "It's mine" did not lift), or one that waits for its link, is not this machine's to vouch for.
+    if (!opts.confirm || opts.baseline || one === undefined || !wasNew || this.suspendedKeys().includes(one) || this.waits(one)) return Promise.resolve(false)
     return this.shareAck(one)
   }
 
@@ -1418,7 +1469,8 @@ export class DeviceLogSyncer {
     const suspended = file.suspended ?? []
     const named = opts.pub !== undefined || opts.pubs !== undefined
     const gone = new Set([...(opts.pubs ?? []), ...(opts.pub !== undefined ? [opts.pub] : [])])
-    const keep = (k: string): boolean => (named ? !gone.has(k) : !!opts.baseline) || (suspended.includes(k) && k !== opts.pub)
+    const waiting = opts.baseline && !named ? [] : this.notTaken(file.state, this.deps.machineKeys())
+    const keep = (k: string): boolean => (named ? !gone.has(k) : !!opts.baseline) || (suspended.includes(k) && k !== opts.pub) || waiting.includes(k)
     const pending = (file.pending ?? []).filter(keep)
     const departed = this.tellersSeen((file.departed ?? []).filter((d) => (named ? !gone.has(d.pub) : !!opts.baseline)), (k) => !keep(k))
     const lift = opts.pub !== undefined && suspended.includes(opts.pub)
@@ -1535,10 +1587,14 @@ export class DeviceLogSyncer {
     const selfPub = this.deps.identity().pub
     const pending = file.pending ?? []
     const suspended = file.suspended ?? []
+    const keys = file.state && this.readableKeys()
+    const waiting = keys && this.notTaken(file.state!, keys)
     const members = Object.values(file.state?.active ?? {})
       .sort((a, b) => a.seq - b.seq)
       .map((m) => {
-        const row = { ...m, fingerprint: fp(m.pub), self: m.pub === selfPub, pending: pending.includes(m.pub), suspended: suspended.includes(m.pub) }
+        const row = { ...m, fingerprint: fp(m.pub), self: m.pub === selfPub, pending: pending.includes(m.pub), suspended: suspended.includes(m.pub),
+          ...(waiting ? { waits: waiting.includes(m.pub) && !suspended.includes(m.pub) } : {}),
+          ...(waiting?.includes(m.pub) && keys!.pinned.has(m.machineId) ? { otherKey: true as const } : {}) }
         const confirmed = file.confirmed?.[m.pub]
         return confirmed ? { ...row, confirmed } : row
       })

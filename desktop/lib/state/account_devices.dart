@@ -21,6 +21,8 @@ class AccountDevice {
     this.seq,
     this.pending = false,
     this.suspended = false,
+    this.waits,
+    this.otherKey = false,
     this.confirmedOn,
   });
 
@@ -48,6 +50,18 @@ class AccountDevice {
   /// Not trusted here after a fork, until the list is reviewed.
   final bool suspended;
 
+  /// A computer set up again, which waits for the person's link here. Null when the daemon predates the
+  /// field: [AppNotifier.waitsForLink] then goes by why its link is asked for.
+  final bool? waits;
+
+  /// The person linked it with another key than this one.
+  final bool otherKey;
+
+  /// Why it waits, when it does ([AppNotifier.waitsForLink]).
+  String waitsSentence(String name) => otherKey
+      ? 'Another key holds $name’s place on your account.'
+      : LinkAsk.setUpAgain.sentence(name);
+
   /// What the device that said "It's mine" for it was called, when another of the person's devices
   /// confirmed it while it was new here ('' when it had no name); null when none did.
   final String? confirmedOn;
@@ -66,6 +80,8 @@ class AccountDevice {
     seq: seq,
     pending: pending,
     suspended: suspended,
+    waits: waits,
+    otherKey: otherKey,
     confirmedOn: confirmedOn,
   );
 
@@ -94,6 +110,8 @@ class AccountDevice {
       seq: raw['seq'] is int ? raw['seq'] as int : null,
       pending: raw['pending'] == true,
       suspended: raw['suspended'] == true,
+      waits: raw['waits'] is bool ? raw['waits'] as bool : null,
+      otherKey: raw['otherKey'] == true,
       // A daemon that predates "It's mine" for the account sends none.
       confirmedOn: confirmed is Map && confirmed['label'] is String
           ? confirmed['label'] as String

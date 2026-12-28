@@ -9,7 +9,9 @@ import { emptyDevLogState } from '../lib/e2ee/deviceLog.js'
 import { DeviceLogStore } from '../lib/e2ee/deviceLogStore.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { E2eeStore } from '../lib/e2ee/store.js'
-import { accountTrustSwitcher, announceNewDevice, postDeviceAck, reportRemovedDevice, signDropped, startGateway } from './start.js'
+import { accountTrustSwitcher, accountVault, announceNewDevice, markDevicesSeen, postDeviceAck, reportRemovedDevice, signDropped, startGateway } from './start.js'
+import { b64e, newIdentity } from '../lib/e2ee/core.js'
+import { openVault, sealVault } from '../lib/e2ee/connectorVault.js'
 
 describe('postDeviceAck', () => {
   // The backend's refusal is its own text: a code reads as itself, anything else by its length.
@@ -45,6 +47,61 @@ describe('accountTrustSwitcher', () => {
     expect(did).toEqual(['unpairings', 'blocks', 'a to b', 'reload', 'close', 'reset'])
     expect(log).toHaveBeenCalledTimes(fails ? 1 : 0)
     log.mockRestore()
+  })
+})
+
+describe('accountVault', () => {
+  const [here, other, waiting, removed, left] = [newIdentity(), newIdentity(), newIdentity(), newIdentity(), newIdentity()]
+  const pub = (id: { pub: Uint8Array }): string => b64e(id.pub)
+  const vault = (over: { frozen?: boolean; ins?: () => string[] } = {}) => accountVault({
+    list: () => ({ frozen: over.frozen ? { reason: 'fork' } : null, members: [here, other, waiting, removed].map((id) => ({ pub: pub(id), kind: 'machine' })) }) as never,
+    sealsFor: over.ins ?? (() => [pub(here), pub(other)]),
+  }, () => here)
+
+  it('seals for the machines that are in', async () => {
+    const envelope = await vault().seal('kept')
+    expect(Object.keys(envelope.keys as object).sort()).toEqual([pub(here), pub(other)].sort())
+    expect(openVault(envelope, waiting, new Set([pub(here)]))).toBeNull()
+  })
+
+  it('an envelope sealed for more machines is read, and is complete', async () => {
+    const before = sealVault('kept', other, [pub(here), pub(waiting)])
+    expect(await vault().open(before)).toEqual({ plaintext: 'kept', complete: true })
+    expect(openVault(await vault().seal('kept'), waiting, new Set([pub(here)]))).toBeNull()
+  })
+
+  it.each([['one that waits', waiting], ['one removed here that the list still has', removed], ['one that is in, not for this one', other]])('what %s keeps there is waited for, never written over', async (_name, by) => {
+    expect(await vault().open(sealVault('theirs', by, by === other ? [] : [pub(here)]))).toBeNull()
+  })
+
+  it('what only a machine off the list kept is written anew', async () => {
+    expect(await vault().open(sealVault('old', left, [pub(here)]))).toEqual({ stranded: true })
+  })
+
+  it('seals nothing from a frozen list, nor while it cannot be told who is in', async () => {
+    await expect(vault({ frozen: true }).seal('kept')).rejects.toThrow('frozen')
+    const unread = vault({ ins: () => { throw new Error('unreadable') } })
+    await expect(unread.seal('kept')).rejects.toThrow('unreadable')
+    await expect(unread.open(sealVault('kept', other, [pub(here)]))).rejects.toThrow('unreadable')
+  })
+})
+
+describe('markDevicesSeen', () => {
+  const devlog = (waits: string[], shared = true) => ({ dismiss: vi.fn(async () => shared), waits: (pub: string) => waits.includes(pub) })
+
+  it('one whose suspension the word lifted, and that waits now: done, and said', async () => {
+    const log = { ...devlog(['a'], false), waits: vi.fn(() => true).mockReturnValueOnce(false) }
+    expect(await markDevicesSeen(log, { pub: 'a', confirm: true })).toEqual({ status: 200, body: { ok: true, shared: false, waits: true } })
+  })
+
+  it.each([[{ pub: 'a', confirm: true }], [{ pubs: ['a'], confirm: true }], [{ pubs: ['a'] }]])('one that waits for its link is said to: %j', async (body) => {
+    const log = devlog(['a'], false)
+    expect(await markDevicesSeen(log, body)).toEqual({ status: 409, body: { error: 'WAITS_FOR_LINK' } })
+    expect(log.dismiss).toHaveBeenCalledExactlyOnceWith(body)
+  })
+
+  it.each([[{ pubs: ['a', 'b'] }, { ok: true }], [{}, { ok: true }], [{ baseline: true }, { ok: true }], [{ pub: 'b', confirm: true }, { ok: true, shared: true }]])('a list that was looked at, or another device, is not: %j', async (body, answer) => {
+    expect(await markDevicesSeen(devlog(['a']), body)).toEqual({ status: 200, body: answer })
   })
 })
 

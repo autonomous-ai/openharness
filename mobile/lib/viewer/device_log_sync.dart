@@ -129,6 +129,12 @@ class _File {
   /// New keys nobody has marked as seen yet.
   List<String> pending;
 
+  /// Computers that wait for the person's link, as [ViewerDeviceLog._marksIn] read them. Not kept.
+  Set<String> waiting = const {};
+
+  /// Of those, the ones the person linked with another key.
+  Set<String> otherKey = const {};
+
   /// Keys that left the list while still new here (oldest first, at most [_leftNewKept]): a review
   /// reads them as new.
   List<String> leftNew;
@@ -332,6 +338,8 @@ class DeviceLogRow {
     required this.self,
     this.pending = false,
     this.suspended = false,
+    this.waits = false,
+    this.otherKey = false,
     this.unconfirmed = false,
     this.confirmed,
   });
@@ -345,6 +353,12 @@ class DeviceLogRow {
 
   /// Not trusted here after a fork, until the list is reviewed.
   final bool suspended;
+
+  /// A computer set up again, which waits for the person's link here ([LinkAsk.setUpAgain]).
+  final bool waits;
+
+  /// The person linked it with another key than this one.
+  final bool otherKey;
 
   /// Its removal was asked for here and nobody answered: it may be made yet ([ViewerDeviceLog.remove]).
   final bool unconfirmed;
@@ -1217,10 +1231,53 @@ class ViewerDeviceLog {
 
   Future<_File> _marks() => _locked(_marksIn);
 
-  /// [_marks], for a caller already holding the lock: the file, with the joined point filled in for one
-  /// written before it existed (or by a client that dropped it) — everything up to what was already
-  /// announced is then known, as it was.
+  /// [_marks], for a caller already holding the lock: the file, every computer that waits for its link
+  /// new in it. It stays so as it comes in, until the person says it is theirs.
   Future<_File> _marksIn() async {
+    final file = await _joinedIn();
+    final (:waiting, :otherKey) = await _notTaken(file.state);
+    file
+      ..waiting = waiting
+      ..otherKey = otherKey;
+    final more = [
+      for (final k in file.waiting)
+        if (!file.pending.contains(k)) k,
+    ];
+    if (more.isEmpty) return file;
+    file.pending = [...file.pending, ...more];
+    await _write(file);
+    onChanged?.call();
+    return file;
+  }
+
+  /// The computers on [state] whose key is not the one known here, nor let go for it: only the
+  /// person's link lets them in ([MachineKeys.takes]).
+  Future<({Set<String> waiting, Set<String> otherKey})> _notTaken(
+    DevLogState? state,
+  ) async {
+    final others = [
+      for (final m in state?.active.values ?? const <DevLogMember>[])
+        if (m.kind == 'machine') m,
+    ];
+    if (others.isEmpty)
+      return (waiting: const <String>{}, otherKey: const <String>{});
+    final machines = await keys.machineKeys();
+    final not = [
+      for (final m in others)
+        if (!machines.takes(m.machineId, m.pub, fromLog: true)) m,
+    ];
+    return (
+      waiting: {for (final m in not) m.pub},
+      otherKey: {
+        for (final m in not)
+          if (machines.pinned.containsKey(m.machineId)) m.pub,
+      },
+    );
+  }
+
+  /// The file, with the joined point filled in for one written before it existed (or by a client that
+  /// dropped it): everything up to what was already announced is then known, as it was.
+  Future<_File> _joinedIn() async {
     final file = await _read();
     if (file.state == null || file.joinedSeq != null) return file;
     file.joinedSeq = file.notifiedUpTo;
@@ -1263,17 +1320,22 @@ class ViewerDeviceLog {
   };
 
   /// The keys an acknowledgement could take off `pending` in [file]: new here, still active, not
-  /// suspended, not this app — and none at all from a log that is frozen or not this sign-in's.
+  /// suspended or waiting for a link, not this app — and none at all from a log that is frozen or not
+  /// this sign-in's.
   Future<List<DevLogMember>> _ackable(_File file) async {
     final state = file.state;
-    if (state == null || file.frozen != null || !await _ownsFile(file))
+    if (state == null ||
+        file.pending.isEmpty ||
+        file.frozen != null ||
+        !await _ownsFile(file)) {
       return const [];
+    }
     final selfPub = await _selfPub();
-    final suspended = await suspendedPubs();
+    final not = {...await suspendedPubs(), ...(await _notTaken(state)).waiting};
     return [
       for (final k in file.pending.toSet())
         if (state.active[k] case final m?
-            when m.pub != selfPub && !suspended.contains(k))
+            when m.pub != selfPub && !not.contains(k))
           m,
     ];
   }
@@ -1283,12 +1345,13 @@ class ViewerDeviceLog {
   ///
   /// The backend's word counts for nothing: each acknowledgement must check out against the log as THIS
   /// app verified it ([checkDevAck]: signature, a signer active on it, the key added at the entry it
-  /// names), and against this app's own marks. The key must still be new here and not suspended — an
-  /// acknowledgement never lifts a suspension; only the person does, here, with "It's mine" on that very
-  /// device. The signer must be a device this app trusts: not new here itself (two new devices must not
-  /// vouch for each other), not suspended, not removed (a departed key is not active), not tombstoned in
-  /// the trust group, and not this app (its own "It's mine" already took the key off). Nothing is read
-  /// while the log is frozen or not yet this sign-in's. Never throws.
+  /// names), and against this app's own marks. The key must still be new here, not waiting for its link
+  /// and not suspended — an acknowledgement never lifts a suspension; only the person does, here, with
+  /// "It's mine" on that very device. The signer must be a device this app trusts: not new here itself
+  /// (two new devices must not vouch for each other; one that waits for its link is new), not suspended,
+  /// not removed (a departed key is not active), not tombstoned in the trust group, and not this app (its
+  /// own "It's mine" already took the key off). Nothing is read while the log is frozen or not yet this
+  /// sign-in's. Never throws.
   Future<void> _applyAcks() async {
     final read = fetchAcks;
     if (read == null) return;
@@ -1300,7 +1363,7 @@ class ViewerDeviceLog {
       if (raw == null || raw.isEmpty) return;
       final confirmed = await _locked(() async {
         // Judged against the file as it is NOW: the log may have moved, or a key been looked at, meanwhile.
-        final file = await _read();
+        final file = await _marksIn();
         final state = file.state;
         final open = {for (final m in await _ackable(file)) m.pub};
         final out = <String, DeviceLogConfirmed>{};
@@ -2422,7 +2485,8 @@ class ViewerDeviceLog {
   /// restarts. A key a fork suspended stays flagged when it is only part of a list that was looked at;
   /// [pub] — "It's mine" on that very device — is the person vouching for it, and lifts its suspension
   /// (here and in every kept account's log). A key that joined and left before anyone looked
-  /// ([DeviceLogListing.departed]) is cleared the same way: named, or every one.
+  /// ([DeviceLogListing.departed]) is cleared the same way: named, or every one. A computer that waits
+  /// for its link stays new, whoever names it: that word would not let it in.
   ///
   /// [confirm] — "It's mine", pressed for ONE device ([pub], or [pubs] naming only it) — also tells the
   /// account's other devices, with an acknowledgement this app signs (device_ack.dart): they stop showing
@@ -2440,7 +2504,9 @@ class ViewerDeviceLog {
     final changed = await _locked(() async {
       final file = await _marksIn();
       if (file.state == null) return false;
-      final wasNew = one != null && file.pending.contains(one);
+      final waiting = file.waiting;
+      final wasNew =
+          one != null && file.pending.contains(one) && !waiting.contains(one);
       final named = pub != null || pubs != null;
       final gone = {...?pubs, ?pub};
       // One that left while new and is back: the person's word makes it known.
@@ -2452,7 +2518,8 @@ class ViewerDeviceLog {
       file.pending = [
         for (final k in file.pending)
           if ((named ? !gone.contains(k) : false) ||
-              (file.suspended.contains(k) && k != pub))
+              (file.suspended.contains(k) && k != pub) ||
+              waiting.contains(k))
             k,
       ];
       file.departed = [
@@ -2669,6 +2736,9 @@ class ViewerDeviceLog {
             self: m.pub == selfPub,
             pending: file.pending.contains(m.pub),
             suspended: file.suspended.contains(m.pub),
+            waits:
+                file.waiting.contains(m.pub) && !file.suspended.contains(m.pub),
+            otherKey: file.otherKey.contains(m.pub),
             unconfirmed: _unconfirmed(m.pub, file.state),
             confirmed: file.confirmed[m.pub],
           ),

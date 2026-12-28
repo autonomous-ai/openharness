@@ -664,7 +664,8 @@ is the cause nothing is said about the others.
   `<computer> was set up again. Link it again to open it.`, with **Link…**.
   No tile closes by itself. A removed computer soon leaves the list: its tiles
   keep the sentence, without **Link…**, until it is back.
-- The same sentence stands in Machines, on that computer's page, in the link
+- The same sentence stands in Machines, on that computer's page (one set up again has no
+  It's mine there while it stands), in the link
   window, over the password, and beside every other password field for it. It
   goes when the link lands.
 - With no room on the account no link can land, so nothing asks for a
@@ -1454,7 +1455,10 @@ Close and Retry. Cancelled or failed, the next launch asks again.
 `widgets/account_device_history.dart`; gallery `device-history`,
 `device-conflict`) — no band, no system notice and no dot,
 whatever joins, leaves or is removed. Machines and its History say it, each
-until it is answered: `New` on a device's row until It's mine or Remove; in the
+until it is answered: `New` on a device's row until It's mine or Remove (a computer that
+was set up again is `New` and has no It's mine until its link lands: its page says `<computer>
+was set up again. Link it again to open it.`, or `Another key holds
+<computer>’s place on your account.`); in the
 History `Removed by a new device` in red with Review and Got it, and `Left
 before you looked` with Got it; a list that froze, or another key in this
 computer's place, as a line in Machines. This computer's row and page always

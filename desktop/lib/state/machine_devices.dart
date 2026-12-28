@@ -164,8 +164,20 @@ class MachineDevices extends ChangeNotifier {
     ];
   }
 
-  /// Until "It's mine" or Remove.
-  bool isNew(AccountDevice d) => d.pending && !_settled.contains(d.pub);
+  /// Until "It's mine" or Remove, and as long as it waits for its link.
+  bool isNew(AccountDevice d) =>
+      app.waitsForLink(d) || (d.pending && !_settled.contains(d.pub));
+
+  /// "It's mine" is offered on [d].
+  bool canBeMine(AccountDevice d) =>
+      !d.self && isNew(d) && !app.waitsForLink(d);
+
+  /// What [d] waits for, when it waits for its link.
+  String? waitsLine(AccountDevice d) => app.waitsForLink(d)
+      ? d.waitsSentence(
+          d.label.trim().isEmpty ? 'Unnamed device' : d.label.trim(),
+        )
+      : null;
 
   /// Its removal was asked for, and is not confirmed yet.
   bool removalAsked(AccountDevice d) => app.removalAsked(d.pub, devices);

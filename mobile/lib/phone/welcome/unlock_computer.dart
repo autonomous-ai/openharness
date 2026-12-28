@@ -206,8 +206,7 @@ class _UnlockComputerState extends State<UnlockComputer> {
             padding: const EdgeInsets.only(top: 12),
             child: Text(switch (ask) {
               LinkAsk.removed => '$name was removed from your account.',
-              LinkAsk.setUpAgain =>
-                '$name was set up again. Link it again to open it.',
+              LinkAsk.setUpAgain => setUpAgainLine(name),
               LinkAsk.refused =>
                 '$name doesn’t know this phone. If it was set up again, link it again.',
               LinkAsk.noRoom => tooManyDevices,

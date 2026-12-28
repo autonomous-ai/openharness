@@ -238,6 +238,7 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
         ? 'Unnamed device'
         : device.label.trim();
     final isMachine = device.isMachine;
+    final waits = widget.app.waitsForLink(device);
     final fp = device.fingerprint;
     final machineId = device.machineId;
     final lastSeen = device.lastSeen;
@@ -298,6 +299,13 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
                   ),
                 ),
               ],
+              if (waits) ...[
+                const SizedBox(height: 12),
+                Text(
+                  device.waitsSentence(name),
+                  style: grid.AppType.body(color: grid.AppPalette.warn),
+                ),
+              ],
               if (_error == null &&
                   !_removing &&
                   widget.app.removalAsked(widget.pub, _list)) ...[
@@ -323,7 +331,7 @@ class _AccountDeviceDetailState extends State<_AccountDeviceDetail> {
       ),
       actions: [
         closeButton,
-        if (device.pending && !device.self)
+        if (device.pending && !device.self && !waits)
           TextButton(
             key: const Key('device-detail-mine'),
             onPressed: _removing || _saving ? null : () => unawaited(_mine()),

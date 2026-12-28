@@ -34,7 +34,7 @@ import { AuthSessionManager } from '../lib/authRefresh.js'
 import { backendHttpBase } from '../lib/backendHttpBase.js'
 import { thisDeviceLabel } from '../lib/daemonState.js'
 import { switchAccountTrust } from '../lib/e2ee/accountTrust.js'
-import { b64d, b64e, fingerprint } from '../lib/e2ee/core.js'
+import { b64d, b64e, fingerprint, type Identity } from '../lib/e2ee/core.js'
 import { DeviceLogStore } from '../lib/e2ee/deviceLogStore.js'
 import type { DevLogMember } from '../lib/e2ee/deviceLog.js'
 import {
@@ -185,6 +185,51 @@ export function accountTrustSwitcher(
     relayPool.close()
     syncer.reset()
   }
+}
+
+/**
+ * The account's connections, sealed for its machines and opened from them (lib/e2ee/connectorVault.ts): every one that is in
+ * by the verified log, this one included (deviceLogSyncer `sealsFor`).
+ */
+export function accountVault(devlog: Pick<DeviceLogSyncer, 'list' | 'sealsFor'>, me: () => Identity): GatewayOps['connectorVault'] {
+  return {
+    seal: async (plaintext) => {
+      if (devlog.list().frozen) throw new Error('the device key log is frozen: review your devices first')
+      return { ...sealVault(plaintext, me(), devlog.sealsFor()) }
+    },
+    open: async (envelope) => {
+      const identity = me()
+      const machines = devlog.sealsFor()
+      const plaintext = openVault(envelope, identity, new Set([...machines, b64e(identity.pub)]))
+      const sealedFor = new Set(Object.keys((envelope as { keys?: Record<string, unknown> } | null)?.keys ?? {}))
+      if (plaintext === null) {
+        // Signed by a key the log no longer holds, or sealed for none of the account's machines: no machine
+        // of the account will ever open it (one signed in again has a new key), so it is waited on by
+        // none. Said so, the connectors service writes its own connections over it. Not a way in for the
+        // backend: it could already drop the envelope, and what is written is sealed for the log's machines.
+        // A key still in the log, even one that is new or waits for its link, may come in and open it: waited on.
+        // So is one removed here that the log still has: it alone may hold what it kept there.
+        const inLog = new Set(devlog.list().members.filter((m) => m.kind === 'machine').map((m) => m.pub))
+        const sender = (envelope as { sender?: unknown } | null)?.sender
+        const senderInLog = typeof sender === 'string' && inLog.has(sender)
+        const openable = [...sealedFor].some((pub) => inLog.has(pub))
+        return senderInLog && openable ? null : { stranded: true as const }
+      }
+      return { plaintext, complete: machines.every((pub) => sealedFor.has(pub)) }
+    },
+  }
+}
+
+/** `POST /api/devices/dismiss`. `shared`: an "It's mine" (`confirm`) reached the backend for the account's other devices. One
+ *  device named that waits for its link is not marked, and the answer says so; one the word took out of suspension may
+ *  wait from then on (`waits`). */
+export async function markDevicesSeen(devlog: Pick<DeviceLogSyncer, 'dismiss' | 'waits'>, body: Parameters<KeyOps['devicesDismiss']>[0]): Promise<HttpAnswer> {
+  const one = body.pub ?? (body.pubs?.length === 1 ? body.pubs[0] : undefined)
+  const waits = (): boolean => one !== undefined && devlog.waits(one)
+  const waited = waits()
+  const shared = await devlog.dismiss(body)
+  if (waited) return { status: 409, body: { error: 'WAITS_FOR_LINK' } }
+  return { status: 200, body: { ok: true, ...(body.confirm ? { shared } : {}), ...(waits() ? { waits: true } : {}) } }
 }
 
 /**
@@ -529,12 +574,6 @@ export function startGateway(given: GatewayHost): StartedGateway {
       throw typeof (error as { code?: unknown } | null)?.code === 'string' ? error : deviceRefusal('INTERNAL', error instanceof Error ? error.message : String(error))
     }
   }
-  /** The account's machines the connections are sealed for and opened from: the verified log's, neither
-   *  suspended nor pending (lib/e2ee/connectorVault.ts). */
-  const vaultMachines = (): string[] => devlog.list().members
-    .filter((m) => m.kind === 'machine' && !m.suspended && !m.pending)
-    .map((m) => m.pub)
-
   /** The keys' routes of the door (gateway/keyRoutes.ts): `harness pair`, `unpair`, `remote-password`, `link connect`'s
    *  mutual half, `group` and `devices`, and the window's Devices list. */
   const keyOps: KeyOps = {
@@ -584,11 +623,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       return { status, body: { error: r.error, ...(r.detail ? { detail: r.detail } : {}) } }
     },
     devicesHistory: async () => ({ status: 200, body: { ...(await devlog.history()) } }),
-    // `shared`: an "It's mine" (`confirm`) reached the backend for the account's other devices.
-    devicesDismiss: async (body) => {
-      const shared = await devlog.dismiss(body)
-      return { status: 200, body: { ok: true, ...(body.confirm ? { shared } : {}) } }
-    },
+    devicesDismiss: (body) => markDevicesSeen(devlog, body),
     devicesRebaseline: async (confirm, head) => {
       const r = await devlog.rebaseline(confirm, head)
       if (r && 'error' in r) return { status: 409, body: { error: r.error } }
@@ -635,35 +670,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       dropSessions: cutRelay,
       selfPub: () => b64e(relayIdentityStore.getIdentity().pub),
     }, desired),
-    connectorVault: {
-      // Sealed for every machine the verified log holds, this one included, but never a key a fork
-      // suspended or one nobody has yet said is theirs (pending): a device added by whoever got hold of
-      // the account must not be handed its connections.
-      seal: async (plaintext) => {
-        if (devlog.list().frozen) throw new Error('the device key log is frozen: review your devices first')
-        return { ...sealVault(plaintext, relayIdentityStore.getIdentity(), vaultMachines()) }
-      },
-      open: async (envelope) => {
-        const identity = relayIdentityStore.getIdentity()
-        const machines = vaultMachines()
-        const plaintext = openVault(envelope, identity, new Set([...machines, b64e(identity.pub)]))
-        const sealedFor = new Set(Object.keys((envelope as { keys?: Record<string, unknown> } | null)?.keys ?? {}))
-        if (plaintext === null) {
-          // Signed by a key the log no longer holds, or sealed for none of the account's machines: no machine
-          // of the account will ever open it (one signed in again has a new key), so it is waited on by
-          // none. Said so, the connectors service writes its own connections over it. Not a way in for the
-          // backend: it could already drop the envelope, and what is written is sealed for the log's machines.
-          // A key still in the log, even one nobody has said is theirs yet (pending), may be confirmed and
-          // open it: waited on.
-          const inLog = new Set(devlog.list().members.filter((m) => m.kind === 'machine').map((m) => m.pub))
-          const sender = (envelope as { sender?: unknown } | null)?.sender
-          const senderInLog = typeof sender === 'string' && inLog.has(sender)
-          const openable = [...sealedFor].some((pub) => inLog.has(pub))
-          return senderInLog && openable ? null : { stranded: true as const }
-        }
-        return { plaintext, complete: machines.every((pub) => sealedFor.has(pub)) }
-      },
-    },
+    connectorVault: accountVault(devlog, () => relayIdentityStore.getIdentity()),
   }
 
   // The Wi-Fi device's routes about its pairings and direct links (lib/autonomous-device/localHttp.ts checks them).

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
+import 'package:harness_mobile/viewer/device_ack.dart';
 import 'package:harness_mobile/viewer/device_history.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
 import 'package:harness_mobile/viewer/device_log_sync.dart';
@@ -297,8 +298,23 @@ void main() {
   ViewerDeviceLog makeLog({
     Duration confirmWait = const Duration(seconds: 5),
     void Function()? onChanged,
+    List<Object?>? acks,
+    Future<void> Function()? asked,
+    List<DevAck>? posted,
   }) => ViewerDeviceLog(
     onChanged: onChanged,
+    fetchAcks: acks == null
+        ? null
+        : (_) async {
+            await asked?.call();
+            return acks;
+          },
+    postAck: posted == null
+        ? null
+        : (ack) async {
+            posted.add(ack);
+            return true;
+          },
     confirmWait: confirmWait,
     keys: keys,
     fetch: backend.fetch,
@@ -389,14 +405,17 @@ void main() {
           log = makeLog(onChanged: () => told++);
           backend.silent = (taken: false);
           expect(await log.remove(gone), 'UNCONFIRMED');
+          final asked = Completer<void>();
           backend
             ..silent = null
+            ..meanwhile = (() => asked.future)
             ..refuse = refused ? 'FORBIDDEN' : null;
           await backend.removeBy(b64e(box3.pub), box3);
           told = 0;
           await log.refresh();
           expect(told, 1);
           expect(await waits(), isTrue, reason: 'it is being asked again');
+          asked.complete();
           await _settle(Completer<void>().future);
           expect(await waits(), refused ? isFalse : isNull);
           expect(told, 2);
@@ -871,6 +890,158 @@ void main() {
         },
       );
     }
+
+    group('while it waits for its link', () {
+      late List<DevAck> posted;
+      late List<Object?> acks;
+
+      setUp(() async {
+        posted = [];
+        acks = [];
+        log = makeLog(acks: acks, posted: posted);
+        await backend.add(viewer, 'viewer', '', 'other');
+        await backend.removeBy(b64e(box2.pub), viewer);
+        await backend.add(again, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect(await pinned(), isNull);
+      });
+
+      Future<DeviceLogRow> row([E2eeIdentity? of]) async => (await log.list())
+          .members
+          .firstWhere((r) => r.member.pub == b64e((of ?? again).pub));
+
+      /// Marked as seen by a version from before.
+      Future<void> seenBefore() async {
+        final file = Map<String, Object?>.from(await keys.deviceLog() as Map);
+        file['pending'] = [b64e(viewer.pub)];
+        await keys.writeDeviceLog(file);
+      }
+
+      test(
+        'it is new and says that it waits, and no other device does',
+        () async {
+          expect((await row()).pending, isTrue);
+          expect((await row()).waits, isTrue);
+          expect((await row(viewer)).waits, isFalse);
+          expect((await row(box3)).waits, isFalse);
+          await keys.pin(_mid2, again.pub);
+          expect((await row()).pending, isTrue);
+          expect((await row()).waits, isFalse);
+        },
+      );
+
+      for (final (how, seen) in [
+        ('named', () => log.dismiss(pub: b64e(again.pub), confirm: true)),
+        (
+          'named on its page',
+          () => log.dismiss(pubs: [b64e(again.pub)], confirm: true),
+        ),
+        (
+          'on a list that was looked at',
+          () => log.dismiss(pubs: [b64e(again.pub), b64e(viewer.pub)]),
+        ),
+        ('with every one', () => log.dismiss()),
+      ]) {
+        test(
+          'marked as seen $how, stays new, and nothing is shared',
+          () async {
+            expect(await seen(), isFalse);
+            expect((await row()).pending, isTrue);
+            expect((await row()).waits, isTrue);
+            expect(posted, isEmpty);
+          },
+        );
+      }
+
+      test('comes in as new, and is seen by the person\'s word then', () async {
+        await log.dismiss(pub: b64e(again.pub), confirm: true);
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        expect((await row()).pending, isTrue);
+        expect(await log.dismiss(pub: b64e(again.pub), confirm: true), isTrue);
+        expect((await row()).pending, isFalse);
+        expect(posted.map((a) => a.pub), [b64e(again.pub)]);
+      });
+
+      test('is new again when it was marked as seen before, and stays so as it comes in', () async {
+        await seenBefore();
+        announced.clear();
+        await log.refresh();
+        await keys.pin(_mid2, again.pub);
+        expect((await row()).pending, isTrue);
+        expect((await row()).waits, isFalse);
+        expect(announced, isEmpty);
+      });
+
+      test('is not seen by another device\'s word until it is in', () async {
+        acks.add(
+          (await signDevAck(
+            DevAck(
+              v: devAckVersion,
+              acct: backend.state.acct,
+              pub: b64e(again.pub),
+              addSeq: backend.state.active[b64e(again.pub)]!.seq,
+              signer: b64e(box3.pub),
+              at: 7000,
+            ),
+            box3,
+          )).toJson(),
+        );
+        await log.refresh();
+        expect((await row()).pending, isTrue);
+        expect((await row()).confirmed, isNull);
+        await keys.pin(_mid2, again.pub);
+        await log.refresh();
+        expect((await row()).pending, isFalse);
+        expect((await row()).confirmed?.by, b64e(box3.pub));
+      });
+
+      test('one that the person linked with another key than the list\'s waits too, and says so', () async {
+        expect((await row()).otherKey, isFalse);
+        final third = await E2eeIdentity.fromSeed(List.filled(32, 6));
+        await keys.pin(_mid2, third.pub);
+        expect((await row()).waits, isTrue);
+        expect((await row()).otherKey, isTrue);
+        expect(await log.dismiss(pub: b64e(again.pub), confirm: true), isFalse);
+        expect((await row()).pending, isTrue);
+        expect(posted, isEmpty);
+      });
+
+      test('its word on other devices waits with it', () async {
+        await seenBefore();
+        acks.add(
+          (await signDevAck(
+            DevAck(
+              v: devAckVersion,
+              acct: backend.state.acct,
+              pub: b64e(viewer.pub),
+              addSeq: backend.state.active[b64e(viewer.pub)]!.seq,
+              signer: b64e(again.pub),
+              at: 7000,
+            ),
+            again,
+          )).toJson(),
+        );
+        // Not marked as new yet as the word is read, too.
+        log = makeLog(acks: acks, asked: seenBefore);
+        await log.refresh();
+        expect((await row(viewer)).pending, isTrue);
+        expect((await row(viewer)).confirmed, isNull);
+      });
+
+      test('suspended as well, is suspended first: the person\'s word lifts that, and it waits as new', () async {
+        final file = Map<String, Object?>.from(await keys.deviceLog() as Map);
+        file['suspended'] = [b64e(again.pub)];
+        await keys.writeDeviceLog(file);
+        expect((await row()).suspended, isTrue);
+        expect((await row()).waits, isFalse);
+        expect(await log.dismiss(pub: b64e(again.pub), confirm: true), isFalse);
+        expect((await row()).suspended, isFalse);
+        expect((await row()).pending, isTrue);
+        expect((await row()).waits, isTrue);
+        expect(posted, isEmpty);
+      });
+    });
 
     /// The list waits for a review from here on.
     Future<void> freeze() async {

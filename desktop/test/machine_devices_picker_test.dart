@@ -388,6 +388,144 @@ void main() {
     });
   });
 
+  group('a computer set up again', () {
+    const line = 'Build box was set up again. Link it again to open it.';
+
+    /// The account's list as this computer's daemon sends it, [waits] null from one that predates it.
+    AccountDevices listed({
+      required bool? waits,
+      bool pending = true,
+      bool suspended = false,
+      bool otherKey = false,
+      String machineId = _remoteId,
+      String label = 'Build box',
+    }) => AccountDevices.fromDaemon({
+      'self': 'self',
+      'members': [
+        {
+          'pub': 'again',
+          'label': label,
+          'kind': 'machine',
+          'machineId': machineId,
+          'addedAt': 1,
+          'fingerprint': fakeFingerprint,
+          'self': false,
+          'pending': pending,
+          'suspended': suspended,
+          'waits': ?waits,
+          if (otherKey) 'otherKey': true,
+        },
+      ],
+      'pending': [if (pending) 'again'],
+    })!;
+
+    Future<void> open(WidgetTester tester, {String? row}) async {
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, row ?? 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+    }
+
+    String detail(WidgetTester tester) =>
+        resourceSearch(tester).rows
+            .singleWhere((row) => row.title == 'Build box')
+            .detail;
+
+    for (final (name, machineId, row) in [
+      ('', _remoteId, 'machine:$_remoteId'),
+      (', with no machine record', _strayId, 'device:again'),
+    ]) {
+      testWidgets(
+        'waiting for its link$name: New, says so, no It’s mine; once in, It’s mine is there',
+        (tester) async {
+          if (machineId == _strayId) app.machineStates.remove(_remoteId);
+          app.devices = listed(waits: true, machineId: machineId);
+          await open(tester, row: row);
+          expect(detail(tester), contains('New'));
+          expect(find.text(line), findsOneWidget);
+          expect(pill('It’s mine'), findsNothing);
+          expect(pill('Remove'), findsOneWidget);
+
+          app.devices = listed(waits: false, machineId: machineId);
+          app.devicesRevision++;
+          app.notifyListeners();
+          await tester.pumpAndSettle();
+          expect(detail(tester), contains('New'));
+          expect(find.text(line), findsNothing);
+          await tester.tap(pill('It’s mine'));
+          await tester.pumpAndSettle();
+          expect(app.dismissCalls, [('again', false)]);
+          expect(detail(tester), isNot(contains('New')));
+        },
+      );
+    }
+
+    testWidgets('one with no name is not called this computer', (tester) async {
+      app.devices = listed(waits: true, label: ' ');
+      await open(tester);
+      expect(
+        find.text('Unnamed device was set up again. Link it again to open it.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('linked with another key: New, says so, no It’s mine', (
+      tester,
+    ) async {
+      app.devices = listed(waits: true, otherKey: true);
+      await open(tester);
+      expect(detail(tester), contains('New'));
+      expect(
+        find.text('Another key holds Build box’s place on your account.'),
+        findsOneWidget,
+      );
+      expect(find.text(line), findsNothing);
+      expect(pill('It’s mine'), findsNothing);
+      expect(pill('Remove'), findsOneWidget);
+    });
+
+    testWidgets('an older daemon says it by its link alone: the same page', (
+      tester,
+    ) async {
+      app.devices = listed(waits: null, pending: false);
+      app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.setUpAgain;
+      await open(tester);
+      expect(detail(tester), contains('New'));
+      expect(find.text(line), findsOneWidget);
+      expect(pill('It’s mine'), findsNothing);
+    });
+
+    testWidgets('an older daemon that says nothing of it: as before', (
+      tester,
+    ) async {
+      app.devices = listed(waits: null);
+      await open(tester);
+      expect(find.text(line), findsNothing);
+      expect(pill('It’s mine'), findsOneWidget);
+    });
+
+    testWidgets('suspended as well: It’s mine lifts that, then it waits', (
+      tester,
+    ) async {
+      app.devices = listed(waits: false, suspended: true);
+      app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.setUpAgain;
+      await open(tester);
+      expect(detail(tester), contains('Suspended'));
+      await tester.tap(pill('It’s mine'));
+      expect(app.dismissCalls, [('again', true)]);
+      app.devices = listed(waits: true);
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(detail(tester), contains('New'));
+      expect(pill('It’s mine'), findsNothing);
+    });
+  });
+
   testWidgets('a phone: its facts and code; Remove signs it out after asking', (
     tester,
   ) async {

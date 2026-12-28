@@ -1141,7 +1141,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (device == null) return const [];
       final removing = _devices?.removing.contains(device.pub) == true;
       return [
-        if (_devices?.isNew(device) == true && !device.self)
+        if (_devices?.canBeMine(device) == true)
           _ResourceAction(
             'It’s mine',
             removing ? null : () => _mine(device),
@@ -1346,8 +1346,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             () => _editMachine(MachinePickerFormKind.delete),
             command: 'picker.resource_remove',
           ),
-        if (_device case final device?
-            when _devices?.isNew(device) == true && !device.self)
+        if (_device case final device? when _devices?.canBeMine(device) == true)
           _ResourceAction(
             'It’s mine',
             () => _mine(device),
@@ -1843,7 +1842,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (resources?.memoryUsedBytes != null &&
           resources?.memoryTotalBytes != null)
         'RAM ${(resources!.memoryUsedBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)} / ${(resources.memoryTotalBytes! / (1024 * 1024 * 1024)).toStringAsFixed(0)} GB',
-      ?machine.linkAskLine,
+      ?machine.linkAskLine ??
+          switch (_device) {
+            final device? => _devices?.waitsLine(device),
+            null => null,
+          },
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
       ..._internFacts(machine),
       ..._deviceFacts(_device),
@@ -1918,6 +1921,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         else if (_devices?.isNew(device) == true)
           'New',
       ].join(' · '),
+      ?_devices?.waitsLine(device),
       ..._deviceFacts(device),
       ?_devices?.error,
     ], controls: true);

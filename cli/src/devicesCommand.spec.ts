@@ -21,6 +21,8 @@ let rebaseOther: 'no' | 'preview' | 'confirm' = 'no'
 let removeRefusal: Record<string, unknown> | null = null
 /** Whether the fake daemon says an "It's mine" reached the account's other devices. */
 let dismissShared = false
+/** The fake daemon says the device named waits for its link. */
+let dismissWaits: 'refused' | 'lifted' | null = null
 const servers: Server[] = []
 
 afterEach(async () => {
@@ -65,6 +67,11 @@ function fakeDaemon(lastSeen: Record<string, number> = { 'pub-old': now - 3 * DA
         } else if (newRoutes && req.method === 'POST' && req.url === '/api/devices/dismiss') {
           const body = JSON.parse(raw) as { confirm?: boolean }
           dismissed.push(body)
+          if (dismissWaits) {
+            res.statusCode = dismissWaits === 'refused' ? 409 : 200
+            res.end(JSON.stringify(dismissWaits === 'refused' ? { error: 'WAITS_FOR_LINK' } : { ok: true, shared: false, waits: true }))
+            return
+          }
           res.end(JSON.stringify({ ok: true, ...(body.confirm ? { shared: dismissShared } : {}) }))
         } else if (newRoutes && req.method === 'POST' && req.url === '/api/devices/rebaseline') {
           const body = JSON.parse(raw) as { confirm?: boolean; head?: unknown }
@@ -494,6 +501,21 @@ describe('harness devices', () => {
       expect(shared.stdout).toContain('Marked phone as yours, here and on your other devices.')
     } finally { dismissShared = false }
   }, 30_000)
+
+  it('dismiss of a computer that waits for its link says so, and that nothing was marked', async () => {
+    const d = await fakeDaemon(undefined, undefined, {}, true)
+    dismissWaits = 'refused'
+    try {
+      const one = await run(d.port, ['dismiss', 'AAAA·BBBB'])
+      expect(one).toMatchObject({ status: 1, stdout: '' })
+      expect(one.stderr).toContain('✗ old-box was set up again. Link it again to open it: harness link connect m_old0000000')
+      dismissWaits = 'lifted'
+      const lifted = await run(d.port, ['dismiss', 'AAAA·BBBB'])
+      expect(lifted.status).toBe(0)
+      expect(lifted.stdout).toContain('✓ Trusted again. old-box was set up again. Link it again to open it: harness link connect m_old0000000')
+      expect(lifted.stdout).not.toContain('Marked')
+    } finally { dismissWaits = null }
+  })
 
   it('lists a key that joined and left before you looked, and dismisses it by its key code', async () => {
     const d = await fakeDaemon(undefined, undefined, {
