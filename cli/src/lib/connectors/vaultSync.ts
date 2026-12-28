@@ -11,7 +11,8 @@
  *   - between two copies of one token, the one marked `needs_reconnect` wins: that token is dead everywhere;
  *   - a disconnect (`removed.json`) wins over every token issued before it, and loses to one issued after;
  *   - a `dcr` token carries the OAuth client it was issued to (clients.json), since only that client can
- *     renew it.
+ *     renew it. A copy that differs in its registration alone is not sent again: each computer keeps its own
+ *     until the next renewal.
  * The backend keeps one envelope under a revision: a write over an older revision is refused with the
  * newer envelope, merged into, and written again.
  */
@@ -144,6 +145,11 @@ export function fingerprint(snapshot: Snapshot): string {
   return createHash('sha256').update(JSON.stringify(sorted(snapshot))).digest('hex')
 }
 
+/** [snapshot] without the registrations: what is news to the account's other computers. */
+function tokensOf(snapshot: Snapshot): Snapshot {
+  return { ...snapshot, connections: Object.fromEntries(Object.entries(snapshot.connections).map(([code, { token }]) => [code, { token }])) }
+}
+
 /** Write [snapshot] as this computer's connections, then give the agents their entries again. */
 export async function apply(vault: Store, snapshot: Snapshot, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const same = (a: Snapshot['connections'][string], b: Snapshot['connections'][string] | undefined) =>
@@ -268,7 +274,7 @@ export class VaultSync {
       this.revision = read.revision
       this.filesChanged()
       const empty = !Object.keys(merged.connections).length && !Object.keys(merged.removed).length
-      const news = read.envelope ? stranded || fingerprint(merged) !== fingerprint(theirs) : !empty
+      const news = read.envelope ? stranded || fingerprint(tokensOf(merged)) !== fingerprint(tokensOf(theirs)) : !empty
       if (!news && complete) return
       const sealed = await port.seal(JSON.stringify(merged))
       const [over, as] = news ? ['', ''] : [`${sealedAs(read.envelope)} ${fingerprint(theirs)}`, sealedAs(sealed)]
