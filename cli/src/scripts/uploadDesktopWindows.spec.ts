@@ -175,8 +175,9 @@ with zipfile.ZipFile(src, 'w') as out:
   it('refuses a kept installer half named, or named in another form', () => {
     const w = release()
     const installer = sha(join(w.out, 'Tim-install.exe'))
-    for (const env of [{ INSTALLER_BUILT: '1.3.1' }, { INSTALLER_SHA256: installer },
-      { INSTALLER_BUILT: 'v1.3.1', INSTALLER_SHA256: installer }, { INSTALLER_BUILT: '1.3.1', INSTALLER_SHA256: installer.slice(1) }]) {
+    const named: Array<Record<string, string>> = [{ INSTALLER_BUILT: '1.3.1' }, { INSTALLER_SHA256: installer },
+      { INSTALLER_BUILT: 'v1.3.1', INSTALLER_SHA256: installer }, { INSTALLER_BUILT: '1.3.1', INSTALLER_SHA256: installer.slice(1) }]
+    for (const env of named) {
       const result = run(w, [VERSION, w.out], env)
       expect(result.status, JSON.stringify(env)).toBe(2)
       expect(result.stderr).toContain('nothing was uploaded')
