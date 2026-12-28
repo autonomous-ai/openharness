@@ -10,6 +10,7 @@ import { ACCOUNT_DIAL_BOARDS, ACCOUNT_DIAL_COUNTS, ACCOUNT_DIAL_FLAGS, ACCOUNT_T
   DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS } from '../types/dialUsage.js'
 import { HUB_METRICS, HUB_REPORT_MAX_COUNTERS, HUB_REPORT_MAX_VALUE } from '../lib/hubMetricsContract.js'
 import { releaseBucket } from '../types/productHealthContract.js'
+import { logger } from '../utils/logger.js'
 import { sendError, sendSuccess } from '../utils/response.js'
 
 const contextSchema = z.strictObject({
@@ -217,12 +218,19 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
     const reader = req.user.sub
     if (!env.ACCOUNT_USAGE_READERS.has(reader)) return sendError(reply, 'This account may not read counts by account', 'NOT_A_READER', 403)
+    // The sign-in a computer keeps is its programs' and agents' too. usage:accounts makes one for each reading.
+    if (req.user.harnessSessionKind !== 'viewer') return sendError(reply, 'Read with npm run usage:accounts, which signs you in', 'SIGN_IN_TO_READ', 403)
     if (!(await accountReadLimiter.allows(reader))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
     const parsed = accountReadSchema.safeParse(req.body)
     if (!parsed.success) return sendError(reply, 'Give a reason of 10 to 200 characters with no email, and one account id or the list', 'INVALID_ACCOUNT_READ', 400)
     const ask = parsed.data
-    const read = await accountReadBudget<object>(() => 'account' in ask ? readAccount(reader, ask) : readAccountList(reader, ask))
-    return read === 'busy' ? sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY') : sendSuccess(reply, read)
+    try {
+      const read = await accountReadBudget<object>(() => 'account' in ask ? readAccount(reader, ask) : readAccountList(reader, ask))
+      return read === 'busy' ? sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY') : sendSuccess(reply, read)
+    } catch {
+      logger.error('[account-usage] a reading by account failed: the log could not be saved, or the read did not end in 15 s (lib/accountUsageReads.ts)', undefined, { reader })
+      return sendError(reply, 'Counts by account unavailable', 'USAGE_UNAVAILABLE', 503)
+    }
   })
   app.post('/api/product-usage/feedback', { bodyLimit: 256 }, async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)

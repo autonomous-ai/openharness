@@ -12,6 +12,8 @@ export interface CommandSettings {
   say: (line: string) => void
   /** For the browser to come back. */
   waitMs: number
+  /** Ctrl-C and the like: what is under way ends, and the sign-in with it. */
+  stop: AbortSignal
 }
 const USAGE = `npm run -s usage:accounts -- --reason "<why, 10 to 200 characters, no email or name>" [--account <account id>]
   Without --account: a line for each account that has had a dial, the last connected first, 200 at a time.
@@ -20,8 +22,10 @@ const USAGE = `npm run -s usage:accounts -- --reason "<why, 10 to 200 characters
 Each reading is logged with your account and the reason.`
 const REQUEST_MS = 30_000
 
-/** The backend's answer in its own words, to show as it is. */
+/** Why nothing was read, in words to show. */
 class Refused extends Error {}
+/** A backend's words, without what a terminal would obey. */
+const plain = (words: string) => words.replace(/\p{Cc}/gu, ' ')
 const local = ({ hostname }: URL) => ['127.0.0.1', 'localhost', '[::1]'].includes(hostname)
 /** https, or this computer's own. */
 const safe = (address: string): boolean => {
@@ -31,43 +35,52 @@ const safe = (address: string): boolean => {
 }
 
 /** Answers the exit code: 0 read, 1 not, 2 asked wrongly. */
-export async function accountUsageCommand(args: string[], { backend, open, print, say, waitMs }: CommandSettings): Promise<number> {
+export async function accountUsageCommand(args: string[], { backend, open, print, say, waitMs, stop }: CommandSettings): Promise<number> {
   let ask: { reason: string; account?: string; order?: 'recent' | 'stopped'; after?: string }
   try {
     const { reason, account, stopped, after } = parseArgs({ args, options: { reason: { type: 'string' }, account: { type: 'string' }, stopped: { type: 'boolean' }, after: { type: 'string' } } }).values
-    if (!reason || (account && (stopped || after))) throw new Error('usage')
-    ask = account ? { reason, account } : { reason, order: stopped ? 'stopped' : 'recent', ...after ? { after } : {} }
+    const why = reason?.trim() ?? ''
+    // An empty id is a slip, never the list. The backend holds the reason to the same.
+    if (why.length < 10 || why.length > 200 || why.includes('@') || account === '' || after === '' || (account && (stopped || after))) throw new Error('usage')
+    ask = account ? { reason: why, account } : { reason: why, order: stopped ? 'stopped' : 'recent', ...after ? { after } : {} }
   } catch { say(USAGE); return 2 }
   if (!safe(backend)) { say('usage:accounts signs in over https only'); return 2 }
 
-  const post = async <T>(path: string, body: object, token?: string): Promise<T> => {
-    const answer = await fetch(new URL(path, backend), { method: 'POST', body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(REQUEST_MS),
+  const post: Post = async <T>(path: string, body: object, { token, whole }: { token?: string; whole?: boolean } = {}): Promise<T> => {
+    const late = AbortSignal.timeout(REQUEST_MS)
+    const answer = await fetch(new URL(path, backend), { method: 'POST', body: JSON.stringify(body), redirect: 'error', signal: whole ? late : AbortSignal.any([late, stop]),
       headers: { 'content-type': 'application/json', ...token ? { authorization: `Bearer ${token}` } : {} } })
     const said = await answer.json().catch(() => null) as { success?: boolean; data?: T; error?: { message?: string } } | null
-    if (!answer.ok || !said?.success) throw new Refused(said?.error?.message ?? `The backend answered ${answer.status}`)
+    if (!answer.ok || !said?.success) throw new Refused(said?.error?.message ?? `The backend answered ${answer.status} and nothing to read`)
     return said.data as T
   }
   let refreshToken: string | undefined
   try {
-    const session = await signIn(post, { open, say, waitMs })
+    const session = await signIn(post, { open, say, waitMs, stop })
+    // Without a session of Harness's own there is only the account's sign-in, which a command can't end.
+    if (!session.harnessSession) throw new Refused('The backend could not make a sign-in for this reading. Try again later.')
     refreshToken = session.refreshToken
-    if (ask.account) print(JSON.stringify(await post('/api/product-usage/accounts', ask, session.token), null, 2))
+    stop.throwIfAborted()
+    if (ask.account) print(JSON.stringify(await post('/api/product-usage/accounts', ask, { token: session.token }), null, 2))
     else {
-      const { accounts, next } = await post<{ accounts: object[]; next: string | null }>('/api/product-usage/accounts', ask, session.token)
+      const { accounts, next } = await post<{ accounts: object[]; next: string | null }>('/api/product-usage/accounts', ask, { token: session.token })
       for (const account of accounts) print(JSON.stringify(account))
-      say(`${accounts.length} accounts. ${next ? `There are more: --after ${next}` : 'That is all.'}`)
+      say(`${accounts.length} accounts. ${next ? `There are more: ${ask.order === 'stopped' ? '--stopped ' : ''}--after ${plain(next)}` : 'That is all.'}`)
     }
     return 0
   } catch (error) {
-    say(error instanceof Refused ? error.message : 'Nothing was read: the backend could not be reached. Try again.')
+    say(error instanceof Refused ? plain(error.message) : stop.aborted ? 'Stopped.' : 'No whole answer came from the backend. Try again.')
     return 1
   } finally {
-    if (refreshToken) await post('/api/auth/revoke', { refreshToken }).catch(() => say('The sign-in could not be ended. It ends by itself.'))
+    if (refreshToken) await post('/api/auth/revoke', { refreshToken }, { whole: true }).catch(() => say('The sign-in could not be ended. It ends by itself.'))
   }
 }
 
+/** whole: it runs to its end though the command is stopped. */
+type Post = <T>(path: string, body: object, how?: { token?: string; whole?: boolean }) => Promise<T>
+
 /** Signs in through the browser, as `harness login` does, and answers a session of this run's own. */
-async function signIn(post: <T>(path: string, body: object) => Promise<T>, { open, say, waitMs }: Pick<CommandSettings, 'open' | 'say' | 'waitMs'>) {
+async function signIn(post: Post, { open, say, waitMs, stop }: Pick<CommandSettings, 'open' | 'say' | 'waitMs' | 'stop'>) {
   const server = createServer()
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   let timer: NodeJS.Timeout | undefined
@@ -75,19 +88,26 @@ async function signIn(post: <T>(path: string, body: object) => Promise<T>, { ope
     const redirectUri = `http://127.0.0.1:${(server.address() as { port: number }).port}/callback`
     const { authorizeUrl, tx } = await post<{ authorizeUrl: string; tx: string }>('/api/auth/authorize-native', { redirectUri, clientId: 'harness-cli' })
     if (!safe(authorizeUrl)) throw new Refused('The backend answered no sign-in page')
-    const back = new Promise<{ code: string; state: string }>((resolve, reject) => {
+    const page = new URL(authorizeUrl), state = page.searchParams.get('state')
+    const back = new Promise<string>((resolve, reject) => {
       timer = setTimeout(() => reject(new Refused('Nobody signed in')), waitMs)
+      stop.addEventListener('abort', () => reject(stop.reason as Error), { once: true })
       server.on('request', (req, res) => {
-        const url = new URL(req.url ?? '/', redirectUri), code = url.searchParams.get('code'), state = url.searchParams.get('state')
-        const came = url.pathname === '/callback' && code && state
-        res.writeHead(came ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' }).end(came ? 'Signed in. You can close this page.' : 'Not signed in.')
-        // The backend holds the state against the one it gave out.
-        if (came) resolve({ code, state })
+        const url = URL.canParse(req.url ?? '', redirectUri) ? new URL(req.url!, redirectUri) : null
+        // Any page or program here can call this port: only the answer to this sign-in counts.
+        const ours = url?.pathname === '/callback' && url.searchParams.get('state') === state, code = ours && url.searchParams.get('code')
+        res.writeHead(code ? 200 : 400, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' }).end(code ? 'Signed in. You can close this page.' : 'Not signed in.')
+        if (code) resolve(code)
+        else if (ours && url.searchParams.has('error')) reject(new Refused('The sign-in was cancelled in the browser, or failed. Try again.'))
       })
     })
-    say(`Sign in as yourself in the browser:\n  ${authorizeUrl}`)
-    open(authorizeUrl)
-    return await post<{ token: string; refreshToken?: string }>('/api/auth/exchange', { ...await back, tx, harnessSession: { kind: 'viewer', label: 'usage:accounts' } })
+    stop.throwIfAborted()
+    say(`Sign in as yourself in the browser:\n  ${page.href}`)
+    open(page.href)
+    const code = await back
+    // Whole: stopped halfway, the backend would keep a session nobody can end.
+    return await post<{ token: string; refreshToken?: string; harnessSession?: boolean }>('/api/auth/exchange',
+      { code, state, tx, harnessSession: { kind: 'viewer', label: 'usage:accounts' } }, { whole: true })
   } finally {
     clearTimeout(timer)
     server.closeAllConnections()
