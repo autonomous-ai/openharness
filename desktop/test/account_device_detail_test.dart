@@ -53,6 +53,38 @@ void main() {
     expect(find.text(fp), findsNothing);
   });
 
+  for (final waits in [true, false]) {
+    testWidgets(
+      'a computer set up again, ${waits ? 'waiting for its link: says so, no It’s mine' : 'in: It’s mine'}',
+      (tester) async {
+        await open(
+          tester,
+          pub: 'p1',
+          device: AccountDevice.fromDaemon({
+            'pub': 'p1',
+            'label': 'Build box',
+            'kind': 'machine',
+            'machineId': 'abcdef0123456789',
+            'addedAt': 1,
+            'fingerprint': fp,
+            'self': false,
+            'pending': true,
+            'waits': waits,
+          }),
+        );
+        expect(
+          find.text('Build box was set up again. Link it again to open it.'),
+          waits ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(const Key('device-detail-mine')),
+          waits ? findsNothing : findsOneWidget,
+        );
+        expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('a list that cannot be read does not stay at Loading', (
     tester,
   ) async {

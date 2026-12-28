@@ -161,6 +161,13 @@ export async function apply(vault: Store, snapshot: Snapshot, env: NodeJS.Proces
   try { await sync(vault, env) } catch { /* An agent config that cannot be written leaves the connections saved. */ }
 }
 
+/** Which computer sealed [envelope], and for which: the two are written on it in clear. */
+function sealedAs(envelope: unknown): string {
+  const { sender, keys } = envelope as { sender?: unknown, keys?: object }
+  return JSON.stringify([sender, Object.keys(keys ?? {}).sort()])
+}
+const SEALED_OVER_KEPT = 32
+
 export interface VaultSyncDeps {
   vault: Store
   port: VaultPort
@@ -182,6 +189,10 @@ export class VaultSync {
   private running: Promise<void> | null = null
   private again = false
   private filesAt = ''
+  /** What this computer sealed again only for who can open it: by what it was sealed over (for whom, and what), how.
+   *  Two computers may each have one in that waits for its link on the other: sealing over each other's the same way
+   *  would never end. */
+  private readonly sealedOver = new Map<string, string>()
   private timers: NodeJS.Timeout[] = []
 
   constructor(private readonly deps: VaultSyncDeps) {}
@@ -228,6 +239,7 @@ export class VaultSync {
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt++) {
       let theirs: Snapshot = { v: 1, connections: {}, removed: {} }
       let complete = true
+      let stranded = false
       if (read.envelope) {
         const opened = await port.open(read.envelope)
         // Not sealed for this computer (yet: a machine nobody has said is theirs, or one added after the
@@ -245,7 +257,7 @@ export class VaultSync {
           // one left every computer of the account without the others' connections. This one's are written
           // in its place, for the account's machines as they are now.
           this.deps.log?.('[connectors] the account\'s saved connections were sealed for computers no longer in the account: replacing them with this computer\'s')
-          complete = false
+          stranded = true
         } else {
           theirs = parseSnapshot(opened.plaintext) ?? theirs
           complete = opened.complete
@@ -257,11 +269,21 @@ export class VaultSync {
       this.revision = read.revision
       this.filesChanged()
       const empty = !Object.keys(merged.connections).length && !Object.keys(merged.removed).length
-      const needed = read.envelope ? fingerprint(merged) !== fingerprint(theirs) || !complete : !empty
-      if (!needed) return
-      const written = await port.write(read.revision, await port.seal(JSON.stringify(merged)))
+      const news = read.envelope ? stranded || fingerprint(merged) !== fingerprint(theirs) : !empty
+      if (!news && complete) return
+      const sealed = await port.seal(JSON.stringify(merged))
+      const [over, as] = news ? ['', ''] : [`${sealedAs(read.envelope)} ${fingerprint(theirs)}`, sealedAs(sealed)]
+      if (!news && this.sealedOver.get(over) === as) return
+      const written = await port.write(read.revision, sealed)
       if (!written) return
-      if (written.written) { this.revision = written.revision; return }
+      if (written.written) {
+        this.revision = written.revision
+        if (!news) {
+          if (this.sealedOver.size >= SEALED_OVER_KEPT) this.sealedOver.clear()
+          this.sealedOver.set(over, as)
+        }
+        return
+      }
       read = { revision: written.revision, envelope: written.envelope }
     }
     throw new Error('the connections changed on another computer too quickly')

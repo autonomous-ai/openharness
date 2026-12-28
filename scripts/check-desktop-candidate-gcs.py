@@ -24,7 +24,7 @@ spec = importlib.util.spec_from_file_location('desktop_publication_fixture',
                                               Path(__file__).with_name('desktop_publication_fixture.py'))
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
-FixtureSigner, desktop_comment = fixture.FixtureSigner, fixture.desktop_comment
+FixtureSigner, desktop_comment, program = fixture.FixtureSigner, fixture.desktop_comment, fixture.program
 
 
 def main():
@@ -45,7 +45,7 @@ def main():
             signer = FixtureSigner(root / 'signer')
             entries = {}
             for key, filename in candidate.FILES.items():
-                data = f'Candidate fixture {key}\n'.encode()
+                data = program(version) if key == candidate.publisher.INSTALLER else f'Candidate fixture {key}\n'.encode()
                 file = root / filename
                 file.write_bytes(data)
                 entries[key] = dict(version=version, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
@@ -60,13 +60,31 @@ def main():
                 (root / name).write_text(json.dumps({key: entries[key] for key in keys}))
             recorded = candidate.publisher.recorded_line(entries)
             receipt = candidate.seal(version, bucket, prefix, root, recorded, identity, public_key=signer.public_key)
-            candidate.check_sources(receipt)
+            candidate.check_sources(receipt, public_key=signer.public_key)
+            for change, what in ((dict(sha256='0' * 64), 'names another file'), (dict(built='0.0.0'), 'says another built its installer')):
+                other = json.loads(json.dumps(receipt))
+                other['artifacts'][candidate.publisher.INSTALLER].update(change)
+                try:
+                    candidate.check_sources(other, public_key=signer.public_key)
+                except ValueError as error:
+                    assert 'could not be matched with its receipt' in str(error), error
+                else:
+                    raise AssertionError(f'a receipt that {what} went through')
+                print(f'PASS: a receipt that {what} is refused', flush=True)
             candidate.promote(receipt, destination, scratch)
             print(f'PASS: seal {len(candidate.FILES)} source generations and promote their exact bytes', flush=True)
             promoted = root / 'promoted'
             promoted.mkdir()
             gcloud('storage', 'cp', f'gs://{bucket}/{scratch}/*.json', str(promoted) + '/')
-            candidate.publisher.publish(uri, version, promoted, recorded, allow_initialize=True)
+            address = f'https://storage.googleapis.com/{bucket}/{destination}'
+            try:
+                candidate.publisher.publish(uri, version, promoted, recorded, f'https://cdn.autonomous.ai/{destination}', allow_initialize=True)
+            except ValueError as error:
+                assert 'is not at the address of this release' in str(error), error
+            else:
+                raise AssertionError('publish took another address than promote wrote')
+            print('PASS: publish refuses another address than promote wrote', flush=True)
+            candidate.publisher.publish(uri, version, promoted, recorded, address, allow_initialize=True)
             checked = candidate.verification.verify(version, uri.replace('gs://', 'https://storage.googleapis.com/'),
                                                     public_key=signer.public_key)
             assert checked['status'] == 'passed', checked

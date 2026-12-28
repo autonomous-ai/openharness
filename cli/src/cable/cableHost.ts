@@ -197,6 +197,9 @@ export interface CableHostWiring {
   /** How a voice turn ended, once a turn: the dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md). A
    *  reviewed draft's send is told too, apart from its recording's `other`. */
   voiceEnded?: (end: VoiceEnd) => void
+  /** A dial's voice message, or words held for a busy agent (`who`: that session, or this host), may be open for that
+   *  long, 0 once none is: an update waits for it (lib/voiceOpen.ts). */
+  voiceOpen?: (who: object, forMs: number) => void
   /** The person's words from the dial reached that agent: its notice cards close (cable/notices.ts `spoken`). */
   spoke?: (agentId: string) => void
   /** Words go to that session, by its id in the observed source, from another source (ObservedSource.wordsOut). Absent, they
@@ -395,7 +398,7 @@ export class DaemonCableHost implements CableHost {
   constructor(private readonly wiring: CableHostWiring, fleet?: MachineFleet) {
     this.harness = new HarnessSource(Date.now, wiring.launchDesktop !== undefined)
     this.holds = new OutsideHolds({ now: Date.now, after: wiring.appTimer ?? unrefAfter, log: (line) => wiring.log(line),
-      sending: (entry, what) => this.wordsOut(entry, what) })
+      sending: (entry, what) => this.wordsOut(entry, what), waiting: (forMs) => this.voiceOpen(this, forMs) })
     this.rings = new AppRings(wiring.scanLearnsApps)
     this.local = new FleetRouter({
       ...wiring,
@@ -1065,6 +1068,10 @@ export class DaemonCableHost implements CableHost {
 
   voiceEnded(end: VoiceEnd): void {
     this.wiring.voiceEnded?.(end)
+  }
+
+  voiceOpen(dial: object, forMs: number): void {
+    this.wiring.voiceOpen?.(dial, forMs)
   }
 
   spoke(agentId: string): void {

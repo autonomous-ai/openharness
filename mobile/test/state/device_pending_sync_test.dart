@@ -418,6 +418,8 @@ void main() {
     await settle();
     expect(app.newDevices, isEmpty);
     expect((await app.deviceLog!.list()).pending, isEmpty);
+    // Seen on this phone alone: the person said it of neither.
+    expect((app.api as _Api).posted, isEmpty);
   });
 
   test('signed in to another account, its first read not back yet: nothing of the last one is new', () async {

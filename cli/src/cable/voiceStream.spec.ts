@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'ws'
 
+import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
 import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, VoiceStream } from './voiceStream.js'
@@ -475,6 +476,26 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=quiet$/)])
   })
 
+  // The stream had it as it came already: the raised one is a new request, the unraised one only to the fallback (#5340).
+  it.each([false, true])('a quiet voice raised and still with no words, a fallback offered: %s', async (offered) => {
+    const word = spoken('a sentence with pauses', { rms: 700, room: 110 })
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(word)
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    p.say({ type: 'done', text: '', ms: 100 })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]!.pcm.equals(word)).toBe(false)
+    calls[0]!.resolve('', offered)
+    await expect(finished).resolves.toBe('')
+    expect(stream.level()).toMatchObject({ heard: false, speech: true })
+    expect(stream.again(10_000) !== undefined).toBe(offered)
+    expect(calls.slice(1).map(call => [call.pcm.equals(word), call.fallback])).toEqual(offered ? [[true, true]] : [])
+    stream.abort()
+  })
+
   it.each([
     ['a silent take', hum(2, 0), ''],
     ['a minute of the room', room(64), ''],
@@ -730,6 +751,17 @@ describe('VoiceStream: a rest that comes back empty after confirmed words (#6306
     await asked(calls)
     calls[1]!.resolve('閉めて')
     await expect(finished).resolves.toBe('open the door閉めて')
+  })
+
+  it('with speech the gate misses, short words between pauses, is asked again too (#6372)', async () => {
+    const { stream, finished, calls, rest } = await emptyRest({ rest: spoken('a sentence with pauses', { rms: 2400, room: 110 }) })
+    await asked(calls)
+    expect(stream.level()).toMatchObject({ heard: false, speech: true })
+    expect(calls[1]!.fallback).toBe(true)
+    expect(calls[1]!.pcm).toEqual(rest)
+    calls[1]!.resolve('and close it')
+    await expect(finished).resolves.toBe('open the door and close it')
+    expect(calls).toHaveLength(2)
   })
 
   it('with nobody speaking in it is not asked again', async () => {

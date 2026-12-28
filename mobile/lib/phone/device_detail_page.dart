@@ -229,6 +229,15 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                       style: tty.style(color: tty.red),
                     ),
                   ],
+                  if (_row.waits) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _row.otherKey
+                          ? otherKeyLine(_nameInLine)
+                          : setUpAgainLine(_nameInLine),
+                      style: tty.style(color: tty.yellow),
+                    ),
+                  ],
                   if (_asked && !_removing) ...[
                     const SizedBox(height: 12),
                     Text(
@@ -244,7 +253,8 @@ class _DeviceDetailPageState extends State<DeviceDetailPage> {
                     const SizedBox(height: 16),
                     SettingsGroup(
                       children: [
-                        if (_row.pending)
+                        // It would not let one in that waits for its link.
+                        if (_row.pending && !_row.waits)
                           SettingsRow(
                             key: const Key('device-detail-mine'),
                             title: kItsMine,

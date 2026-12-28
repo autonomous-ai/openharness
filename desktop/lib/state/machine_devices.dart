@@ -114,8 +114,25 @@ class MachineDevices extends ChangeNotifier {
 
   AccountDevice? get self => devices?.self;
 
-  /// The account's key for the machine [machineId], when it has one.
-  AccountDevice? forMachine(String machineId) {
+  /// The account's key for the machine [machineId], when it has one. This computer's is its own key, never
+  /// another that holds its place on the list.
+  AccountDevice? forMachine(String machineId) =>
+      isThisComputer(machineId) ? self : _listedFor(machineId);
+
+  /// This computer's own code, when [machineId] is this computer and its key is not on the list.
+  String? ownCodeOf(String machineId) =>
+      self == null && isThisComputer(machineId) ? devices?.ownCode : null;
+
+  /// By its own daemon's word: the id it goes by, or the key it says holds its place. The account's list of
+  /// machines counts only until the daemon is found.
+  bool isThisComputer(String machineId) {
+    final holder = devices?.conflict?.pub;
+    if (holder != null && _listedFor(machineId)?.pub == holder) return true;
+    if (app.ownDaemonMachineId case final own?) return own == machineId;
+    return app.stateOf(machineId)?.isLocalMachine == true;
+  }
+
+  AccountDevice? _listedFor(String machineId) {
     if (machineId.isEmpty) return null;
     for (final d in devices?.devices ?? const <AccountDevice>[]) {
       if (d.isMachine && d.machineId == machineId) return d;
@@ -139,14 +156,28 @@ class MachineDevices extends ChangeNotifier {
     bool own(AccountDevice d) =>
         !d.isMachine || !machineIds.contains(d.machineId);
     return [
-      if (list.self case final self? when own(self)) self,
+      if (list.self case final self?
+          when own(self) && !machineIds.any(isThisComputer))
+        self,
       for (final d in list.listed())
         if (own(d)) d,
     ];
   }
 
-  /// Until "It's mine" or Remove.
-  bool isNew(AccountDevice d) => d.pending && !_settled.contains(d.pub);
+  /// Until "It's mine" or Remove, and as long as it waits for its link.
+  bool isNew(AccountDevice d) =>
+      app.waitsForLink(d) || (d.pending && !_settled.contains(d.pub));
+
+  /// "It's mine" is offered on [d].
+  bool canBeMine(AccountDevice d) =>
+      !d.self && isNew(d) && !app.waitsForLink(d);
+
+  /// What [d] waits for, when it waits for its link.
+  String? waitsLine(AccountDevice d) => app.waitsForLink(d)
+      ? d.waitsSentence(
+          d.label.trim().isEmpty ? 'Unnamed device' : d.label.trim(),
+        )
+      : null;
 
   /// Its removal was asked for, and is not confirmed yet.
   bool removalAsked(AccountDevice d) => app.removalAsked(d.pub, devices);
