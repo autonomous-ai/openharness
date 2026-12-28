@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'ws'
 
+import { spoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { realTimer, VoiceSegments, type SegmentTimer, type SegmentTranscriber, type Transcription } from './voiceSegments.js'
 import { AGAIN_MAX_BYTES, AGAIN_MAX_SECONDS, VoiceStream } from './voiceStream.js'
@@ -730,6 +731,17 @@ describe('VoiceStream: a rest that comes back empty after confirmed words (#6306
     await asked(calls)
     calls[1]!.resolve('閉めて')
     await expect(finished).resolves.toBe('open the door閉めて')
+  })
+
+  it('with speech the gate misses, short words between pauses, is asked again too (#6372)', async () => {
+    const { stream, finished, calls, rest } = await emptyRest({ rest: spoken('a sentence with pauses', { rms: 2400, room: 110 }) })
+    await asked(calls)
+    expect(stream.level()).toMatchObject({ heard: false, speech: true })
+    expect(calls[1]!.fallback).toBe(true)
+    expect(calls[1]!.pcm).toEqual(rest)
+    calls[1]!.resolve('and close it')
+    await expect(finished).resolves.toBe('open the door and close it')
+    expect(calls).toHaveLength(2)
   })
 
   it('with nobody speaking in it is not asked again', async () => {
