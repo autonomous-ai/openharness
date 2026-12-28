@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
-"""Replay the Pro's record button through the production voice path: pro_app.c's gate and effects, pod_glue.c, and
+"""Replay Chief and Live through the production voice path: pro_app.c's gate and effects, pod_glue.c, and
 the real state machine in audio/pro_voice.c, with the recorder (pro_recorder.h), the cable and the clock as host fakes.
 
-Ported from the round firmware's test_pod_voice_gate.py, which sliced Pod's A_VOICE handling out of ui_habitat.c. The
-nine replays keep their names and A_VOICE value 9 (Pod's "plain voice to a named agent": the action POD_FX_VOICE_BEGIN
-stands for, which skips the Player-1 pane gates). The Pro has no queue, no loading flag and no notice list, so:
-  busy_cable_says_why             the cable is still carrying the last clip: a refusal that is not the generic one
-  booting / roster_not_yet_refreshed   nothing the daemon says about machines or the roster is needed to record
-  library_only_after_message_view     a notice on screen does not strand the gate
-Each replay ends the way pod_perform's own check does: the recorder running for that agent, or a notice that says why.
-Also: `voice: link drop ends talk` (Review Focus 3), the 600 s cap, the 65 s reply wait, unsend, and a reply that
-arrives mid-recording. No USB, hardware writes or microphone.
+Run with --chief for the current voice paths alone. The default also runs the older card Reply and pet Ask replays.
+No USB, hardware writes or microphone.
 """
 from pathlib import Path
 import os
@@ -38,6 +31,7 @@ code = r'''
 #include "board/power.h"
 #include "cable/cable_link.h"
 #include "cable/pro_cable.h"
+#include "pod/home/ph.h"
 #include "pro_app_api.h"
 #include "pro_canvas.h"
 #include "sys/config_store.h"
@@ -218,34 +212,16 @@ static bool wire_is(const char *kinds) {
 }
 
 // ---- the app ----------------------------------------------------------------------------------------------------
-static pod_out_t tap_at_(int x, int y) {
+static void tap(pod_action_t a, int arg) {
+    const pod_hit_t *h = hit(a, arg);
+    CHECK(h);
+    const int x = h->x + h->w / 2, y = h->y + h->h / 2;
     now += 16;
     CHECK(pro_app_touch(true, x, y));
     now += 16;
     CHECK(pro_app_touch(false, x, y));
     CHECK(LOCK_DEPTH == 0);
     render();
-    return (pod_out_t){0};
-}
-// No screen draws a Talk button or a tab's agent list: a still press on an agent starts the recording (the lift keeps it, hands
-// free; a later tap sends), and a tab's agents open through the nav, as a tap on one would.
-static void hold_press(void) {
-    now += 16;
-    CHECK(pro_app_touch(true, 360, 400));
-    now += 450;
-    CHECK(pro_app_touch(true, 360, 400));   // the still sample that finds the deadline
-    now += 16;
-    CHECK(pro_app_touch(false, 360, 400));
-    CHECK(LOCK_DEPTH == 0);
-    render();
-}
-static void tap(pod_action_t a, int arg) {
-    const pod_hit_t *h = hit(a, arg);
-    if (!h && a == POD_A_BACK) { pro_app_button_press(); render(); return; }   // the side button: back one level, a recording discarded
-    if (!h && (a == POD_A_OPEN_TAB || a == POD_A_OPEN_AGENT)) { pod_nav_act(&U.nav, &U.model, a, arg, now); render(); return; }
-    if (!h && a == POD_A_TALK && (top() == POD_V_AGENT || top() == POD_V_RECAP)) { hold_press(); return; }
-    CHECK(h);
-    tap_at_(h->x + h->w / 2, h->y + h->h / 2);
 }
 
 static pro_agent_row_t ROWS[4];
@@ -257,7 +233,7 @@ static void machines(const char *a, const char *b) {   // a: the machine "m-a" (
     if (b[0]) { snprintf(m[n].id, sizeof m[n].id, "m-b"); snprintf(m[n].name, sizeof m[n].name, "Box"); snprintf(m[n].state, sizeof m[n].state, "%s", b); n++; }
     pro_app_machines(m, n, "m-a");
 }
-// The device's real situation: linked, one tab holding a1 and a2, a3 on another computer. Pod sits on the Tabs list.
+// One tab holding a1 and a2, a3 on another computer. A roster by itself cannot enable touch.
 static void situation(void) {
     pro_app_test_reset();
     memset(&REC, 0, sizeof REC); REC.init_ok = true;
@@ -279,24 +255,53 @@ static void situation(void) {
     ROWS[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-b", "Box", NULL, 0};
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
+    pro_app_chief_ready();
     render();
 }
-// Open the Agent screen of a roster agent (the window's tab 0, row `n`).
+static void live(void) {
+    const int starts = REC.starts;
+    CHECK(hit(POD_A_CHIEF, CHIEF_TALK));
+    CHECK(pro_app_touch(true, 610, 330));
+    now += 80;
+    CHECK(pro_app_touch(true, 360, 330));
+    now += 80;
+    CHECK(pro_app_touch(false, 110, 330));
+    render();
+    CHECK(!strcmp(pod_ui_screen_name(&U), "live") && REC.starts == starts);
+}
+// A hold focuses this worker. Both taps of the voice note must land on that same worker.
+static void focus_key(const char *id) {
+    const pod_agent_t *agent = pod_model_find(&U.model, id);
+    CHECK(agent);
+    const pod_hit_t *key = hit(POD_A_FOLLOW, (int)(agent - U.model.agents));
+    CHECK(key && !strcmp(key->id, id));
+    CHECK(pro_app_touch(true, key->x + 40, key->y + 40));
+    now += 600;
+    CHECK(pro_app_touch(false, key->x + 40, key->y + 40));
+    render();
+    CHECK(top() == POD_V_AGENT && !strcmp(U.nav.stack[U.nav.depth - 1].agent, id) && !REC.active);
+}
 static void to_agent(int n) {
-    tap(POD_A_OPEN_TAB, 0);
-    tap(POD_A_OPEN_AGENT, n);
-    CHECK(top() == POD_V_AGENT);
+    live();
+    focus_key(ROWS[n].id);
 }
-// Press the triangle on the open Agent screen; the capture task then opens the mic once pro_voice has begun.
 static void press(void) {
-    tap(POD_A_TALK, 0);
+    const char *id = U.nav.stack[U.nav.depth - 1].agent;
+    CHECK(top() == POD_V_AGENT && U.frame.hit_count == 1);
+    const pod_hit_t *key = &U.frame.hits[0];
+    CHECK(key->action == POD_A_FOLLOW && !strcmp(key->id, id));
+    tap(POD_A_FOLLOW, key->arg);
 }
-// No Talk button is drawn. A stale TALK hit, drawn before the agent asked, still
-// reaches the app's voice gate, which is what these replays check.
-static void press_stale(void) {
-    CHECK(U.frame.hit_count < 32);
-    U.frame.hits[U.frame.hit_count++] = (pod_hit_t){0, 0, 720, 720, POD_A_TALK, 0, {0}};
-    tap(POD_A_TALK, 0);
+static bool note(bool sending) {
+    const struct pod_chief *c = &U.model.chief;
+    return top() == POD_V_AGENT && c->team && c->recording && c->sending == sending &&
+           !strcmp(c->direct, REC.agent) && !strcmp(U.nav.stack[U.nav.depth - 1].agent, REC.agent);
+}
+static bool shows(const char *text) {
+    enum { K_TEXT = 1 };   // PRO_TEXT in pro_canvas.c
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_TEXT && !strcmp(S.runs[i].text, text)) return true;
+    return false;
 }
 static_assert(A_VOICE == 9, "A_VOICE value 9 is Pod's plain voice");
 static bool recording_for(const char *id) { return REC.active && REC.recording && !strcmp(REC.agent, id); }
@@ -306,7 +311,7 @@ static void in_roster(void) {
     situation(); to_agent(1);
     press();
     CHECK(recording_for("a2") && pro_voice_open() && pro_voice_start_pending());
-    CHECK(top() == POD_V_TALK && !U.notice_on);
+    CHECK(note(false) && !U.notice_on && !REC.reply[0]);
     CHECK(!strcmp(REC.lang, "vi") && strlen(REC.upload) == 16);   // the language setting travels with the clip
 }
 // The caller's id (#5666): pro_app opens Talk with the recording's upload id, and the recorder and the wire's voice.begin
@@ -330,13 +335,8 @@ static void library_only(void) {   // an agent only the library lists: no pane, 
     pro_app_focus("lib-7");
     render();
     CHECK(top() == POD_V_TABS && !strcmp(U.nav.selected_key, "lib-7"));
-    const pod_hit_t *key = hit(POD_A_FOLLOW, (int)(pod_model_find(&U.model, "lib-7") - U.model.agents));
-    CHECK(key && !strcmp(key->id, "lib-7"));
-    CHECK(pro_app_touch(true, key->x + 40, key->y + 40));
-    now += 600;
-    CHECK(pro_app_touch(false, key->x + 40, key->y + 40));
-    render();
-    CHECK(top() == POD_V_AGENT);
+    live();
+    focus_key("lib-7");
     press();
     CHECK(recording_for("lib-7") && !U.notice_on);
 }
@@ -355,10 +355,13 @@ static void booting(void) {   // no machines.end yet: the gate does not wait for
 }
 static void question_agent_says_why(void) {
     situation(); to_agent(1);
+    // A question arrives between DOWN and UP on the focused key.
+    CHECK(pro_app_touch(true, 360, 400));
     pro_app_question("a2", "r1", "Which one?", false);
     render();
     CHECK(!hit(POD_A_TALK, 0));
-    press_stale();
+    now += 80;
+    CHECK(pro_app_touch(false, 360, 400));
     CHECK(!REC.active && REC.starts == 0 && top() == POD_V_AGENT);
     CHECK(U.notice_on && !strcmp(U.notice, "Answer its question first."));
 }
@@ -369,18 +372,26 @@ static void offline_machine_says_why(void) {
     CHECK(!REC.active && REC.starts == 0 && top() == POD_V_AGENT);
     CHECK(U.notice_on && !strcmp(U.notice, "This computer is offline."));
 }
-static void busy_cable_says_why(void) {   // the cable is still carrying the last clip
+static void busy_cable_says_why(void) {
     situation(); to_agent(0);
     press();
     mic_opens();
-    tap(POD_A_TALK, 0);                   // Done: the clip goes; its reply is awaited
-    CHECK(pro_voice_waiting() && top() == POD_V_TALK && U.nav.sending);
-    tap_at_(360, 400);                    // the voice screen is sending: a tap on it starts nothing
-    CHECK(REC.starts == 1 && top() == POD_V_TALK && !U.notice_on);
-    now += POD_SENT_WAIT_MS; pro_app_tick(); render(); // no turn and no reply: the sending screen gives way to the Agent screen
-    CHECK(top() == POD_V_AGENT && pro_voice_waiting());
-    press();                             // a new press while the last one is on the wire
-    CHECK(REC.starts == 1 && top() == POD_V_AGENT);
+    press();
+    CHECK(pro_voice_waiting() && note(true) && shows("Sending"));
+    press();
+    CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && !U.notice_on);
+    now += POD_SENT_WAIT_MS; pro_app_tick(); render();
+    press();
+    CHECK(REC.starts == 1 && REC.stops == 1 && note(true) && pro_voice_waiting() && shows("Sending"));
+    // The gate must also explain a send that became busy between DOWN and UP.
+    situation(); to_agent(0);
+    CHECK(pro_app_touch(true, 360, 400));
+    pro_voice_begin("a2", NULL, NULL);
+    mic_opens();
+    pro_voice_end(true);
+    now += 80;
+    CHECK(pro_app_touch(false, 360, 400));
+    CHECK(REC.starts == 1 && !strcmp(REC.agent, "a2") && pro_voice_waiting() && !pod_ui_talking(&U));
     CHECK(U.notice_on && !strcmp(U.notice, "Still sending the last message"));
 }
 // #5173: the voice result is lost on the link, but the agent's turn begins after the send: its words reached it. The voice
@@ -388,11 +399,12 @@ static void busy_cable_says_why(void) {   // the cable is still carrying the las
 static void turn_start_ends_lost_result(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
-    CHECK(pro_voice_waiting() && top() == POD_V_TALK && U.nav.sending);
+    press(); sender_done();
+    CHECK(pro_voice_waiting() && note(true));
     pro_app_turn("a1", "started", "", 0); // the turn begins; the result never comes
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && !pro_voice_waiting());
-    CHECK(top() == POD_V_AGENT && !U.nav.sending && !pod_ui_talking(&U) && !U.notice_on);
+    render();
+    CHECK(top() == POD_V_AGENT && !U.model.chief.sending && !pod_ui_talking(&U) && !U.notice_on && shows("Sent"));
     CHECK(CAB.cancels == 0 && wire_is("begin end"));
     now += 70000; pro_app_tick(); render();
     CHECK(!U.notice_on && CAB.cancels == 0 && top() == POD_V_AGENT);
@@ -403,7 +415,8 @@ static void turn_start_ends_lost_result(void) {
 static void late_result_after_turn_start(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
+    press(); sender_done();
+    CHECK(pro_voice_waiting() && note(true) && wire_is("begin end"));
     pro_app_turn("a1", "started", "", 0);
     pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && top() == POD_V_AGENT && !U.notice_on);
@@ -418,7 +431,7 @@ static void no_turn_start_still_times_out(void) {
     pro_app_turn("a1", "started", "", 0);   // a1 was already working
     render();
     press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
+    press(); sender_done();
     CHECK(pro_voice_waiting());
     pro_app_turn("a1", "started", "", 0);   // the running turn's heartbeat
     pro_app_turn("a2", "started", "", 0);   // another agent
@@ -472,23 +485,22 @@ static void refused_start(void) {
     press();
     CHECK(top() == POD_V_AGENT && !pro_voice_open() && U.notice_on && !strcmp(U.notice, "Can't talk right now"));
 }
-// Done: send. The recorder stops; waiting; the reply ends it.
+// The recipient's tile shows the receipt. Only the worker's actual turn makes it Working.
 static void send_and_reply(void) {
     situation(); to_agent(0);
     press(); mic_opens();
     CHECK(!pro_voice_start_pending());
-    tap(POD_A_TALK, 0);
-    CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && top() == POD_V_TALK && U.nav.sending);   // the voice screen, sending
+    press();
+    CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && note(true) && shows("Sending"));
     sender_done();
-    pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
-    CHECK(!pro_voice_open() && !pro_voice_waiting() && CAB.cancels == 0);
-    const pod_agent_t *sent = pod_model_find(&U.model, "a1");   // Working at once, before its turn starts
-    CHECK(sent && sent->sent && pod_model_eff(&U.model, sent) == POD_WORKING);
-    CHECK(top() == POD_V_TALK && U.nav.sending);                // the optimistic Working does not leave the voice screen
-    pro_app_tick();
-    CHECK(top() == POD_V_TALK);
-    pro_app_turn("a1", "started", "", 0);                    // the daemon's real turn: the Agent screen, working
-    CHECK(top() == POD_V_AGENT && !U.nav.sending);
+    pro_app_voice_result(PRO_VOICE_OK, "a1", REC.upload);
+    CHECK(!pro_voice_open() && !pro_voice_waiting() && CAB.cancels == 0 && wire_is("begin end"));
+    const pod_agent_t *sent = pod_model_find(&U.model, "a1");
+    CHECK(sent && !sent->sent && pod_model_eff(&U.model, sent) != POD_WORKING);
+    pro_app_tick(); render();
+    CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U) && !U.model.chief.sending && shows("Sent") && !shows("Sending"));
+    pro_app_turn("a1", "started", "", 0);
+    CHECK(top() == POD_V_AGENT && pod_model_eff(&U.model, sent) == POD_WORKING);
     render();
     press();                               // the next recording starts
     CHECK(REC.starts == 2 && recording_for("a1"));
@@ -497,7 +509,7 @@ static void send_and_reply(void) {
 static void error_is_a_notice(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
+    press(); sender_done();
     pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
     CHECK(!pro_voice_open() && U.notice_on && !strcmp(U.notice, "Didn't catch that") && top() == POD_V_AGENT);
     CHECK(!pod_model_find(&U.model, "a1")->sent);   // nothing was sent: the state is the daemon's
@@ -514,9 +526,10 @@ static void unsend(void) {
     situation(); to_agent(0);
     press();
     CHECK(pro_voice_start_pending());
-    tap(POD_A_TALK, 0);
+    press();
     CHECK(!pro_voice_open() && REC.aborts == 1 && CAB.cancels == 0);
-    CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));
+    pro_app_tick(); render();
+    CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U) && shows("Not sent") && !shows("Sending"));
     sender_done();
     CHECK(wire_is("begin abort"));   // the daemon is told once, by the recorder
 }
@@ -524,26 +537,51 @@ static void unsend(void) {
 static void back_discards(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    tap(POD_A_BACK, 0);
+    pro_app_button_press();
     CHECK(!pro_voice_open() && REC.aborts == 1 && CAB.cancels == 0 && !pod_ui_talking(&U));
     sender_done();
     CHECK(wire_is("begin abort"));
 }
-// R13: the 600 s cap sends what was said (as Done), and the reply wait is 65 s.
-static void cap_and_reply_wait(void) {
+// R13: the 600 s cap ends the recording and leaves the tile while its result is in flight.
+static void capped_note(void) {
     situation(); to_agent(0);
     press(); mic_opens();
     uint32_t t0 = now;
     now = t0 + 599000; pro_app_tick();
-    CHECK(pro_voice_open() && !pro_voice_waiting() && top() == POD_V_TALK);
+    CHECK(pro_voice_open() && !pro_voice_waiting() && note(false));
     now = t0 + 600000; pro_app_tick();
-    CHECK(REC.stops == 1 && pro_voice_waiting() && top() == POD_V_AGENT && !U.nav.sending);   // Talk is left, the clip is on its way
+    CHECK(REC.stops == 1 && pro_voice_waiting() && top() == POD_V_AGENT && !pod_ui_talking(&U) && !U.model.chief.sending);
     sender_done();
+    CHECK(wire_is("begin end"));
+}
+static void cap_and_reply_wait(void) {
+    // Once the tile has closed, a receipt still marks the worker as Working until its own turn arrives.
+    capped_note();
+    pro_app_voice_result(PRO_VOICE_OK, "a1", REC.upload);
+    CHECK(!pro_voice_open() && !pro_voice_waiting() && CAB.cancels == 0 && wire_is("begin end"));
+    const pod_agent_t *sent = pod_model_find(&U.model, "a1");
+    CHECK(sent && sent->sent && pod_model_eff(&U.model, sent) == POD_WORKING);
+    pro_app_turn("a1", "started", "", 0);
+    CHECK(top() == POD_V_AGENT && !sent->sent && pod_model_eff(&U.model, sent) == POD_WORKING);
+
+    capped_note();
     now += 64000; pro_app_tick();
     CHECK(pro_voice_open() && !U.notice_on);
     now += 1000; pro_app_tick();
     CHECK(!pro_voice_open() && CAB.cancels == 1 && U.notice_on && !strcmp(U.notice, "No response yet. Check Harness on your computer."));
     CHECK(wire_is("begin end cancel"));   // the clip went: one cancel names it
+}
+// At the cap there is no active tile, but the old upload still owns a 65 s reply timer.
+static void capped_note_changes_host(void) {
+    capped_note();
+    pro_app_chief_disconnect();
+    pro_app_link(true, "other");
+    pro_app_chief_ready();
+    CHECK(!pro_voice_open() && !pro_voice_waiting());
+    now += 65000; pro_app_tick(); render();
+    CHECK(!U.notice_on && CAB.cancels == 0 && wire_is("begin end"));
+    tap(POD_A_CHIEF, CHIEF_TALK);
+    CHECK(REC.starts == 2 && recording_for("@chief"));
 }
 // R13: a recorder that stopped by itself (mic failed, DMA overrun) is aborted with a notice, not left on Talk.
 static void recorder_died(void) {
@@ -563,11 +601,11 @@ static void mic_never_opens(void) {
     now += 5100; pro_app_tick();
     CHECK(!pro_voice_open() && REC.aborts == 1 && top() == POD_V_AGENT && U.notice_on);
 }
-// Review Focus 3: the link dropping while TALK is on top.
+// Review Focus 3: the link dropping while a Live note is recording.
 static void voice_link_drop_ends_talk(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    CHECK(top() == POD_V_TALK);
+    CHECK(note(false));
     int cancels = CAB.cancels;
     pro_app_link(false, NULL);
     pro_app_tick();
@@ -580,6 +618,7 @@ static void voice_link_drop_ends_talk(void) {
     pro_app_link(true, "mac");
     pro_app_agents(ROWS, 3, false, true);
     machines("online", "online");
+    pro_app_chief_ready();
     render();
     to_agent(0);
     press();
@@ -589,7 +628,7 @@ static void voice_link_drop_ends_talk(void) {
 static void voice_link_drop_while_waiting(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
+    press(); sender_done();
     CHECK(pro_voice_waiting());
     pro_app_link(false, NULL);
     CHECK(!pro_voice_open() && !pro_voice_waiting());
@@ -603,7 +642,7 @@ static void restart_lost(void) { CAB.dead = true; pro_voice_link_lost(); }   // 
 static void restart_ends_talk(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    CHECK(top() == POD_V_TALK);
+    CHECK(note(false));
     restart_lost();
     pro_app_tick();
     CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U) && !U.notice_on);
@@ -616,7 +655,7 @@ static void restart_ends_talk(void) {
 static void restart_while_waiting(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    tap(POD_A_TALK, 0); sender_done();
+    press(); sender_done();
     CHECK(pro_voice_waiting());
     restart_lost();
     CHECK(!pro_voice_open() && !pro_voice_waiting());
@@ -628,9 +667,10 @@ static void restart_while_waiting(void) {
 static void talk_over_in_tick(void) {
     situation(); to_agent(0);
     press(); mic_opens();
+    CHECK(recording_for("a1") && note(false));
     pro_voice_close();
     pro_app_tick();
-    CHECK(top() == POD_V_AGENT);
+    CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));
 }
 
 // M2: the render task's tick lands between every step of pro_voice_begin (a hook inside pro_voice.c). The tick is far
@@ -684,7 +724,8 @@ static void cable_drops(void) { CAB.dead = true; pro_voice_link_lost(); }   // p
 static void discard_mid_begin(void) {
     for (int step = 2; step <= 5; step++) {
         situation(); to_agent(0);
-        press(); mic_opens(); tap(POD_A_TALK, 0); sender_done();
+        press(); mic_opens(); press(); sender_done();
+        CHECK(note(true) && wire_is("begin end"));
         pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         CAB.wire[0] = 0;
         STEP_AT = step; STEP_DO = button_discards;
@@ -706,7 +747,8 @@ static void pending_now(void) { CHECK(pro_voice_start_pending()); }
 static void pending_mid_begin(void) {
     for (int step = 2; step <= 4; step++) {
         situation(); to_agent(0);
-        press(); mic_opens(); tap(POD_A_TALK, 0); sender_done();
+        press(); mic_opens(); press(); sender_done();
+        CHECK(note(true) && wire_is("begin end"));
         pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         CHECK(REC.mic_tried);
         STEP_AT = step; STEP_DO = pending_now;
@@ -715,6 +757,102 @@ static void pending_mid_begin(void) {
         CHECK(pro_voice_open() && pro_voice_start_pending());
         mic_opens();
         CHECK(!pro_voice_start_pending());
+    }
+}
+
+// An update and voice must exclude each other, even if the offer wins mid-start.
+static void offer_update(void) { CHECK(pro_app_begin_update_gate()); }
+static void chief_update_gate(void) {
+    situation();
+    offer_update();
+    const char *reason = pro_app_voice_block_reason("@chief");
+    CHECK(!pod_ui_updating(&U) && reason && !strcmp(reason, "Updating"));
+    tap(POD_A_CHIEF, CHIEF_TALK);
+    CHECK(!pro_voice_open() && !REC.starts && !pod_ui_talking(&U) && U.notice_on && !strcmp(U.notice, "Updating"));
+    pro_app_end_update_gate();
+    now += 3001; pro_app_tick(); render();
+    CHECK(!pro_app_voice_block_reason("@chief") && !U.notice_on);
+    tap(POD_A_CHIEF, CHIEF_TALK);
+    CHECK(recording_for("@chief") && !pro_app_begin_update_gate());
+    mic_opens();
+    CHECK(!pro_app_begin_update_gate() && !pro_app_voice_block_reason("@chief"));
+    situation();
+    STEP_AT = 1; STEP_DO = offer_update;
+    tap(POD_A_CHIEF, CHIEF_TALK);
+    STEP_AT = 0;
+    sender_done();
+    CHECK(!pro_voice_open() && !pod_ui_talking(&U) && REC.starts == 1 && wire_is("begin abort"));
+    pro_app_end_update_gate();
+}
+
+// A session change at any point in voice.begin must close the mic before the next tap.
+static void chief_interrupted_start(void) {
+    for (int lock = 0; lock <= 1; lock++) {
+        for (int step = 1; step <= 5; step++) {
+            situation();
+            STEP_AT = step; STEP_DO = lock ? pro_app_host_sleep : pro_app_chief_disconnect;
+            tap(POD_A_CHIEF, CHIEF_TALK);
+            STEP_AT = 0;
+            CHECK(!pro_voice_open() && !REC.recording && !U.model.chief.recording && !U.notice_on);
+            sender_done();
+            CHECK(!REC.stops && !CAB.cancels && (!CAB.wire[0] || wire_is("begin") || (lock && wire_is("begin abort"))));
+            CHECK(lock ? pro_app_asleep() : !U.model.chief.enabled);
+            if (lock) pro_app_host_wake();
+            else pro_app_chief_ready();
+            render();
+            tap(POD_A_CHIEF, CHIEF_TALK);
+            CHECK(recording_for("@chief") && pro_voice_start_pending() && U.model.chief.recording);
+        }
+    }
+}
+
+// The cable can still name the previous upload while the next recorder starts (#5666, #5804).
+// Exercise the app's own guard before the new voice.begin reaches the wire, then during recording.
+static char previous_upload[24];
+static void late_replies(void) {
+    CHECK(pro_voice_open() && U.model.chief.recording);
+    if (STEP_AT) {
+        CHECK(REC.starts == 1 && !CAB.wire[0]);
+        STEP_AT = 0;
+    }
+    pro_app_voice_result(PRO_VOICE_OK, "a1", previous_upload);
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", previous_upload);
+    CHECK(pro_voice_open() && U.model.chief.recording && !U.model.chief.thinking && !U.notice_on);
+}
+static void chief_after_note(void) {
+    enum { REACHED, CANCELLED, REFUSED };
+    for (int end = REACHED; end <= REFUSED; end++) {
+        situation(); to_agent(0);
+        press(); mic_opens();
+        CHECK(recording_for("a1") && note(false));
+        snprintf(previous_upload, sizeof previous_upload, "%s", REC.upload);
+        if (end == REACHED) {
+            press(); sender_done();
+            pro_app_turn("a1", "started", "", 0);
+            CHECK(wire_is("begin end"));
+        } else {
+            if (end == CANCELLED) pro_app_button_press();
+            else pro_app_voice_result(PRO_VOICE_ERROR, "Quota", previous_upload);
+            sender_done();
+            CHECK(wire_is(end == CANCELLED ? "begin abort" : "begin"));
+        }
+        CHECK(!pro_voice_open() && !pod_ui_talking(&U));
+        pro_app_button_press();   // focused worker to Live
+        pro_app_button_press();   // Live to Chief
+        now += 3001; pro_app_tick(); render();   // the old error has expired
+        CHECK(!strcmp(pod_ui_screen_name(&U), "chief") && !U.notice_on);
+        CAB.wire[0] = 0;
+        STEP_AT = 2; STEP_DO = late_replies;
+        tap(POD_A_CHIEF, CHIEF_TALK);
+        CHECK(STEP_AT == 0);
+        CHECK(recording_for("@chief") && REC.starts == 2 && !REC.reply[0] && strcmp(REC.upload, previous_upload));
+        mic_opens();
+        late_replies();
+        CHECK(recording_for("@chief") && wire_is("begin"));
+        tap(POD_A_CHIEF, CHIEF_SEND); sender_done();
+        CHECK(pro_voice_waiting() && wire_is("begin end"));
+        pro_app_voice_result(PRO_VOICE_OK, "", REC.upload);
+        CHECK(!pro_voice_open() && !pod_ui_talking(&U) && U.model.chief.thinking && !U.notice_on);
     }
 }
 
@@ -832,7 +970,9 @@ static void link_drop_mid_start_no_pill(void) {
     pro_test_in_start = drop_link;
     press();
     pro_test_in_start = NULL;
-    CHECK(!pro_voice_open() && !REC.recording && !pod_ui_talking(&U) && !U.notice_on);
+    CHECK(REC.starts == 1 && !pro_voice_open() && !REC.recording && !pod_ui_talking(&U) && !U.notice_on);
+}
+static void reply_link_drop_mid_start_no_pill(void) {
     situation();
     card_for("a2");
     pro_test_in_start = drop_link;
@@ -922,7 +1062,7 @@ static void aside_under_reply(void) {
 }
 // A tick between the tap that starts a voice and pro_voice_begin opening it finds no voice yet, which is not none: neither a
 // Reply nor Talk ends there.
-static void tick_before_begin(void) {
+static void tick_before_reply_begin(void) {
     situation();
     card_for("zz");
     STEP_AT = 1; STEP_DO = pro_app_tick;
@@ -932,15 +1072,18 @@ static void tick_before_begin(void) {
     now += 1000;
     pro_app_tick();
     CHECK(recording_for("zz") && pod_ui_replying(&U) && pod_ui_card_up(&U) && REC.aborts == 0);
+}
+static void tick_before_begin(void) {
     situation(); to_agent(0);
     STEP_AT = 1; STEP_DO = pro_app_tick;
     press();
     STEP_AT = 0;
-    CHECK(recording_for("a1") && top() == POD_V_TALK && REC.aborts == 0);
+    CHECK(recording_for("a1") && note(false) && REC.aborts == 0);
 }
 
 int main(int argc, char **argv) {
-    static const struct { const char *name; void (*run)(void); } tests[] = {
+    typedef struct { const char *name; void (*run)(void); } replay_t;
+    static const replay_t tests[] = {
         {"in_roster", in_roster}, {"library_only", library_only}, {"roster_not_yet_refreshed", roster_not_yet_refreshed},
         {"booting", booting}, {"question_agent_says_why", question_agent_says_why},
         {"offline_machine_says_why", offline_machine_says_why}, {"busy_cable_says_why", busy_cable_says_why},
@@ -955,19 +1098,31 @@ int main(int argc, char **argv) {
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
         {"link_drop_mid_start_no_pill", link_drop_mid_start_no_pill},
         {"discard_mid_begin", discard_mid_begin}, {"pending_mid_begin", pending_mid_begin},
+        {"tick_before_begin", tick_before_begin}, {"no_turn_start_still_times_out", no_turn_start_still_times_out},
+        {"turn_start_ends_lost_result", turn_start_ends_lost_result},
+        {"late_result_after_turn_start", late_result_after_turn_start},
+        {"chief_after_note", chief_after_note}, {"chief_update_gate", chief_update_gate},
+        {"chief_interrupted_start", chief_interrupted_start}, {"capped_note_changes_host", capped_note_changes_host},
+    };
+    static const replay_t legacy[] = {
+        {"reply_link_drop_mid_start_no_pill", reply_link_drop_mid_start_no_pill},
         {"reply_gate", reply_gate}, {"reply_survives_tick", reply_survives_tick}, {"reply_link_drop", reply_link_drop},
         {"restart_ends_reply", restart_ends_reply},
         {"reply_needs_off", reply_needs_off},
         {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},
         {"button_cancels_reply", button_cancels_reply}, {"aside_under_reply", aside_under_reply},
-        {"tick_before_begin", tick_before_begin}, {"no_turn_start_still_times_out", no_turn_start_still_times_out},
+        {"tick_before_reply_begin", tick_before_reply_begin},
         {"no_ask_while_the_reply_waits", no_ask_while_the_reply_waits},
-        {"turn_start_ends_lost_result", turn_start_ends_lost_result},
-        {"late_result_after_turn_start", late_result_after_turn_start},
         {"reply_turn_start_ends_lost_result", reply_turn_start_ends_lost_result},
     };
+    CHECK(argc <= 2);
+    const bool chief = argc == 2 && !strcmp(argv[1], "--chief");
+    int ran = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++)
-        if (argc == 1 || !strcmp(argv[1], tests[i].name)) { tests[i].run(); printf("PASS %s\n", tests[i].name); }
+        if (argc == 1 || chief || !strcmp(argv[1], tests[i].name)) { tests[i].run(); printf("PASS %s\n", tests[i].name); ran++; }
+    for (unsigned i = 0; i < sizeof legacy / sizeof legacy[0]; i++)
+        if (argc == 1 || !strcmp(argv[1], legacy[i].name)) { legacy[i].run(); printf("PASS %s\n", legacy[i].name); ran++; }
+    CHECK(ran > 0);
     return 0;
 }
 '''
@@ -1011,7 +1166,7 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-voice-") as directory:
     subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-O1", "-g", sanitize, recover,
                     "-DPRO_VOICE_TEST_HOOK", *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)],
                    check=True)
-    result = subprocess.run([str(executable)], text=True, capture_output=True)
+    result = subprocess.run([str(executable), *sys.argv[1:]], text=True, capture_output=True)
     print(result.stdout.strip())
     if result.returncode:
         failures.append("voice gate")

@@ -477,11 +477,12 @@ void pro_app_chief_disconnect(void)
     // to the session that opened them, even when the same computer returns.
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
-    const bool recording = c->recording;
+    // A capped Live note can still be waiting for its receipt after the tile closed.
+    const bool upload = c->recording || s_begin_pending || pro_voice_open();
+    if (upload) s_begin_upload[0] = 0;
     audio_silence();
     s_reply_cue = s_playback.id = 0;
     if (c->enabled) {
-        if (recording) s_begin_upload[0] = 0;
         *c = (struct pod_chief){.quiet = c->quiet};
         s_pod.talk_after = s_pod.down_proposal = s_pod.down_focus = 0;
         s_pod.chief_op = NULL;
@@ -491,7 +492,7 @@ void pro_app_chief_disconnect(void)
         change();
     }
     pro_app_unlock();
-    if (recording) pro_voice_link_lost();
+    if (upload) pro_voice_link_lost();
 }
 
 static void show_updated(void);
