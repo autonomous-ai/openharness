@@ -93,7 +93,8 @@ class Release(unittest.TestCase):
         """What the outside says: the last file is live, served as it was published, and signed by us."""
         self.live = {installer.KEY: entry(), "tim-windows-x64": {"version": "1.5.1"}}
         self.served = LAST
-        self.signed = {"status": "Valid", "signer": PUBLISHER, "timestamped": True}
+        self.signed = {"status": "Valid", "signer": PUBLISHER, "timestamped": True, "version": "1.5.1",
+                       "name": "harness-install"}
         self.asked = []
 
     def commit(self, files):
@@ -282,6 +283,7 @@ class ChoiceTests(Release):
         self.commit({"installer/src/main.rs": "the program of 1.5.2\n"})
         self.tag("1.5.2")
         self.live[installer.KEY] = entry("1.5.2")
+        self.signed["version"] = "1.5.2"
         self.assertKept(self.choose(), built="1.5.2")
 
     def test_signing_off_builds_as_before_and_asks_nothing(self):
@@ -318,6 +320,15 @@ class StopTests(Release):
                 self.answers()
                 self.signed.update(change)
                 self.assertStops("timestamp" if "status" not in change else change["status"])
+
+    def test_a_file_that_names_another_release_or_program_stops(self):
+        # Its own properties, which its signature covers, say which release built it.
+        for change, why in (({"version": "1.4.99"}, "1.4.99"), ({"version": ""}, "1.5.1"), ({"version": None}, "1.5.1"),
+                            ({"name": "Tim"}, "harness-install"), ({"name": None}, "harness-install")):
+            with self.subTest(change=change):
+                self.answers()
+                self.signed.update(change)
+                self.assertStops(why)
 
     def test_a_broken_signature_of_another_publisher_stops_too(self):
         self.signed.update(status="HashMismatch", signer="SOMEBODY ELSE")
