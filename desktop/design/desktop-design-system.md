@@ -2235,6 +2235,10 @@ theme: the app runs from macOS 13, older than WebKit's `color-mix()`.
   white mark on a near-black rounded tile.
 - An on/off setting in the menu is one native check item: one row, its state in
   the check, a label that never changes. Sound is the first.
+- **Start at login** is there in every state, last before the first separator.
+  Its check is what the system says: Login Items, Windows' Startup Apps or
+  Linux's autostart entry. Turned off in Login Items by the person, a click
+  opens that page, as only they can turn it on there.
 - A choice among named options in the menu is one native submenu of check items,
   the one in force checked. Notifications is the first.
 - A menu action that asks for more before it is done ends in `…`; one that acts at
@@ -2273,6 +2277,7 @@ The menu, top to bottom:
 ✓ Sound
   Notifications ▸
   Voice language ▸
+✓ Start at login
 ──────────
   Open Tim
   Export logs
