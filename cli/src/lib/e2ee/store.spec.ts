@@ -65,7 +65,7 @@ const { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, wr
 // The store resolves its directory when the module loads, so point it at a scratch dir first.
 const root = mkdtempSync(join(tmpdir(), 'harness-e2ee-store-'))
 vi.stubEnv('ADAPTER_DATA_DIR', root)
-const { E2eeStore, e2eeStoreFiles, peekIdentityPub } = await import('./store.js')
+const { E2eeStore, e2eeStoreFiles, identitySpent, peekIdentityPub, putIdentityAside } = await import('./store.js')
 const identityFile = join(root, 'e2e', 'identity.json')
 const pairedFile = join(root, 'e2e', 'paired.json')
 const passwordFile = join(root, 'e2e', 'remotePassword.json')
@@ -92,6 +92,36 @@ describe('E2eeStore.init identity', () => {
     const first = new E2eeStore().init()
     expect(new E2eeStore().init().pub).toEqual(first.pub)
     expect(b64(onDisk().pub)).toEqual(first.pub)
+  })
+
+  it('a key put aside is kept beside, and the next store mints another; one minted since is never put aside for it', () => {
+    const first = b64e(new E2eeStore().init().pub)
+    expect(putIdentityAside(first)).toBe(true)
+    expect(identitySpent()).toBe(true)
+    const aside = fs.readdirSync(join(root, 'e2e')).find((f) => f.startsWith('identity.json.removed-'))!
+    expect(JSON.parse(readFileSync(join(root, 'e2e', aside), 'utf8'))).toEqual({ pub: first })
+    const next = b64e(new E2eeStore().init().pub)
+    expect(next).not.toBe(first)
+    expect(putIdentityAside(first)).toBe(true)
+    expect(onDisk().pub).toBe(next)
+    writeFileSync(identityFile, 'not json')
+    expect(putIdentityAside(next)).toBe(false)
+  })
+
+  it('a key put aside leaves nothing that signs, also when its note cannot be written; one that cannot go says why', () => {
+    const key = b64e(new E2eeStore().init().pub)
+    hooks.tornWrite = true
+    expect(putIdentityAside(key)).toBe(true)
+    expect(hooks.tornWrite).toBe(false)
+    const kept = fs.readdirSync(join(root, 'e2e')).map((f) => readFileSync(join(root, 'e2e', f), 'utf8'))
+    expect(kept.filter((text) => text.includes('"priv"'))).toEqual([])
+    const next = b64e(new E2eeStore().init().pub)
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    hooks.failRemove = ['EACCES']
+    expect(putIdentityAside(next)).toBe(false)
+    expect(onDisk().pub).toBe(next)
+    expect(said).toHaveBeenCalledWith(expect.stringMatching(/could not be taken away: .*EACCES/))
+    said.mockRestore()
   })
 
   it('a store that lost the create race adopts the winner key instead of overwriting it', () => {

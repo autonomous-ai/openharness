@@ -505,6 +505,8 @@ export class RemoteRelayPool {
   private readonly root: RemoteRelayPool
   /** The key linked here, of each machine that last answered with another one. */
   private readonly answeredOtherKey = new Map<string, string>()
+  /** The machines that denied this machine's key since they last took it: said at each select, whether their pin is there. */
+  private readonly deniedBy = new Set<string>()
   private readonly denials: Map<string, number[]>
   private readonly refusals: Map<string, Refusal>
   private readonly blinks: Blinks
@@ -650,6 +652,7 @@ export class RemoteRelayPool {
   /** `machineId` denied this machine's key. Drop the pin — unless the device key log says it should
    *  trust us, and it has not denied us DENIED_TRIES times within DENIED_WINDOW_MS yet. */
   private denied(machineId: string): void {
+    this.root.deniedBy.add(machineId)
     const pub = this.peers.get(machineId)?.pub
     if (pub && this.trustExpected(machineId, pub)) {
       const now = Date.now()
@@ -974,6 +977,7 @@ export class RemoteRelayPool {
     if (error instanceof RelayConnectError && error.message === 'NOT_YOUR_MACHINE' && error.reason === 'deleted') {
       try {
         this.peers.markGone(machineId)
+        this.root.deniedBy.delete(machineId)
         this.root.cut(machineId)
         this.refusals.delete(machineId)
         return
@@ -998,7 +1002,7 @@ export class RemoteRelayPool {
     // Linked, it needs none, whatever the list says of its key: only its own answer with another one does.
     if (pin && this.root.answeredOtherKey.get(machineId) !== pin.pub) return null
     const why = this.unlinked(machineId)
-    return why.message === 'NO_PEER_LINK' || (pin && why.message !== 'MACHINE_SET_UP_AGAIN') ? null : why
+    return why.message === 'NO_PEER_LINK' || why.message === 'E2E_DENIED' || (pin && why.message !== 'MACHINE_SET_UP_AGAIN') ? null : why
   }
 
   private unlinked(machineId: string): RelayConnectError {
@@ -1008,6 +1012,8 @@ export class RemoteRelayPool {
     } catch (err) {
       console.warn(`[relay] could not tell why machine=${sid(machineId)} is not linked: ${errorKind(err)}`)
     }
+    // `E2E_DENIED` is the apps' own word for it.
+    why ??= this.root.deniedBy.has(machineId) ? 'E2E_DENIED' : null
     return why ? new RelayConnectError(why, UNLINKED_CLOSE) : new RelayConnectError('NO_PEER_LINK')
   }
 
@@ -1159,6 +1165,7 @@ export class RemoteRelayPool {
               return
             }
             this.root.answeredOtherKey.delete(machineId)
+            this.root.deniedBy.delete(machineId)
             try { this.onSessionReady?.(machineId) } catch { /* an observer must not break the session */ }
             // Three ways p2p never even starts, and until now all three looked identical from outside —
             // the terminal just quietly stayed on the ws relay. The peer-version case is the important
@@ -1182,13 +1189,13 @@ export class RemoteRelayPool {
               settled = true; clearTimeout(timeout)
               // The peer no longer trusts our identity — most commonly `harness unpair` run on ITS
               // side. Our own pinned trust is now stale too; drop it so the next attempt fails fast
-              // with NO_PEER_LINK (same close-code-4404 mapping in localWsServer.ts) instead of
+              // with E2E_DENIED (same close-code-4404 mapping in localWsServer.ts) instead of
               // repeating a handshake that will only be denied again. The handshake never got as far
               // as being usable, so there is nothing more to read from this socket — close it rather
               // than leaving it dangling open.
               this.denied(machineId)
               try { ws.close(1000, 'peer denied') } catch { ws.terminate() }
-              reject(new RelayConnectError('NO_PEER_LINK'))
+              reject(this.unlinked(machineId))
             }
             return
           }
@@ -1242,7 +1249,7 @@ export class RemoteRelayPool {
           // linked": the `ws.on('close', ...)` handler below forwards this code verbatim to
           // `entry.onClosed`, which `localWsServer.ts` wires straight to the local client's own close.
           this.denied(machineId)
-          try { ws.close(4404, 'peer revoked trust') } catch { ws.terminate() }
+          try { ws.close(4404, 'E2E_DENIED') } catch { ws.terminate() }
           return
         }
         // The backend's own answer to this pool's ask for the policy: in the clear, as `connected` is.
