@@ -56,6 +56,8 @@ MUST_PASS = frozenset({
     "test/windows_update_swap_test.dart",
     "test/windows_self_install_test.dart",
     "test/windows_self_install_boot_test.dart",
+    # The test process itself (#6304)
+    "test/windows_test_stack_test.dart",
 })
 
 HEADER = """\

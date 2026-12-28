@@ -9,10 +9,11 @@ import { PING_LIMITS, type RenewLimits, renewingClient, startRenewing } from '..
 import { replicaSetOf } from './replicaSet.test-support.js'
 
 // A fresh loopback replica set, never the environment's DATABASE_URL. Most of a case is waiting, so they run side by side, each
-// through a proxy and a database name of its own.
+// through a proxy and a database name of its own. The database runs as many reads at once as they ask for together: left alone it
+// runs about one for each core, and a query on a connection that is well then waited past the limit behind the slow pool's reads.
 let database: MongoMemoryReplSet
 const ends: Array<() => void> = []
-beforeAll(async () => { database = await replicaSetOf([1]) }, 120_000)
+beforeAll(async () => { database = await replicaSetOf([1], ['--setParameter', 'storageEngineConcurrentReadTransactions=128']) }, 120_000)
 afterAll(async () => {
   for (const end of ends) end()
   await database?.stop()
@@ -53,8 +54,10 @@ async function client(limits = LIMITS, pool = 20) {
   const started = () => newest.$runCommandRaw({ ping: 1 })
   await started()
   await db.$runCommandRaw({ create: 'users' })
+  /** One person is saved and every connection of the pool is open, asked past `send` as well: a case that cuts some of them starts here. */
+  const filled = async (name: string) => { await person(newest, name); await Promise.all(reads(newest, 60, 100)) }
   ends.push(startRenewing())
-  return { net, made, db, started }
+  return { net, made, db, started, filled }
 }
 /** Reads of `ms` each, enough at once to use every connection of the pool. */
 const reads = (db: PrismaClient, n: number, ms: number) => Array.from({ length: n }, () => db.user.findRaw({ filter: { $where: `sleep(${ms}) || true` } }))
@@ -62,9 +65,8 @@ const person = (db: PrismaClient, name: string) => db.user.create({ data: { exte
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 it.concurrent('requests are answered again after every connection went silent, and the ones that hung fail', async () => {
-  const { net, db, made, started } = await client()
-  await person(db, 'all')
-  await Promise.all(reads(db, 60, 100))
+  const { net, db, made, started, filled } = await client()
+  await filled('all')
   net.silence()
   const hung = Promise.allSettled(reads(db, 30, 1))
   await vi.waitFor(() => expect(made).toHaveBeenCalledTimes(2), { timeout: 15_000 })
@@ -74,9 +76,8 @@ it.concurrent('requests are answered again after every connection went silent, a
 }, 40_000)
 
 it.concurrent('and when only some of them did, while queries on the others are still answered', async () => {
-  const { net, db, made, started } = await client()
-  await person(db, 'some')
-  await Promise.all(reads(db, 60, 100))
+  const { net, db, made, started, filled } = await client()
+  await filled('some')
   net.silence(8)
   const hung = Promise.allSettled(reads(db, 20, 100))
   let answered = 0
@@ -100,9 +101,8 @@ it.concurrent('a slow pool that still moves keeps its client, however long the l
 }, 40_000)
 
 it.concurrent('a transaction that is well when the client changes still ends as it would have', async () => {
-  const { net, db, made, started } = await client()
-  await person(db, 'before')
-  await Promise.all(reads(db, 60, 100))
+  const { net, db, made, started, filled } = await client()
+  await filled('before')
   net.silence(6)
   const hung = Promise.allSettled(reads(db, 20, 100))
   // Half the limit: no change can come yet, and the transaction ends well within its own time.

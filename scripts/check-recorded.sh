@@ -5,7 +5,7 @@
 #   <job> recorded them; signed or uploaded is what the caller does next, for the refusal to name. Each file is a path
 #   under folder.
 # Environment: RECORDED, `<file>=<sha256>` of each, in that order with one space between. A dot follows each character of
-# a sum: GitHub may drop an output that contains a masked value.
+# a sum: GitHub may drop an output.
 set -euo pipefail
 
 job="$1" next="$2" folder="$3"

@@ -952,11 +952,55 @@ void main() {
       });
     });
 
-    for (final (how, between) in <(String, void Function(_Fixture, FakeAsync))>[
-      ('its minute has passed', (_, async) => at(async, connectEvery)),
-      ('the person signed out', (f, _) => f.controller.reset()),
-    ]) {
-      test('and is back once $how has no list until it is read', () {
+    test('and is back once its minute has passed shows its last list until the one asked for is read (#6324)', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(_list([_default, _work]));
+        async.flushMicrotasks();
+        int shown() =>
+            f.controller.of('studio').expand((each) => each.accounts).length;
+        f.controller.machineGone('studio');
+        at(async, connectEvery);
+        f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(2));
+        expect(shown(), 2);
+        f.asked.last.answer.complete(_list([_default]));
+        async.flushMicrotasks();
+        expect(shown(), 1);
+        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+      });
+    });
+
+    test('and is back after its Harness had no accounts is read, as it may run another now (#6324)', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        f.controller.addListener(() {});
+        void back() {
+          f.controller.machineGone('studio');
+          at(async, connectEvery);
+          f.controller.machineConnected('studio');
+        }
+
+        f.controller.machineConnected('studio');
+        f.asked.single.answer.complete(_list([_default, _work]));
+        async.flushMicrotasks();
+        back();
+        f.asked.last.answer.complete(const {'error': 'UNSUPPORTED'});
+        async.flushMicrotasks();
+        expect(f.controller.statusOf('studio'), AccountsStatus.unsupported);
+        back();
+        expect(f.lists, hasLength(3));
+        f.asked.last.answer.complete(_list([_default]));
+        async.flushMicrotasks();
+        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+      });
+    });
+
+    test(
+      'and is back once the person signed out has no list until it is read',
+      () {
         fakeAsync((async) {
           final f = _Fixture();
           f.controller.addListener(() {});
@@ -964,13 +1008,13 @@ void main() {
           f.asked.single.answer.complete(_list([_default, _work]));
           async.flushMicrotasks();
           f.controller.machineGone('studio');
-          between(f, async);
+          f.controller.reset();
           f.controller.machineConnected('studio');
           expect(f.controller.of('studio'), isEmpty);
           expect(f.lists, hasLength(2));
         });
-      });
-    }
+      },
+    );
   });
 
   test('the app back in front reads this computer again while somebody looks, unless it just has', () {

@@ -131,7 +131,7 @@ def require_installer(entries, version, live=None):
 
 def recorded_line(entries):
     """Each file's name and sha256 as the release's jobs hand them on, `<name>=<sha256>`. A dot follows each character of
-    a sum: GitHub may drop an output that contains a masked value."""
+    a sum: GitHub may drop an output."""
     return " ".join(f"{FILES[key]}=" + "".join(f"{character}." for character in entry["sha256"])
                     for key, entry in entries.items())
 

@@ -7,7 +7,7 @@
 # was blocked, and Harness could neither start nor update itself there.
 #
 # Prints, and writes to GITHUB_OUTPUT as signed_zips when it is set, the zips it found signed: `<key>=<sha256>` for each,
-# space-separated, a dot after each character of a sum, as GitHub may drop an output that contains a masked value.
+# space-separated, a dot after each character of a sum, as GitHub may drop an output.
 # promote-pty-payload.sh promotes only zips named there (PTY_SIGNED_ZIPS). Exits 1 naming each problem.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File cli\scripts\windows-ci\check-pty-signatures.ps1 -Version 0.5.80
 param(
