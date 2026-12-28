@@ -305,6 +305,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertIn("$files = @('desktop-windows-x64/Tim-windows-x64.zip', 'desktop-windows-arm64/Tim-windows-arm64.zip')\n",
                       listed[write])
         self.assertIn("$files += 'desktop-windows-x64/Tim-install.exe' }\n", listed[write])
+        # A dot after each character of a sum, the one form upload-desktop-windows.sh reads.
+        self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", listed[write])
         # After it only the hand-over, which changes no file.
         self.assertEqual(len(listed[write + 1:]), 2)
         for step in listed[write + 1:]:

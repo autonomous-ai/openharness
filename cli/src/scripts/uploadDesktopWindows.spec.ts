@@ -71,9 +71,11 @@ function run(world: ReturnType<typeof release>, args: string[], env: Record<stri
   })
 }
 
+/** A sum as a job output carries it: a dot after each character. */
+const dotted = (sum: string) => sum.replace(/./g, '$&.')
 /** The line sign-windows records: each file's name and sha256, with over's hash in place of the file's own. */
 const recorded = (world: ReturnType<typeof release>, over: Record<string, string> = {}) =>
-  NAMES.map(name => `${name}=${over[name] ?? sha(join(world.out, name))}`).join(' ')
+  NAMES.map(name => `${name}=${dotted(over[name] ?? sha(join(world.out, name)))}`).join(' ')
 
 const calls = (root: string) => existsSync(join(root, 'gcloud.log')) ? readFileSync(join(root, 'gcloud.log'), 'utf8').trim().split('\n') : []
 const copies = (root: string) => calls(root).filter(call => call.startsWith('storage cp '))
@@ -179,26 +181,45 @@ with zipfile.ZipFile(src, 'w') as out:
     expect(calls(w.root)).toEqual([])
   })
 
+  it.each(NAMES)('says what to do when the signing job handed on no sum of %s', name => {
+    const w = release()
+    const without = recorded(w).split(' ').filter(item => !item.startsWith(`${name}=`))
+    // Without the file, with another in its place, and, for the first file asked for, no line at all.
+    const lines = [without.join(' '), [...without, without[0]].join(' '), ...(name === NAMES[0] ? ['', ' '] : [])]
+    for (const files of lines) {
+      const result = run(w, [VERSION, w.out], { WINDOWS_SIGNING: 'required', FILES_SHA256: files })
+      expect(result.status, files).toBe(2)
+      expect(result.stderr).toContain(`sign-windows handed on no sha256 of ${name}: release again as the next version`)
+      expect(result.stderr).toContain('nothing was uploaded')
+    }
+    expect(calls(w.root)).toEqual([])
+  })
+
   it('refuses a line that does not name each of the three files once, in one form', () => {
     const w = release()
     const line = recorded(w)
     const items = line.split(' ')
+    const plain = (item: string) => item.replace(/=.*/, sum => sum.replaceAll('.', ''))
     const bad = [
+      // A plain sum, and one with dots after half of it: only the one form is read.
+      items.map(plain).join(' '),
+      ...items.map(item => line.replace(item, plain(item))),
+      ...items.map(item => line.replace(item, item.slice(0, -64) + item.slice(-64).replaceAll('.', ''))),
       ...items.map(item => items.filter(other => other !== item).join(' ')),
       ...items.map(item => `${line} ${item}`),
       `${items[0]} ${items[0]} ${items[2]}`, [...items].reverse().join(' '),
       ...items.map(item => line.replace(item, item.slice(0, -1))),
-      ...items.map(item => line.replace(item, `${item}0`)),
-      ...items.map(item => line.replace(item, item.replace(/=.*/, `=${'A'.repeat(64)}`))),
+      ...items.map(item => line.replace(item, item.slice(0, -2))),
+      ...items.map(item => line.replace(item, `${item}0.`)),
+      ...items.map(item => line.replace(item, item.replace(/=.*/, `=${'A.'.repeat(64)}`))),
       line.replace('Tim-windows-x64.zip', 'Tim-windows-x64_zip'), line.replaceAll('=', ':'), line.replaceAll(' ', '  '),
-      ` ${line}`, `${line} `, `${line}\n`, `${line} metadata.json=${'a'.repeat(64)}`, ' ',
+      ` ${line}`, `${line} `, `${line}\n`, `${line} metadata.json=${'a.'.repeat(64)}`, ' ',
     ]
     const named: Array<Record<string, string>> = [{ WINDOWS_SIGNING: 'required' }, { WINDOWS_SIGNING: 'required', FILES_SHA256: '' },
       ...['required', ''].flatMap(signing => bad.map(files => ({ WINDOWS_SIGNING: signing, FILES_SHA256: files })))]
     for (const env of named) {
       const result = run(w, [VERSION, w.out], env)
       expect(result.status, JSON.stringify(env)).toBe(2)
-      expect(result.stderr).toContain('FILES_SHA256')
       expect(result.stderr).toContain('nothing was uploaded')
     }
     expect(calls(w.root)).toEqual([])
