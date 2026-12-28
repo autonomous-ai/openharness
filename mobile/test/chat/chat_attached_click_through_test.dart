@@ -1416,6 +1416,48 @@ void main() {
       });
     }
 
+    testWidgets('a Send refused while the agent asks closes the keyboard, so '
+        'its question shows on the smallest phone; words and picture stay, and '
+        'a Send that goes keeps it open', (tester) async {
+      final phone = await open(tester, size: smallestPhone);
+      await phone.putThere();
+      await tester.pump(const Duration(seconds: 1));
+      await phone.type(_words);
+      phone.app.sentMessages.engineGone('m', 'a');
+      await tester.pump();
+      final answered = _asks(phone);
+      final box = find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(EditableText),
+      );
+      bool typing() => tester.widget<EditableText>(box).focusNode.hasFocus;
+      expect(typing(), isTrue);
+      await phone.tapSend();
+      await frames(tester);
+      expect(typing(), isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(phone.boxText, _words);
+      expect(phone.shown, [there]);
+
+      answered();
+      ScaffoldMessenger.of(tester.element(find.byType(ChatComposer)))
+          .hideCurrentSnackBar();
+      await frames(tester);
+      await tester.tap(box);
+      await frames(tester);
+      expect(typing(), isTrue);
+      await phone.tapSend();
+      await phone.begins(2);
+      expect(typing(), isTrue);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(phone.sentTexts, [_words]);
+      expect(typing(), isTrue);
+      await phone.close();
+    });
+
     testWidgets('a second try while the agent asks keeps it in the box, and it '
         'goes in at the next Send', (tester) async {
       final phone = await open(tester);
