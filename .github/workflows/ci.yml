@@ -41,7 +41,8 @@ permissions:
 env:
   CLI_NODE_VERSION: 24.22.3
   CI_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-  # A git transfer that stands still for a minute fails instead of holding the job; checkout tries its fetch again.
+  # A git transfer slower than this for a minute fails, and checkout tries its fetch again. It doesn't see every fetch
+  # that stands still: the checkout steps have a limit of their own.
   GIT_HTTP_LOW_SPEED_LIMIT: '1000'
   GIT_HTTP_LOW_SPEED_TIME: '60'
 
@@ -101,8 +102,15 @@ jobs:
       device-app-builds: ${{ steps.select.outputs.device-app-builds }}
       cross-read-scan: ${{ steps.select.outputs.cross-read-scan }}
     steps:
-      - uses: actions/checkout@v7
-        with:
+      # Some checkouts stand still until the job's own limit, without a word (#6389): one is ended after 3 minutes, three
+      # times what the longest good one takes, and tried once more. A second failure fails the job; a cancelled run tries
+      # no more. An action of our own can't hold these steps, since it would need the checkout first.
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &plan-tree
           ref: ${{ env.CI_SOURCE_SHA }}
           fetch-depth: 0
           # Run 37659523265 spent the entire 5-minute planning budget fetching blobs for every
@@ -115,6 +123,30 @@ jobs:
             /cli/src/architecture.coreFiles.txt
             /cli/src/architecture.coreSpecs.txt
           sparse-checkout-cone-mode: false
+      - &checkout-cut
+        name: End the cut checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: &end-cut |
+          echo '::warning::This checkout failed or stood still for 3 minutes: it is tried once more.'
+          # The second try starts in a quiet folder: a process that stands in the workspace is ended, by its pid.
+          if [ -d /proc ]; then
+            for at in /proc/[0-9]*/cwd; do
+              case "$(readlink "$at" || true)/" in
+                "$GITHUB_WORKSPACE"/*) pid="${at#/proc/}"; kill -9 "${pid%/cwd}" || true ;;
+              esac
+            done
+          else
+            for pid in $(lsof -t -a -d cwd +d "$GITHUB_WORKSPACE" || true); do kill -9 "$pid" || true; done
+          fi
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *plan-tree
       - name: Validate the integration workflows
         # actionlint needs Go 1.25 or newer, and `go run` otherwise switches to the newest toolchain it is told of.
         # On 2026-10-08 that was go1.26.9, listed before it was published (proxy and checksum database: 404), and
@@ -172,17 +204,33 @@ jobs:
     # 3 minutes: a hung check fails fast, and the job needs well under it. Before #5398 its tests ran one module after
     # another: 158 s a job, p95 174 s (58 runs, 2026-12-14), and two were cut off. run_tests.py discover now runs up to
     # 4 modules at once (the runner's CPU count).
-    timeout-minutes: 3
+    timeout-minutes: 6
     steps:
       # The inputs the head itself declares (#5424): a head from before main widened them declares less and checks out
       # less, so main's change never fails it. Its scripts/record-ci-validation.py is read as data by the parser below,
       # this workflow's own, never imported or run; only a bounded tuple of literal in-repo paths passes.
-      - uses: actions/checkout@v7
-        with:
+      - name: Check out
+        id: declared-checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &declared-tree
           ref: ${{ env.CI_SOURCE_SHA }}
           path: .ci-declared
           sparse-checkout: /scripts/record-ci-validation.py
           sparse-checkout-cone-mode: false
+      - name: End the cut checkout
+        if: steps.declared-checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: *end-cut
+      - name: Check out again
+        if: steps.declared-checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *declared-tree
       - name: Read the head's declared process inputs
         id: declared
         run: |
@@ -227,11 +275,21 @@ jobs:
           print("DECLARED_INPUTS")
           PY
           rm -rf .ci-declared
-      - uses: actions/checkout@v7
-        with:
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &process-tree
           ref: ${{ env.CI_SOURCE_SHA }}
           sparse-checkout: ${{ steps.declared.outputs.paths }}
           sparse-checkout-cone-mode: false
+      - *checkout-cut
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *process-tree
       - name: Verify declared source checkout
         run: python3 -I scripts/ci-source-inputs.py process
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
@@ -284,8 +342,12 @@ jobs:
         # scripts/tests/test_desktop_tests.py checks the split keeps a quarter of the limit free).
         shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: actions/checkout@v7
-        with:
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &desktop-tree
           ref: ${{ env.CI_SOURCE_SHA }}
           sparse-checkout: |
             /.github/
@@ -311,6 +373,12 @@ jobs:
             /.gitmodules
             /Makefile
           sparse-checkout-cone-mode: false
+      - *checkout-cut
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *desktop-tree
       - name: Verify declared source checkout
         run: python3 -I scripts/ci-source-inputs.py desktop
       - id: toolchain
@@ -372,9 +440,21 @@ jobs:
       run:
         working-directory: companions
     steps:
-      - uses: actions/checkout@v7
-        with:
+      - &checkout
+        name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &checkout-of
           ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout-cut
+      - &checkout-again
+        name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *checkout-of
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -404,9 +484,9 @@ jobs:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -428,7 +508,7 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     # 24.04 for clang-18, as firmware-checks: the Pro sim is built with the compiler the firmware's host checks use.
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     # The dial app eval's tier A builds the Pro sim, which needs the SDK's cJSON and Pillow.
     env:
       IDF_PATH: ${{ github.workspace }}/.ci-esp-idf
@@ -436,16 +516,35 @@ jobs:
       run:
         working-directory: cli
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
-      - uses: actions/checkout@v7
-        with:
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
+      - &sdk
+        name: Check out
+        id: sdk
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &sdk-of
           repository: espressif/esp-idf
           ref: 8c750b088c7cd857d079c0eeb495da199b359461 # v5.5
           path: .ci-esp-idf
           sparse-checkout: |
             components/json
+      - &sdk-cut
+        name: End the cut checkout
+        if: steps.sdk.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: *end-cut
+      - &sdk-again
+        name: Check out again
+        if: steps.sdk.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *sdk-of
       - name: Prepare the SDK's pinned cJSON source
         run: bash ../scripts/submodule-bounded.sh "$IDF_PATH" components/json/cJSON
       - run: python3 -m pip install --user --break-system-packages pillow==12.1.1
@@ -494,9 +593,9 @@ jobs:
       run:
         working-directory: tui
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -532,9 +631,9 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: 22.23.2
@@ -569,9 +668,9 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: 22.23.2
@@ -617,9 +716,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: OS source, installer and update contracts
         run: make -C os check
 
@@ -639,9 +738,9 @@ jobs:
       run:
         working-directory: provider/${{ matrix.package }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -662,17 +761,27 @@ jobs:
     env:
       IDF_PATH: ${{ github.workspace }}/.ci-esp-idf
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
-      - uses: actions/checkout@v7
-        with:
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
+      - name: Check out
+        id: sdk
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &firmware-sdk
           repository: espressif/esp-idf
           ref: 8c750b088c7cd857d079c0eeb495da199b359461 # v5.5
           path: .ci-esp-idf
           sparse-checkout: |
             components/json
             components/esp_rom
+      - *sdk-cut
+      - name: Check out again
+        if: steps.sdk.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *firmware-sdk
       - name: Prepare the SDK's pinned cJSON source
         run: bash scripts/submodule-bounded.sh "$IDF_PATH" components/json/cJSON
       - name: Use Clang for the host fixture warning and sanitizer contracts
@@ -723,9 +832,9 @@ jobs:
         shell: bash
         working-directory: devices/harness-pro/firmware
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Build the ESP32-P4 firmware
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
@@ -763,9 +872,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Compare every Pets screen with the golden hashes
         working-directory: devices/harness-pro/firmware
         env:
@@ -784,9 +893,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Use Clang for the host sanitizer contracts, as firmware-checks
         run: |
           clang-18 --version
@@ -813,9 +922,9 @@ jobs:
         shell: bash
         working-directory: devices/harness-max/firmware
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Build the ESP32-P4 firmware
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
@@ -845,9 +954,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Compare every screen with the golden hashes
         working-directory: devices/harness-max/firmware
         run: |
@@ -866,17 +975,13 @@ jobs:
     env:
       IDF_PATH: ${{ github.workspace }}/.ci-esp-idf
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       # run.sh links the wire tests with the SDK's cJSON, as firmware-checks.
-      - uses: actions/checkout@v7
-        with:
-          repository: espressif/esp-idf
-          ref: 8c750b088c7cd857d079c0eeb495da199b359461 # v5.5
-          path: .ci-esp-idf
-          sparse-checkout: |
-            components/json
+      - *sdk
+      - *sdk-cut
+      - *sdk-again
       - name: Prepare the SDK's pinned cJSON source
         run: bash scripts/submodule-bounded.sh "$IDF_PATH" components/json/cJSON
       - name: Use Clang for the host sanitizer contracts, as firmware-checks
@@ -906,9 +1011,9 @@ jobs:
         shell: bash
         working-directory: devices/harness-eye/firmware
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Build the ESP32-S3 firmware
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
@@ -939,9 +1044,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Compare every screen with the golden hashes
         working-directory: devices/harness-eye/firmware
         env:
@@ -965,9 +1070,9 @@ jobs:
         # One job reached 14 of its 15 minutes (#6357).
         shard: [1, 2]
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - id: toolchain
         run: |
           version="$(sed -n "s/^  FLUTTER_VERSION: '\([^']*\)'.*/\1/p" .github/workflows/release-desktop.yml)"
@@ -1020,9 +1125,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -1048,9 +1153,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -1074,9 +1179,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -1124,9 +1229,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       # The release rules (device-app/scripts): versions, refs and the commit on main, the manifest, the publish order
       # and the release command, against temp Git repositories and fake gcloud, curl and gh. Nothing leaves 127.0.0.1.
       - name: Release script tests
@@ -1240,9 +1345,9 @@ jobs:
       E2E_FILES: ${{ needs.plan.outputs.linux-e2e-files }}
       E2E_FULL: ${{ needs.plan.outputs.linux-e2e-full }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: ./.github/actions/cli-e2e-setup
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -1314,13 +1419,23 @@ jobs:
     needs: [plan, linux-e2e]
     if: ${{ !cancelled() && needs.plan.outputs.ready == 'true' && needs.plan.outputs.linux-e2e == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &summary-tree
           ref: ${{ env.CI_SOURCE_SHA }}
           sparse-checkout: scripts/verify-cli-test-shards.py
           sparse-checkout-cone-mode: false
+      - *checkout-cut
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *summary-tree
       - uses: actions/download-artifact@v4
         with:
           pattern: linux-e2e-shard-*
@@ -1378,9 +1493,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.device-app-builds) }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: ./.github/actions/device-app-setup
         with:
           node-version: ${{ env.CLI_NODE_VERSION }}
@@ -1416,9 +1531,9 @@ jobs:
           - { runner: ubuntu-22.04, arch: x64 }
           - { runner: ubuntu-22.04-arm, arch: arm64 }
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       # The packages the AppImage was proven with: Tauri's, then what linux.sh runs: a display, a window manager, X
       # clients (xprop from x11-utils), headless sway and foot, a session bus, the D-Bus Python of the fake tray host,
       # FUSE for the AppImage.
@@ -1456,9 +1571,9 @@ jobs:
           - { runner: windows-latest, arch: x64 }
           - { runner: windows-11-arm, arch: arm64 }
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/download-artifact@v4
         with:
           name: device-app-nsis-${{ matrix.arch }}
@@ -1503,9 +1618,9 @@ jobs:
           - { runner: ubuntu-22.04 }
           - { runner: ubuntu-22.04-arm }
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       # What linux.sh runs: a display, a window manager, X clients, a session bus, the Python of its probes, FUSE for
       # the AppImage.
       - if: runner.os == 'Linux'
@@ -1564,9 +1679,9 @@ jobs:
           - { runner: ubuntu-22.04, bundle: appimage, arch: x64 }
           - { runner: ubuntu-22.04-arm, bundle: appimage, arch: arm64 }
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       # The packages the test was proven with: Desktop's Linux build packages as release-desktop.yml installs them,
       # Tauri's and `file`, then the run's: a display (xauth for xvfb-run), a session bus, FUSE for the AppImage.
       - if: runner.os == 'Linux'
@@ -1700,9 +1815,9 @@ jobs:
           - { runner: ubuntu-24.04 }
           - { runner: ubuntu-26.04 }
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       # A display (xauth for xvfb-run) and a session bus; then what every Ubuntu desktop has and a bare runner lacks:
       # the host's graphics and text stack, which an AppImage does not bundle. None of them brings libfuse2.
       - run: >-
@@ -1735,9 +1850,9 @@ jobs:
     # The checkout, then the scan: about 20 seconds locally.
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.CI_SOURCE_SHA }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - name: Every cross-read is declared
         # The planner tests that need every file: with this set, a missing file fails them instead of skipping.
         env:
@@ -1759,10 +1874,14 @@ jobs:
             cross-read-scan]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
+      - name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &required-tree
           ref: ${{ env.CI_SOURCE_SHA }}
           # --verify maps the plan's paths again, so it needs the core's two lists beside scripts/.
           sparse-checkout: |
@@ -1770,6 +1889,12 @@ jobs:
             /cli/src/architecture.coreFiles.txt
             /cli/src/architecture.coreSpecs.txt
           sparse-checkout-cone-mode: false
+      - *checkout-cut
+      - name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *required-tree
       # The plan job's record: its paths have no bound, and a step's env Linux limits to 128 KiB a string.
       - uses: actions/download-artifact@v4
         with:
