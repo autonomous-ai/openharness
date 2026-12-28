@@ -1,7 +1,7 @@
 import { env } from '../config/env.js'
 import { ACCOUNT_USAGE_DAYS, ACCOUNT_USAGE_DIALS_MAX, ACCOUNT_USAGE_PAIRS_MAX, type AccountUsageDay } from '../types/dialUsage.js'
 import type { ProductUsageChoice } from '../types/productUsage.js'
-import { agentPairs, deleteAccountUsage, eraseAccountUsage, writeAccountDays } from './accountUsageRows.js'
+import { agentPairs, deleteAccountUsage, deleteGoneAccountUsage, eraseAccountUsage, trimAccountUsage, writeAccountDays } from './accountUsageRows.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { productUsageChoice } from './productUsage.js'
 import { machineAlive, prisma } from './prisma.js'
@@ -42,9 +42,12 @@ export async function acceptAccountDays(userId: string, { revision, machineId, d
   const today = Math.floor(now.getTime() / DAY) * DAY
   const open = days.filter(({ day }) => Date.parse(day) >= from.getTime() && Date.parse(day) <= today && Date.parse(day) > today - ACCOUNT_USAGE_DAYS * DAY)
   if (!open.length) return { accepted: true, from: dayName(from), taken: [] }
-  const kept = await withRoom(userId, machine.id, open)
+  const { kept, past } = await withRoom(userId, machine.id, open)
   let failed: unknown
-  try { await writeAccountDays(userId, machine.id, kept) } catch (error) { failed = error ?? new Error('usage days not written') }
+  try {
+    await writeAccountDays(userId, machine.id, kept)
+    await trimAccountUsage(userId, past)
+  } catch (error) { failed = error ?? new Error('usage days not written') }
   // Sharing may have been turned off, or the account deleted, and the rows with it, while this write was under way. A write that
   // failed may have written a part.
   if (!(await stillFrom(userId, from))) {
@@ -75,7 +78,8 @@ async function startDay(userId: string, revision: number, now: Date): Promise<Da
   const saved = await prisma.productUsagePreference.findUnique({ where, select: { accountUsageFrom: true } })
   if (saved?.accountUsageFrom) return saved.accountUsageFrom
   const from = new Date((Math.floor(now.getTime() / DAY) + 1) * DAY)
-  return saveChoice(async tx => {
+  const made = await saveChoice(async tx => {
+    if (!(await tx.user.findUnique({ where: { id: userId }, select: { id: true } }))) return null
     const row = await tx.productUsagePreference.findUnique({ where })
     if (row && (!row.enabled || row.revision !== revision)) return null
     if (row?.accountUsageFrom) return row.accountUsageFrom
@@ -84,18 +88,30 @@ async function startDay(userId: string, revision: number, now: Date): Promise<Da
     else await tx.productUsagePreference.create({ data: { userId, enabled: true, revision, accountUsageFrom: from } })
     return from
   })
+  // Deleted while this was being saved: its own cleaning up did not see it.
+  if (made && !(await prisma.user.findUnique({ where: { id: userId }, select: { id: true } }))) {
+    await deleteGoneAccountUsage(userId)
+    return null
+  }
+  return made
 }
 
-/** [days] without what is past a row's or an account's limit: the dials' ids are the sender's own. */
-async function withRoom(userId: string, computer: string, days: AccountUsageDay[]): Promise<AccountUsageDay[]> {
+/** [days] without what is past a row's or an account's limit, as read now: the dials' ids are the sender's own. The write holds a
+ *  row's limits itself; [past]: the account's, to look at again after it, when other sends may have passed them at the same moment. */
+async function withRoom(userId: string, computer: string, days: AccountUsageDay[]) {
   const [records, held, rows] = await Promise.all([
     prisma.accountUsageDial.findMany({ where: { userId }, orderBy: BY_DIAL, select: { dial: true }, take: DIALS_AN_ACCOUNT }),
     prisma.$runCommandRaw({ count: 'account_usage_days', query: { userId }, limit: ROWS_AN_ACCOUNT }) as Promise<unknown> as Promise<{ n: number }>,
     Promise.all(days.map(({ day }) => prisma.accountUsageDay.findUnique({ where: { dayUtc_userId_computer: { dayUtc: new Date(day), userId, computer } }, select: { dials: true, agents: true } }))),
   ])
   const known = new Set(records.map(({ dial }) => dial))
+  const past = {
+    // Computers and days bound the new rows; half full is far from the limit.
+    ...rows.includes(null) && held.n > ROWS_AN_ACCOUNT / 2 ? { days: ROWS_AN_ACCOUNT } : {},
+    ...days.some(({ dials }) => Object.keys(dials).some(id => !known.has(id))) ? { dials: DIALS_AN_ACCOUNT } : {},
+  }
   let room = ROWS_AN_ACCOUNT - held.n
-  return days.flatMap((day, i) => {
+  const kept = days.flatMap((day, i) => {
     if (!rows[i] && room-- <= 0) return []
     const row = new Set(Object.keys((rows[i]?.dials ?? {}) as object))
     const dials = Object.entries(day.dials).filter(([id]) => {
@@ -113,6 +129,7 @@ async function withRoom(userId: string, computer: string, days: AccountUsageDay[
     }
     return [{ ...day, dials: Object.fromEntries(dials), agents }]
   })
+  return { kept, past }
 }
 
 /** What is kept about one person, for that person: their rows as they are. */
