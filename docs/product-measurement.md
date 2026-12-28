@@ -147,8 +147,8 @@ its made-up id, model, firmware and its day's counts: connected, used, disconnec
 and language, rings and how soon they were answered, button presses, and taps that opened an agent or failed to. The
 voice language is the one set on the dial, not one heard in the words.
 
-A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, and each
-reading is logged. The log covers our reading command; it does not see people with direct database access. Turning
+A dial's id is made up on the computer, never its serial or MAC address. Whoever has access to the database can read
+them; there is no command of its own for one account. Turning
 sharing off deletes both, usually at once, within a day at the latest. Deleting an account at Autonomous does not reach
 Harness today, so the apps must not promise that it deletes them. "See what's shared" in Tim, on the phone and on the
 web says what both hold; it does not show a person's own numbers.
