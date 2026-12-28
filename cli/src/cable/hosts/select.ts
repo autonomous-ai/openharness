@@ -12,8 +12,8 @@ export const APP_LIMIT = 16
 const needsYou = (a: HostAgent): boolean => a.state === 'needs-you'
 /** Idle for the ring, wider than the state 'idle': done (seen or not) and error too, as nobody is following those. */
 const idle = (a: HostAgent): boolean => a.state !== 'working' && !needsYou(a)
-/** A process runs it: no resting row. */
-const runs = (a: HostAgent): boolean => !a.resting
+/** No process runs it and nothing goes on in it. An Orca chat rests too, yet works and waits on the person. */
+const asleep = (a: HostAgent): boolean => a.resting === true && idle(a)
 
 /** A place per agent id in its app's own order (Orca's tabs). One object per read that landed: told apart by identity. */
 export type RingRank = ReadonlyMap<string, number>
@@ -25,8 +25,8 @@ export type RingRank = ReadonlyMap<string, number>
  * keeps its place from when it enters, and a new one enters at the end. Only an idle agent gives up its place (Diego,
  * 2026-11-14): one that works or waits on the person is one the person is following. An agent with no known activity
  * (a Harness agent nobody has reported on yet) counts from when it entered: missing data is not rest (PM, 2026-11-14).
- * A resting row has no process, so nobody follows it: it gives up its place before any agent that runs, takes none of
- * theirs, and is a new agent when it wakes (#6331).
+ * An idle resting row has no process, so nobody follows it: it gives up its place before any other agent, takes none of
+ * theirs, and is a new agent when a process runs it again (#6331).
  * With a rank the fixed order is the app's own (Orca's tabs, 2026-11-16) instead of first entry: the ring is put in rank
  * order only when its members change or a new rank lands, and holds still between two.
  */
@@ -34,8 +34,8 @@ export class DialRing {
   private ring: string[] = []
   /** When each ring id entered: the time of one with no known activity when choosing who goes. */
   private enteredAt = new Map<string, number>()
-  /** The ids the last pass listed, each with whether it ran: one met before enters a full ring only when it needs the
-   *  person or has woken. */
+  /** The ids the last pass listed, each with whether a process ran it: one met before enters a full ring only when it
+   *  needs the person or has woken. */
   private seen = new Map<string, boolean>()
   /** The last pass's rank: the same object again is the same read, so it moves nobody. */
   private rank: RingRank | undefined
@@ -49,13 +49,13 @@ export class DialRing {
     const outside = agents
       .map((a, i) => ({ a, i }))
       .filter((x) => !inRing.has(x.a.id))
-      .sort((x, y) => Number(needsYou(y.a)) - Number(needsYou(x.a)) || Number(runs(y.a)) - Number(runs(x.a)) || y.a.lastActivityAt - x.a.lastActivityAt || x.i - y.i)
+      .sort((x, y) => Number(needsYou(y.a)) - Number(needsYou(x.a)) || Number(asleep(x.a)) - Number(asleep(y.a)) || y.a.lastActivityAt - x.a.lastActivityAt || x.i - y.i)
       .map((x) => x.a)
     const entered = new Set<string>()
     const restedSince = (a: HostAgent): number => (a.lastActivityAt > 0 ? a.lastActivityAt : this.enteredAt.get(a.id)!)
     /** Whether `b` gives up its place before `out`. */
     const goesBefore = (b: HostAgent, out: HostAgent): boolean =>
-      runs(b) === runs(out) ? restedSince(b) < restedSince(out) : !runs(b)
+      asleep(b) === asleep(out) ? restedSince(b) < restedSince(out) : asleep(b)
     for (const a of outside) {
       if (inRing.size < RING_PLACES) {
         inRing.add(a.id)
@@ -63,12 +63,12 @@ export class DialRing {
         continue
       }
       const ran = this.seen.get(a.id)
-      if (ran !== undefined && (ran || !runs(a)) && !needsYou(a)) continue
+      if (ran !== undefined && (ran || a.resting) && !needsYou(a)) continue
       // Only an agent that was in the ring before this pass may go, so none that just entered is replaced.
       let out: HostAgent | undefined
       for (const id of before) {
         const b = byId.get(id)!
-        if (inRing.has(id) && idle(b) && (runs(a) || !runs(b)) && (!out || goesBefore(b, out))) out = b
+        if (inRing.has(id) && idle(b) && (!asleep(a) || asleep(b)) && (!out || goesBefore(b, out))) out = b
       }
       if (!out) break
       inRing.delete(out.id)
@@ -87,7 +87,7 @@ export class DialRing {
     this.ring = rows.map((a) => a.id)
     const at = this.now()
     this.enteredAt = new Map(this.ring.map((id) => [id, this.enteredAt.get(id) ?? at]))
-    this.seen = new Map(agents.map((a) => [a.id, runs(a)]))
+    this.seen = new Map(agents.map((a) => [a.id, !a.resting]))
     return { rows, total: agents.length }
   }
 }
