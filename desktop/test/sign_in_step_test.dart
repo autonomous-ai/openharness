@@ -10,6 +10,7 @@ import 'package:harness/auth/cli_login.dart';
 import 'package:harness/auth/phone_sign_in.dart';
 import 'package:harness/auth/sign_in_provider.dart';
 import 'package:harness/core/config.dart';
+import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/setup_tour.dart';
@@ -18,7 +19,7 @@ import 'package:harness/widgets/sign_in_step.dart';
 import 'support/capture.dart';
 
 /// The sign-in step as a computer new to Harness sees it after setup: one
-/// headline, four lines, and five ways in — Google, Apple, the browser page's
+/// headline, three lines, and five ways in — Google, Apple, the browser page's
 /// email/GitHub/passkey, then a phone's scan and a code another device approves. The page takes callbacks and flags, so no app, CLI or browser is
 /// involved. `HARNESS_SIGN_IN_CAPTURE_DIR` writes what it draws.
 final _email = find.byKey(const Key('sign-in-step-email'));
@@ -118,19 +119,26 @@ void main() {
     () => loadCaptureFonts(Platform.environment['HARNESS_SIGN_IN_CAPTURE_DIR']),
   );
 
-  testWidgets('one headline, four lines, and every way in; no Skip', (
+  testWidgets('one headline, three lines, and every way in; no Skip', (
     tester,
   ) async {
     await _mount(tester);
-    expect(find.text(signInStepTitle), findsOneWidget);
-    for (final line in const [
+    expect(
+      find.text('Sign in to take\nyour agents everywhere.'),
+      findsOneWidget,
+    );
+    const lines = [
       'All your machines, one window',
       'Your agents on your phone',
-      'Harness in any browser',
       'Same tabs on every computer',
-    ]) {
+    ];
+    expect([for (final benefit in signInStepBenefits) benefit.line], lines);
+    for (final line in lines) {
       expect(find.text(line), findsOneWidget);
     }
+    // The website shows shared harnesses only, so the page promises no browser.
+    expect(find.textContaining('browser'), findsNothing);
+    expect(find.byIcon(AppIcons.globe), findsNothing);
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(find.text('Continue with Apple'), findsOneWidget);
     // Named for what it opens, as a button, not small print.
@@ -362,6 +370,24 @@ void main() {
           error: 'The sign-in page could not be reached.',
         );
         expect(tester.takeException(), isNull);
+        if (scale == 1.0) {
+          final title = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.byKey(const Key('sign-in-step-title')),
+              matching: find.byType(RichText),
+            ),
+          );
+          final rows = title
+              .getBoxesForSelection(
+                const TextSelection(
+                  baseOffset: 0,
+                  extentOffset: signInStepTitle.length,
+                ),
+              )
+              .map((box) => box.top.round())
+              .toSet();
+          expect(rows, hasLength(2), reason: 'the title breaks once');
+        }
         expect(find.text('Skip'), findsNothing);
         expect(_email, findsOneWidget);
         await _capture(
