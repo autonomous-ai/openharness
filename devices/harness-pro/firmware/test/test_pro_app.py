@@ -4398,7 +4398,7 @@ static void reply_error_over_a_gap_tick(void) {
     CHECK(LOCK_DEPTH == 0 && on_c1());
 }
 
-// The wall clock runs on while the glass sleeps, unlinked, as the holiday look keeps the date itself: 60 days asleep with no
+// The wall clock runs on while the glass sleeps, unlinked, as the rest screen shows it on waking: 60 days asleep with no
 // draw and no clock frame, past the 49.7 days after which the device's ms since the frame no longer fit 32 bits, it wakes
 // on the true time and date. The render task's tick runs all along, as it does while the glass sleeps.
 static void wall_runs_on_while_asleep(void) {

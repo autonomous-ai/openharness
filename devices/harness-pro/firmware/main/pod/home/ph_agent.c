@@ -31,29 +31,18 @@ int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_s
         return foot - 80;
     }
     int cy = foot - h / 2;
-    pod_pet_snow(s, a->engine, cx - side / 2, cy - side / 2, side, now_ms);   // in season: under the pet
     pod_pet_draw_black(s, cx - side / 2, cy - side / 2, side, a->engine, scene, now_ms, started_ms, 16);   // the room is black: no warm rim (#4912)
-    return foot - h - pod_pet_xmas_reach(a->engine, scene).rise;   // in season the hat's top
+    return foot - h;
 }
 
-// A thought bubble whose bottom sits above the head at (hx, head_top), with its two dots trailing to it. `hat`: in season, the holiday
-// art's reach ({0, 0} for none). Where it rises over the ink block, head_top is its top: a bubble held at the top of the glass that, with
-// its dots, would reach the hat is one row (cut with the ellipsis), and if its dots still would, they trail beside it. Out of season
-// nothing changes.
-static void thought(ht_scene_t *s, const char *text, const ht_pro_font_t *font, int bx, int w, int max_rows, int hx, int head_top, pod_xmas_reach_t hat)
+// A thought bubble whose bottom sits above the head at (hx, head_top), with its two dots trailing to it.
+static void thought(ht_scene_t *s, const char *text, const ht_pro_font_t *font, int bx, int w, int max_rows, int hx, int head_top)
 {
-    const int hat_left = hat.rise > 0 ? hat.left : 0;   // a hat inside the ink block (Claude's toque) is where today's art was
     int h_est = ph_bubble_height(font, w, text, max_rows, false);   // placed by the bubble's own wrapping
     int by = head_top - 90 - h_est;
-    if (hat_left && max_rows > 1 && (by < BUBBLE_TOP ? BUBBLE_TOP : by) + h_est + 56 > head_top) {   // the bubble or its dots would reach the hat
-        max_rows = 1;
-        h_est = ph_bubble_height(font, w, text, max_rows, false);
-        by = head_top - 90 - h_est;
-    }
     if (by < BUBBLE_TOP) by = BUBBLE_TOP;
     int h = ph_bubble(s, PH_THOUGHT, bx, by, w, 0, -1, font, text, max_rows, NULL);
     int dx = hx - 60 < bx + w - 60 ? hx - 60 : bx + w - 60;
-    if (hat_left && by + h + 56 > head_top && dx > hx - hat_left - 40) dx = hx - hat_left - 40;   // the dots' 56 px would reach the hat
     if (dx < bx + 40) dx = bx + 40;
     ph_thought_dots(s, dx, by + h + 22, dx + 22, by + h + 48);
 }
@@ -98,7 +87,7 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
         pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now_ms));
         snprintf(line, sizeof line, "%s" ELL " %s", verb, t);
         const bool open = f->asks >= POD_ASKS_OPEN;   // the open asks are its thought, and the line dims behind them
-        if (!open) thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
+        if (!open) thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top);
         int w = ht_pro_width(&ph_sb_34, line);
         ph_text(s, (POD_W - w) / 2, STATUS_CY, w + 2, &ph_sb_34, open ? ph_mix(PH_ROOM_GREEN, PH_AGENT_BG, PH_ASKS_DIM) : PH_ROOM_GREEN, line);
         ph_asks(f, room_pet(cx, top, foot));
@@ -114,9 +103,8 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     const int cx = 360, foot = 566;
     int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
     if (f->asks < POD_ASKS_OPEN) {   // open, the asks are its thought
-        const pod_xmas_reach_t hat = pod_pet_xmas_reach(a->engine, scene);
-        if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top, hat);
-        else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);
+        if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top);
+        else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top);
     }
     ph_asks(f, room_pet(cx, top, foot));
 }
@@ -129,12 +117,10 @@ void ph_view_agent(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     else ph_room(f, nav, m, now_ms);
 }
 
-static bool on_recap(const pod_nav_t *nav) { return nav->depth && nav->stack[nav->depth - 1].view == POD_V_RECAP; }
-
 // The scene the open screen plays: the recap's (RELAX, REST when failed) on a RECAP frame, else the room's.
 static pod_scene_t ph_room_scene_of(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
-    if (on_recap(nav)) {
+    if (nav->depth && nav->stack[nav->depth - 1].view == POD_V_RECAP) {
         return pod_model_turn_failed(m, a) ? POD_SCENE_REST : POD_SCENE_RELAX;
     }
     return ph_room_scene(m, a);
@@ -145,7 +131,6 @@ uint32_t ph_room_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t no
     const pod_agent_t *a = pod_view_agent_of(nav, m);
     if (!a) return POD_PET_STEP_MS;
     uint32_t ms = pod_pet_next_beat_ms(a->engine, ph_room_scene_of(nav, m, a), now_ms, 0);
-    if (!on_recap(nav)) { uint32_t snow = pod_pet_snow_next_ms(a->engine, now_ms); if (ms > snow) ms = snow; }   // the room's snow, in season
     if (ms < POD_PH_ANIM_MS) ms = POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;   // a 2x pet redraws a lot: no faster than the Pets beat
     if (pod_model_eff(m, a) == POD_WORKING) { uint32_t t = pod_agent_timer_ms(a, now_ms); if (ms > t) ms = t; }   // the status line's clock, when its text next changes
     return ms;
