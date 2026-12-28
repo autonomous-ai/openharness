@@ -3,6 +3,7 @@ import 'dart:math';
 
 import '../e2ee/bytes.dart';
 import '../e2ee/keys.dart';
+import '../logging/app_log.dart';
 import 'device_ack.dart';
 import 'device_history.dart';
 import 'device_log.dart';
@@ -1250,6 +1251,8 @@ class ViewerDeviceLog {
     return file;
   }
 
+  bool _saidUnread = false;
+
   /// The computers on [state] whose key is not the one known here, nor let go for it: only the
   /// person's link lets them in ([MachineKeys.takes]).
   Future<({Set<String> waiting, Set<String> otherKey})> _notTaken(
@@ -1262,6 +1265,13 @@ class ViewerDeviceLog {
     if (others.isEmpty)
       return (waiting: const <String>{}, otherKey: const <String>{});
     final machines = await keys.machineKeys();
+    if (machines.unread && !_saidUnread) {
+      _saidUnread = true;
+      appLog.warn(
+        'pair',
+        'a record of computers\' keys cannot be read: the ones not linked here wait for their link',
+      );
+    }
     final not = [
       for (final m in others)
         if (!machines.takes(m.machineId, m.pub, fromLog: true)) m,
@@ -1515,8 +1525,11 @@ class ViewerDeviceLog {
           return false;
         }
         if (got.head.seq == state.head.seq) {
-          if (got.head.hash != state.head.hash)
+          if (got.head.hash != state.head.hash) {
             await _freezeIn(file, 'fork', effects);
+          } else if (await _mendKeysIn(file)) {
+            effects.changed = true;
+          }
           return false;
         }
         if (got.entries.isEmpty) {
@@ -1525,12 +1538,20 @@ class ViewerDeviceLog {
         }
         if (!await _acceptIn(file, got.entries, bootstrap, effects))
           return false;
-        return file.state!.head.seq < got.head.seq;
+        if (file.state!.head.seq < got.head.seq) return true;
+        await _mendKeysIn(file);
+        return false;
       });
       await _fire(effects);
       if (!more) return;
     }
   }
+
+  /// Under the lock, once [file] is the account's list to its head ([ViewerKeyStore.mendKeys]).
+  Future<bool> _mendKeysIn(_File file) => keys.mendKeys([
+    for (final m in file.state!.active.values)
+      if (m.kind == 'machine') m.machineId,
+  ]);
 
   /// [keys] cut to the ones still active — the marks never outlive the key.
   List<String> _prune(List<String> keys, DevLogState state) => [
@@ -1605,10 +1626,14 @@ class ViewerDeviceLog {
     // What an earlier page of this first read pinned is no key this app knew.
     final before = !joining
         ? machines
-        : MachineKeys({
-            for (final e in machines.pinned.entries)
-              if (pre.contains(e.value)) e.key: e.value,
-          }, machines.former);
+        : MachineKeys(
+            {
+              for (final e in machines.pinned.entries)
+                if (pre.contains(e.value)) e.key: e.value,
+            },
+            machines.former,
+            unread: machines.unread,
+          );
     final news = [
       for (final m in applied.added)
         // A computer known here comes back as a new one, at joining too.
@@ -1718,7 +1743,7 @@ class ViewerDeviceLog {
     final pinned = {...machines.pinned};
     final former = {...machines.former};
     for (final e in [...entries]..sort((a, b) => a.seq.compareTo(b.seq))) {
-      final now = MachineKeys(pinned, former);
+      final now = MachineKeys(pinned, former, unread: machines.unread);
       if (e.op == 'add') {
         if (e.kind == 'machine' && now.takes(e.machineId, e.pub, fromLog: true))
           pinned[e.machineId] = e.pub;
@@ -1733,7 +1758,7 @@ class ViewerDeviceLog {
         former[machineId] = (pub: e.pub, letGo: letsGo(e));
       }
     }
-    return MachineKeys(pinned, former);
+    return MachineKeys(pinned, former, unread: machines.unread);
   }
 
   /// Unpins the computers whose key went on the way from [machines] to [now] ([_walk]). The ones with

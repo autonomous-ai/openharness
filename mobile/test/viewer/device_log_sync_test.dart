@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/e2ee/bytes.dart';
 import 'package:harness_mobile/e2ee/keys.dart';
+import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/viewer/device_ack.dart';
 import 'package:harness_mobile/viewer/device_history.dart';
 import 'package:harness_mobile/viewer/device_log.dart';
@@ -152,7 +154,20 @@ Future<DevLogState> _filled(DevLogState state) async {
 }
 
 const _acct = 'acct-1';
-final _mid2 = 'b' * 32, _mid3 = 'c' * 32;
+final _mid2 = 'b' * 32, _mid3 = 'c' * 32, _mid4 = 'd' * 32;
+
+class _Log implements AppLog {
+  final lines = <String>[];
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => lines.add('${level.name} $category $message $error');
+}
 
 class _Backend {
   _Backend([this.acct = _acct]) : state = DevLogState.empty(acct);
@@ -891,6 +906,206 @@ void main() {
       );
     }
 
+    group('with a record of its keys that cannot be read', () {
+      late E2eeIdentity box4;
+      late _Log said;
+
+      setUp(() async {
+        box4 = await E2eeIdentity.fromSeed(List.filled(32, 7));
+        final before = appLog;
+        appLog = said = _Log();
+        addTearDown(() => appLog = before);
+        await backend.add(viewer, 'viewer', '', 'other');
+        await backend.removeBy(b64e(box2.pub), viewer);
+        await backend.add(again, 'machine', _mid2, 'box2');
+        await log.refresh();
+        expect(await pinned(), isNull);
+      });
+
+      Future<void> put(Map<String, Object?> over) async =>
+          keys.writeTrust({...await keys.trustSnapshot(), ...over});
+
+      /// The computers that wait for their link; each is new as well.
+      Future<Set<String>> waiting() async {
+        final list = await log.list();
+        final out = {
+          for (final r in list.members)
+            if (r.waits) r.member.label,
+        };
+        for (final r in list.members) {
+          if (r.waits) expect(r.pending, isTrue, reason: r.member.label);
+        }
+        return out;
+      }
+
+      for (final damaged in [
+        '',
+        '{',
+        '[]',
+        '7',
+        '{"$_mid2":{"pub":7,"letGo":false}}',
+      ]) {
+        test(
+          'former keys "$damaged": nothing is taken, and the next good list mends it',
+          () async {
+            await put({'former': damaged});
+            log = makeLog();
+            expect(await waiting(), {'box2'});
+            await log.dismiss();
+            expect(await waiting(), {'box2'});
+            expect(await keys.adopt(_mid2, again.pub, fromLog: true), isFalse);
+            // Another one comes in the same read.
+            await backend.add(box4, 'machine', _mid4, 'box4');
+            await log.refresh();
+            expect(await waiting(), {'box2', 'box4'});
+            expect(await keys.peer(_mid4), isNull);
+            expect(await log.linkAsk(_mid2), LinkAsk.setUpAgain);
+            expect((await keys.peer(_mid3))!.pub, box3.pub);
+            expect((await keys.machineKeys()).unread, isFalse);
+            expect(said.lines, hasLength(1));
+            expect(said.lines.single, isNot(contains('box')));
+
+            // Mended: a restart finds the same, a link lets one in, and one added from here on comes in.
+            log = makeLog();
+            await keys.pin(_mid2, again.pub);
+            final box5 = await E2eeIdentity.fromSeed(List.filled(32, 8));
+            await backend.add(box5, 'machine', '5' * 32, 'box5');
+            await log.refresh();
+            expect(await waiting(), {'box4'});
+            expect((await keys.peer('5' * 32))!.pub, box5.pub);
+            expect(said.lines, hasLength(1));
+          },
+        );
+      }
+
+      for (final offline in [true, false])
+        test(
+          'it is not mended by a list ${offline ? 'that did not come' : 'that is refused'}',
+          () async {
+            await put({'former': '{'});
+            backend.offline = offline;
+            if (!offline) backend.lie = [...backend.entries]..removeLast();
+            await log.refresh();
+            expect((await keys.machineKeys()).unread, isTrue);
+            expect(await waiting(), {'box2'});
+          },
+        );
+
+      test('links and removals made meanwhile stay, the others wait', () async {
+        await put({'former': '{'});
+        await keys.pin(_mid2, again.pub);
+        await keys.unlink(_mid3);
+        expect((await keys.machineKeys()).unread, isTrue);
+        await log.refresh();
+        expect(await waiting(), {'box3'});
+        expect(await pinned(), b64e(again.pub));
+      });
+
+      for (final linkedFirst in [false, true]) {
+        test(
+          'the links themselves: every computer waits${linkedFirst ? ', but one linked meanwhile' : ''}',
+          () async {
+            await put({'peers': '{'});
+            log = makeLog();
+            expect(await waiting(), {'box2', 'box3'});
+            if (linkedFirst) await keys.pin(_mid2, again.pub);
+            await log.refresh();
+            expect(await waiting(), {if (!linkedFirst) 'box2', 'box3'});
+            expect((await keys.machineKeys()).unread, isFalse);
+            await keys.pin(_mid3, box3.pub);
+            await log.refresh();
+            expect(await waiting(), {if (!linkedFirst) 'box2'});
+          },
+        );
+      }
+
+      test('one link of them: that computer waits, the others stay', () async {
+        await keys.pin(_mid2, again.pub);
+        final peers =
+            jsonDecode((await keys.trustSnapshot())['peers'] as String) as List;
+        for (final p in peers.cast<Map>()) {
+          if (p['machineId'] == _mid3) p['pub'] = '?';
+        }
+        await put({'peers': jsonEncode(peers)});
+        log = makeLog();
+        expect(await waiting(), {'box3'});
+        await log.refresh();
+        expect(await waiting(), {'box3'});
+        expect(await pinned(), b64e(again.pub));
+        expect((await keys.machineKeys()).unread, isFalse);
+      });
+
+      for (final (what, damage) in [
+        ('another of them', 'former'),
+        ('a link', 'peers'),
+      ]) {
+        test(
+          'one off the list then is known by its own row still, $what being damaged',
+          () async {
+            await backend.add(box4, 'machine', _mid4, 'box4');
+            await log.refresh();
+            await backend.removeBy(b64e(box4.pub), viewer);
+            await log.refresh();
+            final kept = jsonDecode(
+              (await keys.trustSnapshot())[damage] as String,
+            );
+            if (kept is Map) kept['x'] = {'pub': 7, 'letGo': false};
+            if (kept is List) (kept.first as Map)['pub'] = '?';
+            await put({damage: jsonEncode(kept)});
+            log = makeLog();
+            await log.refresh();
+            expect((await keys.machineKeys()).unread, isFalse);
+            final back = await E2eeIdentity.fromSeed(List.filled(32, 9));
+            await backend.add(back, 'machine', _mid4, 'box4');
+            await log.refresh();
+            expect(await waiting(), contains('box4'));
+            expect(await keys.peer(_mid4), isNull);
+          },
+        );
+      }
+
+      test(
+        'one let go before its last link was lost is not let go by that',
+        () async {
+          final box5 = await E2eeIdentity.fromSeed(List.filled(32, 8));
+          final box6 = await E2eeIdentity.fromSeed(List.filled(32, 9));
+          await backend.add(box4, 'machine', _mid4, 'box4');
+          await log.refresh();
+          // Out by its own word, and back: linked, its row says the one before was let go.
+          await backend.removeBy(b64e(box4.pub), box4);
+          await backend.add(box5, 'machine', _mid4, 'box4');
+          await log.refresh();
+          expect((await keys.peer(_mid4))!.pub, box5.pub);
+          await backend.removeBy(b64e(box5.pub), viewer);
+          await put({'peers': '{'});
+          await log.refresh();
+          await backend.add(box6, 'machine', _mid4, 'box4');
+          await log.refresh();
+          expect(await waiting(), contains('box4'));
+        },
+      );
+
+      test(
+        'a record that is not there is not one that cannot be read: none waits',
+        () async {
+          await keys.pin(_mid2, again.pub);
+          await put({'former': null});
+          log = makeLog();
+          await backend.add(box4, 'machine', _mid4, 'box4');
+          await log.refresh();
+          expect(await waiting(), isEmpty);
+          expect((await keys.peer(_mid4))!.pub, box4.pub);
+          // A fresh phone, with neither.
+          keys = ViewerKeyStore(storage: _Memory());
+          log = makeLog();
+          await log.register();
+          expect(await waiting(), isEmpty);
+          expect((await keys.peer(_mid4))!.pub, box4.pub);
+          expect(said.lines, isEmpty);
+        },
+      );
+    });
+
     group('while it waits for its link', () {
       late List<DevAck> posted;
       late List<Object?> acks;
@@ -942,15 +1157,12 @@ void main() {
         ),
         ('with every one', () => log.dismiss()),
       ]) {
-        test(
-          'marked as seen $how, stays new, and nothing is shared',
-          () async {
-            expect(await seen(), isFalse);
-            expect((await row()).pending, isTrue);
-            expect((await row()).waits, isTrue);
-            expect(posted, isEmpty);
-          },
-        );
+        test('marked as seen $how, stays new, and nothing is shared', () async {
+          expect(await seen(), isFalse);
+          expect((await row()).pending, isTrue);
+          expect((await row()).waits, isTrue);
+          expect(posted, isEmpty);
+        });
       }
 
       test('comes in as new, and is seen by the person\'s word then', () async {
@@ -1065,7 +1277,6 @@ void main() {
           await log.dismiss(pub: b64e(viewer.pub), confirm: true);
           backend.refuse = 'UNAVAILABLE';
           expect(await log.remove(b64e(viewer.pub)), 'UNAVAILABLE');
-          backend.refuse = null;
           if (how == 'in a review') await freeze();
           await backend.removeBy(
             b64e(box2.pub),
@@ -1074,6 +1285,8 @@ void main() {
           );
           if (how == 'one by one') await log.refresh();
           await backend.add(again, 'machine', _mid2, 'box2');
+          // Asked again at each read: it stays refused while the list is written here.
+          backend.refuse = null;
           how == 'in a review'
               ? await log.rebaseline(confirm: true)
               : await log.refresh();
