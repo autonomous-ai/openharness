@@ -183,6 +183,8 @@ export function createAttach({
   const explainRecovery = (session: RegisteredSession, reason?: string): boolean => {
     const { taken, changed } = setHold(session, reason)
     if (changed) announceSession(resolve(session.agentId)!)
+    // Held, the row waits on a Cancel or a new reading: said once for each new reason, as the hold retries each second.
+    if (changed && reason) console.warn(`[transcripts] ${session.engine} row held: ${reason}`)
     return taken
   }
   const beforeCancel = (session: RegisteredSession): void => {
@@ -211,7 +213,7 @@ export function createAttach({
     holdInterpretation(session, 'Stop could not be matched to its turn; Cancel can resolve this hold.')
     return true
   }
-  const afterStop = (session: RegisteredSession): void => { turnReplacements.stop(session) }
+  const afterStop = (session: RegisteredSession, interrupted?: number): void => { turnReplacements.stop(session, interrupted) }
   const holdAdmissionStop = (session: RegisteredSession, unmatched: boolean): boolean => {
     // A catch hook can supply the first transcript path, or arrive before a
     // parser exists. Retain that completion before any recovered fold starts.
@@ -389,8 +391,9 @@ export function createAttach({
     // this one has not. A read that was refused gives no `why`: its line and its words are its row's hold's (ingest.ts).
     const keepLiveNormalizer = (why?: string): boolean => {
       if (why) {
-        console.warn(`[agent] ${sid(session.agentId)} ${session.interpretationHold ? 'transcript held' : 'kept its live normalizer'} · the re-read ${why}`)
+        // A row held says why where its hold is set, once for each new reason.
         if (session.interpretationHold && current()) explainRecovery(session, `Waiting for transcript interpretation: the re-read ${why}.`)
+        else console.warn(`[agent] ${sid(session.agentId)} ${session.interpretationHold ? 'transcript held' : 'kept its live normalizer'} · the re-read ${why}`)
       }
       // No tail was left for this transcript. Inline, the next attach is asked for here; the engine worker's link
       // asks for its own, and a recovery has its own retry.
@@ -645,7 +648,7 @@ export function createAttach({
     if (session.interpretationHold) {
       if (closes && fromEnd!.next < closes.at(-1)!.offset) return keepLiveNormalizer('did not reach its cancellation boundary')
       replacement!.check(recoveryPlan!)
-      const untold = replacement!.untold()
+      const untold = replacement!.untold(), reopens = replacement!.reopens()
       // Both parser and tail are installed. Reads held during watcher installation kept their cursors;
       // resume them only now, after clearing the obligation under the same evidence revision.
       if (profileHydration?.commitWith) {
@@ -661,6 +664,11 @@ export function createAttach({
       // before its tail's first line.
       if (untold && !historyTurnOpen && !historySuperseded) {
         emit(session.sessionId, [{ type: 'turn_ended', payload: opened?.lastEnded?.aborted ? { aborted: true } : {} }], { replay: true })
+      }
+      // The reading left a turn open after the one an Interrupt ended: read, not delivered, its start is told here.
+      const start = historyEvents.findLast(event => event.type === 'turn_started')
+      if (reopens && start && !historySuperseded && liveParsers.get(session.sessionId)?.turnOpen) {
+        emit(session.sessionId, [start], { resumed: true })
       }
       if (opened) others.release(session.sessionId)
       else void watcher.pollSession(session.sessionId).catch(error => console.warn(

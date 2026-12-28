@@ -25,6 +25,8 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
     let state = normalizers.liveParsers.get(id)?.snapshot()
       ?? { identity: `held:${++generation}`, turnOpen: normalizers.sessionTurnState(id) ?? false, continued: false }
     let revision = 0, stopRevision = 0, cancelRevision = 0, failure: Error | undefined, cancelledAt = -Infinity
+    /** The latest turn an Interrupt closed, by its opening as its transcript says it. */
+    let interruptedAt = -Infinity
     /** Its transcript was replaced, and is not read since: its turn may have ended with nobody told. */
     let back = false
     const boundaries: RecoveryBoundary[] = []
@@ -33,7 +35,12 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
       for (const boundary of boundaries) recoveryBoundary(transcriptPath!, boundary)
     }
     const aboutHistory = (): boolean => row.hold(session) === TRANSCRIPT_REPLACED
-    const stop = (): void => { if (aboutHistory()) back = true; else stopRevision = ++revision }
+    /** An Interrupt that names the turn it closed is matched to it, and leaves no Stop to match. */
+    const stop = (interrupted?: number): void => {
+      if (aboutHistory()) back = true
+      else if (interrupted === undefined) stopRevision = ++revision
+      else interruptedAt = Math.max(interruptedAt, interrupted)
+    }
     /** A Cancel with no boundary to keep: it resolves what came before it, and is replayed at none. A turn the
      *  transcript says began before it, and leaves open, is the one it ended, at each reading from then on. */
     const resolve = (): void => {
@@ -79,6 +86,8 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
       returned(): void { back = true },
       /** A turn open when its transcript was replaced, and not cancelled since: if it ended meanwhile, nobody was told. */
       untold: (): boolean => back && state.turnOpen,
+      /** An Interrupt ended its turn, and its screens were told: a turn a reading leaves open is a newer one, untold. */
+      reopens: (): boolean => interruptedAt > -Infinity && !state.turnOpen,
       cancel(path: RegisteredSession['transcriptPath']): string | undefined {
         transcriptPath = path
         handle.closeTurn('cancel')
@@ -114,8 +123,10 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         if (!active || pending.get(id) !== replacement || normalizers.liveParsers.get(id) !== handle) return false
         replacement.check(plan)
         active = back = false
-        if (next?.turnOpen && (next.snapshot().openedAt ?? Infinity) <= cancelledAt) next.closeTurn('cancel')
-        if (!boundaries.length && !stopRevision && cancelledAt === -Infinity) pending.delete(id)
+        const openedAt = next?.turnOpen ? next.snapshot().openedAt ?? Infinity : Infinity
+        if (openedAt <= cancelledAt) next!.closeTurn('cancel')
+        else if (openedAt <= interruptedAt) next!.closeTurn('hook')
+        if (!boundaries.length && !stopRevision && cancelledAt === -Infinity && interruptedAt === -Infinity) pending.delete(id)
         if (next) normalizers.liveParsers.set(id, next)
         else normalizers.liveParsers.delete(id)
         return true
@@ -144,7 +155,7 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
   return { stage,
     retains: (session: RegisteredSession) => pending.get(session.sessionId)?.binding === JSON.stringify([session.agentId, session.sessionId, session.engine]),
     cancel: (session: RegisteredSession) => remember(session).cancel(session.transcriptPath),
-    stop: (session: RegisteredSession) => remember(session).stop(),
+    stop: (session: RegisteredSession, interrupted?: number) => remember(session).stop(interrupted),
     forget: (sessionId: string) => { pending.delete(sessionId) },
   }
 }

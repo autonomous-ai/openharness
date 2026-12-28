@@ -92,7 +92,8 @@ const leadsOn = (event: LiveEvent): boolean => event.type === 'turn_ended'
 
 export interface TurnHookDeps {
   holdStop?: (session: RegisteredSession, force?: boolean) => boolean
-  afterStop?: (session: RegisteredSession) => void
+  /** `interrupted`: the open turn an Interrupt closed, by when it opened. */
+  afterStop?: (session: RegisteredSession, interrupted?: number) => void
   resolve: (id: string) => RegisteredSession | undefined
   normalizers: Pick<SessionNormalizers, 'liveParsers' | 'sessionTurnOpen'>
   /** The other engines' streams: their parsers are their worker's. */
@@ -259,19 +260,20 @@ export function createTurnHooks({
     count()
     if (!was && sessionTurnOpen(sessionId)) startHeartbeat(sessionId)
   }
+  const closeTurn = (sessionId: string, identity: string, interrupted?: number): boolean => {
+    const parser = liveParsers.get(sessionId)
+    if (!parser || parser.engine !== resolve(sessionId)?.engine || parser.snapshot().identity !== identity) return false
+    parser.closeTurn('hook')
+    waitOver(sessionId)
+    afterStop?.(resolve(sessionId)!, interrupted)
+    return true
+  }
   const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'awaitEnd' | 'deliverHeldEnd' | 'announceTurnAborted'> = {
     turnState: (sessionId) => {
       const parser = liveParsers.get(sessionId)
       return parser && parser.engine === resolve(sessionId)?.engine ? parser.snapshot() : undefined
     },
-    closeTurn: (sessionId, identity) => {
-      const parser = liveParsers.get(sessionId)
-      if (!parser || parser.engine !== resolve(sessionId)?.engine || parser.snapshot().identity !== identity) return false
-      parser.closeTurn('hook')
-      waitOver(sessionId)
-      afterStop?.(resolve(sessionId)!)
-      return true
-    },
+    closeTurn: (sessionId, identity) => closeTurn(sessionId, identity),
     latestPromptAt: (sessionId) => turns.get(sessionId)?.promptAt,
     drain,
     noteEngineStopped: (sessionId) => mirror.noteEngineStopped(sessionId),
@@ -340,10 +342,11 @@ export function createTurnHooks({
         // Codex's Interrupt (R3): Codex waits for it before it writes turn_aborted, so the open turn ends here, before
         // the route answers, as aborted, the way Claude Code's interrupt line ends one: no drain, no wait, no key. The
         // parser, closed, ends nothing at that turn_aborted. One run before the latest prompt hook, or before the open
-        // turn opened, is about an earlier turn (kit/stopHook.ts).
+        // turn opened, is about an earlier turn (kit/stopHook.ts). It names the turn it closed by its opening, so a
+        // later reading of the transcript ends that turn and no later one.
         const open = hookTurns.turnState(sessionId)
         if (current() && open?.turnOpen && !(firedAt !== undefined && Math.max(turn.promptAt ?? 0, open.openedAt ?? 0) > firedAt)
-          && hookTurns.closeTurn(sessionId, open.identity)) emit(sessionId, [abortedEnd()])
+          && closeTurn(sessionId, open.identity, open.openedAt)) emit(sessionId, [abortedEnd()])
         return
       }
       // That is all a Codex Stop says: Codex runs it before it writes the turn's end, which goes on as it is read.
