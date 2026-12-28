@@ -222,15 +222,19 @@ commit, differing in one Info.plist key, `FLTEnableImpeller` — which renderer 
 The old `desktop-macos*` keys stay frozen at the bridge release, 1.4.77 ("Tim: the bridge release"); the history below
 names those keys as they were before Tim.
 
-CI calls `scripts/build-macos-variants.py <version> --metadata-prefix <run-prefix>`.
-It compiles one universal app, copies it into separate directories, pins and verifies each
+CI calls `scripts/build-macos-variants.py <version>` in three jobs, each on its own runner with only what it needs:
+`build-macos` (`--only build`) compiles one universal app and signs nothing, `sign-macos` (`--only sign`) signs,
+notarizes and packages it, `upload-macos` (`--only upload`) uploads the packages. Without `--only` it does all three,
+as the internal build does.
+It compiles one universal app, copies it into separate directories, pins, signs and verifies each
 renderer, then packages and notarizes both variants in parallel, and uploads them only once both have
-packaged (`upload-desktop.sh --no-upload`, then `--upload-packaged`): a packaging failure uploads nothing, so
-its rerun starts clean (#5382; 1.4.73's Apple Silicon dmg failed after the Intel zip was up). Version/build-number,
+packaged (`upload-desktop.sh --no-upload`, then `--upload-packaged`): a packaging failure uploads no
+macOS file (#5382; 1.4.73's Apple Silicon dmg failed after the Intel zip was up). Version/build-number,
 arm64/x86_64 slices, signatures and hardened runtime are checked before publication. Each variant
 still receives both app and DMG notarization, with the stapled app inside the DMG. Separate scratch
 manifests are combined only after all macOS, Linux and Windows builds succeed, followed by verification of
-all nine public downloads. `macos-build-timings` records the bounded build and per-variant phases.
+all nine public downloads. `macos-build-timings` and
+`macos-sign-timings` record the bounded build and per-variant phases.
 App copies and DMG staging use independent APFS clones when available. The temporary
 notarization ZIP uses faster compression; the downloadable ZIP retains normal compression
 and is rebuilt from the stapled app while DMG notarization runs. Compression failures stop
@@ -288,7 +292,7 @@ does not apply here. **Re-check on every Flutter bump**: the engine reads `FLTEn
 ## Publishing by hand
 
 `scripts/publish-macos-variant.sh` (one macOS build per run) is the macOS publishing step. It builds and pins the
-renderer, then hands the bundle to `scripts/upload-desktop.sh --no-build`, which does everything after the build
+renderer, signs it, then hands the bundle to `scripts/upload-desktop.sh --no-build`, which does everything after that
 exactly as it always has. CI runs it with the version taken from the tag, and it is also reachable directly when CI
 cannot be:
 
@@ -297,7 +301,7 @@ make upload-desktop VERSION=1.3.0                          # both macOS builds, 
 make upload-desktop VERSION=1.3.0 ARGS="--no-notarize"     # the same, Developer ID signed only
 bash scripts/publish-macos-variant.sh intel 1.3.0          # one macOS build
 bash scripts/publish-macos-variant.sh apple-silicon 1.3.0
-bash scripts/publish-macos-variant.sh intel 1.3.0 --build-only   # build + pin the renderer, publish nothing
+bash scripts/publish-macos-variant.sh intel 1.3.0 --build-only   # build, pin the renderer and sign, publish nothing
 ```
 
 **Linux has no by-hand path.** Its AppImages are signed with Harness Device's Tauri key, a repository secret only
@@ -321,12 +325,12 @@ For one macOS build, `publish-macos-variant.sh`:
 1. Takes the build (`intel` / `apple-silicon`) and the version it was given (CI passes the tag's
    `X.Y.Z`).
 2. Runs `flutter build macos --release --build-name=<version> --build-number=<n>` — the version is
-   stamped into the bundle's `Info.plist` at build time, not read from any file.
-3. Pins the renderer. **Intel:** writes `FLTEnableImpeller = false`, reads it back, and re-signs the
-   outer bundle — the edit broke Xcode's seal — keeping the identity, hardened runtime and entitlements
-   Xcode signed it with, and failing if the entitlements come out different. **Apple Silicon:** writes
+   stamped into the bundle's `Info.plist` at build time, not read from any file. Xcode signs nothing.
+3. Pins the renderer. **Intel:** writes `FLTEnableImpeller = false` and reads it back. **Apple Silicon:** writes
    nothing, and fails if the key is there, so an opt-out committed to `macos/Runner/Info.plist` cannot
-   quietly put it on Skia. Both then verify the signature and the hardened runtime.
+   quietly put it on Skia. Then signs the frameworks, and the app that seals them with the hardened runtime,
+   `Release.entitlements` and the designated requirement every release has had (another one, and macOS asks for each
+   permission again after an update). It fails if any of these came out different.
 4. Hands the bundle to `upload-desktop.sh --no-build` with that build's keys and file names (`OTA_KEY`,
    `DMG_KEY`, `GCS_PATH`, `DMG_GCS_PATH` — set per build, so two runs cannot write each other's), which:
 5. Asserts the built bundle's `CFBundleShortVersionString` really carries that version before
@@ -346,21 +350,19 @@ For one macOS build, `publish-macos-variant.sh`:
    overwritten.
 10. Download-merge-reuploads `metadata.json` in a single write, touching only that build's two keys.
 
-A failed build stops the release; nothing is uploaded and no version is consumed.
+A failed build publishes nothing.
 
-**Rerunning a failed release** (`gh run rerun --failed`) is safe: the Linux and Windows uploads and a
-candidate's promotion find their own files already there with the same bytes and skip them (their builds
-are not rerun: a build that failed uploaded nothing). A macOS
-rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
-Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
-matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
-overwritten, and the release goes out as the next version. A rerun mends neither a missing sum nor
-one that differs: that release goes out as the next version too.
+**A failed release goes out as the next version.** Its run ends with `cleanup`, which takes every platform's part away,
+and a rerun (`gh run rerun --failed`) does not run the platforms that had passed again: `publish` misses their parts and
+stops. A rerun mends a release only if no platform had passed, or if only `github-release` failed: by then the version is
+live. It never overwrites a file: an upload
+skips the same bytes, and other bytes at the same path stop it. A macOS build or signature made again has other bytes
+(1.4.73's Intel zip: two attempts, two sha-256s).
 
 **Each job that signs or publishes takes only the files the job before it recorded.** Every build gives its files'
-sha256 as job outputs. `sign-linux` and `sign-windows` compare them before they sign, and give those of the files they
-hand on; `upload-linux` and, while Windows signing is on, `upload-windows` compare those before they upload. `publish`
-compares the files all six parts name with what `build-macos`, `sign-linux`, `sign-windows` (`build-windows` while
+sha256 as job outputs. `sign-macos`, `sign-linux` and `sign-windows` compare them before they sign, and give those of the
+files they hand on; `upload-macos`, `upload-linux` and, while Windows signing is on, `upload-windows` compare those
+before they upload. `publish` compares the files all six parts name with what `sign-macos`, `sign-linux`, `sign-windows` (`build-windows` while
 Windows signing is off) and `windows-installer` (a kept `Tim-install.exe`) recorded, before it writes the manifest;
 `candidate` does the same before its receipt. A reused candidate has no build in the run: `preflight` hands on the sums
 its receipt names.
@@ -452,6 +454,8 @@ What that takes, end to end:
   the machine's **login** keychain — not the System keychain, which prompts for an admin password
   on every `codesign` invocation and breaks a non-interactive build. `security find-identity -v -p
   codesigning` should list it with no password needed to check.
+- **`scripts/publish-macos-variant.sh`** signs every release ("Publishing by hand", step 3), with a secure timestamp on
+  each signature. Xcode signs only a release build made without it:
 - **`macos/Runner.xcodeproj`**'s Runner target Release config carries `CODE_SIGN_STYLE = Manual`,
   `CODE_SIGN_IDENTITY = "Developer ID Application"`, `DEVELOPMENT_TEAM = 54DJVWMJCC`,
   `ENABLE_HARDENED_RUNTIME = YES`, and `OTHER_CODE_SIGN_FLAGS = "--timestamp"` — notarization hard-
@@ -562,8 +566,8 @@ page, and in its summary — named `Tim-macos[-arm64]-<next version>-<commit>.dm
 - **It never updates itself.** `DESKTOP_UPDATE_METADATA_URL` points at a manifest nothing writes,
   so a tester stays on the build they were asked to test rather than being moved onto the next
   public release. The next internal build is installed by its own link.
-- **Same code path as a release, flags aside.** `publish-macos-variant.sh --build-only` builds and
-  pins the renderer (its `--dart-define=` arguments go to `flutter build` and nowhere else), then
+- **Same code path as a release, flags aside.** `publish-macos-variant.sh --build-only` builds,
+  pins the renderer and signs (its `--dart-define=` arguments go to `flutter build` and nowhere else), then
   `upload-desktop.sh --no-build` packages, notarizes and uploads, moved onto the internal prefix by
   its existing env overrides (`GCS_PATH`, `DMG_GCS_PATH`, `METADATA_PATH`). Its signing steps are the
   release's own `.github/actions/macos-signing`, so an internal build also proves those before a
