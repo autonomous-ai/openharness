@@ -23,6 +23,9 @@ enum AttachedState {
 
   /// Drawn as one in the message it goes with: kept is to the person as there is, as it goes in again at Send.
   bool get whole => this == there || this == kept;
+
+  /// The person may take it off the box: one that failed, or one kept, which is in no prompt.
+  bool get crossed => failed || this == kept;
 }
 
 /// One picture or file in an agent's message box.
@@ -136,10 +139,7 @@ class BoxAttachments {
   /// Takes one that failed, or one [kept], off the box, which is all it does: one nobody can say of may be in the agent's
   /// prompt still, and a Send that waits goes on, as it waits for another.
   void remove(BoxAttachment item) {
-    if (!item._state.failed && item._state != AttachedState.kept ||
-        !_items.remove(item)) {
-      return;
-    }
+    if (!item._state.crossed || !_items.remove(item)) return;
     if (item._state == AttachedState.unknown) _takenOff = item;
     _changed();
   }

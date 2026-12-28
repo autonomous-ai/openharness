@@ -121,7 +121,7 @@ class _ChatAttachedState extends State<ChatAttached> {
         (one.key.currentContext!.findRenderObject()! as RenderBox)
             .localToGlobal(Offset.zero)
             .dx,
-        one.state.failed,
+        one.state.crossed,
       ),
   };
 
@@ -292,7 +292,7 @@ class _ChatAttachedState extends State<ChatAttached> {
             Padding(
               padding: EdgeInsets.only(
                 top: _corner,
-                right: state.failed || again
+                right: state.crossed || again
                     ? minTouchTarget - _corner
                     : AppSpace.s,
               ),
@@ -300,7 +300,7 @@ class _ChatAttachedState extends State<ChatAttached> {
                   ? _picture(context, item, state)
                   : _file(item, state),
             ),
-            if (state.failed || state == AttachedState.kept)
+            if (state.crossed)
               Positioned(top: 0, right: 0, child: _cross(item)),
           ],
         ),
