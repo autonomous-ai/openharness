@@ -15,3 +15,20 @@ it('rejects unknown commands before reading credentials', async () => {
   await expect(privacyCommand('force')).rejects.toThrow('Usage:')
   expect(deps.controlPlaneAuth).not.toHaveBeenCalled()
 })
+it('says while sharing is on that the counts are kept with the account, and nothing of it when off', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  const printed = async (action: string, enabled: boolean, json = false) => {
+    log.mockClear()
+    deps.requestJson.mockResolvedValue({ enabled, revision: 1 })
+    await privacyCommand(action, json)
+    return log.mock.calls.map(([line]) => line).join('\n')
+  }
+  const on = 'Share product usage data: on (all computers on this account).\n'
+    + 'Usage counts are kept with your account for 10 weeks. A few people at Autonomous can read them, and each reading is logged.'
+  const off = 'Share product usage data: off (all computers on this account).'
+  expect(await printed('status', true)).toBe(on)
+  expect(await printed('on', true)).toBe(on)
+  expect(await printed('status', false)).toBe(off)
+  expect(await printed('off', false)).toBe(off)
+  expect(await printed('status', true, true)).toBe('{"enabled":true,"revision":1}')
+})

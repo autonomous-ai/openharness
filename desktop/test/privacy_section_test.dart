@@ -1,8 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/settings/sections/privacy_section.dart';
+
+const _switchLine =
+    'Help improve Harness by sharing usage counts, kept with your account. '
+    'A few people at Autonomous can read them. '
+    'Your prompts, code, files and conversations are never included.';
+
+const _dailyCounts =
+    '• Daily counts, by account. For each computer that has had a dial: its system and Harness version; '
+    'the dial’s model and firmware; how often you spoke, answered, tapped and pressed each button; '
+    'how many agents and which apps; how long your voice messages were, as short, middle or long; '
+    'and how many turns your agents took, as a range. '
+    'Kept 10 weeks; the first and last day of each dial, 13 months after its last. '
+    'A few people at Autonomous can read them, and each reading is logged. '
+    'Deleted when you turn sharing off.';
 
 void main() {
   Future<void> show(
@@ -37,7 +52,7 @@ void main() {
     expect(find.text('How did your latest task go?'), findsNothing);
     expect(find.text('Rate task outcome'), findsNothing);
     // A row like Experimental's others: its one line of what it does, without the page's rating and receipts.
-    expect(find.textContaining('Help improve'), findsOneWidget);
+    expect(find.text(_switchLine), findsOneWidget);
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(find.byType(Switch), findsNothing);
@@ -93,10 +108,23 @@ void main() {
         findsWidgets,
       );
       expect(find.textContaining('sign-up day'), findsOneWidget);
+      expect(find.text(_switchLine), findsOneWidget);
+      expect(find.textContaining(_dailyCounts), findsOneWidget);
       expect(
-        find.textContaining('New reports create no per-person history'),
-        findsNothing,
+        find.textContaining(
+          'Reports keep a history for one person only in those 10-day records '
+          'and in the daily counts by account.',
+        ),
+        findsOneWidget,
       );
+      expect(find.textContaining('no per-person history'), findsNothing);
+      expect(
+        find.textContaining('expire 4 to 5 days after the report day'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('36 days'), findsNothing);
+      // A deletion at Autonomous does not reach Harness today, so nothing here may promise it.
+      expect(find.textContaining('account is deleted'), findsNothing);
       expect(
         find.textContaining('are not stored with the combined totals'),
         findsOneWidget,
@@ -185,4 +213,30 @@ void main() {
       findsOneWidget,
     );
   });
+
+  // The smallest window, and the browser's phone-wide one.
+  for (final (size, scale) in [
+    (const Size(880, 560), 1.0),
+    (const Size(320, 640), 2.0),
+  ]) {
+    testWidgets(
+      'the switch’s line fits ${size.width.round()} wide at ${scale}x text',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await show(
+          tester,
+          ({bool? enabled}) async => {'enabled': true, 'revision': 0},
+        );
+        final line = tester.renderObject<RenderParagraph>(
+          find.text(_switchLine),
+        );
+        expect(line.didExceedMaxLines, isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

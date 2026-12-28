@@ -1,6 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/privacy_page.dart';
+
+const _switchLine =
+    'Help improve Harness by sharing usage counts, kept with your account. '
+    'A few people at Autonomous can read them. '
+    'Your prompts, code, files and conversations are never included.';
+
+const _dailyCounts =
+    'Daily counts, by account\nFor each computer that has had a dial: its system and Harness version; '
+    'the dial’s model and firmware; how often you spoke, answered, tapped and pressed each button; '
+    'how many agents and which apps; how long your voice messages were, as short, middle or long; '
+    'and how many turns your agents took, as a range. '
+    'Kept 10 weeks; the first and last day of each dial, 13 months after its last. '
+    'A few people at Autonomous can read them, and each reading is logged. '
+    'Deleted when you turn sharing off.';
 
 void main() {
   testWidgets('the phone can turn off sharing for the whole account', (
@@ -19,6 +34,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text(_switchLine), findsOneWidget);
     expect(find.text('How did your latest task go?'), findsOneWidget);
     await tester.tap(find.text('Useful'));
     await tester.pumpAndSettle();
@@ -44,10 +60,22 @@ void main() {
       findsWidgets,
     );
     expect(find.textContaining('sign-up day'), findsOneWidget);
+    expect(find.text(_dailyCounts), findsOneWidget);
+    // The record under a coded ID goes on beside the daily counts, told apart by its own label.
     expect(
-      find.textContaining('New reports create no per-person history'),
-      findsNothing,
+      find.text(
+        '10-day records\nUse a coded ID instead of your account and are deleted when you turn sharing off.',
+      ),
+      findsOneWidget,
     );
+    expect(find.textContaining('no per-person history'), findsNothing);
+    expect(
+      find.textContaining('expire 4 to 5 days after the report day'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('36 days'), findsNothing);
+    // A deletion at Autonomous does not reach Harness today, so nothing here may promise it.
+    expect(find.textContaining('account is deleted'), findsNothing);
     expect(
       find.textContaining('are not stored with the combined totals'),
       findsOneWidget,
@@ -108,4 +136,30 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'the switch’s line and the shared fields fit a small phone at large text',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PrivacyPage(
+            request: ({bool? enabled}) async => {'enabled': true},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final line = tester.renderObject<RenderParagraph>(find.text(_switchLine));
+      expect(line.didExceedMaxLines, isFalse);
+      await tester.ensureVisible(find.text('See what’s shared'));
+      await tester.tap(find.text('See what’s shared'));
+      await tester.pumpAndSettle();
+      expect(find.text(_dailyCounts), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

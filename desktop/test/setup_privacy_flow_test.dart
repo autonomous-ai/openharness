@@ -23,6 +23,11 @@ import 'support/experimental_settings.dart';
 import 'support/memory_key_value_store.dart';
 import 'support/real_fonts.dart';
 
+const _switchLine =
+    'Help improve Harness by sharing usage counts, kept with your account. '
+    'A few people at Autonomous can read them. '
+    'Your prompts, code, files and conversations are never included.';
+
 class _FailingWriteStore extends MemoryKeyValueStore {
   bool fail = true;
   @override
@@ -192,6 +197,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SettingsScreen), findsOneWidget);
         expect(find.text('Share product usage data'), findsOneWidget);
+        expect(find.text(_switchLine), findsOneWidget);
         expect(find.text('Privacy'), findsNothing);
         expect(find.text('See what’s shared'), findsNothing);
         expect(find.text('Rate task outcome'), findsNothing);
@@ -279,6 +285,7 @@ void main() {
       expect(find.text('See what’s shared'), findsNothing);
       expect(find.text('Rate task outcome'), findsNothing);
       expect(find.text('How did your latest task go?'), findsNothing);
+      expect(find.text(_switchLine), findsOneWidget);
       expect(tester.widget<Switch>(toggle).value, isTrue);
       await captureWindow(tester, capture, 'experimental-signed-in-on');
       await tester.tap(toggle);
