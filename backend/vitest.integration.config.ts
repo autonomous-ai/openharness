@@ -23,6 +23,7 @@ export default defineConfig({ test: {
     'integration/readyWhileBusy.test.ts',
     'integration/stampsLeaveRoom.test.ts',
     'integration/lastSeenOnce.test.ts',
+    'integration/lateSaves.test.ts',
     'integration/hungConnections.test.ts',
     'integration/slowMembers.test.ts',
   ],
