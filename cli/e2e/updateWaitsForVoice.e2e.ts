@@ -8,12 +8,12 @@
  * and the words come from a fake backend, so nothing here reaches beyond the machine.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import { LocalClient, type Frame } from './harness/client.js'
+import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
@@ -26,6 +26,8 @@ const ME: FakeMachine = { machineId: 'd6'.repeat(16), computerId: 'e2e-update-vo
 const WORDS = 'quokka marmalade zeppelin'
 /** One tenth of a second at 16 kHz, loud enough for the voice gate. */
 const FRAME = Buffer.alloc(3_200, 7)
+/** Before the new release is offered. */
+const FIRST_FRAMES = 10
 /** The rest of the message, spoken after the new release is offered: several of the updater's checks, one a second. */
 const REST_FRAMES = 80
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
@@ -122,16 +124,16 @@ describe('an update found while a person speaks to a dial', () => {
     const created = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
     const agentId = created.agent.id as string
-    await until('the agent to bind', async () => {
+    const sessionId = await until('the agent to bind', async () => {
       const { agents } = await client.request<{ agents: Row[] }>('agents_list', { includeStopped: true }, 30_000)
-      return agents.some((one) => one.id === agentId && one.sessionId && one.status === 'active') || null
+      return (agents.find((one) => one.id === agentId && one.status === 'active')?.sessionId as string | undefined) ?? null
     }, 60_000, 500)
     const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a')
     await dial.next((m) => m.t === 'agent' && m.id === agentId, 60_000, 'the agent on the dial')
 
     // The person starts to speak, and the release appears in the middle.
     dial.send({ t: 'voice.begin', agentId, uploadId: 'spoken', sr: 16_000, lang: 'en' })
-    for (let i = 0; i < 10; i++) { dial.audio(FRAME); await sleep(100) }
+    for (let i = 0; i < FIRST_FRAMES; i++) { dial.audio(FRAME); await sleep(100) }
     offered = NEXT
     await until('the updater to find the release', () => d.log().includes(`newer build available: ${FIRST} → ${NEXT}`) || null, 60_000, 50)
     const pid = (await status())?.pid
@@ -139,14 +141,21 @@ describe('an update found while a person speaks to a dial', () => {
     expect(d.log(), 'the update went in while the person spoke').not.toContain(`staged ${NEXT}`)
     expect(await status()).toMatchObject({ version: FIRST, pid })
 
-    // They stop: the words reach the agent, whole.
-    const turned = client.next((frame: Frame) => frame.type === 'turn_ended' && frame.agentId === agentId, 60_000, 'the spoken turn')
+    // They stop: every sample is transcribed, and the words reach the agent, once. Read from its own transcript: the
+    // update may come before its turn ends, and the turn goes on through it.
+    client.close()
     dial.send({ t: 'voice.end', uploadId: 'spoken' })
     expect(await dial.next((m) => String(m.t).startsWith('voice.') && m.uploadId === 'spoken', 60_000, 'the dial\'s answer'))
       .toMatchObject({ t: 'voice.transcript', text: WORDS, agentId })
-    await turned
-    const heard = /cable: voice turn .* sr=16000 .*/.exec(d.log())?.[0]
-    expect(heard, 'the turn\'s line').toBeDefined()
+    const spoken = (FIRST_FRAMES + REST_FRAMES) * FRAME.length
+    expect(backend.spokenBytes).toHaveLength(1)
+    // One upload of it all: the rest is the WAV header and the form around it, less than one frame.
+    expect(backend.spokenBytes[0]).toBeGreaterThanOrEqual(spoken)
+    expect(backend.spokenBytes[0]).toBeLessThan(spoken + FRAME.length)
+    const prompts = (): number => readdirSync(d.root, { recursive: true, encoding: 'utf8' }).filter((name) => name.endsWith(`${sessionId}.jsonl`))
+      .flatMap((name) => readFileSync(join(d.root, name), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Row))
+      .filter((row) => row.type === 'user' && JSON.stringify(row.message ?? '').includes(WORDS)).length
+    await until('the words in the agent\'s transcript', () => prompts() || null, 30_000, 100)
 
     // Then the update, by itself.
     await until('the machine to run the new release', async () => (await status())?.version === NEXT || null, 120_000, 250)
@@ -156,8 +165,8 @@ describe('an update found while a person speaks to a dial', () => {
     expect(at('cable: voice turn ')).toBeLessThan(at('[update] the voice message ended — going on'))
     expect(at('[update] the voice message ended — going on')).toBeLessThan(at(`[update] staged ${NEXT}`))
     expect(log.split('waiting for a voice message to end')).toHaveLength(2)
+    expect(prompts()).toBe(1)
     expect(log).not.toContain(WORDS)
     expect(existsSync(join(d.dataDir, 'voice-open.json'))).toBe(false)
-    client.close()
   }, 400_000)
 })
