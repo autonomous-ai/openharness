@@ -523,9 +523,15 @@ describe.skipIf(!resolveBinaryOnPath('tmux'))('a pane is reached only on its own
     it('is the screen as drawn', async () => {
       const row = await agent(), other = await agent()
       const server = paneServers.of(row.agentId, row.runtimes[0]!)!
-      for (const line of ['123:456', server, 'another tmux server']) await tmux.run('send-keys', '-t', row.tmuxPane, line, 'Enter')
-      const screen = ['OURS', '123:456', '123:456', server, server, 'another tmux server', 'another tmux server'].join('\n')
+      // Registration can finish before the program prints. Wait for its first
+      // line and each echo from cat before the terminal echoes the next input.
+      let screen = 'OURS'
       await shown(row, screen)
+      for (const line of ['123:456', server, 'another tmux server']) {
+        await tmux.run('send-keys', '-t', row.tmuxPane, line, 'Enter')
+        screen += '\n' + line + '\n' + line
+        await shown(row, screen)
+      }
       await shown(other, 'OURS')
       expect(await screens([row])).toEqual([screen])
       expect(await screens([row, other])).toEqual([screen, 'OURS'])
