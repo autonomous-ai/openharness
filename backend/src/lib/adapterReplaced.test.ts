@@ -5,17 +5,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 // socket's code, its node role and the stamps run for real; sign-in, Redis and Prisma are faked.
 const m = vi.hoisted(() => ({
   upgrade: vi.fn(), row: {} as Record<string, unknown>, update: vi.fn(), listeners: 0, subscribeGate: null as Promise<void> | null,
-  online: vi.fn(async () => {}), clear: vi.fn(async () => {}), release: vi.fn(async () => {}), publishUp: vi.fn(async () => 1),
+  online: vi.fn(async (_id: string, _holder: string) => {}), refresh: vi.fn(async (_id: string, _holder: string) => {}), clear: vi.fn(async (_id: string, _holder: string) => true), release: vi.fn(async () => {}), publishUp: vi.fn(async () => 1),
 }))
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(),
   authenticateAccessToken: async () => ({ sub: 'owner', email: 'owner@example.com', role: 'user', autonomousEnv: 'prod' }) }))
 vi.mock('./wsServer.js', async original => ({ ...await original<typeof import('./wsServer.js')>(), createWss: () => ({ handleUpgrade: m.upgrade }) }))
 vi.mock('../services/MachineService.js', () => ({ machineService: { resolveOrCreateForComputer: async () => ({ machine: { ...m.row }, created: false }) } }))
-vi.mock('./prisma.js', () => ({ prisma: { machine: { update: m.update }, user: { findUnique: async () => ({ gridName: null }) } } }))
+vi.mock('./prisma.js', () => ({ prisma: { $runCommandRaw: m.update, user: { findUnique: async () => ({ gridName: null }) } } }))
 vi.mock('./bus.js', () => ({
   publishUp: m.publishUp, claimMachineOwner: vi.fn(async () => true), releaseMachineOwner: m.release,
   publishDeviceE2eePair: vi.fn(), publishTerminalUp: vi.fn(), subscribeTerminalDown: vi.fn(async () => () => {}),
-  setMachineAppState: vi.fn(), clearMachineAppState: vi.fn(), setAgentPresence: m.online, clearAgentPresence: m.clear,
+  setMachineAppState: vi.fn(), clearMachineAppState: vi.fn(), setAgentPresence: m.online, refreshAgentPresence: m.refresh, releaseAgentPresence: m.clear, takeWriteKey: vi.fn(async () => true), keepWriteKey: vi.fn(async () => {}),
   subscribeDown: vi.fn(async () => { await m.subscribeGate; m.listeners++; return () => { m.listeners-- } }),
 }))
 vi.mock('./adapterAccountPushes.js', () => ({ relayAccountPushes: vi.fn(async () => () => {}) }))
@@ -29,6 +29,7 @@ vi.mock('./hub.js', () => ({
 }))
 
 import { handleAdapterUpgrade } from './adapterWs.js'
+import { forgetWritesForTests } from './writeOnce.js'
 
 const COMPUTER = 'a'.repeat(32), MIN = 60_000
 const flush = async () => { for (let i = 0; i < 400; i++) await Promise.resolve() }
@@ -64,7 +65,8 @@ beforeEach(() => {
   m.listeners = 0; m.subscribeGate = null
   m.row = { machineId: 'mac-1', userId: 'owner', name: 'mac', billingStatus: 'not_required', sessionKind: 'computer', hostname: 'mac',
     clientVersion: '1.0.0', computerId: COMPUTER, lastSeenAt: new Date() }
-  m.update.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => { Object.assign(m.row, data); return {} })
+  m.update.mockImplementation(async () => { m.row.lastSeenAt = new Date(); return { ok: 1, value: { lastSeenAt: { $date: new Date().toISOString() } } } })
+  forgetWritesForTests()
 })
 afterEach(async () => { last?.gone(1000); last = undefined; await flush(); vi.useRealTimers() })
 
@@ -83,10 +85,55 @@ it('says the computer went offline once, when its last connection closes, and ma
   last!.gone(1006); await flush()
   expect(lookedAway()).toEqual(ONCE)
   expect({ timers: vi.getTimerCount(), listeners: m.listeners }).toEqual({ timers: 0, listeners: 0 })
-  m.online.mockClear(); m.update.mockClear()
+  m.refresh.mockClear(); m.update.mockClear()
   await vi.advanceTimersByTimeAsync(10 * MIN)
-  expect(m.online).not.toHaveBeenCalled()
+  expect(m.refresh).not.toHaveBeenCalled()
   expect(m.update).not.toHaveBeenCalled()
+})
+
+it('says, frees and stamps nothing when it closes while another process holds a newer connection of the computer', async () => {
+  last = await connect()
+  await vi.advanceTimersByTimeAsync(2 * MIN) // past a close's floor
+  m.clear.mockResolvedValueOnce(false)
+  last.gone(1006); await flush()
+  expect(lookedAway()).toEqual({ ...NEVER, cleared: 1 }) // it asked
+  expect(m.update).not.toHaveBeenCalled()
+  expect({ timers: vi.getTimerCount(), listeners: m.listeners }).toEqual({ timers: 0, listeners: 0 })
+})
+
+it('holds the computer under a name of its own, the same from its first mark to its close', async () => {
+  const old = await connect()
+  await vi.advanceTimersByTimeAsync(15_000)
+  last = await connect()
+  await vi.advanceTimersByTimeAsync(15_000)
+  last.gone(1006); await flush(); old.gone(1006); await flush()
+  const [first, second] = m.online.mock.calls.map(([, holder]) => holder)
+  expect(first).toMatch(/^remote:.+/)
+  expect(second).not.toBe(first)
+  expect(m.refresh.mock.calls.map(([, holder]) => holder)).toEqual([first, second])
+  expect(m.clear.mock.calls).toEqual([['mac-1', second]])
+})
+
+it('stamps the time of the close, not of the answer about who holds the computer', async () => {
+  last = await connect()
+  await vi.advanceTimersByTimeAsync(2 * MIN)
+  const closedAt = new Date().toISOString()
+  let answer!: (last: boolean) => void
+  m.clear.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+  last.gone(1006)
+  await vi.advanceTimersByTimeAsync(1_000)
+  answer(true); await flush()
+  expect(m.update.mock.calls.map(([command]) => command.update[0].$set.lastSeenAt.$cond[1].$date)).toEqual([closedAt])
+})
+
+it('frees no claim when the computer is back here before its last close has been told', async () => {
+  const old = await connect()
+  let answer!: (last: boolean) => void
+  m.clear.mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+  old.gone(1006)
+  last = await connect()
+  answer(true); await flush()
+  expect(m.release).not.toHaveBeenCalled()
 })
 
 it('writes no stamp when a replaced connection closes', async () => {
@@ -96,14 +143,28 @@ it('writes no stamp when a replaced connection closes', async () => {
   expect(m.update).not.toHaveBeenCalled()
 })
 
-it('stops a connection that was replaced while it was still being attached', async () => {
+it('stops a connection that was replaced while it was still being attached, which never marks the computer as its own', async () => {
   let open!: () => void
   m.subscribeGate = new Promise(resolve => { open = resolve })
   await connect()
+  m.subscribeGate = null
   last = await connect()
+  expect(m.online).toHaveBeenCalledTimes(1)
   open(); await flush()
+  expect(m.online).toHaveBeenCalledTimes(1)
   expect({ timers: vi.getTimerCount(), listeners: m.listeners }).toEqual({ timers: 1, listeners: 1 })
   expect(lookedAway()).toEqual(NEVER)
+})
+
+it('never marks the computer as its own when it closed while it was still being attached: it may be back on another process', async () => {
+  let open!: () => void
+  m.subscribeGate = new Promise(resolve => { open = resolve })
+  const gone = await connect()
+  gone.gone(1006)
+  m.clear.mockResolvedValueOnce(false)
+  open(); await flush()
+  expect(m.online).not.toHaveBeenCalled()
+  expect({ timers: vi.getTimerCount(), listeners: m.listeners, ...lookedAway() }).toEqual({ timers: 0, listeners: 0, ...NEVER, cleared: 1 })
 })
 
 it('keeps the computer online through a newer connection that takes long to be attached', async () => {
@@ -111,9 +172,8 @@ it('keeps the computer online through a newer connection that takes long to be a
   let open!: () => void
   m.subscribeGate = new Promise(resolve => { open = resolve })
   last = await connect()
-  m.online.mockClear()
   await vi.advanceTimersByTimeAsync(MIN)
-  expect(m.online).toHaveBeenCalledTimes(4)
+  expect(m.refresh).toHaveBeenCalledTimes(4)
   open(); await flush()
   expect({ timers: vi.getTimerCount(), listeners: m.listeners }).toEqual({ timers: 1, listeners: 1 })
 })
@@ -125,9 +185,9 @@ it('keeps the computer online while a third connection attaches and the second, 
   gate(); await connect()
   gate(); last = await connect()
   gates[0]!(); await flush()
-  m.online.mockClear()
+  m.refresh.mockClear()
   await vi.advanceTimersByTimeAsync(MIN)
-  expect({ listeners: m.listeners, onlineMarks: m.online.mock.calls.length }).toEqual({ listeners: 1, onlineMarks: 4 })
+  expect({ listeners: m.listeners, onlineMarks: m.refresh.mock.calls.length }).toEqual({ listeners: 1, onlineMarks: 4 })
   gates[1]!(); await flush()
   expect({ timers: vi.getTimerCount(), listeners: m.listeners, ...lookedAway() }).toEqual({ timers: 1, listeners: 1, ...NEVER })
 })
@@ -161,10 +221,10 @@ it('stops at once a replaced connection whose computer is gone, before its socke
   last = await connect()
   expect({ timers: vi.getTimerCount(), listeners: m.listeners }).toEqual({ timers: 1, listeners: 1 })
   last.gone(1006); await flush()
-  m.online.mockClear()
+  m.refresh.mockClear()
   old.emit('message', Buffer.from(JSON.stringify({ t: 'ping' })), false)
   await vi.advanceTimersByTimeAsync(30_000)
   old.gone(1006); await flush()
-  expect(m.online).not.toHaveBeenCalled()
+  expect(m.refresh).not.toHaveBeenCalled()
   expect(lookedAway()).toEqual(ONCE)
 })

@@ -3,23 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // How many times an adapter socket writes its machine's row (Ken's prod scan of 11-04, #2676: `Machine.update` by
 // machineId in background work was slow 53 times in 32 minutes). The socket's own code and dailyTracking run for real;
-// Prisma, Redis and sign-in are faked, and every `machine.update` is counted.
+// Prisma, Redis and sign-in are faked, and every command on the row is counted.
 const m = vi.hoisted(() => ({
   auth: vi.fn(), upgrade: vi.fn(),
   machineService: { resolveOrCreateForComputer: vi.fn() },
   machineUpdate: vi.fn(), userFindUnique: vi.fn(), nodeRole: vi.fn(), record: vi.fn(),
+  takeKey: vi.fn(), keepKey: vi.fn(), teamUpdate: vi.fn(),
 }))
 vi.mock('./ssoAuth.js', async original => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
 vi.mock('./wsServer.js', async original => ({ ...await original<typeof import('./wsServer.js')>(), createWss: () => ({ handleUpgrade: m.upgrade }) }))
 vi.mock('../services/MachineService.js', () => ({ machineService: m.machineService }))
 vi.mock('./prisma.js', () => ({
-  prisma: { machine: { update: m.machineUpdate }, user: { findUnique: m.userFindUnique } },
+  prisma: { $runCommandRaw: m.machineUpdate, machine: { update: m.teamUpdate }, user: { findUnique: m.userFindUnique } },
   machineAlive: { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] },
 }))
 vi.mock('./bus.js', () => ({
   publishUp: vi.fn(async () => {}), claimMachineOwner: vi.fn(async () => true), releaseMachineOwner: vi.fn(async () => {}),
   publishDeviceE2eePair: vi.fn(), publishTerminalUp: vi.fn(), subscribeTerminalDown: vi.fn(async () => () => {}),
-  setMachineAppState: vi.fn(), clearMachineAppState: vi.fn(),
+  setMachineAppState: vi.fn(), clearMachineAppState: vi.fn(), takeWriteKey: m.takeKey, keepWriteKey: m.keepKey,
 }))
 vi.mock('./adapterAccountPushes.js', () => ({ relayAccountPushes: vi.fn(async () => () => {}) }))
 vi.mock('./deviceKeyLog.js', () => ({ appendDeviceKey: vi.fn(), touchDeviceKey: vi.fn() }))
@@ -33,6 +34,7 @@ vi.mock('./hub.js', () => ({
 }))
 
 import { handleAdapterUpgrade } from './adapterWs.js'
+import { forgetWritesForTests } from './writeOnce.js'
 import type { AuthUser } from './ssoAuth.js'
 
 const COMPUTER = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
@@ -66,17 +68,23 @@ const heartbeatAt = async (ms: number) => {
   vi.setSystemTime(t0.getTime() + ms)
   m.nodeRole.mock.calls.at(-1)![0].onHeartbeat(); await flush()
 }
-const writes = () => m.machineUpdate.mock.calls.map(c => c[0].data as Record<string, unknown>)
+/** What each command sets: a fact, or the stamp it writes if it is due. */
+const writes = () => m.machineUpdate.mock.calls.map(([command]) => Object.fromEntries(Object.entries(command.update[0].$set as Record<string, any>)
+  .map(([field, value]) => [field, field === 'lastSeenAt' ? new Date(value.$cond[1].$date) : (value.$cond?.[1] ?? value).$literal])))
+/** The database's answer to a command: the row's stamp, by default the one the command asked for. */
+const answer = (command: any, lastSeenAt = command.update[0].$set.lastSeenAt?.$cond[1].$date) => ({ ok: 1, value: lastSeenAt ? { lastSeenAt: { $date: lastSeenAt } } : {} })
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(t0)
   m.auth.mockResolvedValue(owner)
-  m.machineUpdate.mockResolvedValue({})
+  m.machineUpdate.mockImplementation(async command => answer(command))
+  m.takeKey.mockResolvedValue(true)
+  forgetWritesForTests()
   m.record.mockResolvedValue(undefined)
   m.userFindUnique.mockResolvedValue({ gridName: null })
-  m.nodeRole.mockResolvedValue({ touch: vi.fn(), release: vi.fn(), detach: vi.fn(async () => {}) })
+  m.nodeRole.mockResolvedValue({ touch: vi.fn(), release: vi.fn(), detach: vi.fn(async () => true) })
   m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: row, created: false })
 })
 afterEach(() => { ws?.close(); vi.useRealTimers() })
@@ -151,22 +159,84 @@ describe('an adapter socket\'s writes to its machine row', () => {
   it('flips a former team row before it attaches, and does not write that again on connect', async () => {
     m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, sessionKind: 'team' }, created: false })
     await connect()
-    expect(writes()).toEqual([{ sessionKind: 'computer' }])
+    expect(m.teamUpdate.mock.calls).toEqual([[{ where: { machineId: 'mac-1' }, data: { sessionKind: 'computer' } }]])
+    expect(writes()).toEqual([])
   })
 
-  it('retries a changed fact whose connect write failed on the next heartbeat, then stops', async () => {
+  it('keeps a changed fact whose connect write failed, and tries it again after five to six minutes, not at each heartbeat', async () => {
     m.machineUpdate.mockRejectedValueOnce(new Error('mongo slow'))
     await connect('0.5.14')
     await heartbeatAt(15_000)
-    await heartbeatAt(30_000)
+    await heartbeatAt(4 * MIN - 1_000)
+    expect(writes()).toEqual([{ clientVersion: '0.5.14' }])
+    m.takeKey.mockResolvedValue(false) // another connection stamps: the fact is this one's to write all the same
+    await heartbeatAt(6 * MIN)
+    await heartbeatAt(6 * MIN + 15_000)
     expect(writes()).toEqual([{ clientVersion: '0.5.14' }, { clientVersion: '0.5.14' }])
   })
 
-  it('retries a failed stamp on the next heartbeat', async () => {
+  it('writes a changed fact whatever the row says at the connect, and on a second try only where nobody has written it since', async () => {
+    m.machineUpdate.mockRejectedValueOnce(new Error('mongo slow'))
+    await connect('0.5.14')
+    await heartbeatAt(3 * MIN)
+    await heartbeatAt(6 * MIN)
+    const facts = m.machineUpdate.mock.calls.map(([command]) => command.update[0].$set.clientVersion).filter(Boolean)
+    expect(facts).toEqual([{ $literal: '0.5.14' },
+      { $cond: [{ $eq: [{ $ifNull: ['$clientVersion', null] }, { $literal: '0.5.13' }] }, { $literal: '0.5.14' }, '$clientVersion'] }])
+  })
+
+  it('stamps five minutes after the row\'s own stamp when that is younger than this connection knew', async () => {
+    m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: t0 }, created: false })
+    await connect()
+    // Another connection, on the other process, closed at 70 s and stamped the row.
+    m.machineUpdate.mockImplementationOnce(async command => answer(command, new Date(t0.getTime() + 70_000).toISOString()))
+    await heartbeatAt(5 * MIN)
+    expect(m.keepKey.mock.calls).toEqual([['machine-seen:mac-1', 70]])
+    await heartbeatAt(6 * MIN)
+    expect(writes()).toHaveLength(1)
+    await heartbeatAt(6 * MIN + 15_000)
+    expect(writes()[1]).toEqual({ lastSeenAt: new Date(t0.getTime() + 6 * MIN + 15_000) })
+    expect(m.keepKey).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows for clocks half a minute apart: another connection\'s stamp a little under five minutes old is due', async () => {
+    m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: new Date(t0.getTime() - 10 * MIN) }, created: false })
+    await connect()
+    vi.setSystemTime(t0.getTime() + 2 * MIN)
+    ws.close(); await flush()
+    expect(m.machineUpdate.mock.calls.map(([command]) => command.update[0].$set.lastSeenAt.$cond[0].$lte[1].$date))
+      .toEqual([new Date(t0.getTime() - 270_000).toISOString(), new Date(t0.getTime() + 70_000).toISOString()])
+  })
+
+  it.each([[0, 300], [0.999, 360]])('tries a failed stamp again only with the next key, after a wait drawn at random (%s: %s s)', async (drawn, wait) => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(drawn)
     m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: null }, created: false })
     m.machineUpdate.mockRejectedValueOnce(new Error('mongo slow'))
     await connect()
     await heartbeatAt(15_000)
-    expect(writes()).toEqual([{ lastSeenAt: t0 }, { lastSeenAt: new Date(t0.getTime() + 15_000) }])
+    await heartbeatAt(wait * 1000 - 1_000)
+    expect(writes()).toEqual([{ lastSeenAt: t0 }])
+    expect(m.keepKey.mock.calls).toEqual([['machine-seen:mac-1', wait]])
+    await heartbeatAt(wait * 1000)
+    expect(writes()).toEqual([{ lastSeenAt: t0 }, { lastSeenAt: new Date(t0.getTime() + wait * 1000) }])
+    random.mockRestore()
+  })
+
+  it('leaves the key of another connection as it is when only this one\'s changed fact fails', async () => {
+    m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: null }, created: false })
+    m.takeKey.mockResolvedValue(false)
+    m.machineUpdate.mockRejectedValueOnce(new Error('mongo slow'))
+    await connect('0.5.14')
+    expect(writes()).toEqual([{ clientVersion: '0.5.14' }])
+    expect(m.keepKey).not.toHaveBeenCalled()
+  })
+
+  it('writes no stamp while another connection of the computer holds its key, and a changed fact all the same', async () => {
+    m.machineService.resolveOrCreateForComputer.mockResolvedValue({ machine: { ...row, lastSeenAt: null }, created: false })
+    m.takeKey.mockResolvedValue(false)
+    await connect('0.5.14')
+    await heartbeatAt(15_000)
+    expect(writes()).toEqual([{ clientVersion: '0.5.14' }])
+    expect(m.takeKey.mock.calls[0]).toEqual(['machine-seen:mac-1', 300])
   })
 })

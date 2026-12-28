@@ -15,9 +15,11 @@
  *
  * Extracted from `adapterWs.ts` so `providerLink` does not become a second copy of it.
  */
+import { randomUUID } from 'node:crypto'
 import {
-  clearAgentPresence,
   publishUp,
+  refreshAgentPresence,
+  releaseAgentPresence,
   setAgentPresence,
   subscribeDown,
 } from './bus.js'
@@ -29,7 +31,7 @@ import type { DownBusMsg } from './tunnel.js'
 export const PRESENCE_TTL_SEC = 30
 export const PRESENCE_REFRESH_MS = 15_000
 
-/** Written into `agent:{machineId}:mgr`; tells reads which kind of backer is holding the machine. */
+/** Written into `machine:{machineId}:mgr`, before the connection's own id: which kind of backer holds the machine. */
 export type NodeRoleOwner = 'remote' | 'provider'
 
 export interface NodeRoleOptions {
@@ -47,6 +49,9 @@ export interface NodeRoleOptions {
   onBillingSuspended: () => void
   /** Extra work on each presence refresh — the adapter renews its one-machine claim here. */
   onHeartbeat?: () => void
+  /** Whether this backer is still the machine's newest here. One that was replaced, or closed, while it was being
+   *  attached must not take the presence entry from a newer one. */
+  isCurrent: () => boolean
   /** Reason attached to the offline `node_status` when the role detaches. */
   offlineReason: string
 }
@@ -56,8 +61,9 @@ export interface NodeRoleHandle {
   touch: () => void
   /** Stop this role's own timer and subscription, and say nothing: a newer connection holds the machine. */
   release: () => void
-  /** Release the down subscription, stop the timer, and mark the machine offline. */
-  detach: () => Promise<void>
+  /** Release the down subscription, stop the timer, and mark the machine offline, unless a newer connection holds it on
+   *  another process: false then, and nothing was said. */
+  detach: () => Promise<boolean>
 }
 
 /**
@@ -68,6 +74,7 @@ export interface NodeRoleHandle {
  */
 export async function attachNodeRole(opts: NodeRoleOptions): Promise<NodeRoleHandle> {
   const { machineId, owner } = opts
+  const holder = `${owner}:${randomUUID()}` // which connection holds the machine: read as "somebody does" everywhere else
 
   const unsub = await subscribeDown(machineId, (msg: DownBusMsg) => {
     const type = (msg.frame as { type?: string })?.type
@@ -86,18 +93,20 @@ export async function attachNodeRole(opts: NodeRoleOptions): Promise<NodeRoleHan
     opts.deliver(msg)
   })
 
-  await setAgentPresence(machineId, owner, PRESENCE_TTL_SEC)
-  void publishUp(machineId, {
-    webEligible: true,
-    commanderEligible: true,
-    frame: { type: 'node_status', payload: { online: true } },
-  })
+  if (opts.isCurrent()) {
+    await setAgentPresence(machineId, holder, PRESENCE_TTL_SEC)
+    void publishUp(machineId, {
+      webEligible: true,
+      commanderEligible: true,
+      frame: { type: 'node_status', payload: { online: true } },
+    })
+  }
   // Learn the current client counts on attach — a device may already be waiting, and the backer
   // needs them to replay live state to it.
   void recomputeAndSendClients(machineId)
 
   const timer = setInterval(() => {
-    void setAgentPresence(machineId, owner, PRESENCE_TTL_SEC)
+    void refreshAgentPresence(machineId, holder, PRESENCE_TTL_SEC)
     opts.onHeartbeat?.()
     // Periodic B_m resync: re-emit the summed `__clients` so a client-instance crash (its fields
     // expire with no attach/detach poke) or a lost frame converges, instead of leaving the backer on
@@ -115,19 +124,20 @@ export async function attachNodeRole(opts: NodeRoleOptions): Promise<NodeRoleHan
   return {
     touch: () => {
       if (released) return
-      void setAgentPresence(machineId, owner, PRESENCE_TTL_SEC)
+      void refreshAgentPresence(machineId, holder, PRESENCE_TTL_SEC)
       opts.onHeartbeat?.()
     },
     release,
     detach: async () => {
-      if (released) return
+      if (released) return false
       release()
-      await clearAgentPresence(machineId)
+      if (!await releaseAgentPresence(machineId, holder)) return false
       void publishUp(machineId, {
         webEligible: true,
         commanderEligible: true,
         frame: { type: 'node_status', payload: { online: false, reason: opts.offlineReason } },
       })
+      return true
     },
   }
 }

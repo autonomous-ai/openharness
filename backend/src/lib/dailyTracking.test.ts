@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 const record = vi.hoisted(() => vi.fn())
 const mark = vi.hoisted(() => vi.fn())
-const machineUpdate = vi.hoisted(() => vi.fn())
+const command = vi.hoisted(() => vi.fn())
 const warn = vi.hoisted(() => vi.fn())
 vi.mock('./productUsage.js', () => ({ recordRelayUsage: record, markActivity: mark }))
-vi.mock('./prisma.js', () => ({ prisma: { machine: { update: machineUpdate } } }))
+vi.mock('./prisma.js', () => ({ prisma: { $runCommandRaw: command } }))
 vi.mock('../utils/logger.js', () => ({ logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 import { CLIENT_SURFACES, TUI_SURFACES, machineConnectChanges, mobileOpenMetrics, presenceTracker, presenceWriteDue, recordRemoteUsage, recordTurnStarted, touchClientOnlineDay, touchDeviceOnlineDay, touchMachineOnlineDay, touchUserOnlineDay } from './dailyTracking.js'
 
 beforeEach(() => {
   record.mockReset(); record.mockResolvedValue(undefined); mark.mockReset(); mark.mockResolvedValue(undefined)
-  machineUpdate.mockReset(); machineUpdate.mockResolvedValue({})
+  command.mockReset(); command.mockResolvedValue({ ok: 1, value: { lastSeenAt: { $date: '2026-10-28T09:00:00.000Z' } } })
   warn.mockReset()
 })
 it('forwards only the choice identity and a fixed metric, never device, agent or location', async () => {
@@ -84,40 +84,45 @@ it('idle heartbeats add no relay totals but keep the person active', async () =>
 describe('a machine\'s last-seen time', () => {
   const now = new Date('2026-10-28T09:00:00Z')
 
-  it('is stamped on the machine\'s own record on a connect and on every write after it', async () => {
-    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, countryCode: 'VN' })
-    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: false })
-    expect(machineUpdate.mock.calls).toEqual([
-      [{ where: { machineId: 'machine-1' }, data: { lastSeenAt: now } }],
-      [{ where: { machineId: 'machine-1' }, data: { lastSeenAt: now } }],
-    ])
+  const STAMP = { stampAfterMs: 270_000 }
+  const stamp = { $cond: [{ $lte: [{ $ifNull: ['$lastSeenAt', { $date: '2026-10-28T08:55:30.000Z' }] }, { $date: '2026-10-28T08:55:30.000Z' }] },
+    { $date: '2026-10-28T09:00:00.000Z' }, '$lastSeenAt'] }
+  const commandOf = (set: object) => [{ findAndModify: 'machines', query: { machineId: 'machine-1' }, update: [{ $set: set }], new: true, fields: { _id: 0, lastSeenAt: 1 }, maxTimeMS: 5_000 }]
+
+  it('is stamped by one command that leaves a stamp which is not due as it is', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: false, ...STAMP })
+    expect(command.mock.calls).toEqual([commandOf({ lastSeenAt: stamp })])
   })
 
-  it('rejects when the stamp fails, so the socket\'s next heartbeat tries again', async () => {
-    machineUpdate.mockRejectedValue(new Error('mongo down'))
-    await expect(touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: false })).rejects.toThrow('mongo down')
+  it('writes the changed connection facts and the stamp in one command, a name never as an expression', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: { name: '$name' }, ...STAMP })
+    expect(command.mock.calls).toEqual([commandOf({ name: { $literal: '$name' }, lastSeenAt: stamp })])
   })
 
-  it('writes the changed connection facts and the stamp in one update', async () => {
-    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: { clientVersion: '0.5.14' } })
-    expect(machineUpdate.mock.calls).toEqual([[{ where: { machineId: 'machine-1' }, data: { clientVersion: '0.5.14', lastSeenAt: now } }]])
-  })
-
-  it('writes nothing to the machine when no fact changed and its stamp is not due, and still counts the connect', async () => {
-    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: {}, stamp: false })
-    expect(machineUpdate).not.toHaveBeenCalled()
+  it('writes nothing to the machine when no fact changed and it is not to be stamped, and still counts the connect', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: {} })
+    expect(command).not.toHaveBeenCalled()
     expect(record.mock.calls.map(c => c[2])).toEqual(['relay_machine_connections'])
   })
 
-  it('writes a changed fact without a stamp when the stamp is not due', async () => {
-    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: { hostname: 'new-host' }, stamp: false })
-    expect(machineUpdate.mock.calls).toEqual([[{ where: { machineId: 'machine-1' }, data: { hostname: 'new-host' } }]])
+  it('writes a changed fact without a stamp', async () => {
+    await touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, changes: { hostname: 'new-host' } })
+    expect(command.mock.calls).toEqual([commandOf({ hostname: { $literal: 'new-host' } })])
+  })
+
+  it.each([
+    ['the database is down', () => { throw new Error('mongo down') }, 'mongo down'],
+    ['too few members have it', () => ({ ok: 1, value: {}, writeConcernError: { code: 64 } }), 'last seen not written (64)'],
+    ['the machine was removed', () => ({ ok: 1, value: null }), 'no such row'],
+  ])('rejects when %s', async (_, answer, message) => {
+    command.mockImplementation(async () => answer())
+    await expect(touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: false, ...STAMP })).rejects.toThrow(message)
   })
 
   it('is stamped even when the connect total fails', async () => {
     record.mockRejectedValue(new Error('totals down'))
-    await expect(touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true })).rejects.toThrow('totals down')
-    expect(machineUpdate).toHaveBeenCalledWith({ where: { machineId: 'machine-1' }, data: { lastSeenAt: now } })
+    await expect(touchMachineOnlineDay('account', 'machine-1', now, { isNewConnection: true, ...STAMP })).rejects.toThrow('totals down')
+    expect(command).toHaveBeenCalledOnce()
   })
 })
 

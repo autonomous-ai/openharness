@@ -257,9 +257,9 @@ model Machine {
   // overwrite-every-connect rule as `hostname`/`clientVersion`. Null when the upgrade did not come
   // through Cloudflare (local dev) or the row predates the field.
   countryCode                     String?
-  // When this machine's daemon was last seen on /api/adapter-ws: stamped on connect, on close, and at most every
-  // MACHINE_PRESENCE_WRITE_MS while the socket stays open (adapterWs.ts), so it lags real liveness by at most
-  // that. One overwritten value, never a history. Redis `machine:{id}:mgr` is still "online right now"; this
+  // When this machine's daemon was last seen on /api/adapter-ws: stamped on connect, on close, and every five
+  // minutes while a socket stays open (STAMP in adapterWs.ts), so it lags real liveness by about that. One
+  // overwritten value, never a history. Redis `machine:{id}:mgr` is still "online right now"; this
   // answers "since when is it offline". Null on rows that have not connected since the field shipped.
   lastSeenAt                      DateTime?
   // Billing lifecycle for newly-created campaign machines. Missing on old rows means legacy-active.
@@ -791,7 +791,7 @@ model UserDailyDevicePresence {
 /// Per-day record of whether a MACHINE's `harness` daemon was connected to the adapter-ws relay
 /// (src/lib/adapterWs.ts). One row per (machine, UTC day); a connection spanning midnight produces a
 /// row for each day it touches. `lastSeenAt` is refreshed on connect, on close, and at most every
-/// MACHINE_PRESENCE_WRITE_MS while the socket is open, so it lags real liveness by ≤ that interval.
+/// five minutes while the socket is open, so it lags real liveness by ≤ that interval.
 /// Redis `machine:{id}:mgr` remains the "online right now" answer; this is the history.
 /// `turnsStarted` is the usage signal on top of liveness: every `turn_started` up-frame the daemon
 /// relays bumps it (adapterWs hub tap). A row can legitimately read `connections: 0, turnsStarted: 0`
