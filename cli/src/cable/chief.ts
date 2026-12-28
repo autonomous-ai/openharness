@@ -1,3 +1,4 @@
+import { errorKind } from '../lib/log.js'
 import type { ChiefPolicy } from './chiefPolicy.js'
 import { askCodex } from './chiefCodex.js'
 import { lookupSessions } from './chiefLookup.js'
@@ -265,8 +266,8 @@ export function configuredChief(mac: string, port: Port): Chief | undefined {
         'pro-chief-' + mac.toLowerCase().replaceAll(':', '') + '.json',
       ),
     })
-  } catch {
-    port.log('chief unavailable · check local provisioning')
+  } catch (error) {
+    port.log('chief unavailable · check local provisioning' + ' · ' + errorKind(error))
     return
   }
 }
@@ -381,7 +382,7 @@ export class Chief {
       (line) => port.log(line),
       (ids) => {
         if (this.connected && !this.locked)
-          void port.frame({ t: 'chief.keys', ids }).catch(() => port.log('chief keys unavailable'))
+          void port.frame({ t: 'chief.keys', ids }).catch((error) => port.log('chief keys unavailable' + ' · ' + errorKind(error)))
       },
     )
   }
@@ -424,8 +425,8 @@ export class Chief {
       this.flags(),
     )
     const today = this.desk.frame(force, !!this.handoff)
-    if (today) void this.port.frame(today).catch(() => this.port.log('chief today unavailable'))
-    if (frame) void this.port.frame(frame).catch(() => this.port.log('chief focus unavailable'))
+    if (today) void this.port.frame(today).catch((error) => this.port.log('chief today unavailable' + ' · ' + errorKind(error)))
+    if (frame) void this.port.frame(frame).catch((error) => this.port.log('chief focus unavailable' + ' · ' + errorKind(error)))
     clearTimeout(this.snooze)
     const left = Math.min(this.focus.wakeIn() ?? Infinity, this.desk.reminders.next() ?? Infinity)
     if (left !== Infinity) {
@@ -570,10 +571,10 @@ export class Chief {
       const status = (result.queued ? 'Review queued for ' : 'Review sent to ') + review.recipient.name
       this.dropReview(status, passed + status + '. I’m waiting for the result.', review.recipient)
       this.port.log('chief handoff delivered')
-    } catch {
+    } catch (error) {
       if (!this.locked && this.connected && (!this.handoff || this.handoff === next))
         this.dropReview('Review unconfirmed.', unconfirmed)
-      this.port.log('chief handoff unavailable')
+      this.port.log('chief handoff unavailable' + ' · ' + errorKind(error))
     }
   }
 
@@ -721,7 +722,7 @@ export class Chief {
   private expire?: ReturnType<typeof setTimeout>
   private changes?: ReturnType<typeof setTimeout>
   private emitReport(frame: Frame) {
-    if (!this.locked && this.connected) void this.port.frame(frame).catch(() => this.port.log('chief live unavailable'))
+    if (!this.locked && this.connected) void this.port.frame(frame).catch((error) => this.port.log('chief live unavailable' + ' · ' + errorKind(error)))
   }
   private refresh(mode: 'event' | 'manual' | 'voice' = 'event', agents?: PlayerSession[]): Promise<TeamReport | undefined> {
     const read = this.port.observe
@@ -810,7 +811,7 @@ export class Chief {
         this.focus.storage(space)
         this.sync()
       })
-      .catch(() => this.port.log('chief storage unavailable'))
+      .catch((error) => this.port.log('chief storage unavailable' + ' · ' + errorKind(error)))
   }
   // Keep ordinary finishes out of the way. A hundred simultaneous completions
   // change one counter on the glass. Decisions and watched results arrive immediately.
@@ -1051,7 +1052,7 @@ export class Chief {
       void this.port.agents().then(agents => {
         this.library(agents)
         return this.refresh('event', agents)
-      }).catch(() => this.port.log('chief wake roster unavailable'))
+      }).catch((error) => this.port.log('chief wake roster unavailable' + ' · ' + errorKind(error)))
     } else void this.refresh()
   }
   private async welcome() {
@@ -1235,8 +1236,8 @@ export class Chief {
       const chosen = now[first - 1]
       this.ranked = { revision: view.revision, key: chosen.key, batch: items.map(item => item.key) }
       this.port.log('chief ranked=' + items.length + ' ms=' + (Date.now() - at))
-    } catch {
-      if (!order.signal.aborted) this.port.log('chief ranking unavailable · local order')
+    } catch (error) {
+      if (!order.signal.aborted) this.port.log('chief ranking unavailable · local order' + ' · ' + errorKind(error))
     }
   }
   private schedule() {
@@ -1269,7 +1270,7 @@ export class Chief {
         return
       }
       if (this.returning) {
-        void this.welcome().catch(() => this.port.log('chief welcome failed'))
+        void this.welcome().catch((error) => this.port.log('chief welcome failed' + ' · ' + errorKind(error)))
         return
       }
       if (ranked && this.port.policy?.view().revision === ranked.revision) {
@@ -1286,12 +1287,12 @@ export class Chief {
         this.flags(),
       )
       this.focus.prefer()
-      if (delta) void this.port.frame(delta).catch(() => this.port.log('chief focus unavailable'))
+      if (delta) void this.port.frame(delta).catch((error) => this.port.log('chief focus unavailable' + ' · ' + errorKind(error)))
       const batch = this.pendingNotices()
       if (!batch.length) return
       const top = this.focus.current
       this.port.log('chief priority batch=' + batch.length)
-      void this.updateCue(top, batch).catch(() => this.port.log('chief cue failed'))
+      void this.updateCue(top, batch).catch((error) => this.port.log('chief cue failed' + ' · ' + errorKind(error)))
     }, delay)
     this.timer.unref?.()
   }
@@ -1638,8 +1639,8 @@ export class Chief {
           if (any) {
             try {
               answer = (await this.language.ask(JSON.stringify({ overview, user, personal: this.port.policy?.context() }), signal)).answer
-            } catch {
-              this.port.log('chief overview unavailable')
+            } catch (error) {
+              this.port.log('chief overview unavailable' + ' · ' + errorKind(error))
               if (top) answer = clean(top.name + '. ' + (top.question || top.reported || top.current), 172)
             }
           }
@@ -1674,9 +1675,9 @@ export class Chief {
               // A project briefing has no recipients. Ignore any proposed actions in the model response.
               const reply = await this.language.ask(JSON.stringify({ project: data, history, user, personal: this.port.policy?.context() }), signal, 'project')
               answer = groundRollout(reply.answer, data.manager?.reports ?? data.work.flatMap(w => w.reported))
-            } catch {
+            } catch (error) {
               if (fallback) answer = clean(data.name + '. ' + fallback, 172)
-              this.port.log('chief project summary unavailable')
+              this.port.log('chief project summary unavailable' + ' · ' + errorKind(error))
             }
           }
           if (signal.aborted) return
@@ -1998,9 +1999,9 @@ export class Chief {
         if (advise || wantDraft) this.port.policy?.proposed(selected?.line ?? user, reply.answer)
         await this.result(reply.answer, signal)
       }
-    } catch {
+    } catch (error) {
       if (!signal.aborted) {
-        this.port.log('chief answer unavailable')
+        this.port.log('chief answer unavailable' + ' · ' + errorKind(error))
         await this.result(opening && this.queue ? this.stepQueue() : 'I couldn’t get an answer just now.', signal)
       }
     }
@@ -2088,7 +2089,7 @@ export class Chief {
             ? { prompt: clean(pinned.text, 240), chosen: p.message, rejected: p.original } : undefined
           policy.record(words + ' ' + p.message, pair)
           policy.proposed(pinned?.text ?? p.people[0].name, p.message)
-        } catch { this.port.log('chief delivery history unavailable') }
+        } catch (error) { this.port.log('chief delivery history unavailable' + ' · ' + errorKind(error)) }
       }
       let response: string | WalkAnswer = words
       if (
@@ -2167,8 +2168,8 @@ export class Chief {
       }
       this.port.log('chief audio ms=' + (Date.now() - at) + ' bytes=' + pcm.length)
       return pcm.length > 0
-    } catch {
-      if (!signal.aborted) this.port.log('chief speech unavailable · text remains')
+    } catch (error) {
+      if (!signal.aborted) this.port.log('chief speech unavailable · text remains' + ' · ' + errorKind(error))
     } finally {
       if (this.pending?.id === id) this.pending = undefined
     }

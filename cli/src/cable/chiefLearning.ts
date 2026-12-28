@@ -1,3 +1,4 @@
+import { errorKind } from '../lib/log.js'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import type { Comparison } from './chiefPolicy.js'
@@ -108,7 +109,7 @@ export class ChiefLearning {
       if (!result.ok) throw Error('erase')
       this.persist?.({})
       this.state = {}
-    }).catch(() => this.log('chief model removal pending')).finally(() => { this.job = undefined })
+    }).catch((error) => this.log('chief model removal pending' + ' · ' + errorKind(error))).finally(() => { this.job = undefined })
     await this.job
   }
   async train() {
@@ -124,7 +125,7 @@ export class ChiefLearning {
       this.persist?.(next)
       this.state = next
       this.log(result.promoted ? 'chief model promoted' : 'chief model unchanged')
-    }).catch(() => this.log('chief training unavailable')).finally(() => {
+    }).catch((error) => this.log('chief training unavailable' + ' · ' + errorKind(error))).finally(() => {
       this.job = undefined
       if (this.state.erase) void this.purge()
     })
@@ -141,8 +142,8 @@ export class ChiefLearning {
         scores.length !== rows.length || scores.some(r => !Array.isArray(r) || r.length !== 2 || !r.every(Number.isFinite))) return
       const margin = scores.map(([now, wait]) => now - wait)
       return margin.indexOf(Math.max(...margin)) + 1
-    } catch {
-      this.log('chief model unavailable')
+    } catch (error) {
+      this.log('chief model unavailable' + ' · ' + errorKind(error))
     } finally {
       this.scoring = false
       if (this.state.erase) void this.purge()

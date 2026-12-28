@@ -26,7 +26,7 @@ describe('Mac display wake', () => {
     await wake()
     await wake()
     expect(run).toHaveBeenCalledOnce()
-    expect(log.mock.calls).toEqual([['cable: display wake failed']])
+    expect(log.mock.calls).toEqual([['cable: display wake failed · Error']])
   })
 
   it.each(['darwin', 'linux', 'win32'] as const)('requires the Mac console owner on %s', async platform => {

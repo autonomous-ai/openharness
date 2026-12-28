@@ -1,3 +1,4 @@
+import { errorKind } from '../lib/log.js'
 import { readPrivateStateFile, atomicWriteJsonAsync } from '../lib/secureState.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Focus } from './chiefFocus.js'
@@ -153,9 +154,9 @@ export class ChiefDesk {
     this.writing = this.writing.then(async () => {
       try {
         this.error = !(await atomicWriteJsonAsync(file, record, 'trust'))
-      } catch {
+      } catch (error) {
         this.error = true
-        this.log('chief local save failed')
+        this.log('chief local save failed' + ' · ' + errorKind(error))
       }
     })
     return this.writing

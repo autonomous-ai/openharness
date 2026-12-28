@@ -1138,7 +1138,7 @@ export class CableSession {
 
   private connectChief(mac: string, fullWalk: boolean, played: boolean) {
     let policy
-    try { policy = this.host.chiefPolicy?.() } catch { this.log('chief policy unavailable') }
+    try { policy = this.host.chiefPolicy?.() } catch (error) { this.log('chief policy unavailable' + ' · ' + errorKind(error)) }
     return configuredChief(mac, {
       policy, played,
       observe: this.host.chiefRead,
@@ -4655,7 +4655,7 @@ export class CableSession {
     const sent = await this.send({ t: 'wake' })
     this.chief?.wake()
     if (restore && sent && !this.greeting) {
-      void this.pushAgents().catch(() => this.log('chief wake refresh failed'))
+      void this.pushAgents().catch((error) => this.log('chief wake refresh failed' + ' · ' + errorKind(error)))
     }
     return sent
   }

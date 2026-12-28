@@ -1,3 +1,4 @@
+import { errorKind } from '../lib/log.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 
@@ -17,8 +18,8 @@ export function createDisplayWake(
     last = now
     try {
       await run('/usr/bin/caffeinate', ['-u', '-t', '1'], { shell: false, timeout: 2000, env: {} })
-    } catch {
-      log('cable: display wake failed')
+    } catch (error) {
+      log('cable: display wake failed' + ' · ' + errorKind(error))
     }
   }
 }
