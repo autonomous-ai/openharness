@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/widgets/account_device_detail.dart';
 import 'package:harness/shared/widgets/fingerprint_text.dart';
 import 'package:harness/state/account_devices.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/theme/app_theme.dart' show AppColors;
 
 import 'support/devices_app.dart';
@@ -198,6 +199,51 @@ void main() {
     expect(find.text(fp), findsNothing);
     expect(find.text('Remove iPad?'), findsNothing);
   });
+
+  testWidgets(
+    'a removal nobody answered is not confirmed yet, until the list settles it',
+    (tester) async {
+      app.removeError = 'UNCONFIRMED';
+      await open(
+        tester,
+        pub: 'p1',
+        device: fakeDevice('p1', kind: 'machine'),
+      );
+      await tester.tap(find.byKey(const Key('device-detail-remove')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('account-device-confirm')));
+      await tester.pump();
+      await tester.pump();
+      final said = find.text('Asked to remove iPad. Not confirmed yet.');
+      expect(said, findsOneWidget);
+      // Whose it was, for its record in Machines.
+      expect(app.computersAsked, {'abcdef0123456789': 'p1'});
+      // Not a failure: amber.
+      expect(tester.widget<Text>(said).style?.color, grid.AppPalette.warn);
+      expect(find.textContaining('Try again'), findsNothing);
+      final again = tester.widget<FilledButton>(
+        find.byKey(const Key('device-detail-remove')),
+      );
+      expect(again.onPressed, isNotNull);
+      // Off a list that is no proof: still not told as gone.
+      final listed = app.devices;
+      app.devices = const AccountDevices(devices: [], frozenReason: 'fork');
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pump();
+      await tester.pump();
+      expect(said, findsOneWidget);
+      expect(tester.widget<Text>(said).style?.color, grid.AppPalette.warn);
+      expect(find.textContaining('no longer on your account'), findsNothing);
+      app.devices = listed;
+      app.removalsAsked.clear();
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pump();
+      await tester.pump();
+      expect(said, findsNothing);
+    },
+  );
 
   testWidgets('a removal that fails says why and stays open to try again', (
     tester,

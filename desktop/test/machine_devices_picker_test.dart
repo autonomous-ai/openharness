@@ -389,6 +389,72 @@ void main() {
     expect(find.textContaining('Couldn’t sign Build box out'), findsOneWidget);
   });
 
+  testWidgets(
+    'a computer’s removal not confirmed yet: said on the page and its row, its record kept',
+    (tester) async {
+      app.removeError = 'UNCONFIRMED';
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+      await tester.tap(pill('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('machine-form:Remove')));
+      await tester.pumpAndSettle();
+      expect(app.removed, ['remote']);
+      expect(app.deletes, isEmpty);
+      expect(
+        find.text('Asked to remove Build box. Not confirmed yet.'),
+        findsWidgets,
+      );
+      expect(
+        resourceSearch(tester).rows
+            .firstWhere((row) => row.id == 'machine:$_remoteId')
+            .detail,
+        endsWith('Removal not confirmed yet'),
+      );
+      expect(pill('Remove'), findsOneWidget);
+
+      // Off a list that is no proof: a second Remove still leaves its record.
+      app.devices = AccountDevices(
+        devices: [
+          for (final d in app.devices!.devices)
+            if (d.pub != 'remote') d,
+        ],
+        frozenReason: 'fork',
+      );
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(
+        resourceSearch(tester).rows
+            .firstWhere((row) => row.id == 'machine:$_remoteId')
+            .detail,
+        endsWith('Removal not confirmed yet'),
+      );
+      await tester.tap(pill('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('machine-form:Remove')));
+      await tester.pumpAndSettle();
+      expect(app.deletes, isEmpty);
+      expect(
+        find.text('Asked to remove Build box. Not confirmed yet.'),
+        findsWidgets,
+      );
+
+      // Proved: the next one deletes it.
+      app.removalsAsked.clear();
+      app.devicesRevision++;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.tap(pill('Remove'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('machine-form:Delete')));
+      await tester.pumpAndSettle();
+      expect(app.deletes, [_remoteId]);
+    },
+  );
+
   testWidgets('History… opens the account’s device history', (tester) async {
     app.history = const DeviceLogHistory(rows: [], complete: true);
     await mount(tester);

@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/update_harness.dart';
 
 import 'support/test_home.dart';
+import 'support/windows_test_stack.dart'
+    if (dart.library.js_interop) 'support/windows_test_stack_web.dart';
 
 /// Runs before every test file under `test/`.
 ///
@@ -23,6 +25,7 @@ import 'support/test_home.dart';
 /// Never the person's home either (#5923): [useTestHome] gives each test file a home of its own and
 /// fails a test that reaches the real one.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
+  takeWholeStack();
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (binding is AutomatedTestWidgetsFlutterBinding) {
     binding.defaultTestTimeout = const Timeout(Duration(minutes: 2));

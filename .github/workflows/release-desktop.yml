@@ -535,7 +535,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Install minisign
         run: bash device-app/scripts/release-setup.sh minisign
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-linux-*
           path: linux-release
@@ -589,7 +589,7 @@ jobs:
             /device-app/src-tauri/tauri.conf.json
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-linux-*
           path: linux-release
@@ -746,7 +746,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/windows-signing/
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-windows-*
           path: windows-release
@@ -893,12 +893,12 @@ jobs:
             /desktop/scripts/upload-desktop-windows.sh
             /scripts/gcs_put_once.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: desktop-windows-*
           path: windows-release
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: needs.windows-installer.outputs.keep == 'true'
         with:
           name: kept-windows-installer
