@@ -138,6 +138,16 @@ it.each([['voice_lang_en', 'voice_lang_fr', 'voice_lang_vi'], ['voice_failed_no_
   expect(line(counts, less)).toEqual({ name: less, accounts: { day: 10, d7: 10, d28: 10 }, total: { day: 20, d7: 'hidden', d28: 'hidden' } })
 })
 
+// A length is counted for each message sent, so the three add up to delivered, queued and no_turn.
+it.each(['voice_queued', 'voice_failed_no_turn'])('lets nobody take the delivered from the voice lengths to get at %s', async few => {
+  const people = await many(10)
+  for (const who of people) { await dial(who, 9, 1); await row(who, 1, { voice_delivered: 11, voice_short: 6, voice_middle: 3, voice_long: 2 }) }
+  await row(people[0]!, 2, { [few]: 12, voice_short: 12 })
+  const { counts } = (await section()).outsideTeam
+  expect(['voice_delivered', 'voice_short', 'voice_middle', 'voice_long', few].map(name => line(counts, name))).toMatchObject([
+    { total: { d7: 110 } }, { total: { d7: 72 } }, { total: { d7: 30 } }, { total: { day: 20, d7: 'hidden' } }, { total: { d7: '<5' } }])
+})
+
 it('writes nothing, and reads the days by their index alone', async () => {
   const ids = await many(400)
   await prisma.accountUsageDial.createMany({ data: ids.map(userId => ({ userId, dial: '0'.repeat(16), board: 'pro', firstDay: date(60), lastDay: date(1), earlier: false, expiresAt: LATER })) })
@@ -158,10 +168,10 @@ it('prints the rest of the daily report when this section can\'t be read, and sa
   const whole = await report()
   expect([whole.status, whole.stderr]).toEqual([0, ''])
   expect(JSON.parse(whole.stdout).accounts).toMatchObject({ outsideTeam: { counts: [] } })
-  // Without the index its reads name, the database refuses them.
+  // Without the index its reads name, the database refuses them. It stays away: this test is the file's last.
   await prisma.$runCommandRaw({ dropIndexes: 'account_usage_days', index: { dayUtc: 1, userId: 1, computer: 1 } })
   const part = await report()
   expect(part.status).toBe(1)
   expect(JSON.parse(part.stdout)).toMatchObject({ dial: {}, accounts: null })
-  expect(part.stderr.trim()).toBe('Could not read the accounts section: a read was refused or did not end in 15 s. The rest is whole.')
+  expect(part.stderr.trim()).toBe('The accounts section could not be read. The rest is whole.')
 }, 60_000)
