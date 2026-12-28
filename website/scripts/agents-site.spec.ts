@@ -51,6 +51,15 @@ describe("the pages and skill agents read", () => {
     for (const verb of verbs) expect(cliVerbs.has(verb), `harness ${verb}`).toBe(true);
   });
 
+  // The app a person opens is Tim, on a computer or a phone; the website shows shared harnesses only.
+  it.each([
+    ["/agents", page],
+    ["/llms.txt", llms],
+  ] as const)("%s names the app Tim and offers no web app", (_, text) => {
+    expect(text).toContain("Tim");
+    expect(text).not.toMatch(/Harness app\b|web app|on the web|desktop, web/i);
+  });
+
   // The agent commands each page must teach, and where each command's usage (its options) is written.
   const AGENT_VERBS = ["whoami", "ps", "new", "wait", "show", "send", "close", "accounts", "switch"];
   const usageSources: Record<string, [string, string]> = {

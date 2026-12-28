@@ -497,8 +497,8 @@ describe('community navigation', () => {
   });
   it('sends a reader who wants the desktop app to the download page', () => {
     render(<><ExploreIntro /><HubFooter /></>);
-    expect(screen.getByRole('link', { name: 'Get the Harness desktop app' })).toHaveAttribute('href', '/download');
-    expect(screen.getByRole('link', { name: 'Harness desktop app' })).toHaveAttribute('href', '/download');
+    expect(screen.getByRole('link', { name: 'Get Tim, the desktop app' })).toHaveAttribute('href', '/download');
+    expect(screen.getByRole('link', { name: 'Tim desktop app' })).toHaveAttribute('href', '/download');
   });
   it('offers the device’s own share sheet in the menu where there is one, and closes on a click outside', async () => {
     request.mockResolvedValue({ harness: null, social: emptySocial });
