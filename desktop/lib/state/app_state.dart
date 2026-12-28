@@ -2934,6 +2934,17 @@ class AppNotifier extends ChangeNotifier {
   final deviceHosts = DeviceHosts();
   final _deviceReads = <String, Future<void>>{};
 
+  // Reuse the runner's single lock listener. A lock invalidates a private
+  // read even if the person has already unlocked when it finishes.
+  final _sessionLocked = ValueNotifier(false);
+  ValueListenable<bool> get sessionLocked => _sessionLocked;
+  int _lockRevision = 0;
+
+  void sessionLockChanged(bool locked) {
+    if (locked) _lockRevision++;
+    _sessionLocked.value = locked;
+  }
+
   void _syncDeviceHosts() {
     deviceHosts.reconcile([
       for (final machine in machineStates.values)
@@ -3088,12 +3099,58 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// Chief lives on the paired computer. Its address is independent of the
-  /// cable's USB id and must never fall back to a local dial.
   Future<ChiefSettings> chiefRequest(
     String machineId,
     Map<String, Object> operation,
   ) async {
+    final watch = Stopwatch()..start();
+    final settings = ChiefSettings.fromReply(
+      await _chiefRpc(machineId, operation),
+    );
+    appLog.debug(
+      'chief',
+      'received ${settings.preferences.length} preferences, '
+          '${settings.history.length} decisions in ${watch.elapsedMilliseconds} ms',
+    );
+    return settings;
+  }
+
+  Future<String> askChief(String machineId, String text) async {
+    if (text.length > chiefQuestionLimit || text.trim().isEmpty) {
+      throw ChiefFailure.invalid;
+    }
+    if (sessionLocked.value) throw ChiefFailure.unavailable;
+    final lock = _lockRevision;
+    // The coordinator has 10.5 s. Bound the view in wall time too, since
+    // the socket's deadline counts only the time this computer is awake.
+    const timeout = Duration(seconds: 12);
+    final watch = Stopwatch()..start();
+    try {
+      final reply = await _chiefRpc(
+        machineId,
+        {'op': 'ask', 'text': text.trim()},
+        timeout: timeout,
+      ).timeout(timeout, onTimeout: () => throw ChiefFailure.failed);
+      if (lock != _lockRevision) throw ChiefFailure.unavailable;
+      final answer = chiefAnswerFromReply(reply);
+      appLog.debug('chief', 'ask succeeded in ${watch.elapsedMilliseconds} ms');
+      return answer;
+    } on ChiefFailure catch (error) {
+      appLog.debug(
+        'chief',
+        'ask ${error.name} in ${watch.elapsedMilliseconds} ms',
+      );
+      rethrow;
+    }
+  }
+
+  /// Chief lives on the paired computer. Its address is independent of the
+  /// cable's USB id and must never fall back to a local dial.
+  Future<Map<String, dynamic>> _chiefRpc(
+    String machineId,
+    Map<String, Object> operation, {
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
     final machine = machineStates[machineId];
     final account = currentUser?.id;
     final generation = _authRevision;
@@ -3111,7 +3168,6 @@ class AppNotifier extends ChangeNotifier {
     if (!current()) throw ChiefFailure.offline;
     final connection = _connectionOf(machineId);
     if (connection == null || !connection.isReady) throw ChiefFailure.offline;
-    final watch = Stopwatch()..start();
     try {
       final reply = await connection.request(
         'harness_device_settings',
@@ -3119,20 +3175,14 @@ class AppNotifier extends ChangeNotifier {
           'id': 'chief',
           'patch': {'chief': operation},
         },
-        timeout: const Duration(seconds: 6),
+        timeout: timeout,
       );
       if (!current() ||
           !identical(_connectionOf(machineId), connection) ||
           !connection.isReady) {
         throw ChiefFailure.offline;
       }
-      final settings = ChiefSettings.fromReply(reply);
-      appLog.debug(
-        'chief',
-        'received ${settings.preferences.length} preferences, '
-            '${settings.history.length} decisions in ${watch.elapsedMilliseconds} ms',
-      );
-      return settings;
+      return reply;
     } on WsRequestFailure catch (failure) {
       throw ChiefFailure.fromCode(failure.code);
     } on ChiefFailure {
@@ -24782,6 +24832,7 @@ class AppNotifier extends ChangeNotifier {
     setupDownloads.dispose();
     experimentalFeatures.dispose();
     deviceHosts.dispose();
+    _sessionLocked.dispose();
     deviceAppOffer.dispose();
     viewer?.auth.dispose();
     _deviceVisit?.dispose();

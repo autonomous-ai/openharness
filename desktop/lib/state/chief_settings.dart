@@ -4,6 +4,18 @@ enum ChiefMode { ask, recommend, act }
 
 typedef ChiefEntry = ({String id, String text});
 
+// The host measures both limits in UTF-16 code units.
+const chiefQuestionLimit = 1600;
+
+String chiefAnswerFromReply(Map<String, dynamic> reply) {
+  if (reply['error'] case final code?) throw ChiefFailure.fromCode(code);
+  if (reply case {'ok': true, 'answer': String answer}
+      when answer.length <= 210 && answer.trim().isNotEmpty) {
+    return answer.trim();
+  }
+  throw ChiefFailure.invalid;
+}
+
 enum ChiefFailure implements Exception {
   unavailable,
   offline,

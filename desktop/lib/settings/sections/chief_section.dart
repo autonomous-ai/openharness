@@ -13,6 +13,7 @@ import '../../shared/widgets/setting_row.dart';
 import '../../shared/widgets/skeleton.dart';
 import '../../state/app_state.dart';
 import '../../state/chief_settings.dart';
+import 'chief_ask.dart';
 
 /// Settings ▸ Chief. Only the paired computer has a copy of these settings.
 class ChiefSection extends StatefulWidget {
@@ -34,6 +35,7 @@ class _ChiefSectionState extends State<ChiefSection> {
   ChiefFailure? _error;
   bool _busy = false;
   int _request = 0;
+  Key _askKey = UniqueKey();
 
   bool get _current =>
       _account != null &&
@@ -51,6 +53,7 @@ class _ChiefSectionState extends State<ChiefSection> {
     super.initState();
     _app.deviceHosts.addListener(_hostsChanged);
     _app.addListener(_checkTarget);
+    _app.sessionLocked.addListener(_lockChanged);
     unawaited(_load());
   }
 
@@ -58,7 +61,14 @@ class _ChiefSectionState extends State<ChiefSection> {
   void dispose() {
     _app.removeListener(_checkTarget);
     _app.deviceHosts.removeListener(_hostsChanged);
+    _app.sessionLocked.removeListener(_lockChanged);
     super.dispose();
+  }
+
+  void _lockChanged() {
+    // A lock and unlock can both arrive before the next frame.
+    setState(() => _askKey = UniqueKey());
+    if (!_app.sessionLocked.value && _computer == null) unawaited(_load());
   }
 
   void _hostsChanged() {
@@ -98,13 +108,16 @@ class _ChiefSectionState extends State<ChiefSection> {
     Map<String, Object>? edit,
     bool changed = false,
   }) async {
-    if (_busy || !_current) return;
+    if (_busy || !_current || _app.sessionLocked.value) return;
     final request = ++_request;
     bool current() => mounted && request == _request && _current;
     setState(() {
       _error = null;
       _busy = true;
-      if (edit == null) _settings = null;
+      if (edit == null) {
+        _settings = null;
+        _askKey = UniqueKey();
+      }
     });
     ChiefFailure failure = ChiefFailure.offline;
     final candidates = host == null ? _candidates() : [host];
@@ -155,6 +168,17 @@ class _ChiefSectionState extends State<ChiefSection> {
     unawaited(_load(host: host, edit: {...change, 'revision': shown.revision}));
   }
 
+  Future<String> _ask(DeviceHost host, Key key, String question) {
+    if (!mounted ||
+        key != _askKey ||
+        !_current ||
+        _target == null ||
+        !identical(_target, _app.machineStates[host.id])) {
+      throw ChiefFailure.offline;
+    }
+    return _app.askChief(host.id, question);
+  }
+
   Widget _computerRow(List<DeviceHost> hosts, DeviceHost? host) {
     final first = host ?? hosts.firstOrNull;
     return Row(
@@ -198,6 +222,7 @@ class _ChiefSectionState extends State<ChiefSection> {
     final hosts = _hosts;
     final host = hosts.where((h) => h.id == _computer).firstOrNull;
     final data = _settings;
+    final askKey = _askKey;
     final message = switch (_error) {
       ChiefFailure.unavailable =>
         'Chief is unavailable. Check the paired computer and refresh.',
@@ -219,9 +244,18 @@ class _ChiefSectionState extends State<ChiefSection> {
           children: [
             if (!_current)
               const Text('Sign in to manage Chief.')
+            else if (_app.sessionLocked.value)
+              const Text('Unlock this computer to use Chief.')
             else ...[
               _computerRow(hosts, host),
               const SizedBox(height: 16),
+              if (data != null && host != null) ...[
+                ChiefAsk(
+                  key: askKey,
+                  onAsk: (question) => _ask(host, askKey, question),
+                ),
+                const SizedBox(height: 16),
+              ],
               if (message != null) ...[
                 Semantics(liveRegion: true, child: Text(message)),
                 const SizedBox(height: 16),
@@ -257,21 +291,35 @@ class ChiefControls extends StatelessWidget {
   final ChiefSettings settings;
   final ValueChanged<Map<String, Object>>? onChange;
 
-  static const _options = [
+  static List<SelectOption<ChiefMode>> _options(ChiefCategory category) => [
     SelectOption(
       value: ChiefMode.ask,
       label: 'Ask',
-      detail: 'Wait for your decision.',
+      detail: switch (category) {
+        ChiefCategory.alerts => 'Keep the usual local order.',
+        ChiefCategory.followups ||
+        ChiefCategory.replies => 'You choose the wording.',
+      },
     ),
     SelectOption(
       value: ChiefMode.recommend,
       label: 'Recommend',
-      detail: 'Suggest a choice and wait for you.',
+      detail: switch (category) {
+        ChiefCategory.alerts => 'Rank waiting decisions.',
+        ChiefCategory.followups => 'Draft a status check. You press Send.',
+        ChiefCategory.replies => 'Offer a draft when you open a question.',
+      },
     ),
     SelectOption(
       value: ChiefMode.act,
       label: 'Act',
-      detail: 'Act on your preferences.',
+      detail: switch (category) {
+        ChiefCategory.alerts => 'Rank decisions and quietly group routine results. Questions stay visible.',
+        ChiefCategory.followups =>
+          'Send one session a fixed status check only on your exact request.',
+        ChiefCategory.replies =>
+          'Say “Reply, …” to send your exact words to the selected question.',
+      },
     ),
   ];
 
@@ -310,7 +358,8 @@ class ChiefControls extends StatelessWidget {
       ChiefCategory.followups => 'Follow-ups',
       ChiefCategory.replies => 'Replies',
     };
-    final current = _options.firstWhere(
+    final options = _options(category);
+    final current = options.firstWhere(
       (option) => option.value == settings.modes[category],
     );
     return SettingRow(
@@ -324,7 +373,8 @@ class ChiefControls extends StatelessWidget {
                 semanticLabel: label,
                 menuWidth: 300,
                 menuAlignedToEnd: true,
-                options: _options,
+                wrapDetails: true,
+                options: options,
                 value: current.value,
                 onChanged: (mode) => onChange!({
                   'op': 'mode',

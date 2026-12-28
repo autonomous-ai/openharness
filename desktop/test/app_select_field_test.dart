@@ -584,6 +584,27 @@ void main() {
       ),
     ];
 
+    testWidgets('a long path still takes one detail line', (tester) async {
+      final path = '/orchard' * 50;
+      await tester.pumpWidget(
+        _host(
+          AppSelectField<String>(
+            value: 'project',
+            options: [
+              SelectOption(value: 'project', label: 'Project', detail: path),
+            ],
+            onChanged: (_) {},
+          ),
+          top: true,
+        ),
+      );
+      await _open(tester);
+      expect(
+        tester.getSize(find.byType(AppMenuItem)).height,
+        lessThanOrEqualTo(AppMenuRowMetrics.compact.detailExtent + 1),
+      );
+    });
+
     testWidgets('shows the sentence in the open menu, not in the field', (
       tester,
     ) async {

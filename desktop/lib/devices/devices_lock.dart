@@ -237,11 +237,13 @@ class DevicesLockReporter {
     required this._source,
     required this._poster,
     required this._dial,
+    required this._onChanged,
   });
 
   final SessionLock _source;
   final DevicesLockPoster _poster;
   final DialState _dial;
+  final void Function(bool) _onChanged;
   StreamSubscription<bool>? _changes;
 
   /// The state as last heard; null until the runner has said.
@@ -276,6 +278,7 @@ class DevicesLockReporter {
   void _changed(bool locked) {
     if (_stopped) return;
     _locked = locked;
+    _onChanged(locked);
     _post();
   }
 

@@ -43,6 +43,7 @@ import 'package:harness/settings/sections/accounts/account_row.dart'
     show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
+import 'package:harness/settings/sections/chief_ask.dart';
 import 'package:harness/settings/sections/chief_section.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
 import 'package:harness/widgets/notification_inbox.dart';
@@ -1868,8 +1869,15 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'chief',
-            'Chief modes, personal preferences and recent decisions',
+            'Ask Chief, modes, personal preferences and recent decisions',
             [
+              SizedBox(
+                width: 620,
+                child: ChiefAsk(
+                  onAsk: (_) async => 'Orchard needs a test fixture.',
+                ),
+              ),
+              const SizedBox(height: 16),
               SizedBox(
                 width: 620,
                 child: ChiefControls(

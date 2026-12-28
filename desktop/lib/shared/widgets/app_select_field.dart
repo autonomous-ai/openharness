@@ -79,6 +79,7 @@ class AppSelectField<T> extends StatefulWidget {
     this.width,
     this.menuWidth,
     this.menuAlignedToEnd = false,
+    this.wrapDetails = false,
     this.height = AppControl.height,
     this.padding = const EdgeInsets.only(left: 10, right: 8),
     this.trigger,
@@ -148,6 +149,10 @@ class AppSelectField<T> extends StatefulWidget {
   /// grows toward the start — for a field at the right of a row, whose menu
   /// would otherwise run past the dialog it sits in.
   final bool menuAlignedToEnd;
+
+  /// Keep every word of a short explanation visible before a selection.
+  final bool wrapDetails;
+
   final double height;
   final EdgeInsetsGeometry padding;
 
@@ -626,6 +631,7 @@ class _AppSelectFieldState<T> extends State<AppSelectField<T>> {
                 label: option.label,
                 note: option.note,
                 detail: option.detail,
+                wrapDetail: widget.wrapDetails,
                 leading: option.leading?.call(),
                 trailing: option.trailing?.call(),
                 onPressed: option.enabled ? () => _choose(option) : null,

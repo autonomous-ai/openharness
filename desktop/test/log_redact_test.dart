@@ -4,6 +4,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/logging/redact.dart';
 
 void main() {
+  test('Ask Chief redacts the whole question and answer before logging', () {
+    expect(
+      summariseForLog({
+        'patch': {
+          'chief': {'op': 'ask', 'text': 'What blocked Orchard?'},
+        },
+      }),
+      '{patch: {chief: <redacted>}}',
+    );
+    for (final answer in [
+      'Orchard needs a test fixture.',
+      {'id': 'private-answer'},
+    ]) {
+      expect(
+        summariseForLog({'ok': true, 'answer': answer}),
+        '{ok: true, answer: <redacted>}',
+      );
+    }
+  });
+
   test('Chief records and Forget IDs stay out of device frame logs', () {
     final line = summariseForLog({
       'id': 'chief',

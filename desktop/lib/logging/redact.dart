@@ -106,8 +106,11 @@ String _render(Object? value, {required bool holdsToken}) {
 String _entry(String key, Object? value) {
   final shown = _identifierKey.hasMatch(key) ? key : _length(key);
   if (key == 'code' && _harnessCodes.contains(value)) return '$shown: $value';
-  // A Chief Forget request carries a preference or decision id.
-  if (key == 'chief' || _secretKey.hasMatch(key) || signInKeys.contains(key)) {
+  // Chief carries questions and Forget ids in the patch, answers at the top level.
+  if (key == 'chief' ||
+      key == 'answer' ||
+      _secretKey.hasMatch(key) ||
+      signInKeys.contains(key)) {
     return '$shown: <redacted>';
   }
   final holdsToken = _tokenKeys.contains(key) || key.endsWith('Id');

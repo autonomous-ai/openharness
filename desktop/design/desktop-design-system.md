@@ -2110,8 +2110,15 @@ type and wrapping keyboard hints. It must not look like terminal output.
 ## Chief
 
 Settings ▸ Agents ▸ Chief. The computer at the top owns everything below it. Show its name alone for one
-computer or an `AppSelectField` for several, with Refresh alongside. The three `SettingRow` controls name
-the current choice and explain what it does. Each menu explains all three choices before selection.
+computer or an `AppSelectField` for several, with Refresh alongside. A single project question field
+and **Ask Chief** sit under the computer. Enter also asks. Show one plain, wrapping answer or a short
+error below the field. The field and button wait together while the computer answers.
+
+The three `SettingRow` controls explain their current choice. Each menu spells out the effect of each
+mode before selection. Use `AppSelectField.wrapDetails` here so the conditions for sending stay visible
+at large text sizes. Alerts can order decisions and group routine results quietly. Questions stay
+visible. Follow-ups can send one fixed status check on an explicit request. Replies can send only
+the person's exact “Reply, …” dictation to the selected question. Drafts always wait for Send.
 Agent permissions always stay with the person. The two lists use plain, wrapping text, newest first.
 Leave out empty groups. Each preference and decision has one Forget action with a confirmation.
 Gallery section `chief` uses invented data.
@@ -2119,6 +2126,9 @@ Gallery section `chief` uses invented data.
 ```text
 Chief
 Mac Studio v                                     Refresh
+
+[Ask about a project                        ]  Ask Chief
+Read-only. Chief won’t message agents here.
 
 Alerts                                          [Ask v]
 Follow-ups                                [Recommend v]
@@ -2133,25 +2143,36 @@ Wait for the tests before following up.            Forget
 
 ### Design
 
-1. The paired computer keeps the records. Tim holds one snapshot in the open page. A new answer replaces
-   it, including removals. Leaving, losing access or changing computers drops it. No local copy survives.
+1. The paired computer keeps the records. Tim holds one settings snapshot in the open page. A new
+   snapshot replaces it, including removals. The question and answer live only in this view. Editing
+   the question clears its answer. Locking clears both. Leaving, losing access or changing computers
+   drops the view. Nothing is restored on return.
 2. One edit at a time. The host checks the revision shown, including for Forget by ID. Ignore late answers
    from a previous account, connection or page. Never repeat a write or move it to another computer.
+   Ask has one read in flight, independent of edits. Discard late results, including across a lock
+   and unlock. An answer cannot refresh settings or change a revision.
 3. Opening looks for the paired host through the existing device connections, one read at a time, up to
    12 online computers. A manual choice or refresh reads one. A successful edit includes the new snapshot.
-   No polling or database reads in Tim.
+   Ask sends only `{chief: {op: "ask", text}}` as the patch for `id: "chief"` to the chosen online
+   computer, even with the Pro unplugged. No polling or database reads in Tim.
 4. Follow the [host's limits](../../devices/harness-pro/docs/personal-chief.md) of 32 preferences and
    20 decisions, each with up to 240 characters of text and a 36-character ID. Reject oversized replies
-   before layout, even at ten times the input. Record elapsed time, outcome and counts only.
+   before layout, even at ten times the input. Bound each question to 1,600 UTF-16 units and the
+   project answer to 210, matching the host. Record elapsed time, outcome and counts only.
 5. Only this page reads `chief` in the `harness_device_settings` reply. Old clients never ask. Ignore extra
-   fields. Unknown modes or incomplete answers leave all edits unavailable. Old hosts get an update hint.
+   fields. Unknown modes or incomplete settings leave all edits unavailable. Only Ask reads `answer`
+   on a successful reply. Old hosts get an update hint.
 6. Either side can roll back independently. No Desktop schema or migration.
 7. The devices service checks ownership. Use the existing encrypted remote route. No preference text,
-   decision or item ID goes into logs, notifications, desk sync, shares or agent sessions.
+   decision, item ID, question or answer goes into logs, notifications, desk sync, shares or agent
+   sessions. The read-only path cannot send, authorize actions or turn an answer into a command.
 8. Use only the signed-in person's linked computers. Exclude both kinds of share and team sessions.
 9. Show a skeleton while opening. Pairing, offline and timeout messages offer a fresh read.
    A conflict reloads the same computer once and says the edit failed. Only another deliberate edit can send it again.
-10. Same page on macOS, Windows and Linux. The phone, browser and viewer builds have no device settings.
+   Ask times out after 12 seconds. Keep the question available for an explicit retry and the settings
+   intact on refusal, malformed answer or timeout.
+10. Same page on macOS, Windows and Linux. Reuse the window's lock signal on macOS and Windows.
+    Linux has no session lock signal. The phone, browser and viewer builds have no device settings.
 
 ## Desk sync
 

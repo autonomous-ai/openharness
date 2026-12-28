@@ -412,10 +412,12 @@ class _RootShellState extends ConsumerState<RootShell>
         widget.devicesLock ??
         (kIsWeb || kUnderTest ? null : DevicesLockPoster.forThisComputer());
     if (poster != null) {
+      final app = ref.read(appStateProvider);
       _devicesLock = DevicesLockReporter(
         source: widget.sessionLock ?? ChannelSessionLock(),
         poster: poster,
-        dial: ref.read(appStateProvider).dial,
+        dial: app.dial,
+        onChanged: app.sessionLockChanged,
       )..start();
     }
   }
