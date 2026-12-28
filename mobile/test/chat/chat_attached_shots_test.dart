@@ -31,12 +31,18 @@ const Map<String, (TargetPlatform, Phone)> _phones = {
   ),
 };
 
-typedef _Scene = ({double scale, Future<void> Function(AttachPhone phone) act});
+/// [keyboard]: up over the scene; a Send that closes it has it down.
+typedef _Scene = ({
+  double scale,
+  bool keyboard,
+  Future<void> Function(AttachPhone phone) act,
+});
 
 _Scene _scene(
   Future<void> Function(AttachPhone phone) act, {
   double scale = 1,
-}) => (scale: scale, act: act);
+  bool keyboard = true,
+}) => (scale: scale, keyboard: keyboard, act: act);
 
 final Map<String, _Scene> _scenes = {
   'on-its-way': _scene((phone) async {
@@ -88,7 +94,7 @@ final Map<String, _Scene> _scenes = {
       since: DateTime.now(),
     );
     await phone.tapSend();
-  }),
+  }, keyboard: false),
   'words': _scene((phone) => phone.type('Make the header like this one')),
   'empty': _scene((phone) => phone.type('')),
 };
@@ -219,13 +225,13 @@ void main() {
             await scene.act(phone);
             phone.textScale = scene.scale;
             await phone.show('a');
-            raiseKeyboard(tester);
+            if (scene.keyboard) raiseKeyboard(tester);
             await frames(tester);
             await picturesLoaded(tester);
             // Send's spinner begins as a dot.
             await tester.pump(const Duration(milliseconds: 350));
             await _write(tester, '$name-${brightness.name}-$on');
-            lowerKeyboard(tester);
+            if (scene.keyboard) lowerKeyboard(tester);
             await phone.close();
           },
           skip: shots == null,

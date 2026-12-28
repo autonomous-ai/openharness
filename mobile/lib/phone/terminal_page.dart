@@ -2474,6 +2474,8 @@ class _TerminalPageState extends State<TerminalPage>
     // paste key would land in the dialog, so all of it stays in the box until the question is answered.
     if (_attachments.kept.isNotEmpty && _asked) {
       _reports()(_answerFirst);
+      // The keyboard goes, so that the question's card has its room: on the smallest phones it is a strip under it.
+      _messageBox.unfocus();
       return false;
     }
     for (final item in _attachments.kept) {
