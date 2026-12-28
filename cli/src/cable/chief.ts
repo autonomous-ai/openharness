@@ -1,7 +1,7 @@
 import { errorKind } from '../lib/log.js'
 import type { ChiefPolicy } from './chiefPolicy.js'
 import { askCodex, type ChiefCodex } from './chiefCodex.js'
-import { progressRequest } from './chiefSupervisor.js'
+import { progressRequest, chiefCard } from './chiefSupervisor.js'
 import { instructionSource, lookupSessions } from './chiefLookup.js'
 import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
@@ -242,7 +242,7 @@ export function chiefProvision(mac?: string): { key: string; training?: boolean 
   } catch { return }
 }
 
-const asksForCoverage = /^(?:chief[, ]+)?(?:how many (?:sessions|agents)(?: can you see| do you see| are you tracking| are there| do i have)?|(?:can you see|do you know about|are you tracking) all (?:of )?(?:my )?(?:sessions|agents))[.?!]*$/i
+const asksForCoverage = /^(?:chief[, ]+)?(?:how many (?:sessions|agents)(?: can you see| do you see| are you tracking| are there| do i have)?|(?:can you see|do you know about|are you tracking|are you watching) all (?:of )?(?:my )?(?:sessions|agents))[.?!]*$/i
 
 // Count what is on the roster. Reading a session and being able to deliver a
 // message to it are separate facts. Neither follows from this count.
@@ -264,6 +264,14 @@ async function rosterAnswer(agents: PlayerSession[], access: ProjectAccess) {
   const missing = [...ready.values()].filter(value => !value).length
   const total = 'I see ' + count + (count === 1 ? ' session on ' : ' sessions on ') +
     computers + (computers === 1 ? ' computer.' : ' computers.')
+  const subscriptions = access.subscriptions?.()
+  if (subscriptions && subscriptions.live + subscriptions.cards + subscriptions.unavailable) {
+    const {live, cards, unavailable} = subscriptions
+    const scope = agents.length >= 1000 ? ' First 1,000 checked.' : ''
+    const offline = missing ? ' ' + missing + ' offline.' : ''
+    return total + scope + ' Other computers have ' + live + (live === 1 ? ' live feed' : ' live feeds') +
+      ', ' + cards + ' with summaries only, ' + unavailable + ' unavailable.' + offline
+  }
   if (agents.length >= 1000) return total + ' I checked the first 1,000.'
   if (!known || visible.some(a => !ready.has(a.machineId))) return total + ' I can’t verify the rest.'
   if (missing) return total + (missing === 1 ? ' 1 computer is unreachable.' : ' ' + missing + ' computers are unreachable.')
@@ -1184,6 +1192,7 @@ export class Chief {
       this.sync()
       return
     }
+    if (item.row && chiefCard(item.row.id)) this.port.policy?.review(item.row.id)
     const draft = op === 'draft'
     if (draft && !item.draft) {
       await this.result('This one needs your decision. I can’t draft a reply for it.', this.start())
@@ -1483,8 +1492,12 @@ export class Chief {
       if (delivered) {
         this.heard(remaining)
         for (const item of remaining) this.undelivered.delete(item.key)
-        if (first && active.has(first.key)) this.port.policy?.proposed(first.name + ' · ' + first.line, 'Notify now')
-        else this.port.policy?.end()
+        const policy = this.port.policy
+        if (!first || !active.has(first.key)) policy?.end()
+        else if (first.row && chiefCard(first.row.id)) {
+          if (remaining.length === 1) policy?.review(first.row.id)
+          else policy?.end()
+        } else policy?.proposed(first.name + ' · ' + first.line, 'Notify now')
       } else if (remaining.length) {
         for (const item of remaining) this.undelivered.set(item.key, (this.undelivered.get(item.key) ?? 0) + 1)
         this.port.log('chief cue unavailable · decision still visible')

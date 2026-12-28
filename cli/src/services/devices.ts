@@ -2673,6 +2673,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         remoteStopOver(event.agentId)
       }
       cableHost.harness.noteCard(event.agentId, event.kind)
+      cableHost.chiefCard(event)
     }
     if (starts) {
       remoteTurns.add(event.agentId)
@@ -5158,6 +5159,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     })
     return answer
   }
+  const refreshForRequest = () => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_VIEW_WAIT_MS) })
+    return Promise.race([refresh(), late]).finally(() => clearTimeout(timer))
+  }
   /** An agent's notice: rung on a dial here as always, and posted to the account's dials elsewhere too; with none here,
    *  posted to those alone, and answered once one took it. With no dial anywhere, `no dial` at once.
    *
@@ -5168,12 +5174,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const noticeAsked = (ask: NoticeAsk): NoticeReply | Promise<NoticeReply> => {
     if (!deps.refresh || !ask.engine || !ask.sessionId || cable.isConnected || hosts().length === 0) return noticeNow(ask)
     if (core.agents.advertised().some((session) => session.engine === ask.engine && session.sessionId === ask.sessionId)) return noticeNow(ask)
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, NOTICE_VIEW_WAIT_MS) })
-    return Promise.race([refresh(), late]).then(() => {
-      clearTimeout(timer)
-      return noticeNow(ask)
-    })
+    return refreshForRequest().then(() => noticeNow(ask))
   }
   const noticeNow = (ask: NoticeAsk): NoticeReply | Promise<NoticeReply> => {
     let answer: NoticeReply | Promise<NoticeReply> = { result: 'no dial' }
@@ -6046,6 +6047,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const answer = (type: string) => async (payload: Record<string, unknown>, asker: Asker) => {
     if (!asker.owner) return { error: 'OWNER_REQUIRED' }
     if (payload.id === 'chief' && !asker.local) {
+      if (!self()) {
+        await refreshForRequest()
+        if (!self()) return { error:'NOT_READY' }
+      }
       const check = () => noticeSender(asker, { self: self(), linked, listed: id => machines.find(id) !== undefined })
       let sender = check()
       // A remote request can start this service before its first view of the account.

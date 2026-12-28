@@ -87,6 +87,7 @@ export async function projectEvidence(agent: Pick<PlayerSession, 'id' | 'machine
 
 export interface ProjectAccess {
   read: Read
+  subscriptions?: () => {live:number;cards:number;unavailable:number} | undefined
   delivery?: (agent: PlayerSession, signal: AbortSignal) => ReturnType<typeof import('./chiefDelivery.js').checkDelivery>
   appSession?(agent: PlayerSession): string | undefined
   machines?(): Promise<{ source: string; machines: { id: string; state: string }[] }>
@@ -225,7 +226,7 @@ export async function checkout(access: ProjectAccess, project: Project, clean: C
 }
 
 // Use explicit tabs first. A shared “Project // task” prefix needs no particular job title.
-export function groups(access: ProjectAccess, agents: PlayerSession[]) {
+export function groups(access: Pick<ProjectAccess, 'tabs'>, agents: PlayerSession[]) {
   // Activity and tab membership have only the worker ID. Never guess its machine.
   const roster = new Map<string, PlayerSession | undefined>()
   for (const agent of agents.slice(0, 1000)) {

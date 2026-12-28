@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import type { FleetEvent } from './machineFleet.js'
+import { chiefPassage } from './chiefPassage.js'
 import { chiefSignal, type ChiefSignal } from './chiefSignal.js'
 import { openProject } from './chiefThreads.js'
 
@@ -143,7 +145,17 @@ export class ChiefFeed {
   }
 }
 
+export type ProgressCard = Extract<FleetEvent, { kind: 'processing' | 'summary' | 'done' | 'error' }>
+type Summary = { agent:string; engine:string; text:string; end:boolean; at:number }
+type Cards = {
+  controller: AbortController
+  queue: Summary[]
+  seen: Map<string, Summary>
+  busy: boolean
+}
+
 type Peer = {
+  cards?: Cards
   machine: string
   watch: string
   after?: number
@@ -171,6 +183,8 @@ function inSequence({ after: next, events, gap }: z.infer<typeof page>, after: n
 }
 
 function stop(peer: Peer) {
+  peer.cards?.controller.abort()
+  peer.cards = undefined
   clearTimeout(peer.timer)
   peer.timer = undefined
   peer.client?.close()
@@ -211,6 +225,72 @@ export class ChiefPeers {
     }
   }
 
+  coverage() {
+    let live = 0, cards = 0
+    for (const peer of this.peers.values()) {
+      if (peer.cards) cards++
+      else if (peer.client && peer.after !== undefined) live++
+    }
+    return { live, cards, unavailable: this.peers.size - live - cards }
+  }
+
+  // Prior versions already send progress and summaries over their device lane.
+  // Only use those cards for an explicit version mismatch, never for an auth failure.
+  card(event: ProgressCard, engineOf: () => string | undefined) {
+    const peer = this.peers.get(event.machineId)
+    if (!peer?.cards || event.subagent || event.undelivered) return
+    const cards = peer.cards
+    const end = event.kind !== 'processing'
+    const text = chiefPassage((end ? event.recap || event.text : event.update ?? '').slice(0, 2048))
+    const agent = event.agentId
+    const before = cards.seen.get(agent)
+    if (!text || (before?.text === text && before.end === end)) return
+    const engine = engineOf()
+    if (!engine || !/^[\w.:-]{1,128}$/.test(agent)) return
+    if (cards.queue.length >= 64) { this.log('chief summary backlog full'); return }
+    if (cards.seen.size >= 256) cards.seen.delete(cards.seen.keys().next().value!)
+    const item = { agent, engine, text, end, at:Date.now() }
+    cards.seen.set(agent,item)
+    cards.queue.push(item)
+    if (!cards.busy) void this.summaries(peer, cards)
+  }
+
+  private async summaries(peer: Peer, cards: Cards) {
+    cards.busy = true
+    let connection: Peer['client']
+    try {
+      const signal = AbortSignal.any([cards.controller.signal, AbortSignal.timeout(4000)])
+      connection = await openProject(peer.machine, signal)
+      if (signal.aborted || connection.machineId !== peer.machine) return
+      while (cards.queue.length && !signal.aborted) {
+        const {agent,engine} = cards.queue[0]
+        const reply = await connection.request('sessions_list', {agentId:agent}, 1500)
+        if (signal.aborted || cards !== peer.cards) return
+        const batch = cards.queue.filter(s => s.agent === agent && s.engine === engine)
+        cards.queue = cards.queue.filter(s => s.agent !== agent || s.engine !== engine)
+        if (reply.error || !Array.isArray(reply.sessions) || reply.sessions.length !== 1) continue
+        const source = reply.sessions[0]
+        if ((source?.engine !== undefined && source.engine !== engine) ||
+            (source?.agentId !== undefined && source.agentId !== agent) || source?.active === false) continue
+        for (const {at,text,end} of batch) {
+          const row = chiefSignal.safeParse({agent,engine,session:source?.id,text,at,kind:'progress',id:randomUUID(),gap:true})
+          if (!row.success || cards !== peer.cards) continue
+          const events = [row.data]
+          if (end) events.push({...row.data,id:randomUUID(),kind:'end',text:''})
+          this.receive(peer.machine,events)
+        }
+      }
+    } catch { if (cards === peer.cards) this.log('chief summary unavailable') }
+    finally {
+      connection?.close()
+      if (cards === peer.cards && cards.queue.length) {
+        this.log('chief summaries missed=' + cards.queue.length)
+        cards.queue.length = 0
+      }
+      cards.busy = false
+    }
+  }
+
   private retry(peer: Peer, refused = false) {
     stop(peer)
     const ms = refused ? undefined : RETRIES[peer.failures++]
@@ -243,10 +323,19 @@ export class ChiefPeers {
       // A known source can stop during an update without its computer ever
       // leaving the ready list. Give that watch its normal reconnect attempts.
       if (reply.error === 'CHIEF_UNAVAILABLE') return this.retry(peer, after === undefined)
-      if (typeof reply.error === 'string') return this.retry(peer, unavailable.has(reply.error))
+      if (typeof reply.error === 'string') {
+        this.retry(peer, unavailable.has(reply.error))
+        if (reply.error === 'BAD_DEVICE_SETTINGS' || reply.error === 'UNSUPPORTED') {
+          peer.cards = {controller:new AbortController(),queue:[],seen:new Map(),busy:false}
+          this.log('chief peer summaries only')
+        }
+        return
+      }
       if (Array.isArray(reply.events) && reply.events.length > PAGE) return this.retry(peer)
       const parsed = page.safeParse(reply)
       if (!parsed.success || !inSequence(parsed.data, after, Date.now() - started)) return this.retry(peer)
+      peer.cards?.controller.abort()
+      peer.cards = undefined
       const { after: next, events, gap } = parsed.data
       if (gap) {
         peer.gap = true

@@ -610,6 +610,7 @@ export interface CableHost {
   chiefSessions?(): ReadonlyMap<string, import('./chiefKeys.js').PromptSource>
   chiefAppSession?(worker: PlayerSession): string | undefined
   chiefLibrary?(rows: PlayerSession[]): PlayerSession[]
+  chiefSubscriptions?: import('./chiefProjects.js').ProjectAccess['subscriptions']
   chiefDelivery?: import('./chiefProjects.js').ProjectAccess['delivery']
   chiefSession?(): import('./chiefCodex.js').ChiefCodex | undefined
   chiefPolicy?(): import('./chiefPolicy.js').ChiefPolicy | undefined
@@ -1147,7 +1148,7 @@ export class CableSession {
       policy, played, session: this.host.chiefSession?.(),
       observe: this.host.chiefRead,
       projects: {
-        read: projectEvidence, delivery: this.host.chiefDelivery,
+        read: projectEvidence, delivery: this.host.chiefDelivery, subscriptions: this.host.chiefSubscriptions,
         appSession: this.host.chiefAppSession,
         machines: () => this.host.listMachines(),
         tabs: () => this.host.listSwarms().swarms,

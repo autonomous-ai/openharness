@@ -35,12 +35,13 @@ import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import { askCodex, ChiefCodex } from './chiefCodex.js'
 import { checkDelivery } from './chiefDelivery.js'
-import { ChiefPeers } from './chiefFeed.js'
+import { ChiefPeers, type ProgressCard } from './chiefFeed.js'
 import type { ChiefSignal } from './chiefSignal.js'
 import { chiefCard, ChiefSupervisor } from './chiefSupervisor.js'
 import { openProject } from './chiefThreads.js'
 import { askChiefQuestion, chiefProvision } from './chief.js'
-import { projectEvidence } from './chiefProjects.js'
+import { factFields } from './chiefFacts.js'
+import { groups, projectEvidence } from './chiefProjects.js'
 import { ChiefLearning, rewardWorker } from './chiefLearning.js'
 import { ChiefPolicy, chiefFile } from './chiefPolicy.js'
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
@@ -365,6 +366,7 @@ export class DaemonCableHost implements CableHost {
     owner: string; policy: ChiefPolicy; training: boolean; thread: ChiefCodex
     supervisor: ChiefSupervisor; peers: ChiefPeers
   }
+  readonly chiefSubscriptions = () => this.personal?.peers.coverage()
   chiefSession() { return this.personal?.thread }
   closeChief() {
     this.readingChief?.abort()
@@ -384,6 +386,10 @@ export class DaemonCableHost implements CableHost {
     active.peers.sync(remote)
   }
 
+  chiefCard(event: ProgressCard) {
+    this.personal?.peers.card(event, () => this.describe(event.agentId)?.engine)
+  }
+
   chiefEvents(events: ChiefSignal[]) {
     const active = this.personal
     active?.supervisor.receive(active.owner, events)
@@ -394,6 +400,8 @@ export class DaemonCableHost implements CableHost {
     const policy = new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner))
     const log = (line: string) => this.wiring.log(line)
     const current = () => this.personal?.thread === thread && this.wiring.machineId() === owner && !!this.wiring.signedIn?.()
+    let projects: ReturnType<typeof groups> = []
+    const membership = new Map<string,string[]>()
     const supervisor = new ChiefSupervisor({
       policy, current, log,
       ask: async (system, data, signal) => {
@@ -401,7 +409,17 @@ export class DaemonCableHost implements CableHost {
         if (!provision || !current()) throw Error('Chief unavailable')
         return askCodex(provision.key, system, data, signal, undefined, thread)
       },
-      roster: () => this.playerLibrary('chief'),
+      roster: async () => {
+        const agents = await this.playerLibrary('chief')
+        projects = groups({tabs: () => this.listSwarms().swarms}, agents)
+        membership.clear()
+        for (const { key, members } of projects) for (const a of members) {
+          const keys = membership.get(a.id) ?? []
+          if (keys.length < 8) keys.push(key)
+          membership.set(a.id,keys)
+        }
+        return agents
+      },
       bound: (a, session) => a.machineId === owner
         ? this.wiring.sessions().some(s => s.active && s.agentId === a.id && s.sessionId === session && s.engine === a.engine)
         : this.machineOf(a.id) === a.machineId,
@@ -417,7 +435,14 @@ export class DaemonCableHost implements CableHost {
             (source.agentId === undefined || source.agentId === a.id) && source.active !== false
         } finally { client.close() }
       },
-      related: a => this.listSwarms().swarms.filter(tab => tab.agentIds?.includes(a.id)).map(tab => tab.id),
+      related: (agent, events) => {
+        const keys = membership.get(agent.id) ?? []
+        if (!events || projects.length < 2) return keys
+        const latest = events.findLast(e => e.kind === 'progress' || e.kind === 'request')
+        if (!latest || !/\b(?:waiting|blocked|depends?|needs?|requires?|handoff|shared)\b/i.test(latest.text)) return keys
+        const mentioned = factFields(latest.text, projects).projects
+        return [...new Set([...keys,...mentioned])].slice(0,8)
+      },
       existing: () => this.wiring.needRows?.('walk') ?? [],
       changed: () => this.wiring.chiefChanged?.(),
       send: async (a, words) => this.sendTurn(a.id, words),
@@ -477,7 +502,7 @@ export class DaemonCableHost implements CableHost {
       const agents = await Promise.race([this.playerLibrary('chief'), expired])
       if (!agents || !current()) return
       const turn = askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
-        read: projectEvidence, delivery: this.chiefDelivery, appSession: this.chiefAppSession, machines: () => this.listMachines(), selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
+        read: projectEvidence, delivery: this.chiefDelivery, subscriptions: this.chiefSubscriptions, appSession: this.chiefAppSession, machines: () => this.listMachines(), selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
         update: async id => (await this.activitySnapshot(id))?.action,
         reports: id => this.recentSummaries(id),
       }, this.needRows('walk').slice(0, 1000), signal, current, this.chiefSession())

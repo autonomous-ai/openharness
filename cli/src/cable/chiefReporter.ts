@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { tellDevices } from '../devices/listenerClient.js'
 import type { LiveEvent } from '../engines/kit/events.js'
-import { cutText, shownOneLine } from '../lib/cleanText.js'
+import { chiefPassage } from './chiefPassage.js'
 import { redactSecretsInText } from '../lib/redactSecrets.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import type { Recaps } from '../services/recaps.js'
@@ -33,22 +33,6 @@ const key = (s: string, max: number) => typeof s === 'string' && s.length <= max
 function visible(part: Record<string, unknown>, role: string) {
   return !part.hidden && !part.isMeta && part.visible !== false && (part.visibility === undefined || part.visibility === 'public')
     && (part.role === undefined || part.role === role)
-}
-
-// A forwarded instruction is not a request from the owner. Withhold the whole passage when it contains
-// a credential or command. Cutting first can leave a fragment of the very value that needs masking.
-const envelope = /\[(?:Harness\]|from |m[a-z0-9]{7} from )|<(?:hook_prompt|codex_delegation|teammate-message|task-notification|system-reminder|environment_context|thinking|reasoning|system|developer)\b/i
-const sensitive = /Lamp_|(?:^|[^a-z0-9])(?:sk-|(?:gh[opsur]|github_pat)(?:_|$)|(?:bearer|authorization|password|passphrase|credentials?|secret|token|api[ _-]?key|private key|account)\b|(?:user|login)\s*[:=])/i
-const technical = /[@\\\x60]|:\/\/|(?:^|[\s=])\/\S|(?:^|\s)(?:harness (?:send|tell|keys|new|reply|device)|curl|sudo|ssh|npm|git)\s/i
-const shell = /^\s*(?:[$%>]\s|\w+=|(?:cat|cd|echo|export|printenv|env|git|node|python3?|pytest|vitest|npm|npx|cargo|make|bash|zsh|powershell)(?:\s|$))/im
-
-function passage(raw: string) {
-  const value = shownOneLine(raw).replace(/\s+/g, ' ')
-  if (!value || envelope.test(value) || sensitive.test(value) || technical.test(value) || shell.test(raw)
-    || value === 'Your person stopped your browser.'
-    || redactSecretsInText(value) !== value || maskSecrets(value).count) return ''
-  // A slice may otherwise retain the entire source message.
-  return Buffer.from(cutText(value, 512)).toString()
 }
 
 // Classify at start, before discarding the arguments. A log reader can print a valid test summary too.
@@ -160,7 +144,7 @@ export class ChiefReporter {
       case 'user_message': {
         if (!visible(e, 'user') || !visible(e.payload, 'user')) return
         const raw = e.type === 'turn_started' ? e.payload.userMessage : e.payload.content
-        const text = passage(raw.slice(0, MAX_TEXT))
+        const text = chiefPassage(raw.slice(0, MAX_TEXT))
         if (!text) return
         const request = hash(text)
         if (w.request === request) return
@@ -225,7 +209,7 @@ export class ChiefReporter {
   private flush(w: Worker, continues = false) {
     clearTimeout(w.timer)
     w.timer = undefined
-    const text = passage(w.text)
+    const text = chiefPassage(w.text)
     // A subsequent delta may be the value after a credential label in the preceding fragment.
     w.withheld = continues && !text && !!w.text.trim()
     if (w.text.length > 512) w.gap = true

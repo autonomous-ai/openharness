@@ -33291,6 +33291,14 @@ describe('the cards between computers of one account', () => {
     return { ...started, sessions }
   }
 
+  it.each([true,false])('checks the first view of a woken Chief service before opening the watch (arrives %s)', async arrives => {
+    let id = ''
+    const core = fakeCore({dataDir,machine:{id:()=>id},account:{machines:vi.fn(async()=>listed),signedIn:()=>!!id}})
+    const {requests} = start({core,refresh:async()=>{ if(arrives) id='machine-1' },
+      peers:{ get:key=>key===B?{machineId:B,pub:'pub',label:'Studio',linkedAt:1}:null }})
+    const ask = {id:'chief',patch:{chief:{op:'observe',watch:'6b07d07b-c84e-43ff-95ac-0027f92799de'}}}
+    expect(await requests.harness_device_settings(ask,from(B),never)).toMatchObject(arrives ? {ok:true} : {error:'NOT_READY'})
+  })
   it('reads the machine list on a cold remote Chief request from a linked computer', async () => {
     const core = fakeCore({dataDir, account:{machines:vi.fn(async () => listed)}})
     const { requests } = start({core, peers:{ get:id => id === B ? {machineId:id,pub:'pub',label:'Studio',linkedAt:1} : null }})

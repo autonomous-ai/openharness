@@ -662,3 +662,49 @@ it('passes a scoped, attributed portfolio for a roadmap question before any tool
   expect(JSON.stringify(overview)).toContain('Sensor waiting.')
   host.closeChief()
 })
+
+it('reports a summary-only peer separately from a live subscription without opening the model',async()=>{
+  vi.useFakeTimers()
+  provision()
+  const {host} = setup()
+  const clients = new Map<string,ReturnType<typeof vi.fn>>()
+  vi.mocked(openProject).mockImplementation(async machine => {
+    const request = vi.fn().mockResolvedValueOnce(machine === 'a' ? {ok:true,after:0,events:[]} :
+      machine === 'b' ? {error:'BAD_DEVICE_SETTINGS'} : {error:'OWNER_REQUIRED'}).mockReturnValue(new Promise(()=>{}))
+    clients.set(machine,request)
+    return {machineId:machine,request,close:vi.fn()} as unknown as Awaited<ReturnType<typeof openProject>>
+  })
+  host.chiefMachines(['a','b','c'])
+  await vi.advanceTimersByTimeAsync(2)
+  expect(clients.get('a')).toHaveBeenCalledTimes(2)
+  expect(await host.askChief('Are you watching all my sessions?')).toContain('1 live feed, 1 with summaries only, 1 unavailable')
+  expect(askCodex).not.toHaveBeenCalled()
+  host.closeChief()
+  expect(openProject).toHaveBeenCalledTimes(3)
+  vi.mocked(openProject).mockClear()
+})
+
+it('uses shared project names, explicit cross-project handoffs and no special PM title', async () => {
+  vi.useFakeTimers()
+  provision()
+  const names = ['Lark // Calibration','Lark // Demo','Sound','Wiring','Separate']
+  const {host} = setup({sessions:()=>names.map((title,i)=>({...session('job'+i),title}))})
+  host.setSwarms({active:'a',tiles:[],swarms:[
+    {id:'a',name:'Acoustic',agentIds:['job2'],panes:1},{id:'b',name:'Circuit',agentIds:['job3'],panes:1},
+  ]})
+  host.chiefMachines([])
+  vi.mocked(askCodex).mockResolvedValue(JSON.stringify({issues:[
+    {kind:'conflict',row:1,related:2,options:['protectTest','protectDemo']},
+    {kind:'dependency',row:3,related:4,options:['owner','check']},
+  ]}))
+  host.chiefEvents([
+    'Testing the only prototype from 2 to 4 pm.','Prototype demo at 3 pm.',
+    'Waiting for Circuit to deliver the saffron adapter.','Making the saffron adapter.','Reviewing the final draft.',
+  ].map((text,i)=>({agent:'job'+i,engine:'codex',session:'session-job'+i,id:'event'+i,kind:'progress' as const,text,at:Date.now()})))
+  await vi.advanceTimersByTimeAsync(30001)
+  expect(host.needRows().map(r=>r.agentId)).toEqual(['job0','job2'])
+  const payload = vi.mocked(askCodex).mock.calls[0][2]
+  expect(payload).not.toMatch(/saffron|circuit|Lark|job[0-9]/i)
+  expect(JSON.parse(payload).rows[4].projects).toEqual([])
+  host.closeChief()
+})

@@ -2939,3 +2939,23 @@ it('compares two named projects from Talk without mixing a third project or send
   expect(send).not.toHaveBeenCalled()
   chief.close()
 })
+
+it('attributes a spoken correction to the delivered recommendation instead of learning a notification timing rule', async () => {
+  vi.useFakeTimers()
+  const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(),'chief-')),'personal.json'))
+  const {chief,set,send,reply} = harness(200,undefined,undefined,undefined,policy)
+  const id = 'c_0123456789ab'
+  const prompt = 'Two attempts failed. 3 checks are failing.'
+  const options = ['Ask the owner','Request a progress check']
+  policy.predicted(id,prompt,options,0)
+  set(agents,[{...row(id),text:'Two attempts failed. Ask the owner?'}])
+  chief.sync()
+  await vi.advanceTimersByTimeAsync(3700)
+  expect(policy.examples()).toEqual([])
+  chief.listen()
+  await chief.ask('Instead, request a progress check.')
+  expect(policy.examples()).toEqual([{prompt,chosen:options[1],rejected:options[0]}])
+  expect(send).not.toHaveBeenCalled()
+  expect(reply).not.toHaveBeenCalled()
+  chief.close()
+})
