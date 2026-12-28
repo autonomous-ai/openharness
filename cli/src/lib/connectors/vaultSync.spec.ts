@@ -363,6 +363,27 @@ describe('two computers and the backend', () => {
     })
   })
 
+  it.each([
+    ['c-a', 'c-b', 'A'], ['c-a', 'c-b', 'B'], ['c-a', undefined, 'A'], [undefined, 'c-b', 'B'],
+  ] as const)('one token with different registrations (%s, %s) is not sent again, and a renewal on %s reaches both (#6396)', async (ofA, ofB, renews) => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend), b = computer('B', backend)
+    const rounds = async (n: number) => { for (let i = 0; i < n; i++) { await a.sync.run(); await b.sync.run() } }
+    const registrations = () => [a, b].map(side => side.vault.client('https://mcp.linear.app')?.client_id)
+    a.vault.save('linear', token('t1', 100), ofA && client(ofA))
+    b.vault.save('linear', token('t1', 100), ofB && client(ofB))
+    await rounds(1)
+    const writes = backend.writes
+    await rounds(3)
+    expect(backend.writes).toBe(writes)
+    expect(registrations()).toEqual([ofA, ofB])
+    const { vault } = renews === 'A' ? a : b, own = vault.client('https://mcp.linear.app')!
+    vault.save('linear', token('t2', 200), own)
+    await rounds(2)
+    for (const side of [a, b]) expect(side.vault.token('linear')).toEqual(token('t2', 200))
+    expect(registrations()).toEqual([own.client_id, own.client_id])
+  })
+
   it('waits for a connection that is being saved, and sends it whole (#6396)', async () => {
     const backend = new FakeBackend()
     const a = computer('A', backend)
