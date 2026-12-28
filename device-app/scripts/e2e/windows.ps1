@@ -13,8 +13,9 @@
 # OUT's 0.0.2 installer over a hung 0.0.2, over a harness-device.exe held as a virus scanner holds it, and over a
 # harness-device.exe another program holds, and checks that the app removes a harness-device.exe.old as it starts.
 # -Screens saves what a person sees as PNGs in the folder, for a person to judge: the shortcuts, the tray icon on a dark
-# then a light taskbar, its menu, About, and Explorer showing the logs' zip. For the run it sets this account's taskbar
-# theme and shows the app's tray icon in the taskbar, which Clean-Up undoes.
+# then a light taskbar, its menu, About, and Explorer showing the logs' zip. It clicks Start at login off, on and off,
+# against the registry. For the run it sets this account's taskbar theme and shows the app's tray icon in the taskbar,
+# which Clean-Up undoes.
 #
 # Prints `ok: <check>` for each check, `note:` for what it saw but does not judge, and stops at the first
 # `FAILED: <check>`, exiting 1. It stops before it starts, exiting 2, when this account has a Harness Device, its data or
@@ -102,7 +103,6 @@ $CHECK = [string][char]0x2713
 # Its login item is turned off in Startup Apps.
 $MENU_REMOVED = 'menu: Harness removed | Install | Start at login | About | Quit'
 $MENU = "menu: Plug in your device | Sign in$ELLIPSIS | Start at login $CHECK | Export logs | About | Quit"
-$MENU_OFF = $MENU.Replace(" $CHECK", '')
 # install.rs WINDOWS and POWERSHELL_ARGS, byte for byte.
 $INSTALL_LINE = '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); iex "& { $(irm ''https://cdn.autonomous.ai/harness/cli/install.ps1'' -ErrorAction Stop) } -Desktop"; exit $LASTEXITCODE'
 $INSTALL_ARGS = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', $INSTALL_LINE)
@@ -2365,35 +2365,39 @@ namespace E2E {
     if (Choose $menu 'Export logs') { Export-Shot } else { Miss 'Export logs: the menu item' }
   }
 
+  # What the last menu logged says of the login item.
+  function Row-Is([string]$to) {
+    $last = @(Run-Log | Where-Object { $_ -clike 'menu:*' })[-1]
+    $last -clike "* | Start at login$(if ($to -eq 'on') { " $CHECK" }) | *"
+  }
+
   # The row, clicked: off, on again and off, each against the registry, and what the row shows when the menu opens next.
-  # $opened, never $menu, here or in a caller: names ignore case, and it would hide $MENU.
   function Login-Clicks {
     $value = Run-Value
     $shot = 7
     foreach ($to in @('off', 'on', 'off')) {
-      $opened = Open-Menu
-      if ($opened -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens for $to"; return }
+      $menu = Open-Menu
+      if ($menu -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens for $to"; return }
       $before = Times-Logged "login item: turned $to"
-      if (-not (Choose $opened 'Start at login')) { Miss 'Start at login: the menu item'; return }
+      if (-not (Choose $menu 'Start at login')) { Miss 'Start at login: the menu item'; return }
       if (-not (Wait-For { (Times-Logged "login item: turned $to") -eq $before + 1 })) { Fail "a click logs login item: turned $to" }
       $first = if ($to -eq 'off') { '3,' } else { '2,' }
+      if (-not (Wait-For { Row-Is $to })) { Fail "turned $to, the menu's row says $to" }
       if (-not "$(Startup-Switch)".StartsWith($first)) { Fail "turned $to, Startup Apps' switch starts $first not $(Startup-Switch)" }
       if ((Run-Value) -cne $value) { Fail "turned $to, the Run value is as it was: $(Run-Value)" }
-      $opened = Open-Menu
-      if ($opened -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens, $to"; return }
-      Shot "$shot-login-$to" (Union ([E2E.Screens]::Bounds($opened)) (Ui-Box $script:icon)) 8
+      $menu = Open-Menu
+      if ($menu -eq [IntPtr]::Zero) { Miss "Start at login: the menu opens, $to"; return }
+      Shot "$shot-login-$to" (Union ([E2E.Screens]::Bounds($menu)) (Ui-Box $script:icon)) 8
       [E2E.Native]::Press(0x1B)
       if (-not (Wait-For { [E2E.Screens]::Visible('#32768') -eq [IntPtr]::Zero } 10)) { Miss "Start at login: the menu closes, $to" }
       $shot++
     }
-    if (-not (Wait-For { Logged $MENU_OFF })) { Fail "with the login item off, the log has $MENU_OFF" }
     # Changed elsewhere, as Startup Apps does: the row that opens next says so.
-    $lines = Times-Logged $MENU
     Set-ItemProperty -LiteralPath $approvedKey -Name $RUN_VALUE -Value ([byte[]](2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
-    $opened = Open-Menu
-    if ($opened -eq [IntPtr]::Zero) { Miss 'Start at login: the menu opens after Startup Apps'; return }
-    if (-not (Wait-For { (Times-Logged $MENU) -eq $lines + 1 })) { Fail 'the row follows Startup Apps when the menu opens' }
-    Shot "$shot-login-elsewhere" (Union ([E2E.Screens]::Bounds($opened)) (Ui-Box $script:icon)) 8
+    $menu = Open-Menu
+    if ($menu -eq [IntPtr]::Zero) { Miss 'Start at login: the menu opens after Startup Apps'; return }
+    if (-not (Wait-For { Row-Is 'on' })) { Fail 'the row follows Startup Apps when the menu opens' }
+    Shot "$shot-login-elsewhere" (Union ([E2E.Screens]::Bounds($menu)) (Ui-Box $script:icon)) 8
     [E2E.Native]::Press(0x1B)
     Turn-Off-Startup
     Ok "Start at login, clicked: off, on and off in Startup Apps' switch, the Run value kept, and the row follows"
