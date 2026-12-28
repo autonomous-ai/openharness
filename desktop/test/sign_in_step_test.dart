@@ -293,6 +293,39 @@ void main() {
     expect(find.text('Sign in to continue.'), findsOneWidget);
   });
 
+  testWidgets('a failed sign-in\'s line is whole on the smallest window, '
+      'without scrolling', (tester) async {
+    const size = Size(880, 560);
+    final line = find.byKey(const Key('sign-in-step-error'));
+    void whole(String error) {
+      expect(find.text(error), findsOneWidget);
+      final shown = tester.getRect(line);
+      final column = tester.getRect(
+        find.ancestor(of: line, matching: find.byType(SingleChildScrollView)),
+      );
+      expect(shown.bottom, lessThanOrEqualTo(column.bottom), reason: error);
+      expect(shown.top, greaterThanOrEqualTo(column.top), reason: error);
+    }
+
+    const short = 'The sign-in page could not be reached.';
+    const long =
+        'The sign-in page could not be reached. Check this computer\'s '
+        'connection, then try again.';
+    await _mount(tester, size: size);
+    await _mount(tester, size: size, error: short);
+    await tester.pump();
+    whole(short);
+    final oneRow = tester.getSize(line).height;
+
+    // Back at the top, the next way in fails for another reason, in two rows.
+    await tester.drag(_google, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    await _mount(tester, size: size, error: long);
+    await tester.pump();
+    expect(tester.getSize(line).height, greaterThan(oneRow));
+    whole(long);
+  });
+
   testWidgets('on the app: the email button opens the browser sign-in page, '
       'and a code approved elsewhere gets as far as whose account', (
     tester,
@@ -369,6 +402,7 @@ void main() {
           textScale: scale,
           error: 'The sign-in page could not be reached.',
         );
+        await tester.pump();
         expect(tester.takeException(), isNull);
         if (scale == 1.0) {
           final title = tester.renderObject<RenderParagraph>(
