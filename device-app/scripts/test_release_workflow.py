@@ -54,9 +54,9 @@ print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + os.environ["SUM_MARK
 SHIMS = {
     "sha256sum": SHA256SUM,
     "cygpath": '#!/bin/sh\nshift\necho "$1"\n',
-    # device-manifest.py: `--out` writes the sums file; `--check` is test_device_manifest.py's to test.
+    # device-manifest.py: `--out` writes the sums file; `--check`, test_device_manifest.py's to test, refuses REFUSED.
     "python": '#!/bin/sh\nprintf %s "$SUMS" > out/sums.json\n',
-    "python3": '#!/bin/sh\nexit 0\n',
+    "python3": '#!/bin/sh\ncase "$*" in *"--part $REFUSED --check"*) exit 1 ;; esac\n',
 }
 
 
@@ -137,13 +137,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
         def check(sum, platforms="all"):
             with tempfile.TemporaryDirectory() as folder:
-                for part in ("", "-windows", "-linux-x64", "-linux-arm64"):
-                    part = Path(folder, f"parts/harness-device-1.2.3{part}")
-                    part.mkdir(parents=True)
-                    (part / "sums.json").write_text(sums)
-                    (part / f"file-of-{part.name}").write_text("")
-                return self.run_step("publish", '--part "$part" --check', folder, WINDOWS_SUMS=sum, VERSION="1.2.3",
-                                     PLATFORMS=platforms, SUM_MARK="  -")
+                self.make_parts(folder, sums)
+                return self.check_parts(folder, sum, PLATFORMS=platforms)
 
         done = check(written.removeprefix("sha256=").rstrip("\n"))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -158,6 +153,43 @@ class ReleaseWorkflowTests(unittest.TestCase):
                       "the jobs after it follow\n", done.stdout)
         # macOS alone: there is no Windows part to check.
         self.assertEqual(check("", platforms="macos").returncode, 0)
+
+    def make_parts(self, folder, sums):
+        """The folder of each part's artifact as publish downloads it: its sums and a file."""
+        parts = [Path(folder, f"parts/harness-device-1.2.3{part}") for part in ("", "-windows", "-linux-x64", "-linux-arm64")]
+        for part in parts:
+            part.mkdir(parents=True)
+            (part / "sums.json").write_text(sums)
+            (part / f"file-of-{part.name}").write_text("")
+        return parts
+
+    def check_parts(self, folder, sum, **env):
+        return self.run_step("publish", '--part "$part" --check', folder, WINDOWS_SUMS=sum, VERSION="1.2.3",
+                             SUM_MARK="  -", **{"PLATFORMS": "all", "REFUSED": "none", **env})
+
+    def test_publish_checks_every_part_before_it_moves_the_first(self):
+        sums = "the sums"
+        right = dotted(hashlib.sha256(sums.encode()).hexdigest())
+        with tempfile.TemporaryDirectory() as folder:
+            names = {f"file-of-{part.name}" for part in self.make_parts(folder, sums)}
+            done = self.check_parts(folder, right)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual({path.name for path in Path(folder, "out").iterdir()}, names)
+        for part in ("macos", "windows", "linux-x64", "linux-arm64"):
+            with self.subTest(refused=part), tempfile.TemporaryDirectory() as folder:
+                self.make_parts(folder, sums)
+                done = self.check_parts(folder, right, REFUSED=part)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertEqual(list(Path(folder).glob("out/*")), [])
+
+    def test_publish_never_moves_a_file_over_another(self):
+        sums = "the sums"
+        with tempfile.TemporaryDirectory() as folder:
+            for part in self.make_parts(folder, sums):
+                (part / "one-name").write_text(part.name)
+            done = self.check_parts(folder, dotted(hashlib.sha256(sums.encode()).hexdigest()))
+            self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(Path(folder, "out/one-name").read_text(), "harness-device-1.2.3")
 
     def test_platforms_is_macos_unless_asked(self):
         found = re.search(r"(?m)^      platforms:\n((?:        .*\n)+)", self.text)
