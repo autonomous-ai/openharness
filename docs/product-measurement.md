@@ -140,9 +140,14 @@ while an account shares product usage, Harness will keep:
 - a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
 - a record of each dial's first and last day, kept until 13 months after its last.
 
-A dial's id is made up on the computer, never its serial or MAC. A few named people can read them, and each reading
-is logged. Turning sharing off deletes both. Deleting an account at Autonomous does not reach Harness today, so the
-apps must not promise that it deletes them. "See what's shared" on the phone and the web lists what a row holds.
+A row holds the computer's system, Harness version, agents by engine and app, and turns as a range; and for each dial
+its model, firmware, whether the computer had it before the account's first day, and its day's counts: connected, used,
+disconnects, voice messages by outcome, length and language, rings and how soon they were answered, button presses, and
+taps that opened an agent or failed to. The voice language is the one set on the dial, not one heard in the words.
+
+A dial's id is made up on the computer, never its serial or MAC address. A few named people can read them, and each
+reading is logged. Turning sharing off deletes both. Deleting an account at Autonomous does not reach Harness today,
+so the apps must not promise that it deletes them. "See what's shared" on the phone and the web lists what a row holds.
 
 ## The dial's counts
 
@@ -638,7 +643,7 @@ Suggested visible release note:
 > These counts do not include your prompts, responses, code, files or project details. Turn sharing
 > off for your account in Settings → Experimental → Share product usage data, or use `harness privacy off`.
 > Existing opt-outs stay off. Optional feedback sends only the answer you choose.
-> With sharing on, Harness also keeps which days you used it and through which app, under an
+> With sharing on, Harness also keeps which days you used it and through which app, under a
 > coded ID instead of your account, for 10 days, then only as combined totals.
 
 For the release that carries the daily counts by account:
