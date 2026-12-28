@@ -341,11 +341,11 @@ unsent in the agent's input box (Enter in its pane sends it), the other as deliv
    **A restart between the paste and the Enter** (#6394). The words are in the box and no Enter follows. Whoever sent it, the
    core looks before it types a message into a box that holds words: where they are that message, to the letter and all in
    sight, and nothing went into the box since this daemon started, it presses their one Enter and types nothing. So a message
-   its sender, or its mailbox, gives again goes once. Where the box may hold it but does not show it whole (a label for a long
-   paste, a picture's mark, other blanks, a list Codex draws, a box cut off or not read, a dialog over it) nothing is typed, and
+   its sender, or its mailbox, gives again goes once. Where the box may hold it but does not show it whole (Codex's or agy's label for
+   a long paste, a picture's mark, other blanks, a list Codex draws, a box cut off or not read, a dialog over it) nothing is typed, and
    the message waits. No Enter after a key, a put or a Stop, nor into another process or conversation, nor, for an automatic
-   message, while Claude Code waits for a limit's reset. Then, and behind words that are surely others, it is as before: a
-   teammate's waits, a person's is typed after them. The row says `entered` before the key, until the box is seen empty, and no
+   message, while Claude Code waits for a limit's reset. Then, and behind words that are surely others, a part of the message
+   alone among them, or Claude Code's label, which the same paste opens, it is as before: a teammate's waits, a person's is typed after them. The row says `entered` before the key, until the box is seen empty, and no
    daemon after this one presses another. A message the hook gave the agent meanwhile is delivered and not given again: its
    words stay in the box, and the next ones wait until the person sends or clears them. A blank at a row's end, or a line break
    where the box may wrap, is on no screen, so it is not told apart; a no-break space reads as a space.

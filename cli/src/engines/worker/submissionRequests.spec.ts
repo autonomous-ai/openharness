@@ -71,7 +71,7 @@ describe('read-only engine submission workers', () => {
     expect(await requests[SUBMISSION_READ]({ version: 4, capture: exact, prompt: 'hello there', columns: null }, who))
       .toEqual({ version: 4, answer: { draft: true, composer: true, nativeDraft: 'pending', box: 'own', pictures: { marks: [], rest: '1d996e033d612d9a' }, exact: true } })
     // Why it is not sure to be the message goes with it (#6394).
-    for (const [box, prompt, unsure] of [['a [...list]', 'a [...list]', 'label'], ['\u001b[2mhello\u001b[22m', 'hello', undefined], ['\u001b[2mhello\u001b[22m\n  \u001b[2mthere\u001b[22m', 'hello there', 'hint']] as const) {
+    for (const [box, prompt, unsure] of [['a [...list]', 'a [...list]', 'label'], ['hello', 'hello there', 'draft'], ['\u001b[2mhello\u001b[22m', 'hello', undefined], ['\u001b[2mhello\u001b[22m\n  \u001b[2mthere\u001b[22m', 'hello there', 'hint']] as const) {
       const reply = await requests[SUBMISSION_READ]({ version: 4, capture: ['● Done.', '', rule, `❯ ${box}`, rule, '  ? for shortcuts'].join('\n'), prompt, columns: 80 }, who)
       expect((reply as { answer: { unsure?: string } }).answer.unsure, box).toBe(unsure)
     }

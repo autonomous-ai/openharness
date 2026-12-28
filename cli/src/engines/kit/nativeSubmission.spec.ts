@@ -112,6 +112,31 @@ it('claude: the words of its shell mode are never a prompt, and are one in its o
   expect(read('draft-shell-words-2.1.358-80x24.txt')).toMatchObject({ box: 'own', exact: true })
 })
 
+// What a message is typed behind as ever, after a restart too: letters it happens to hold, and Claude Code's label for as many
+// lines, which the same paste opens (#6394). Never where the box may hold more than it shows.
+it('a box that shows a part of the prompt alone, or Claude Code\'s label for it, is a draft; what may be the whole prompt is not said to be', () => {
+  const lines = 'Fix the login page:\nkeep the old link\nshow the error under the field\nand run the tests'
+  const label = fixture('claude', 'pasted-lines-2.1.358-80x24.txt'), short = fixture('claude', 'draft-shell-words-2.1.358-80x24.txt')
+  expect(claude.read(label, lines)).toMatchObject({ box: 'maybe', unsure: 'draft' })
+  expect(claude.read(fixture('claude', 'pasted-lines-again-2.1.358-80x24.txt'), lines)).toMatchObject({ box: 'own', exact: true })
+  expect(claude.read(label, `${lines}\nand more`)).toMatchObject({ box: 'other' })
+  expect(claude.read(short, 'run ls -la there')).toMatchObject({ box: 'maybe', unsure: 'draft' })
+  expect(claude.read(short, 'ls  -la').unsure).toBeUndefined()
+  const cut = fixture('claude', 'capped-draft-2.1.339-100x27.txt'), rows = stripVTControlCharacters(cut).split('\n'), top = rows.findIndex((row) => /↑ \d+ more/.test(row))
+  const shown = rows.slice(top + 1, rows.findIndex((row, i) => i > top && row.startsWith('───'))).map((row) => row.trim()).join(' ')
+  expect(claude.read(cut, `so ${shown}`)).toMatchObject({ box: 'maybe' })
+  expect(claude.read(cut, `so ${shown}`).unsure).toBeUndefined()
+  const box = (text: string) => `${short.slice(0, short.lastIndexOf('ls -la'))}${text}${short.slice(short.lastIndexOf('ls -la') + 'ls -la'.length)}`
+  // A label in the middle, or a mark, stands for what is not in sight.
+  expect(claude.read(box('Fix the [...Truncated text #1 +2 lines...] the tests'), lines)).toMatchObject({ box: 'maybe' })
+  expect(claude.read(box('Fix the [...Truncated text #1 +2 lines...] the tests'), lines).unsure).toBeUndefined()
+  expect(claude.read(box('[Image #1]'), '[Image #1] look').unsure).toBeUndefined()
+  // A box scrolled to its top, more of it below.
+  const again = fixture('claude', 'pasted-lines-again-2.1.358-80x24.txt').split('\n'), end = again.findLastIndex((row) => stripVTControlCharacters(row).startsWith('───'))
+  const scrolled = claude.read(again.with(end, `──── ↓ 12 more ${'─'.repeat(64)}`).join('\n'), `${lines}\nand twelve more`)
+  expect([scrolled.box, scrolled.unsure]).toEqual(['maybe', undefined])
+})
+
 // Codex 0.180 shades its box and rules it no more: a blank row of the shade stands under the words, and the pane's width says
 // where they wrap (#6394).
 describe('codex: a shaded box, to the letter', () => {
@@ -689,6 +714,8 @@ describe('Codex\'s box taller than the pane', () => {
   it('is read as before for a message without pictures', () => {
     const tall = fixture('codex', 'pictures-two-tall-0.180.0-40x24.txt')
     expect(holding(codex.read(tall, `${LONG} the last`))).toEqual({ draft: false, nativeDraft: 'unreadable', box: 'maybe' })
+    // Rows of it are out of sight, so it is not said to be a part of the prompt alone (#6394).
+    expect(codex.read(tall, `${LONG} the last`).unsure).toBeUndefined()
     expect(holding(codex.read(tall, 'another message'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
   })
 

@@ -77,6 +77,8 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
         t.at?.('pasted')
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
         options?.at?.('pasting')
+        // Claude Code opens its label at the same paste (`paste again to expand`, pasted-lines-again-2.1.358).
+        if (engine === 'claude' && t.box === `[Pasted text #1 +${text.split('\n').length - 1} lines]`) t.box = ''
         // Claude Code draws a picture's quoted path pasted alone as its next mark (#6162).
         t.box += engine === 'claude' && /^'\/.*'$/.test(text) ? `[Image #${++t.pictures}]` : text
         options?.at?.('pasted')
@@ -923,6 +925,15 @@ it('keeps the last Stop of so many agents, the ones stopped longest ago going fi
   expect([first(), again(), left.going('a1')()]).toEqual([false, false, true])
 })
 
+it('an engine whose box is not read is not looked at for the same words: they are typed (#6394)', async () => {
+  const r = agent('claude'), captures = vi.fn(async () => null)
+  Object.assign(r.t.session, { engine: 'gemini' })
+  r.deps.terminal.captureSized = captures
+  const asked = r.left.enterSame(r.t.session, 'the words', { held: async () => null, pressing: () => {}, enters: () => true })
+  expect(await asked).toBeNull()
+  expect(captures).not.toHaveBeenCalled()
+})
+
 it('keeps nothing for an engine whose box is not read', () => {
   const left = new LeftInBox({ submission: inlineSubmission, resolve: () => undefined } as never)
   left.typed({ agentId: 'a1', engine: 'gemini' } as never, 'words')
@@ -1342,10 +1353,10 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
   })
 
   // Folded to a label, or with other blanks, they may be this message: never typed behind it, nor sent for it.
+  const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1} of the long one`).join('\n')
   it('shown as a label, or with other blanks: the message waits, its sender told, and goes when the box is empty', async () => {
-    const lines = Array.from({ length: 12 }, (_, i) => `line ${i + 1} of the long one`).join('\n')
-    const label = engine === 'claude' ? '[Pasted text #1 +11 lines]' : engine === 'codex' ? `[Pasted Content ${lines.length} chars]` : '[Pasted text #1 +12 lines]'
-    for (const [box, text] of [[label, lines], ['fix the  login page', WORDS]] as const) {
+    const label = engine === 'codex' ? `[Pasted Content ${lines.length} chars]` : '[Pasted text #1 +12 lines]'
+    for (const [box, text] of [...engine === 'claude' ? [] : [[label, lines]], ['fix the  login page', WORDS]] as const) {
       const r = left(box)
       const sent = await r.ask(text, true)
       await pass(5_000)
@@ -1357,6 +1368,34 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
       expect(r.t.sent).toEqual([text])
       end(r)
     }
+  })
+
+  // The same paste opens it, so the message typed again is there once.
+  it.runIf(engine === 'claude')('shown as Claude Code\'s label: it is typed again, which opens the label, and goes once', async () => {
+    const label = '[Pasted text #1 +11 lines]', r = left(label)
+    await r.ask(lines, true)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [lines], keys: [] })
+    end(r)
+    // Told by its row that words may be there, a Stop's say, it waits as before.
+    const marked = left(label, true), told = await marked.ask(lines, true)
+    await pass(5_000)
+    expect(marked.t).toMatchObject({ box: label, sent: [], keys: [] })
+    expect(told.told()).toEqual([['waiting', wordsBehindText(engine)]])
+    end(marked)
+  })
+  // Letters that the message happens to hold are a person's draft: with nobody at the computer it waited for ever.
+  it.each(['fix', 'a', 'the login'])('a draft of "%s", a part of the message: it is typed behind it as ever, a teammate\'s waits', async (draft) => {
+    const r = left(draft)
+    await r.ask(WORDS, true)
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [`${draft}${WORDS}`], keys: [] })
+    end(r)
+    const team = left(draft)
+    send(team)
+    await pass(5_000)
+    expect(team.t).toMatchObject({ box: draft, sent: [], keys: [] })
+    end(team)
   })
 
   it.each(['process', 'conversation'] as const)('another %s in the pane by the time the key has its turn: no Enter', async (what) => {
@@ -1583,6 +1622,27 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
     await written(gone.write('a1', WORDS))
     expect(gone.t.keys).toEqual([])
     expect(gone.t.session.wordsInBox).toBeUndefined()
+  })
+  it('the same words sent once more before the box is drawn without them: typed, with no second Enter on what is still seen there', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    r.t.deaf = true
+    await written(r.write('a1', WORDS))
+    expect(r.t.keys).toEqual(['Enter'])
+    await written(r.write('a1', WORDS))
+    expect(r.t.keys).toEqual(['Enter'])
+    expect(r.t.box).toBe(WORDS + WORDS)
+  })
+  it('its words never seen to leave, the next message typed: the row says nothing of them any more', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    r.t.deaf = true
+    await written(r.write('a1', WORDS))
+    await pass(10_000)
+    expect(r.t.session.wordsInBox).toMatchObject({ entered: true })
+    await written(r.write('a1', 'another message'))
+    expect(r.t.box).toBe(`${WORDS}another message`)
+    expect(r.t.session.wordsInBox).toBeUndefined()
   })
   it('the pane fails as it is looked at after the key: the message went, and the row keeps its mark', async () => {
     const r = agent(engine), { keyTerminalAction } = r.deps.terminal, warned = vi.spyOn(console, 'warn').mockImplementation(() => {})

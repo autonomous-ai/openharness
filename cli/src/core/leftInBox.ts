@@ -321,9 +321,10 @@ export class LeftInBox {
    * Whether [text], asked to be sent, is what [session]'s box holds already, to the letter and all of it in sight, with nothing
    * gone into that box since this daemon started: one that went between its paste and its Enter left it there (#6394). Then its one
    * Enter is pressed and nothing typed, so what goes is the message asked for, once; the row says so first, and no daemon after
-   * this one presses another. The caller has the pane alone. Else no key: null, the box is read to hold something else, or nobody
-   * asks here; `waits`, it may hold this message, folded or cut or with other blanks; `unseen`, it was not seen for sure, with
-   * something open over it too, so the caller types behind no draft before this is asked again. [held]: why the sender is refused.
+   * this one presses another. The caller has the pane alone. Else no key: null, the box is read to hold something else, or
+   * a draft that the caller types behind as ever, or nobody asks here; `waits`, it may hold this message, folded or cut or with other
+   * blanks; `unseen`, it was not seen for sure, with something open over it too, so the caller types behind no draft before this is
+   * asked again. [held]: why the sender is refused.
    */
   async enterSame(session: RegisteredSession, text: string, { held, pressing, enters }: {
     held: (screen: ScreenReading, capture: string) => Promise<string | null>; pressing: (screen: ScreenReading, capture: string) => void; enters: () => boolean
@@ -341,7 +342,7 @@ export class LeftInBox {
     const screen = shown && await this.deps.readScreen(session, shown.text)
     if (!screen || screen.messageHold) return 'unseen'
     const reading = await this.deps.submission.read(session, shown.text, submitContent(text), shown.pane?.cols).catch(() => null)
-    if (reading?.box === 'other') return null
+    if (reading?.box === 'other' || reading?.unsure === 'draft') return null
     if (!mayHold(reading, screen.pane.draft)) return 'unseen'
     if (!reading!.exact || reading!.unsure || reading!.pictures?.marks.length) return 'waits'
     const why = await held(screen, shown.text)
