@@ -570,6 +570,11 @@ a build that starts but is otherwise broken, publish a **higher** version contai
 the updater refuses to move backwards, so editing the manifest to an older version will not roll a
 running app back.
 
+`Tim-install.exe` needs nothing of its own in a rollback. The older code keeps the last release's file when that
+file's program is the same in it, and otherwise builds and signs its own as a new one; publishing takes both. An
+older signed installer is never put back. Code from before the kept installer (1.5.1 and older) releases with its own
+workflow, which builds a new one each time; the release after it keeps that one.
+
 ## Linux
 
 Linux ARM64 and x64 publish to the **same** `metadata.json` as macOS, from three jobs of `release-desktop.yml`, so no
