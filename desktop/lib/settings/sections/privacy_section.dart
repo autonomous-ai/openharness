@@ -188,7 +188,8 @@ class _ProductUsagePreferenceState extends State<ProductUsagePreference> {
                 ),
               ],
               const SizedBox(height: 8),
-              const UsageSharedFields(),
+              // Keyed: the error above and the feedback below come and go together, and the open text must stay open.
+              const UsageSharedFields(key: ValueKey('usage-shared-fields')),
               if (_enabled == true && widget.feedback != null) ...[
                 if (!kIsWeb)
                   TextButton(

@@ -19,7 +19,11 @@ class _UsageSharedFieldsState extends State<UsageSharedFields> {
     children: [
       TextButton(
         onPressed: () => setState(() => _open = !_open),
-        child: Text(_open ? 'Hide shared fields' : 'See what’s shared'),
+        // Inside the button, so a screen reader hears it as the button's own state.
+        child: Semantics(
+          expanded: _open,
+          child: Text(_open ? 'Hide shared fields' : 'See what’s shared'),
+        ),
       ),
       if (_open) ...[
         const SizedBox(height: 8),
