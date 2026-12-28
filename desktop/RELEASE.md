@@ -354,11 +354,12 @@ are not rerun: a build that failed uploaded nothing). A macOS
 rerun builds, signs and notarizes again, so its files always differ from the first attempt's (1.4.73's
 Intel zip: two attempts, two sha-256s). Since nothing uploads until both macOS builds have packaged, that
 matters only when an upload itself failed midway: the rerun then fails naming the path, nothing is
-overwritten, and the release goes out as the next version. A job that stops on a missing sum is not mended by a rerun
-either: that release goes out as the next version too.
+overwritten, and the release goes out as the next version. A rerun mends neither a missing sum nor
+one that differs: that release goes out as the next version too.
 
-**Each job takes only the files the job before it recorded.** Every build gives its files' sha256 as job outputs.
-`sign-linux` and `sign-windows` compare them before they sign, and give those of the files they hand on. `publish`
+**Each job that signs or publishes takes only the files the job before it recorded.** Every build gives its files'
+sha256 as job outputs. `sign-linux` and `sign-windows` compare them before they sign, and give those of the files they
+hand on; `upload-linux` and, while Windows signing is on, `upload-windows` compare those before they upload. `publish`
 compares the files all six parts name with what `build-macos`, `sign-linux`, `sign-windows` (`build-windows` while
 Windows signing is off) and `windows-installer` (a kept `Tim-install.exe`) recorded, before it writes the manifest;
 `candidate` does the same before its receipt. A reused candidate has no build in the run: `preflight` hands on the sums
@@ -601,10 +602,10 @@ job that runs build code holds the bucket write or the signing key:
    (`device-app/src-tauri/tauri.conf.json`), so a wrong key stops the release here. The job passes on the two `.sig`
    files (Tauri's form: the `.minisig` text base64-encoded on one line) as `desktop-linux-signatures`.
 3. **`upload-linux`** holds the bucket write and no key. Its download merges build-linux's artifact, which build code
-   made, with the signatures, so it first runs `scripts/verify-desktop-release.py --signed` on both AppImages against
-   the pinned key. Then `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one
-   line of base64, uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish`
-   to merge.
+   made, with the signatures, so it first compares both AppImages with the sums `sign-linux` handed on, and runs
+   `scripts/verify-desktop-release.py --signed` on them against the pinned key. Then
+   `scripts/upload-desktop-linux.sh <X.Y.Z> <folder>` checks the sums and that each `.sig` is one line of base64,
+   uploads both AppImages create-only and writes their parts, each with its `signature`, for `publish` to merge.
 
 The trusted comment is `timestamp:<unix>`, `file:Tim-linux-<arch>.AppImage` and `desktop-version:<X.Y.Z>`,
 tab-separated; the app matches the file and version fields whole, so a signature for another file or version does not
