@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish ONE of the two macOS builds: build -> pin its renderer -> hand the bundle to
+# Publish ONE of the two macOS builds: build -> pin its renderer -> sign it -> hand the bundle to
 # scripts/upload-desktop.sh --no-build, which packages, notarizes, uploads and merges the manifest
 # through its flags and env overrides. --no-build accepts an existing APP_BUNDLE so
 # build-macos-variants.py can compile once and derive both renderers. See RELEASE.md.
@@ -7,7 +7,8 @@
 # Usage:
 #   bash scripts/publish-macos-variant.sh intel 1.2.4                # tim-macos       — Skia
 #   bash scripts/publish-macos-variant.sh apple-silicon 1.2.4        # tim-macos-arm64 — Impeller
-#   bash scripts/publish-macos-variant.sh intel 1.2.4 --build-only   # build + pin, publish nothing
+#   bash scripts/publish-macos-variant.sh intel 1.2.4 --build-only   # build + pin + sign, publish nothing
+#   bash scripts/publish-macos-variant.sh apple-silicon 1.2.4 --unsigned   # build and check it, no more: no certificate
 #   bash scripts/publish-macos-variant.sh intel 1.2.4 --no-notarize  # forwarded to upload-desktop.sh
 #   bash scripts/publish-macos-variant.sh intel 1.2.4 --build-only --dart-define=HARNESS_GRID_SURFACE=true
 #                                                                    # forwarded to flutter build only
@@ -43,7 +44,7 @@ SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"   # same default as u
 die() { echo "error: $*" >&2; exit 1; }
 
 usage() {
-  echo "usage: bash scripts/publish-macos-variant.sh <intel|apple-silicon> <X.Y.Z> [--build-only] [--no-build] [--no-notarize] [--dart-define=KEY=VALUE ...] [--performance-measurement-file=PATH]" >&2
+  echo "usage: bash scripts/publish-macos-variant.sh <intel|apple-silicon> <X.Y.Z> [--build-only] [--unsigned] [--no-build] [--no-notarize] [--dart-define=KEY=VALUE ...] [--performance-measurement-file=PATH]" >&2
   exit 1
 }
 
@@ -53,6 +54,7 @@ VARIANT="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"   # macOS bash 3.2 ha
 VER="$2"
 shift 2
 BUILD_ONLY=0
+UNSIGNED=0
 DO_BUILD=1
 DO_NOTARIZE=1
 # Handed to `flutter build` and nowhere else — upload-desktop.sh --no-build never builds. A release
@@ -62,6 +64,7 @@ PERFORMANCE_ARGS=()
 for arg in "$@"; do
   case "$arg" in
     --build-only)    BUILD_ONLY=1 ;;
+    --unsigned)      UNSIGNED=1 ;;
     --no-build)      DO_BUILD=0 ;;
     --no-notarize)   DO_NOTARIZE=0 ;;
     --dart-define=*) DART_DEFINES+=("$arg") ;;
@@ -85,14 +88,15 @@ esac
 BUILD_NUM=$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))
 
 [ "$(uname -s)" = Darwin ] || die "a macOS build needs a macOS host"
-command -v flutter >/dev/null 2>&1 || die "flutter not found"
 
 # --- build, or derive a renderer variant from an explicitly supplied build ---
 if [ "$DO_BUILD" -eq 0 ]; then
+  [ "$UNSIGNED" -eq 0 ] || die "--unsigned builds, so it cannot go with --no-build"
   [ "${#DART_DEFINES[@]}" -eq 0 ] || die "--dart-define cannot be applied with --no-build"
   [ "${#PERFORMANCE_ARGS[@]}" -eq 0 ] || die "performance measurement requires a build"
   echo ">> using the existing universal app for $VARIANT $VER"
 else
+  command -v flutter >/dev/null 2>&1 || die "flutter not found"
   [ "$APP_BUNDLE" = "$APP_DIR/build/macos/Build/Products/Release/Harness.app" ] \
     || die "APP_BUNDLE is only supported with --no-build"
   echo ">> building the $VARIANT build $VER (build $BUILD_NUM), rendering on $RENDERER"
@@ -103,8 +107,10 @@ else
   done
   # An incremental Xcode build can skip re-stamping Info.plist and leave an old version.
   rm -rf "$APP_BUNDLE"
+  # Flutter hands FLUTTER_XCODE_* to xcodebuild as settings: Xcode signs nothing and needs no certificate. sign_app does.
   # An empty array under set -u needs this expansion on macOS bash 3.2.
-  ( cd "$APP_DIR" && flutter build macos --release --build-name="$VER" --build-number="$BUILD_NUM" \
+  ( cd "$APP_DIR" && export FLUTTER_XCODE_CODE_SIGNING_ALLOWED=NO FLUTTER_XCODE_CODE_SIGNING_REQUIRED=NO &&
+    flutter build macos --release --build-name="$VER" --build-number="$BUILD_NUM" \
       ${DART_DEFINES[@]+"${DART_DEFINES[@]}"} ${PERFORMANCE_ARGS[@]+"${PERFORMANCE_ARGS[@]}"} )
 fi
 [ -d "$APP_BUNDLE" ] || die "app bundle missing after the build: $APP_BUNDLE"
@@ -117,8 +123,14 @@ fi
 for binary in "$APP_BUNDLE/Contents/MacOS/Harness" \
               "$APP_BUNDLE/Contents/Frameworks/App.framework/App" \
               "$APP_BUNDLE/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS"; do
-  lipo "$binary" -verify_arch arm64 x86_64 || die "not a universal macOS binary: $binary"
+  for arch in arm64 x86_64; do   # one at a time: Xcode 27.3's lipo refuses two
+    lipo "$binary" -verify_arch "$arch" || die "not a universal macOS binary: $binary"
+  done
 done
+if [ "$UNSIGNED" -eq 1 ]; then
+  echo ">> --unsigned: $VER is built and checked, neither pinned nor signed: $APP_BUNDLE"
+  exit 0
+fi
 
 # --- pin the renderer ---
 renderer_key() { /usr/libexec/PlistBuddy -c "Print :FLTEnableImpeller" "$PLIST" 2>/dev/null || true; }
@@ -132,27 +144,45 @@ case "$RENDERER" in
       || die "Info.plist carries FLTEnableImpeller=$got — the Apple Silicon build must render on Impeller"
     ;;
   skia)
-    ENTITLEMENTS_BEFORE="$(codesign -d --entitlements - --xml "$APP_BUNDLE" 2>/dev/null)"
     # Delete-then-Add: `Set` fails on a key the source Info.plist does not have.
     /usr/libexec/PlistBuddy -c "Delete :FLTEnableImpeller" "$PLIST" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Add :FLTEnableImpeller bool false" "$PLIST"
     # Read back: a build that quietly kept Impeller looks exactly like a fix that did not work, and
     # finding that out costs a release cycle and a user.
     [ "$(renderer_key)" = false ] || die "FLTEnableImpeller did not stick in $PLIST"
-    # The edit broke the seal Xcode put on the bundle, and macOS will not launch a bundle whose
-    # Info.plist no longer matches its signature. Re-sign the OUTER bundle only — the frameworks inside
-    # are untouched and keep their own signatures — carrying over what Xcode signed it with: the
-    # hardened runtime notarization requires, and the entitlements (get-task-allow=false above all).
-    echo ">> re-signing $APP_BUNDLE ($SIGN_IDENTITY)"
-    codesign --force --sign "$SIGN_IDENTITY" --timestamp --options runtime \
-      --preserve-metadata=identifier,entitlements,requirements,flags,runtime "$APP_BUNDLE"
-    [ "$(codesign -d --entitlements - --xml "$APP_BUNDLE" 2>/dev/null)" = "$ENTITLEMENTS_BEFORE" ] \
-      || die "re-signing changed the bundle's entitlements"
     ;;
 esac
 
-# Both builds, whatever happened above: fail here rather than at Apple's notary ten minutes later.
-codesign --verify --deep --strict "$APP_BUNDLE" || die "the signature does not verify: $APP_BUNDLE"
+# --- sign it: the one place a macOS release is signed, by hand or in CI ---
+# What macOS knows the app by, as `codesign -d -r-` prints it: the requirement Xcode wrote into every release until this
+# script signed them. With another one, macOS would ask for each permission again after an update, and for the saved
+# sign-in; codesign's own default is another one.
+REQUIREMENT='designated => anchor apple generic and identifier "ai.autonomous.harness" and (certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */ or certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = "54DJVWMJCC")'
+entitlements() { codesign -d --entitlements - --xml "$APP_BUNDLE" 2>/dev/null | plutil -convert xml1 -o - -; }
+
+sign_app() {
+  local code wanted
+  wanted="$(mktemp)"
+  # Without the file's comments: macOS reads the entitlements out of the signature, and refuses a comment there.
+  plutil -convert xml1 -o "$wanted" "$APP_DIR/macos/Runner/Release.entitlements"
+  # From the inside out: the app's signature seals the frameworks', which carry neither the hardened runtime nor
+  # entitlements, as Flutter signs them. A secure timestamp on each: notarization refuses one without.
+  for code in "$APP_BUNDLE"/Contents/Frameworks/*; do
+    codesign --force --sign "$SIGN_IDENTITY" --timestamp "$code"
+  done
+  codesign --force --sign "$SIGN_IDENTITY" --timestamp --options runtime --entitlements "$wanted" \
+    -r="$REQUIREMENT" "$APP_BUNDLE"
+  [ "$(entitlements)" = "$(cat "$wanted")" ] || die "the app was not signed with Release.entitlements"
+  rm -f "$wanted"
+}
+echo ">> signing $APP_BUNDLE ($SIGN_IDENTITY)"
+sign_app
+
+# Fail here rather than at Apple's notary ten minutes later.
+[ "$(codesign -d -r- "$APP_BUNDLE" 2>/dev/null)" = "$REQUIREMENT" ] || die "the app's designated requirement changed"
+# -R: a signature of another certificate is whole too, and only the updater of the people who have the app would refuse it.
+codesign --verify --deep --strict -R="${REQUIREMENT#designated => }" "$APP_BUNDLE" \
+  || die "the signature does not verify, or is another certificate's: $APP_BUNDLE"
 # Captured, not piped into `grep -q`: grep exiting early SIGPIPEs codesign, which pipefail reports.
 SIGNATURE="$(codesign -dv "$APP_BUNDLE" 2>&1)"
 [[ "$SIGNATURE" == *"flags="*"runtime"* ]] || die "hardened runtime missing — notarization would reject it"

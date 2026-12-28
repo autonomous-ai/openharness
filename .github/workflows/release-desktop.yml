@@ -12,8 +12,11 @@ run-name: Desktop ${{ inputs.test_installer && 'installer check' || inputs.prepa
 # The Flutter project lives under desktop/: the jobs that touch the tree run with
 # working-directory: desktop, and `desktop/scripts/...` below is what `scripts/...` used to mean.
 #
-# macOS, both Linux architectures and both Windows architectures build in parallel. The macOS coordinator compiles one
-# universal app, derives both renderer bundles, and packages/notarizes/uploads them in parallel.
+# macOS, both Linux architectures and both Windows architectures build in parallel.
+#
+# macOS is three jobs, each with only what it needs: build-macos compiles one universal app and signs nothing;
+# sign-macos derives both renderer bundles of it, signs, notarizes and packages them, in parallel; upload-macos uploads
+# them and writes their parts.
 # Each variant writes its own scratch manifest under harness/desktop/.ci/<run id>/.
 # The publish job combines every platform's parts with a generation-conditional write and verifies every
 # public download while holding the publication lock. Different releases may build concurrently.
@@ -21,8 +24,8 @@ run-name: Desktop ${{ inputs.test_installer && 'installer check' || inputs.prepa
 # Linux is three jobs, so no job that runs build code holds the bucket write or the signing key: build-linux builds
 # and packages each architecture with neither; sign-linux signs both AppImages with Harness Device's Tauri key, running
 # nothing but the pinned minisign, and checks them against the key the apps pin; upload-linux uploads them and writes
-# their parts, with the bucket write and no key. build-linux, sign-linux, build-windows and windows-installer get no
-# id-token.
+# their parts, with the bucket write and no key. build-macos, sign-macos, build-linux, sign-linux, build-windows and
+# windows-installer get no id-token.
 #
 # Tim-install.exe is not built by every release (#6348): windows-installer decides whether the last signed one goes out
 # again, byte for byte, under the new version. RELEASE.md, "Windows", says when a new one is made and how to ask for it.
@@ -291,20 +294,20 @@ jobs:
           name: desktop-candidate-reuse
           path: desktop-candidate-reuse.json
 
-  # Compile the universal app once, then derive the two renderer bundles. Both
-  # retain arm64+x86_64; they package and notarize in parallel, and upload only once both have packaged.
+  # Compiles the one universal app both renderer bundles are made of. Build code runs here (pub packages, Xcode's
+  # scripts): it must not mint the token the GCP federation accepts, and it signs nothing.
   build-macos:
     needs: [version, preflight]
     if: needs.preflight.outputs.reused != 'true'
     runs-on: macos-26
-    timeout-minutes: 60   # two notarization submissions per build (zip, then dmg) — see RELEASE.md
-    # publish and candidate take only the files recorded here, in sign-windows's form.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    # sign-macos takes only the file recorded here, in sign-windows's form.
     outputs:
       recorded: ${{ steps.record.outputs.recorded }}
     env:
-      MACOS_METADATA_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
-      ARTIFACT_PREFIX: ${{ needs.version.outputs.artifact_prefix }}
-      CDN_ASSET_BASE_URL: ${{ needs.version.outputs.artifact_base_url }}
+      VERSION: ${{ needs.version.outputs.version }}
     defaults:
       run:
         working-directory: desktop
@@ -330,40 +333,8 @@ jobs:
         with:
           version: ${{ env.FLUTTER_VERSION }}
 
-      # The throwaway keychain, the Developer ID certificate in it and the `harness-notarize` profile
-      # upload-desktop.sh submits with. It sets KEYCHAIN_PATH. internal-build.yml signs with the same
-      # action, so every internal build proves these steps before a release depends on them.
-      - uses: ./.github/actions/macos-signing
-        with:
-          certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          keychain-password: ${{ secrets.KEYCHAIN_PASSWORD }}
-          apple-id: ${{ secrets.APPLE_ID }}
-          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
-          apple-app-password: ${{ secrets.APPLE_APP_PASSWORD }}
-
-      - name: Authenticate to GCP (workload identity federation)
-        uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@v2
-        with:
-          # Avoid copying the SDK into a local cache this hosted job discards.
-          skip_tool_cache: ${{ runner.environment == 'github-hosted' }}
-
-      # SIGN_IDENTITY is read twice here: by publish-macos-variant.sh, re-signing the Intel build once
-      # it pins the renderer, and by upload-desktop.sh, signing the dmg.
-      - name: Build once, then sign, notarize and upload both macOS variants
-        env:
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-          SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          python3 -I scripts/build-macos-variants.py "$VERSION" \
-            --metadata-prefix "$MACOS_METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
+      - name: Build the universal app, unsigned
+        run: python3 -I scripts/build-macos-variants.py "$VERSION" --only build
 
       # The build's Dart symbols, kept for a stall's or a crash's function names: the runner is gone when the job ends,
       # and a build elsewhere is another build (#6256). Both variants are copies of this one build, and its dSYM holds
@@ -381,8 +352,7 @@ jobs:
             echo "Dart symbols match the built App: $symbols"
           fi
 
-      # The versioned files are uploaded by now: a failed upload here must not fail the job, whose rerun's new
-      # bytes the same paths refuse (gcs_put_once.py).
+      # A failed upload of the symbols must not fail the job: the release goes on without them.
       - uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
@@ -390,11 +360,115 @@ jobs:
           path: desktop/build/macos/Build/Products/Release/App.framework.dSYM
           if-no-files-found: warn
 
-      # The sums upload-desktop.sh wrote when it packaged the four files, and held them to when it uploaded them.
+      # One tar: an artifact keeps neither the frameworks' links nor the program's mode.
+      - name: Pack and record the app
+        id: record
+        run: |
+          set -euo pipefail
+          mkdir -p build/macos-unsigned
+          COPYFILE_DISABLE=1 tar -C build/macos/Build/Products/Release -cf build/macos-unsigned/Harness.app.tar Harness.app
+          sum="$(shasum -a 256 <build/macos-unsigned/Harness.app.tar | cut -d' ' -f1 | sed 's/./&./g')"
+          echo "recorded=Harness.app.tar=$sum" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-unsigned
+          path: desktop/build/macos-unsigned/Harness.app.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-build-timings
+          path: desktop/build/macos-variants/timing.json
+          if-no-files-found: ignore
+          overwrite: true
+
+  # A fresh runner that runs no build code: our scripts and Apple's tools make the two renderer bundles of the one app,
+  # sign, notarize and package them, in parallel. Both stay universal.
+  sign-macos:
+    needs: [version, build-macos]
+    runs-on: macos-26
+    timeout-minutes: 60   # two notarization submissions per build (zip, then dmg) — see RELEASE.md
+    # It holds the certificate: no bucket write, and no token to mint one.
+    permissions:
+      contents: read
+    # upload-macos, publish and candidate take only the files recorded here.
+    outputs:
+      recorded: ${{ steps.record.outputs.recorded }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /.github/actions/macos-signing/
+            /desktop/scripts/build-macos-variants.py
+            /desktop/scripts/publish-macos-variant.sh
+            /desktop/scripts/upload-desktop.sh
+            /desktop/macos/Runner/Release.entitlements
+            /scripts/check-recorded.sh
+            /scripts/validate-change.py
+            /scripts/verify-desktop-release.py
+            /scripts/gcs_put_once.py
+            /scripts/gcs_manifest.py
+            /cli/scripts/lib/gcs.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos-unsigned
+          path: desktop/build/macos-unsigned
+      # Before the certificate: the app is the one build-macos recorded.
+      - name: Check the app is the one build-macos recorded
+        env:
+          RECORDED: ${{ needs.build-macos.outputs.recorded }}
+        run: |
+          set -euo pipefail
+          bash ../scripts/check-recorded.sh build-macos signed build/macos-unsigned Harness.app.tar
+          mkdir -p build/macos/Build/Products/Release
+          tar -C build/macos/Build/Products/Release -xf build/macos-unsigned/Harness.app.tar
+          # An app is folders, files of its own and links that stay inside it: nothing else is signed.
+          app=build/macos/Build/Products/Release/Harness.app
+          other="$(find "$app" ! -type d ! -type l ! \( -type f -links 1 \))"
+          links="$(find "$app" -type l -exec readlink {} +)"
+          if [[ -L "$app" || -n "$other" ]] || LC_ALL=C grep -Eq '^/|(^|/)\.\.(/|$)' <<<"$links"; then
+            echo "::error::Harness.app holds more than folders, files of its own and links that stay inside it;" \
+              "nothing was signed: start a new run; a release goes out as the next version"
+            exit 1
+          fi
+
+      # The throwaway keychain, the Developer ID certificate in it and the `harness-notarize` profile
+      # upload-desktop.sh submits with. It sets KEYCHAIN_PATH. desktop-internal-build.yml signs with the same
+      # action, so every internal build proves these steps before a release depends on them.
+      - uses: ./.github/actions/macos-signing
+        with:
+          certificate-base64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          keychain-password: ${{ secrets.KEYCHAIN_PASSWORD }}
+          apple-id: ${{ secrets.APPLE_ID }}
+          apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
+          apple-app-password: ${{ secrets.APPLE_APP_PASSWORD }}
+
+      # SIGN_IDENTITY is read twice here: by publish-macos-variant.sh, signing each app, and by upload-desktop.sh,
+      # signing the dmg.
+      - name: Sign, notarize and package both macOS variants
+        env:
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          METADATA_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
+          ARTIFACT_PREFIX: ${{ needs.version.outputs.artifact_prefix }}
+        run: |
+          set -euo pipefail
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          python3 -I scripts/build-macos-variants.py "$VERSION" --only sign \
+            --metadata-prefix "$METADATA_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
+
+      # The sums upload-desktop.sh wrote when it packaged the four files, which its upload holds them to as well.
       - name: Record the four files
         id: record
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           recorded=
@@ -407,17 +481,80 @@ jobs:
           done
           echo "recorded=${recorded# }" >>"$GITHUB_OUTPUT"
 
+      # Each variant's zip, dmg and upload-desktop.sh's record of them, in the folders its upload reads.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-signed
+          path: desktop/build/macos-variants/*/tim/Tim-macos-*
+          if-no-files-found: error
+          overwrite: true
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-build-timings
+          name: macos-sign-timings
           path: desktop/build/macos-variants/timing.json
           if-no-files-found: ignore
+          overwrite: true
 
       # Free on an ephemeral runner; the whole point the day this moves to a self-hosted Mac.
       - name: Remove the signing keychain
         if: always()
         run: security delete-keychain "$KEYCHAIN_PATH" || true
+
+  # The bucket write and no certificate: what sign-macos packaged goes up create-only, then each variant's part.
+  upload-macos:
+    needs: [version, sign-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARTIFACT_PREFIX: ${{ needs.version.outputs.artifact_prefix }}
+      CDN_ASSET_BASE_URL: ${{ needs.version.outputs.artifact_base_url }}
+      SCRATCH_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /.github/actions/setup-gcloud/
+            /desktop/scripts/build-macos-variants.py
+            /desktop/scripts/publish-macos-variant.sh
+            /desktop/scripts/upload-desktop.sh
+            /scripts/check-recorded.sh
+            /scripts/validate-change.py
+            /scripts/verify-desktop-release.py
+            /scripts/gcs_put_once.py
+            /scripts/gcs_manifest.py
+            /cli/scripts/lib/gcs.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos-signed
+          path: desktop/build/macos-variants
+      # The recorded names are the ones the files get in the bucket; here each variant's folder has the same two.
+      - name: Check the files are the ones sign-macos recorded
+        env:
+          RECORDED: ${{ needs.sign-macos.outputs.recorded }}
+        run: |
+          set -euo pipefail
+          named="$(mktemp -d)"
+          for pair in intel:macos apple-silicon:macos-arm64; do
+            for kind in zip dmg; do
+              ln -s "$PWD/desktop/build/macos-variants/${pair%%:*}/tim/Tim-macos-$VERSION.$kind" "$named/Tim-${pair#*:}.$kind"
+            done
+          done
+          bash scripts/check-recorded.sh sign-macos uploaded "$named" \
+            Tim-macos.zip Tim-macos.dmg Tim-macos-arm64.zip Tim-macos-arm64.dmg
+      - name: Authenticate to GCP (workload identity federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - uses: ./.github/actions/setup-gcloud
+      - name: Upload both macOS variants and write their parts
+        run: |
+          python3 -I desktop/scripts/build-macos-variants.py "$VERSION" --only upload \
+            --metadata-prefix "$SCRATCH_PREFIX" --artifact-prefix "$ARTIFACT_PREFIX"
 
   build-linux:
     needs: [version, preflight]
@@ -922,8 +1059,8 @@ jobs:
   # The only job that touches the REAL manifest, and the only one that can, because it is the only
   # one that runs after every build has finished.
   publish:
-    needs: [version, preflight, build-macos, build-linux, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
-    if: ${{ always() && !inputs.prepare_only && needs.version.result == 'success' && needs.preflight.result == 'success' && (needs.preflight.outputs.reused == 'true' || (needs.build-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success')) }}
+    needs: [version, preflight, build-macos, sign-macos, upload-macos, build-linux, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
+    if: ${{ always() && !inputs.prepare_only && needs.version.result == 'success' && needs.preflight.result == 'success' && (needs.preflight.outputs.reused == 'true' || (needs.upload-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     concurrency:
@@ -963,7 +1100,7 @@ jobs:
         env:
           FILES_SHA256: >-
             ${{ needs.preflight.outputs.recorded }}
-            ${{ needs.build-macos.outputs.recorded }}
+            ${{ needs.sign-macos.outputs.recorded }}
             ${{ needs.sign-linux.outputs.signed }}
             ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.x64 || needs.sign-windows.outputs.signed }}
             ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.arm64 || '' }}
@@ -1095,7 +1232,7 @@ jobs:
   # precisely when scratch manifests are left behind — the builds that DID succeed have already
   # written theirs. `if: always()` here means the prefix is cleared whatever happened upstream.
   cleanup:
-    needs: [version, preflight, build-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows, candidate, publish]
+    needs: [version, preflight, build-macos, sign-macos, upload-macos, build-linux, sign-linux, upload-linux, build-windows, upload-windows, candidate, publish]
     if: ${{ always() && needs.version.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
@@ -1144,10 +1281,10 @@ jobs:
   # destination differs. A successful receipt binds nine verified generations to
   # its full producer source tree, Desktop build inputs, version, run and attempt.
   candidate:
-    needs: [version, build-macos, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
+    needs: [version, sign-macos, upload-macos, sign-linux, upload-linux, windows-installer, build-windows, sign-windows, upload-windows]
     # Explicit results: an implicit success() also inspects skipped ancestors, and sign-windows is skipped while
     # WINDOWS_SIGNING is off.
-    if: ${{ !cancelled() && inputs.prepare_only && needs.version.result == 'success' && needs.build-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success' }}
+    if: ${{ !cancelled() && inputs.prepare_only && needs.version.result == 'success' && needs.upload-macos.result == 'success' && needs.upload-linux.result == 'success' && needs.upload-windows.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -1176,7 +1313,7 @@ jobs:
           SCRATCH_PREFIX: ${{ needs.version.outputs.scratch_prefix }}
           # As publish's.
           FILES_SHA256: >-
-            ${{ needs.build-macos.outputs.recorded }}
+            ${{ needs.sign-macos.outputs.recorded }}
             ${{ needs.sign-linux.outputs.signed }}
             ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.x64 || needs.sign-windows.outputs.signed }}
             ${{ needs.sign-windows.result == 'skipped' && needs.build-windows.outputs.arm64 || '' }}
