@@ -39,6 +39,7 @@ Future<void> _mount(
   SignInProvider? startingProvider,
   bool finishing = false,
   String? error,
+  Widget? recovery,
   Size size = const Size(1280, 800),
   Brightness brightness = Brightness.dark,
   double textScale = 1,
@@ -68,6 +69,7 @@ Future<void> _mount(
           startingProvider: startingProvider,
           finishing: finishing,
           error: error,
+          recovery: recovery,
         ),
       ),
     ),
@@ -324,6 +326,25 @@ void main() {
     await tester.pump();
     expect(tester.getSize(line).height, greaterThan(oneRow));
     whole(long);
+
+    // The line names the link under it, so the two are seen together.
+    const link = Key('the-link');
+    const named = 'Couldn\'t open your browser. Copy the sign-in link.';
+    await _mount(
+      tester,
+      size: size,
+      error: named,
+      recovery: const SizedBox(key: link, height: 35),
+    );
+    await tester.pump();
+    whole(named);
+    expect(
+      tester.getRect(find.byKey(link)).bottom,
+      lessThanOrEqualTo(
+        tester.getRect(find.byType(SingleChildScrollView).last).bottom,
+      ),
+      reason: 'the link is in view',
+    );
   });
 
   testWidgets('on the app: the email button opens the browser sign-in page, '
