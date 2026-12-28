@@ -1,5 +1,6 @@
 """release-desktop.yml, read from its text as device-app/scripts/test_release_workflow.py reads release-device.yml:
 which jobs run build code, which one holds the Tauri key and which ones hold the bucket. Nothing runs."""
+import fnmatch
 from pathlib import Path
 import re
 import tempfile
@@ -33,6 +34,47 @@ def steps(job):
 
 def needs(job):
     return set(re.search(r"(?m)^    needs: \[(.+)\]$", job).group(1).split(", "))
+
+
+def expression(text, values):
+    """A workflow expression's value, as GitHub works it out: values holds each context name, a missing one is null."""
+    parts = re.split(r"('[^']*')", text)
+    for index in range(0, len(parts), 2):
+        part = re.sub(r"\b(?:github|inputs|needs|vars)(?:\.[\w-]+)+", lambda name: f"values.get({name[0]!r})", parts[index])
+        parts[index] = re.sub(r"!(?!=)", " not ", part).replace("&&", " and ").replace("||", " or ")
+    return eval("".join(parts).strip(), {"values": values, "always": lambda: True, "cancelled": lambda: False,
+                                         "startsWith": lambda text, start: (text or "").startswith(start)})
+
+
+def needed(job):
+    found = re.search(r"(?m)^    needs: \[?([\w, -]+)\]?$", header(job))
+    return found[1].split(", ") if found else []
+
+
+def ran(listed, values, failed=()):
+    """The jobs that run for a run's values, as GitHub decides it: one whose condition calls no status function needs
+    every job before it, near and far, to have succeeded. Those in failed run and fail."""
+    results, values = {}, dict(values)
+
+    def before(name):
+        return {name for need in needed(listed[name]) for name in {need} | before(need)}
+
+    def settle(name):
+        if name in results:
+            return
+        for need in needed(listed[name]):
+            settle(need)
+        condition = re.search(r"(?m)^    if: (.+)$", header(listed[name]))
+        condition = condition[1].removeprefix("${{").removesuffix("}}") if condition else ""
+        runs = not condition or expression(condition, values)
+        if not re.search(r"\b(?:always|cancelled|success|failure)\(\)", condition):
+            runs = runs and all(results[need] == "success" for need in before(name))
+        results[name] = "skipped" if not runs else "failure" if name in failed else "success"
+        values[f"needs.{name}.result"] = results[name]
+
+    for name in listed:
+        settle(name)
+    return {name for name, result in results.items() if result != "skipped"}
 
 
 def checkout(job):
@@ -193,6 +235,132 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         for text in ("secrets.", "google-github-actions/auth", "setup-gcloud"):
             with self.subTest(text=text):
                 self.assertNotIn(text, job)
+
+    # windows-installer decides whether the last signed Tim-install.exe goes out again (#6348). It only reads.
+    def test_windows_installer_holds_no_right_but_to_read_the_repository(self):
+        job = self.job("windows-installer")
+        self.assertRegex(job, READ_ONLY)
+        for text in ("secrets.", "google-github-actions/auth", "gcloud", "id-token", "environment:", "windows-signing",
+                     "azure", "cargo", "needs"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, job)
+        self.assertRegex(job, r"(?m)^    runs-on: windows-latest$")
+        self.assertRegex(job, r"(?m)^    timeout-minutes: 10$")
+        # The script and what it compares: its git reads trees, so the checkout stays blobless.
+        self.assertEqual(checkout(job), {"scripts/desktop-windows-installer.py", "installer/",
+                                         "desktop/windows/runner/resources/app_icon.ico"})
+        self.assertEqual([path for path in re.findall(r"uses: (\S+?)@", job)], ["actions/checkout", "actions/upload-artifact"])
+
+    def test_windows_installer_hands_on_its_choice_and_the_kept_file(self):
+        job = self.job("windows-installer")
+        choose = steps(job)[self.step(job, "id: choose\n")]
+        self.assertIn("run: python -I scripts/desktop-windows-installer.py\n", choose)
+        self.assertIn("WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}\n", choose)
+        self.assertIn("PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER || 'AUTONOMOUS INC.' }}\n", choose)
+        # Always the live manifest's file: no other manifest's path reaches the script.
+        self.assertNotIn("metadata", job)
+        for name in ("keep", "built", "sha256"):
+            self.assertIn(f"      {name}: ${{{{ steps.choose.outputs.{name} }}}}\n", job)
+        upload = steps(job)[self.step(job, "actions/upload-artifact@")]
+        self.assertIn("if: steps.choose.outputs.keep == 'true'\n", upload)
+        self.assertIn("name: kept-windows-installer\n", upload)
+        self.assertIn("path: kept-installer/Tim-install.exe\n", upload)
+        self.assertIn("if-no-files-found: error\n", upload)
+        # sign-windows and upload-windows take desktop-windows-*: the kept file comes to neither that way.
+        for name in ("sign-windows", "upload-windows"):
+            pattern = re.search(r"pattern: (\S+)\n", self.job(name))[1]
+            self.assertFalse(fnmatch.fnmatch("kept-windows-installer", pattern))
+
+    def test_a_kept_installer_is_neither_built_nor_signed(self):
+        build = self.job("build-windows")
+        self.assertIn("windows-installer", needs(build))
+        self.assertIn("if: matrix.arch == 'x64' && needs.windows-installer.outputs.keep != 'true'\n",
+                      steps(build)[self.step(build, "name: Build harness-install.exe\n")])
+        sign = self.job("sign-windows")
+        self.assertIn("windows-installer", needs(sign))
+        self.assertNotIn("kept-windows-installer", sign)
+        moves = [line.strip() for line in sign.splitlines() if "Tim-install.exe" in line]
+        self.assertEqual(len(moves), 2)
+        for move in moves:
+            self.assertRegex(move, r"^if \(\$env:INSTALLER_KEPT -ne 'true'\) \{ Move-Item .+ \}$")
+        for index in (index for index, step in enumerate(steps(sign)) if "Tim-install.exe" in step):
+            self.assertIn("INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}\n", steps(sign)[index])
+
+    def test_upload_windows_takes_the_checked_file_and_its_sha256(self):
+        job = self.job("upload-windows")
+        self.assertIn("windows-installer", needs(job))
+        kept = self.step(job, "name: kept-windows-installer\n")
+        self.assertIn("if: needs.windows-installer.outputs.keep == 'true'\n", steps(job)[kept])
+        self.assertIn("path: windows-release\n", steps(job)[kept])
+        upload = self.step(job, 'upload-desktop-windows.sh "$VERSION"')
+        self.assertLess(self.step(job, "pattern: desktop-windows-*"), kept)
+        self.assertLess(kept, upload)
+        for name in ("built", "sha256"):
+            self.assertIn(f"INSTALLER_{name.upper()}: ${{{{ needs.windows-installer.outputs.{name} }}}}\n", steps(job)[upload])
+
+    def test_the_installers_build_step_stays_as_it_was_for_the_last_file(self):
+        # The step is no file of installer/, so windows-installer does not see it change.
+        ask = "a change here needs a new installer: raise version in installer/Cargo.toml"
+        job = self.job("build-windows")
+        step = steps(job)[self.step(job, "name: Build harness-install.exe\n")]
+        for line in ("working-directory: installer\n",
+                     "HARNESS_INSTALL_BASE: https://storage.googleapis.com/s3-autonomous-upgrade-3/harness/\n",
+                     "HARNESS_INSTALL_VERSION: ${{ env.VERSION }}\n",
+                     "          cargo build --locked --release --target ${{ matrix.target }}\n",
+                     "Copy-Item -LiteralPath 'target/${{ matrix.target }}/release/harness-install.exe' "
+                     "-Destination '../windows-release/Tim-install.exe'\n"):
+            with self.subTest(line=line):
+                self.assertIn(line, step, ask)
+        self.assertEqual(len(re.findall(r"(?m)^          \w+: ", step)), 2, ask)
+        self.assertIn("arch: x64, target: x86_64-pc-windows-msvc }", job, ask)
+
+    # What runs, worked out from the jobs' own conditions.
+    RELEASE = {"github.event_name": "push", "github.ref": "refs/tags/v1.5.2_desktop", "github.ref_name": "v1.5.2_desktop",
+               "vars.WINDOWS_SIGNING": "required"}
+
+    def dispatch(self, **inputs):
+        return dict(self.RELEASE, **{"github.event_name": "workflow_dispatch", "github.ref": "refs/heads/main",
+                                     "inputs.version": "1.5.2"}, **{f"inputs.{name}": value for name, value in inputs.items()})
+
+    def test_the_installer_check_runs_its_own_job_and_no_other(self):
+        for others in ((), ("prepare_only",), ("test_candidate_reuse",), ("test_publication",)):
+            with self.subTest(others=others):
+                self.assertEqual(ran(self.jobs, self.dispatch(test_installer=True, **dict.fromkeys(others, True))),
+                                 {"windows-installer"})
+
+    def test_every_other_run_is_as_it_was_with_the_choice_beside_it(self):
+        release = {"version", "preflight", "windows-installer", "build-macos", "build-linux", "sign-linux", "upload-linux",
+                   "build-windows", "sign-windows", "upload-windows", "publish", "github-release", "cleanup"}
+        self.assertEqual(ran(self.jobs, self.RELEASE), release)
+        self.assertEqual(ran(self.jobs, dict(self.RELEASE, **{"vars.WINDOWS_SIGNING": None})), release - {"sign-windows"})
+        self.assertEqual(ran(self.jobs, self.dispatch(prepare_only=True)),
+                         release - {"publish", "github-release"} | {"candidate"})
+        self.assertEqual(ran(self.jobs, dict(self.RELEASE, **{"needs.preflight.outputs.reused": "true"})),
+                         {"version", "preflight", "windows-installer", "publish", "github-release", "cleanup"})
+        self.assertEqual(ran(self.jobs, self.dispatch(test_publication=True)), {"publication-test"})
+        self.assertEqual(ran(self.jobs, {"github.event_name": "schedule"}), {"expire-candidates"})
+
+    def test_a_stop_of_windows_installer_stops_the_release(self):
+        for values in (self.RELEASE, dict(self.RELEASE, **{"vars.WINDOWS_SIGNING": None}), self.dispatch(prepare_only=True)):
+            jobs_run = ran(self.jobs, values, failed=("windows-installer",))
+            self.assertEqual(jobs_run & {"build-windows", "sign-windows", "upload-windows", "candidate", "publish",
+                                         "github-release"}, set())
+            self.assertIn("windows-installer", jobs_run)
+
+    def test_the_installer_check_is_titled_as_one_and_never_as_a_candidate(self):
+        text = (ROOT / ".github/workflows/release-desktop.yml").read_text()
+        title = re.search(r"(?m)^run-name: (.+)$", text)[1]
+
+        def titled(values):
+            return re.sub(r"\$\{\{(.+?)\}\}", lambda found: str(expression(found[1], values)), title)
+
+        self.assertEqual(titled(self.dispatch(test_installer=True)), "Desktop installer check 1.5.2")
+        self.assertEqual(titled(self.dispatch(test_installer=True, prepare_only=True)), "Desktop installer check 1.5.2")
+        # desktop-release-candidate.py finds a candidate by this title.
+        self.assertEqual(titled(self.dispatch(prepare_only=True)), "Desktop candidate 1.5.2")
+        self.assertEqual(titled(self.RELEASE), "Desktop release v1.5.2_desktop")
+        self.assertIn("-${{ inputs.test_installer }}\n", re.search(r"(?m)^  group: desktop-release-\$.+\n", text)[0])
+        self.assertRegex(text, r"(?m)^      test_installer:\n        description: .+\n        type: boolean\n        default: false$")
 
     def test_the_bridge_is_gone_from_the_release(self):
         # The bridge was 1.4.77 (RELEASE.md, "Tim: the bridge release"): no switch, no flag, no Harness-shaped file.

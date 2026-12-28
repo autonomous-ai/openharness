@@ -62,7 +62,7 @@ esac
 
 function run(world: ReturnType<typeof release>, args: string[], env: Record<string, string> = {}) {
   const base = { ...process.env }
-  for (const name of ['ARTIFACT_PREFIX', 'SCRATCH_PREFIX', 'CDN_ASSET_BASE_URL', 'SHIM_MODE']) delete base[name]
+  for (const name of ['ARTIFACT_PREFIX', 'SCRATCH_PREFIX', 'CDN_ASSET_BASE_URL', 'SHIM_MODE', 'INSTALLER_BUILT', 'INSTALLER_SHA256']) delete base[name]
   return spawnSync('bash', [script, ...args], {
     encoding: 'utf8',
     env: { ...base, PATH: `${world.shim}:${process.env.PATH}`, SHIM_ROOT: world.root, GCS_BUCKET: 's3-autonomous-upgrade-3',
@@ -142,9 +142,46 @@ with zipfile.ZipFile(src, 'w') as out:
     expect(x64['tim-windows-installer']).toEqual({
       version: VERSION, url: `https://cdn.autonomous.ai/harness/desktop/${VERSION}/Tim-install.exe`,
       sha256: sha(join(w.out, 'Tim-install.exe')), size: readFileSync(join(w.out, 'Tim-install.exe')).length,
+      // Built by this release; no other entry says who built it.
+      built: VERSION,
     })
+    expect([x64['tim-windows-x64'], arm64['tim-windows-arm64']].map(entry => 'built' in entry)).toEqual([false, false])
     expect(arm64['tim-windows-arm64'].sha256).toBe(sha(join(w.out, 'Tim-windows-arm64.zip')))
     expect(copies(w.root).some(call => /\/(Harness-windows-|harness-install\.exe|harness-windows-)/.test(call))).toBe(false)
+  })
+
+  // The last release's Tim-install.exe, published again (#6348).
+  it('uploads a kept installer under the new version, with the release that built it', () => {
+    const w = release()
+    const installer = sha(join(w.out, 'Tim-install.exe'))
+    const result = run(w, [VERSION, w.out], { INSTALLER_BUILT: '1.3.1', INSTALLER_SHA256: installer })
+    expect(result.status, result.stderr).toBe(0)
+    const x64 = JSON.parse(readFileSync(join(w.root, 'uploaded-windows-x64.json'), 'utf8'))
+    expect(x64['tim-windows-installer']).toMatchObject({
+      version: VERSION, built: '1.3.1', sha256: installer,
+      url: `https://cdn.autonomous.ai/harness/desktop/${VERSION}/Tim-install.exe`,
+    })
+  })
+
+  it('uploads nothing when the kept installer is not the file that was checked', () => {
+    const w = release()
+    const result = run(w, [VERSION, w.out], { INSTALLER_BUILT: '1.3.1', INSTALLER_SHA256: 'a'.repeat(64) })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Tim-install.exe')
+    expect(result.stderr).toContain('nothing was uploaded')
+    expect(calls(w.root)).toEqual([])
+  })
+
+  it('refuses a kept installer half named, or named in another form', () => {
+    const w = release()
+    const installer = sha(join(w.out, 'Tim-install.exe'))
+    for (const env of [{ INSTALLER_BUILT: '1.3.1' }, { INSTALLER_SHA256: installer },
+      { INSTALLER_BUILT: 'v1.3.1', INSTALLER_SHA256: installer }, { INSTALLER_BUILT: '1.3.1', INSTALLER_SHA256: installer.slice(1) }]) {
+      const result = run(w, [VERSION, w.out], env)
+      expect(result.status, JSON.stringify(env)).toBe(2)
+      expect(result.stderr).toContain('nothing was uploaded')
+    }
+    expect(calls(w.root)).toEqual([])
   })
 
   it('points a candidate\'s parts at its own objects on the bucket origin', () => {
