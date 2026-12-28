@@ -37,6 +37,11 @@ describe('owner device management', () => {
     expect(await send({op:'ask',text:'What changed?',mode:'act'})).toEqual({error:'BAD_DEVICE_SETTINGS'})
     expect(await send({op:'ask',text:'What changed?'})).toEqual({ok:true,answer:'Waiting for a check.'})
     expect(ask).toHaveBeenCalledExactlyOnceWith('What changed?')
+    ask.mockRejectedValueOnce(new Error('private reply'))
+    const question = { op: 'ask', text: 'What changed?' }
+    expect(await send(question)).toEqual({error:'CHIEF_UNAVAILABLE'})
+    expect(await harnessDevicesRequest(service, 'harness_device_settings', {id:'chief', patch:{chief:question}}))
+      .toEqual({error:'CHIEF_UNAVAILABLE'})
     expect(set).not.toHaveBeenCalled()
   })
   it('reads the owner policy separately from device inventory without sending firmware settings', async () => {

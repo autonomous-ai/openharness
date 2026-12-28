@@ -1021,6 +1021,45 @@ describe('cable session', () => {
     }
   })
 
+  it('keeps decisions on a refused speaker receipt and handles private policy failures on the real cable', async () => {
+    const mac = 'e2:e0:00:00:09:01'
+    const home = mkdtempSync(join(tmpdir(), 'chief-receipt-'))
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    const folder = join(home, '.config', 'harness')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({mac, key: 'Lamp_' + 'x'.repeat(32)}), { mode: 0o600 })
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(Buffer.alloc(320), { headers: { 'Content-Type': 'audio/pcm' } })))
+    const lines: string[] = []
+    const host = makeHost({
+      log: line => lines.push(line),
+      playerLibrary: async () => [],
+      chiefPolicy: () => { throw new TypeError('private preference') },
+    })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', proto: 3, mac, ...PRO, fw: 'prototype', chief: 'v2', played: 1 })
+      await vi.waitFor(() => expect(port.types()).toContain('chief.ready'))
+      expect(lines.join(' ')).toContain('chief policy unavailable · TypeError')
+      expect(lines.join(' ')).not.toContain('private preference')
+      port.say({ t: 'chief.control', op: 'hello', id: 0 })
+      await vi.waitFor(() => expect(port.frames.some(f => f[3] === CableType.Pcm)).toBe(true))
+      const { id } = port.sent.find(m => m.t === 'chief.cue')!
+      port.say({ t: 'chief.played', id: 0, ok: true })
+      port.say({ t: 'chief.ack', id, offset: 320 })
+      port.say({ t: 'chief.played', id, ok: false })
+      port.say({ t: 'chief.played', id, ok: true })
+      await vi.waitFor(() => expect(lines.join(' ')).toContain('chief cue unavailable'))
+      expect(host.sendTurn).not.toHaveBeenCalled()
+    } finally {
+      await session.stop()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it.each(['v1', 'v2'])('takes a spoken chief question through the cable, returns speech, then confirms exactly once (%s)', async chief => {
     const mac = 'e2:e0:00:00:00:03'
     const home = mkdtempSync(join(tmpdir(), 'chief-'))

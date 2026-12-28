@@ -38,6 +38,7 @@ describe('Devices DSH commands', () => {
     for (const machine of ['shared','offline','unknown']) await expect(devicesCommand(['chief','--machine',machine,'--ask','Status?'],deps)).rejects.toThrow()
     await expect(devicesCommand(['chief','--ask','a'.repeat(1601)],deps)).rejects.toThrow()
     await expect(devicesCommand(['set','--ask','oops'],deps)).rejects.toThrow()
+    await expect(devicesCommand(['send','--machine','remote','--ask','What changed?'],deps)).rejects.toThrow()
     expect(request).toHaveBeenCalledTimes(1)
   })
   it('lists owned hosts, keeps offline presence, and reports unreachable hosts without inventing devices', async () => {
