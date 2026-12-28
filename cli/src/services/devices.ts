@@ -70,6 +70,7 @@ import { createHerdrAppAdapter } from '../cable/hosts/herdrApp.js'
 import { createHerdrClient, herdrClientDeps, herdrMarkerServer, herdrPaneKey, herdrShellOf, type HerdrClient } from '../cable/hosts/herdrClient.js'
 import { createHerdrNested, createHerdrOuter, procSockets, ttyAtime, type HerdrWindowsDeps } from '../cable/hosts/herdrOuter.js'
 import { HerdrSource } from '../cable/hosts/herdrSource.js'
+import { KEPT_PLACES_FILE, KeptPlacesFile, type Starts } from '../cable/hosts/keptPlaces.js'
 import { createKittyAdapter, createKittyTabAdapter, kittyFinder } from '../cable/hosts/kitty.js'
 import { Inbox } from '../cable/hosts/inbox.js'
 import { LAST_ANSWER_DEADLINE_MS, LAST_ANSWER_MAX_BYTES, readCodexFailure, readLastAnswer, readTurnOpen, TURN_OPEN_MAX_BYTES, type AnswerEngine } from '../cable/hosts/lastAnswer.js'
@@ -143,6 +144,7 @@ import { createWindowRouter } from '../cable/windowRoute.js'
 import { WindowSelection } from '../cable/windowSelection.js'
 import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
+import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
@@ -473,7 +475,7 @@ function observedSource(
   { places, providers, open }: OpenScan,
   actions: ObservedActions, tty: ObservedDeps['tty'], scanned: ObservedDeps['scanned'], herdrTerminal: ObservedDeps['herdrTerminal'],
   outer: ObservedDeps['outer'], ptyOwnerOf: ObservedDeps['ptyOwner'], nesting: Pick<ObservedDeps, 'table' | 'madeBy' | 'nested'>,
-  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>,
+  stops: Pick<ObservedDeps, 'stopped' | 'stopClosed'>, keeping: Pick<ObservedDeps, 'kept' | 'starts'>,
 ): ObservedSource {
   // Each engine's own folders, which its transcripts are read in.
   const answerRoots: Record<AnswerEngine, () => string[]> = {
@@ -525,6 +527,7 @@ function observedSource(
     served: servedLookup(platform, nesting),
     outer,
     ...nesting,
+    ...keeping,
   })
 }
 
@@ -1273,7 +1276,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** The process list the open scan's last look read while a dial is there for this computer's rows, which the dialog look
    *  takes: kept no longer than that dial, for it holds every process's command line (#5624). */
   let scanList: Promise<readonly RunningProcess[]> | null = null
-  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => { if (rowsDial) scanList = list }) : null
+  /** When each process of that list started, and no command line: the hints kept of an agent are its very process's
+   *  (keptPlaces.ts), told with no list of its own. */
+  let scanStarts: Promise<Starts> = Promise.resolve(new Map())
+  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => {
+    if (rowsDial) scanList = list
+    scanStarts = list.then((rows) => new Map(rows.map(({ pid, generation }) => [pid, generation])), () => new Map())
+  }) : null
+  // Where each outside agent runs, by its last hook, so a tap and a rest show its tab after a restart (#6332).
+  const keptPlaces = scan ? new KeptPlacesFile({ file: join(core.dataDir, KEPT_PLACES_FILE), after: timerIn('places'), log,
+    boot: () => { try { return SYSTEM_BOOT_SOURCES.linuxBootId().trim() } catch { return null } } }) : undefined
+  keptPlaces?.load()
   const observed = scan ? observedSource(core.dataDir, apps.platform, log, orcaHomes, scan, {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
@@ -1328,7 +1341,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // oldest past the stops kept (#5545).
     stopped: (agent) => stoppedMade(agent.id, agent.id, agent.engine as 'claude' | 'codex', 'outside', agentPlaceName(agent)),
     stopClosed: (agentId, why) => { stoppedGone(agentId, why) },
-  }) : null
+  }, { kept: keptPlaces, starts: () => scanStarts }) : null
   // Orca is asked only for the parts that use its homes, the first time as the devices start: the start pass waits for
   // that read (at most its 5 s), so an Orca home gets the skill with the default one.
   if (skill || observed) void orcaHomes.refresh().then(() => {
@@ -5972,6 +5985,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       part.call('notices', () => noticeFile.close())
       part.call('needs', () => needsFile.close())
       part.call('rang', () => rangFile.close())
+      part.call('places', () => keptPlaces?.close())
       // So too the counts: the stop's own detach and endings are not the person's.
       count((usage) => usage.stop())
       rung((rings) => rings.stop())

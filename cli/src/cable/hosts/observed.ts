@@ -27,6 +27,7 @@ import type { Served, ServedAsk, ServedClient } from './codexServed.js'
 import { enginePlace, type Place as RanIn, type PlaceRow, underPlace } from './enginePlace.js'
 import { agentPlaceName, APP_BUNDLES, detectApp, detectHost, EXTENSION_TAB, inOrca, otherProduct, ownHints, UNKNOWN_APP } from './hostDetect.js'
 import type { Delivery } from './inbox.js'
+import type { KeptPlaces, Starts } from './keptPlaces.js'
 import { answerEngine, type AnswerEngine, type CodexFailure, type TurnUnread } from './lastAnswer.js'
 import { MAX_TITLE } from './observedTitle.js'
 import { bundleOf, type OpenTarget } from './open.js'
@@ -238,6 +239,10 @@ export interface ObservedDeps {
    *  the app holding that multiplexer's client, the client's tty and its process, `{}` when none was found, never
    *  rejected; the multiplexer is told first, once the maker's read confirms it. Absent, nothing is learned. */
   outer?: OuterLookup
+  /** The hints kept over a restart of each agent's very process (keptPlaces.ts). Absent, none are. */
+  kept?: KeptPlaces
+  /** When each process of the scan's last look started, from the list that look read. Absent, no kept hints are used. */
+  starts?(): Promise<Starts>
 }
 
 /** The hints of the panes that take words only on the terminal their host made (Place.ptyOwner): no other caller's
@@ -413,6 +418,9 @@ interface Entry {
   /** The multiplexer's pane the scan's lookup placed a session found nested at, until its first hook: a rest and a tap
    *  show it (placeIn), and it is never one of its panes, so no words reach it before a hook names the pane. */
   placed?: Pane
+  /** The panes the hints kept of its very process name (keptPlaces.ts), for a session the scan found, until its first
+   *  hook: a rest and a tap show them (placeIn), and they are never its panes, so no words reach them. */
+  kept?: readonly Pane[]
   /** Its parents below the server of the multiplexer that made its terminal, from the scan's table: its pane's shell is
    *  one (foundNested). Read only until its first hook. */
   nestParents?: readonly number[]
@@ -1454,14 +1462,15 @@ export class ObservedSource implements HostSource {
   }
 
   /** Its pane in that adapter as a rest, a tap and its name read it: its own; else the one the scan's lookup placed it
-   *  at (Entry.placed); else the one its caller placed it at; else its held one. A held pane counts as none for paneOf,
+   *  at (Entry.placed); else the one its caller placed it at; else its held one; else the one its kept hints name
+   *  (Entry.kept), as whatever is known now is newer. A held pane counts as none for paneOf,
    *  which the devices read to place the agent where it runs, while the held pane shows only where it was started from. */
   private placeIn(e: Entry, adapter: string): Pane | undefined {
     const own = e.panes.find(({ pane }) => pane.adapter === adapter)?.pane
     if (own && !own.held) return own
     if (e.placed?.adapter === adapter) return e.placed
     const at = this.paneNames.get(adapter)?.placed.get(e.agent.id)
-    return at === undefined ? own : { adapter, id: at }
+    return at === undefined ? own ?? e.kept?.find((pane) => pane.adapter === adapter) : { adapter, id: at }
   }
 
   /** Every pane its adapters know it by, afresh: a session resumed elsewhere keeps none it left. One paired with an hc
@@ -1894,6 +1903,7 @@ export class ObservedSource implements HostSource {
     else {
       const nested = this.placeHooked(entry, ask.hook)
       this.locate(entry)
+      this.keepPlace(entry)
       if (!nested) this.learnTty(entry, ask.pid)
     }
     entry.agent.name = this.nameOf(entry)
@@ -1917,6 +1927,38 @@ export class ObservedSource implements HostSource {
     delete entry.agent.appPending
     entry.bundle = client && APP_BUNDLES[client.app]
     this.locate(entry)
+  }
+
+  /**
+   * Keeps its latest hook's hints for the next start of the daemon (keptPlaces.ts), once a look gave its process's start:
+   * at each hook, and at that look (tick). Only hints of the very process it runs in: none before its first hook, nor of
+   * a caller that is not that process. A Codex server runs every hook with the first TUI's hints, so askServed leaves it
+   * none, and none kept.
+   */
+  private keepPlace(entry: Entry): void {
+    if (entry.generation === undefined || entry.caller !== entry.pid) return
+    this.deps.kept?.keep(entry.agent.engine, entry.pid, entry.generation, entry.hints)
+  }
+
+  /** The panes the hints kept of its very process name, in the adapters' order, each held to its form as a hook's is. */
+  private keptPanes(entry: Entry, starts: Starts): readonly Pane[] | undefined {
+    const start = starts.get(entry.pid)
+    const hints = start === undefined ? undefined : this.deps.kept?.hintsOf(entry.agent.engine, entry.pid, start)
+    if (!hints) return undefined
+    const place = { ...this.placeOf(entry), host: detectHost(hints), hints }
+    return (this.deps.actions?.adapters ?? []).flatMap((adapter) => adapter.paneOf(place) ?? [])
+  }
+
+  /** When each of the look's processes started, asked only when hints of one of [pids] are kept. */
+  private async startsOf(pids: readonly number[]): Promise<Starts> {
+    if (!this.deps.starts || !this.deps.kept?.names(pids)) return new Map()
+    try {
+      return await this.deps.starts()
+    } catch (error) {
+      // Its kind only: each waits for its next hook.
+      this.deps.log(`[observed] scan · starts not read · ${errorKind(error)}`)
+      return new Map()
+    }
   }
 
   /** Its latest hook's caller is a Codex server, or may be while its first ask runs (askServed). */
@@ -2069,6 +2111,7 @@ export class ObservedSource implements HostSource {
     entry.hostSession = undefined
     // From its first hook, its panes are the hook's: the scan's pane goes, as the hook names the pane it runs in.
     entry.placed = undefined
+    entry.kept = undefined
     const served = this.askServed(entry, e)
     const nested = !served && this.placeHooked(entry, e)
     // Before locate: learnTty returns early for a caller it already read, so nothing places the session again at this
@@ -2117,6 +2160,7 @@ export class ObservedSource implements HostSource {
       // The place the old one ran in is not this one's: read again with its generation.
       entry.place = undefined
     }
+    this.keepPlace(entry)
     if (!served && !nested) this.learnTty(entry, e.callerPid)
     let source: PromptSource | undefined
     switch (e.event) {
@@ -2593,6 +2637,7 @@ export class ObservedSource implements HostSource {
     const records = await this.recordsOf(listing, owners)
     const busy = await this.busyOf(listing, owners)
     const answers = await this.answersOf(listing, rows, busy, owners)
+    const starts = await this.startsOf(pids)
     let listed = 0
     let known = 0
     let named = 0
@@ -2654,7 +2699,11 @@ export class ObservedSource implements HostSource {
         entry.nestParents = server < 0 ? parents : parents.slice(0, server)
         this.locate(entry)
         asks.push([entry, nest])
-      } else this.learnTty(entry, owner.pid)
+      } else {
+        this.learnTty(entry, owner.pid)
+        // One that may be a Codex server's is at its client's, wherever its process started.
+        if (!unread) entry.kept = this.keptPanes(entry, starts)
+      }
       // Once its panes are known.
       entry.agent.name = this.nameOf(entry)
       // A turn it is in when found reads working, as checkWorking reads it, which ends it once its owner reads idle: listed
@@ -2929,6 +2978,8 @@ export class ObservedSource implements HostSource {
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
     const table = new Map((await this.deps.processes()).map((p) => [p.pid, p]))
+    // A kept place is its process's, not its session's: it goes with the process, whichever session ran there last.
+    if (table.size) this.deps.kept?.prune(new Map([...table].map(([pid, row]) => [pid, row.generation])))
     const now = this.deps.now()
     // The starts heard as the table was read: one heard while PATH is read may have a process it did not see.
     const seen = this.begins
@@ -2949,6 +3000,7 @@ export class ObservedSource implements HostSource {
         if (placed(e.agent.engine)) {
           e.place = enginePlace(e.pid, table, e.agent.engine, ownership ??= agentCommandOwnershipSnapshot())
         }
+        this.keepPlace(e)
       }
       if (gen && gen === e.generation) e.seenSeq = seen
       let gone: boolean
