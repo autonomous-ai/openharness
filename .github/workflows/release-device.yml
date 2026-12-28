@@ -582,7 +582,7 @@ jobs:
           if [[ "$PLATFORMS" == all ]]; then
             parts+=(windows linux-x64 linux-arm64)
           fi
-          mkdir out
+          folders=()
           for part in "${parts[@]}"; do
             # The macOS artifact keeps the name it had before Windows and Linux.
             folder="parts/harness-device-$VERSION"
@@ -601,8 +601,15 @@ jobs:
               exit 1
             fi
             python3 device-app/scripts/device-manifest.py sums --dir "$folder" --part "$part" --check "$folder/sums.json"
+            folders+=("$folder")
+          done
+          # Each part brings only its own files: all are checked before the first move, and rmdir stops the release when
+          # `mv -n` left a file whose name is taken.
+          mkdir out
+          for folder in "${folders[@]}"; do
             rm "$folder/sums.json"
-            mv "$folder"/* out/
+            mv -n "$folder"/* out/
+            rmdir "$folder"
           done
 
       - name: Take the release notes from the tag
