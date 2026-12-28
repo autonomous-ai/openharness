@@ -72,6 +72,9 @@ const wss = createWss(WS_LIMITS.adapter, { echoFirstProtocol: true })
 // machineId → the current adapter socket. One writer per machineId: down:{machineId} must have exactly
 // one consumer, so a reconnecting adapter supersedes its predecessor (same as attachNode does).
 const owners = new Map<string, WebSocket>()
+/** machineId → what ends the one node role that runs for it here (nodeRole.ts `release`): a replaced socket's until the newer
+ *  one's runs. */
+const roles = new Map<string, () => void>()
 
 /** Frames the adapter sends us. `up.frame` is opaque (ServerEvents / `<x>_result` replies /
  *  commander_event device cards). Eligibility is per-frame: web defaults true, commander defaults
@@ -225,8 +228,9 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   const { machineId, userId, name: currentName } = machine
   // A different computer was already rejected at the upgrade (denyBusy), so this only closes our OWN
   // stale local socket on a same-computer reconnect landing on this worker.
-  owners.get(machineId)?.close(4000, 'superseded')
+  const replaced = owners.get(machineId)
   owners.set(machineId, ws)
+  replaced?.close(4000, 'superseded')
   const send = (obj: unknown): boolean => guardedSendJson(ws, obj, 'must', { machineId, kind: 'adapter' })
   // Its connect and disconnect lines (lib/wsAttribution.ts): 227 adapter reconnects in 45 minutes in prod (2026-10-28)
   // could not be explained without the close codes.
@@ -389,6 +393,13 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
       touchMachinePresence('heartbeat') // throttled inside — see MACHINE_PRESENCE_WRITE_MS
     },
   })
+  // A replaced connection's timer and subscription end now that this one's run, so the machine stays online between the two,
+  // and not only when its socket has closed: that takes 30 s when its computer is gone.
+  if (owners.get(machineId) === ws) {
+    roles.get(machineId)?.()
+    roles.set(machineId, role.release)
+  } else if (owners.has(machineId)) role.release() // replaced while it was being attached: the newer one speaks for the machine
+  else void role.detach() // and the newer one has closed since: the machine is offline
   touchMachinePresence('connect', connectChanges)
   const terminalDownUnsub = await subscribeTerminalDown(machineId, (packet) => {
     // Terminal input toward the adapter is 'must': dropping keystrokes is not recoverable client-side.
@@ -607,10 +618,11 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
     routes.close()
     terminalDownUnsub()
     accountPushesUnsub()
-    // Only the CURRENT owner tears the role down — a superseded socket must not mark the fresh
-    // connection offline. A superseded socket still releases its own liveness tracking above.
+    // Only the CURRENT owner takes the machine offline — a superseded socket must not do that to the fresh
+    // connection. Its own role ends once the newer one's runs (roles above).
     if (owners.get(machineId) === ws) {
       owners.delete(machineId)
+      roles.delete(machineId)
       void role.detach()
       if (computerId) void releaseMachineOwner(machineId, computerId) // free the claim (compare-and-delete)
       // Drop the app claim with the socket. role.detach() already publishes node_status{online:false},

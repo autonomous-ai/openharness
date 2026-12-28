@@ -52,8 +52,10 @@ export interface NodeRoleOptions {
 }
 
 export interface NodeRoleHandle {
-  /** Refresh presence now — call from an application-level ping. */
+  /** Refresh presence now — call from an application-level ping. Nothing once released. */
   touch: () => void
+  /** Stop this role's own timer and subscription, and say nothing: a newer connection holds the machine. */
+  release: () => void
   /** Release the down subscription, stop the timer, and mark the machine offline. */
   detach: () => Promise<void>
 }
@@ -103,17 +105,23 @@ export async function attachNodeRole(opts: NodeRoleOptions): Promise<NodeRoleHan
     void recomputeAndSendClients(machineId)
   }, PRESENCE_REFRESH_MS)
 
-  let detached = false
+  let released = false
+  const release = (): void => {
+    if (released) return
+    released = true
+    clearInterval(timer)
+    unsub()
+  }
   return {
     touch: () => {
+      if (released) return
       void setAgentPresence(machineId, owner, PRESENCE_TTL_SEC)
       opts.onHeartbeat?.()
     },
+    release,
     detach: async () => {
-      if (detached) return
-      detached = true
-      clearInterval(timer)
-      await unsub()
+      if (released) return
+      release()
       await clearAgentPresence(machineId)
       void publishUp(machineId, {
         webEligible: true,
