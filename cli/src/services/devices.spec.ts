@@ -27274,6 +27274,44 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
       expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 1, used: 1, rings: 1, answered_dial_under_30s: 1 })
     })
 
+    it('a card open as the dial comes back is answered on it by its tap', async () => {
+      choose()
+      const { port, listener } = withNotices({ machine: 'rec-1' })
+      const plug = () => { seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true) }
+      plug()
+      notice(listener, 'h1', 'Ship it?')
+      const [id] = listed(listener, 's-h1')
+      seen.dial.onDialStatus({ ...PRO, attached: false, devices: [{ ...PRO, attached: false }] }); seen.host.watching!(false)
+      plug()
+      await on(() => seen.host.tapped!('h1', id))
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ rings: 1, answered_dial_under_30s: 1 })
+    })
+
+    it('a question first told as a dialog rang as that dialog, once, and has its answer', async () => {
+      choose()
+      const { port, plug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      plug()
+      const dialog = () => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: [], dialog: 'draft' } })
+      dialog(); dialog()
+      asks(port, 'h1', 'r1')
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r1' } })
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ rings: 1, answered_dial_under_30s: 1 })
+    })
+
+    it.each([['before the dial came', true], ['under the dial', false]])('the usage-limit menu, open %s, rings only as it rang', async (_, before) => {
+      choose()
+      const { port, plug } = desk()
+      ;(seen.cable as unknown as { needs: boolean }).needs = true
+      const menu = () => port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'm1', questions: [{ key: 'What do you want to do?',
+        q: 'What do you want to do?', multi: false, options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }] } })
+      if (before) menu()
+      plug()
+      menu()
+      expect(Object.values((await day(port)).dials)[0].counts.rings).toBe(before ? undefined : 1)
+    })
+
     it('a refusal in an engine\'s own words is denied', async () => {
       choose()
       const { port, plug } = desk()

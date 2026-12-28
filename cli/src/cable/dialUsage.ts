@@ -394,13 +394,22 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   // away: read at the ring, as the person saw it then. rang: the dials it rang, by account; dial: the one that answered.
   interface Wait { rang: readonly string[]; rangAt: number; dial?: string; agentId: string; at: number; onDial: boolean; away: boolean; notice: boolean; quiet: boolean }
   const waits = new Map<string, Wait>() // oldest first
-  // The waits that rang and were open as the last dial went: told again as one comes back, each is the same ring, and one
-  // that ends meanwhile was not answered on a dial. By account alone: the totals know no wait with no dial.
+  // The waits that rang and were open as the last dial went, by account alone: the totals know no wait with no dial. Back,
+  // a dial shows each again and can answer it, though only a pane's question is told again here, as the same ring.
   const unplugged = new Map<string, Wait>()
   let waitDropped = false
   // The waits answered, not yet the dial's, oldest first. No map: a key can come again while its earlier wait is held.
-  interface HeldWait { wait: Wait; endedAt: number; bucket: typeof DIAL_WAIT_BUCKETS[number]; stop: () => void }
+  interface HeldWait { wait: Wait; endedAt: number; bucket?: typeof DIAL_WAIT_BUCKETS[number]; stop: () => void }
   const heldWaits = new Set<HeldWait>()
+  const openWaits = () => [...waits.values(), ...unplugged.values()]
+  /** Held for the dial's words: a wait ends before its turn's start is counted, or before the send returns. With no
+   *  [bucket], a wait the totals do not know. */
+  const hold = (wait: Wait, endedAt: number, bucket?: HeldWait['bucket']) => {
+    if (heldWaits.size >= WAITS_MAX) release(heldWaits.values().next().value as HeldWait, 'elsewhere')
+    const held: HeldWait = { wait, endedAt, bucket, stop: () => {} }
+    held.stop = after(DELIVERED_MS, () => release(held, 'elsewhere'))
+    heldWaits.add(held)
+  }
   /** Each dial's rings add up by themselves: the dial that answered, and elsewhere for the others. */
   const endedFor = (wait: Wait, end: 'answered' | 'gone', onDial: boolean, endedAt: number) => {
     const b = bucket(endedAt - wait.rangAt, WAIT_EDGES, DIAL_WAIT_BUCKETS)
@@ -415,7 +424,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const release = (held: HeldWait, where: 'dial' | 'elsewhere') => {
     heldWaits.delete(held)
     held.stop()
-    add(`dial_wait_${where}_${held.bucket}`)
+    if (held.bucket) add(`dial_wait_${where}_${held.bucket}`)
     endedFor(held.wait, 'answered', where === 'dial', held.endedAt)
   }
   // Words from the dial reached the agent: they answer the waits it had as the person finished speaking and still had as
@@ -424,7 +433,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
   const reached = ({ agentId, since, spoken, card, dial }: Words, queued: boolean) => {
     if (card) return
     const answers = (wait: Wait) => wait.agentId === agentId && wait.at <= spoken && (wait.notice || !queued)
-    for (const wait of waits.values()) if (answers(wait)) onDial(wait, dial)
+    for (const wait of openWaits()) if (answers(wait)) onDial(wait, dial)
     for (const held of heldWaits) {
       if (!answers(held.wait) || held.endedAt < since) continue
       onDial(held.wait, dial)
@@ -640,17 +649,17 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
     },
 
     waitMoved(key, agentId) {
-      const wait = waits.get(key)
+      const wait = waits.get(key) ?? unplugged.get(key)
       if (wait) wait.agentId = agentId
     },
 
     answeredOnDial(key) {
-      const wait = waits.get(key)
+      const wait = waits.get(key) ?? unplugged.get(key)
       if (wait) onDial(wait, account.dial())
     },
 
     tapped(agentId) {
-      for (const wait of waits.values()) if (wait.agentId === agentId) onDial(wait, account.dial())
+      for (const wait of openWaits()) if (wait.agentId === agentId) onDial(wait, account.dial())
     },
 
     pressed(button, agentId) {
@@ -662,7 +671,9 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
       if (!wait) {
         const away = unplugged.get(key)
         unplugged.delete(key)
-        if (away) endedFor(away, end, false, now())
+        if (!away) return
+        if (end === 'answered' && !away.onDial && attaches > 0) hold(away, now())
+        else endedFor(away, end, away.onDial, now())
         return
       }
       waits.delete(key)
@@ -678,13 +689,7 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
         add(`dial_wait_dial_${b}`)
         endedFor(wait, 'answered', true, endedAt)
       }
-      else {
-        // Held for the dial's words: a wait ends before its turn's start is counted, or before the send returns.
-        if (heldWaits.size >= WAITS_MAX) release(heldWaits.values().next().value as HeldWait, 'elsewhere')
-        const held: HeldWait = { wait, endedAt, bucket: b, stop: () => {} }
-        held.stop = after(DELIVERED_MS, () => release(held, 'elsewhere'))
-        heldWaits.add(held)
-      }
+      else hold(wait, endedAt, b)
       if (elapsed >= VALUE_MS || wait.quiet) return
       const answered = (ring: 'ring' | 'ring_away') => {
         if (elapsed < VALUE_SHORT_MS) valued(`${ring}_answered_2m`)

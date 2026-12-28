@@ -5383,10 +5383,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
    *  `cloudHarnessIn`): the list that names its engine may come after its question, as the dial attaches. Its words are
    *  masked as the inbox masks the question's, so the row and the question read the same. What became of its row, or
-   *  'menu' when it was Claude Code's usage-limit menu, whose ring is counted here. [queued]: one Codex's hook queued
-   *  (#5520), never that menu whatever its words, so the row it follows in place never has one either. [follows]: a
+   *  'menu' or, when it rang, 'menu rang' for Claude Code's usage-limit menu, whose ring is counted here. [queued]: one
+   *  Codex's hook queued (#5520), never that menu whatever its words, so the row it follows in place never has one either. [follows]: a
    *  queued question that follows its agent's open queued one in the same turn (#5520, Needs.pane). */
-  const paneAsked = (agentId: string, requestId: string, questions: unknown, queued: boolean, follows: boolean): ReturnType<Needs['pane']> | 'menu' | undefined => {
+  const paneAsked = (agentId: string, requestId: string, questions: unknown, queued: boolean, follows: boolean): ReturnType<Needs['pane']> | 'menu' | 'menu rang' | undefined => {
     if (agentId.startsWith('cloud_')) return undefined
     const menu = limitMenuAsked(questions, queued)
     if (menu) {
@@ -5398,10 +5398,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its ring is its stop's, counted as quotaStopped counts that row's: one failed turn of kind quota, which the stop's
       // report coming after it joins. In that row's place it is that ring, counted already ('same'). Quiet, or rung only on
       // a dial elsewhere, it names the kind of a ring that turn's error made.
-      if (said === 'rang' && dialOn) rung((rings) => rings.failedRang(agentId, 'harness', 'quota', alreadyOnScreen(agentId)))
+      const rang = said === 'rang' && dialOn
+      if (rang) rung((rings) => rings.failedRang(agentId, 'harness', 'quota', alreadyOnScreen(agentId)))
       else if (said !== 'same') rung((rings) => rings.failedKind(agentId, 'quota'))
       needsChanged()
-      return 'menu'
+      return rang ? 'menu rang' : 'menu'
     }
     // In the core's words, as its ring and its drawer row: only a command's card on the dial reads `Allow: …` (#6063).
     const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
@@ -5490,14 +5491,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       questionsOpen.set(agentId, { requestId, queued: !!queued })
       const said = paneAsked(agentId, requestId, questions, !!queued, follows)
       // One that follows in place is held, never rung. The usage-limit menu's is counted as its row is made (paneAsked).
-      if (said !== 'menu' && !follows) questionRang(agentId, questionRowId(requestId), ringRemote(agentId) ? 'remote' : 'harness', said === 'rang')
+      const menu = said === 'menu' || said === 'menu rang'
+      if (!menu && !follows) questionRang(agentId, questionRowId(requestId), ringRemote(agentId) ? 'remote' : 'harness', said === 'rang')
       // The first was answered as the next took its row, its close never to come: its wait ends now, not at the turn's
       // start. The next never rang, so its wait is quiet, as a card the limits made quiet is.
       if (follows) {
         questionCloseRung(agentId, questionRowId(open!.requestId), questionRowId(requestId))
         questionAnswered(agentId, open!.requestId)
       }
-      questionAsked(agentId, requestId, follows, said !== 'quiet' && said !== 'same')
+      // By account a ring is one a dial made: this question's own, or the dialog's it was first told as.
+      questionAsked(agentId, requestId, follows, menu ? said === 'menu rang' : questionsRung.get(agentId) === questionRowId(requestId))
       cableHost.harness.noteCard(agentId, 'question')
       // Counted only when it rings a dial that says `needs`: the core says it again as a dial comes ('same'). The log
       // names what became of its row, never its words.

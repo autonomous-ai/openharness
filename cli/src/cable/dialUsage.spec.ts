@@ -2216,6 +2216,36 @@ describe('by account (#6375)', () => {
     expect(got()).toEqual(['pro answered_dial_under_30s', 'pro rings'])
   })
 
+  // A card and an outside agent's prompt are never told again as the dial comes back: only a pane's question is.
+  it.each<[string, (d: ReturnType<typeof desk>) => void]>([
+    ['its card', ({ usage, on }) => on('pro', () => usage.answeredOnDial('w'))],
+    ['a tap on its agent', ({ usage, on }) => on('pro', () => usage.tapped('a'))],
+    ['words before its end', ({ usage, on }) => { on('pro', () => usage.voiceEnded(sent('a'))); usage.turnStarted('a') }],
+  ])('a ring not told again as the dial comes back is answered on it, by %s', (_, answer) => {
+    const d = desk('pro')
+    d.usage.waitOpened('w', 'a')
+    d.usage.attached(false); d.usage.attached(true)
+    answer(d)
+    d.usage.waitEnded('w', 'answered')
+    vi.advanceTimersByTime(10_000)
+    expect(d.got().filter((n) => /answered|rings/.test(n))).toEqual(['pro answered_dial_under_30s', 'pro rings'])
+    expect(d.added.filter((n) => n.startsWith('dial_wait_'))).toEqual([])
+  })
+
+  it('a ring not told again as the dial comes back is answered on it, by words whose turn starts after its end', () => {
+    const { usage, on, got, added } = desk('pro')
+    usage.waitOpened('w', 'a')
+    usage.attached(false); usage.attached(true)
+    vi.advanceTimersByTime(1_000)
+    const words = sent('a')
+    usage.waitEnded('w', 'answered')
+    on('pro', () => usage.voiceEnded(words))
+    usage.turnStarted('a')
+    vi.advanceTimersByTime(10_000)
+    expect(got().filter((n) => n.includes('answered'))).toEqual(['pro answered_dial_under_30s'])
+    expect(added.filter((n) => n.startsWith('dial_wait_'))).toEqual([])
+  })
+
   it('a ring answered while its dial is away was answered elsewhere', () => {
     const { usage, got } = desk('pro')
     usage.waitOpened('w', 'a'); usage.waitOpened('x', 'a')

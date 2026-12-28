@@ -226,9 +226,31 @@ describe('AccountUsageFile', () => {
     usage.count(ID, 'rings')
     expect(existsSync(path())).toBe(false)
     rmSync(path(ACCOUNT_USAGE_CHOICE_FILE), { recursive: true }); choose()
+    vi.advanceTimersByTime(ACCOUNT_USAGE_WRITE_MS)
     usage.count(ID, 'used'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); flush()
     expect(only().counts).toEqual({ connected: 1, used: 1 })
     expect(accounts()['m-a']!.days[TODAY]!.agents).toEqual({ claude: { orca: 1 } })
+  })
+
+  // A failed read waits on this process between its tries: the next is not at the next count.
+  it('a choice that stays unreadable is tried again after a few seconds, not at each count', () => {
+    choose()
+    const { usage } = open()
+    usage.dials([PRO])
+    rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); mkdirSync(path(ACCOUNT_USAGE_CHOICE_FILE))
+    vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
+    const read = vi.spyOn(usage as unknown as { readChoice(): unknown }, 'readChoice')
+    for (let i = 0; i < 5; i++) usage.count(ID, 'rings')
+    expect(usage.chosen()).toBe(false)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('a new start day the same day counts its agents anew', () => {
+    choose('m-a', '2026-12-20')
+    const { usage } = open()
+    const shown = () => usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
+    shown(); choose('m-a', TODAY); vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS); shown(); flush()
+    expect(accounts()['m-a']).toMatchObject({ startDay: TODAY, days: { [TODAY]: { agents: { claude: { orca: 1 } } } } })
   })
 
   it('says whether any account is counted here', () => {
@@ -238,9 +260,11 @@ describe('AccountUsageFile', () => {
     expect(usage.chosen()).toBe(true)
   })
 
-  it('names the dials connected now', () => {
+  it('names the dials connected now, none while nothing is counted', () => {
     const { usage } = open()
     usage.dials([PRO, { ...PRO, id: 'two', attached: false }])
+    expect(usage.attached()).toEqual([])
+    choose(); vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
     expect(usage.attached()).toEqual([ID])
   })
 
