@@ -9,10 +9,16 @@ const _switchLine =
     'Your prompts, code, files and conversations are never included.';
 
 const _dailyCounts =
-    'Daily counts, by account\nFor each computer that has had a dial: its system and Harness version; '
-    'the dial’s model and firmware; how often you spoke, answered, tapped and pressed each button; '
-    'how many agents and which apps; how long your voice messages were, as short, middle or long; '
+    'Daily counts, by account\n'
+    'For each computer that has had a dial: its system and Harness version; '
+    'how many of each agent ran in each app, such as Claude Code in Terminal; '
     'and how many turns your agents took, as a range. '
+    'For each dial: its model and firmware; whether it was connected and used, and how often it disconnected; '
+    'how often you spoke to it, whether each message arrived or why not, '
+    'how long it was, as short, middle or long, and the language set on the dial; '
+    'how often it rang, whether you answered on it or elsewhere, and how soon; '
+    'how often you pressed Reply, Clarify, Dismiss, allow or deny; '
+    'and how often a tap opened an agent or failed to. '
     'Kept 10 weeks; the first and last day of each dial, 13 months after its last. '
     'A few people at Autonomous can read them, and each reading is logged. '
     'Deleted when you turn sharing off.';
