@@ -44,7 +44,7 @@ import { startEngineCpu } from './lib/engineCpu.js'
 import { startRelayStats } from './lib/relayStats.js'
 import { startPodRoutes } from './lib/hub.js'
 import { registerRouteLatency, startRouteLatency } from './lib/routeLatency.js'
-import { drainServer, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
+import { drainServers, KEEP_ALIVE_MS, keepErrorListener, openSocketCount, RELEASE_UPGRADE_SLOT, type SlotSocket } from './lib/wsServer.js'
 import { endpointOf, refusedUpgrade, startWsCounterLog, watchUpgrade } from './lib/wsAttribution.js'
 
 // Node ≥ 15 turns an unhandled rejection into a process exit. On a cluster worker that holds thousands of
@@ -77,7 +77,7 @@ const app = Fastify({
       handler(req, res)
     })
     // Set here: Fastify applies its own timeout options only to a server it makes itself.
-    server.keepAliveTimeout = 72_000
+    server.keepAliveTimeout = KEEP_ALIVE_MS
     server.on('upgrade', (req, socket, head) => {
       keepErrorListener(socket)
       // Interactive low-latency channels (terminal PTY bytes, voice frames, control chat) — disable
@@ -251,7 +251,7 @@ async function start(): Promise<void> {
       // disconnect, and the drain below would never run.
       const fastifyClosed = app.close().catch((err) => logger.error('fastify close error', err))
       // Now end the WebSockets (invisible to http.Server#close), which is what lets fastifyClosed settle.
-      await drainServer(app.server)
+      await drainServers([app.server, appProxyServer])
       // Sockets terminated at the end of the drain fire their 'close' handler on the next tick, and those
       // handlers clear presence/owner keys as fire-and-forget Redis writes. Let them land before closeBus
       // quits the connection, else a half-open socket's key survives on TTL alone.

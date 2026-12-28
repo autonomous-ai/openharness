@@ -107,11 +107,15 @@ export async function drainAllSockets(graceMs = 4_000): Promise<void> {
   }
 }
 
-/** Ends what still holds a closing [server]: its WebSockets, then the connections of requests answered since it began to
- *  close, which would else be kept for the whole keep-alive. */
-export async function drainServer(server: Server, graceMs?: number): Promise<void> {
+/** How long an idle connection is kept, for a gateway that uses it again: on Node's own 5 s it could pick one just closed
+ *  here, and answer 502 by itself (#6300). */
+export const KEEP_ALIVE_MS = 72_000
+
+/** Ends what still holds the closing [servers]: the WebSockets, then the connections of requests answered since they began
+ *  to close, which would else be kept for the whole keep-alive. */
+export async function drainServers(servers: Server[], graceMs?: number): Promise<void> {
   await drainAllSockets(graceMs)
-  server.closeIdleConnections()
+  for (const server of servers) server.closeIdleConnections()
 }
 
 const UPGRADE_STATUS_TEXT: Record<number, string> = {
