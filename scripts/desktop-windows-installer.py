@@ -44,7 +44,9 @@ SIGNATURE = """
 $ErrorActionPreference = 'Stop'
 $signature = Get-AuthenticodeSignature -LiteralPath $env:INSTALLER
 $signer = if ($signature.SignerCertificate) { $signature.SignerCertificate.GetNameInfo('SimpleName', $false) } else { '' }
-@{ status = [string]$signature.Status; signer = $signer; timestamped = [bool]$signature.TimeStamperCertificate } |
+$about = (Get-Item -LiteralPath $env:INSTALLER).VersionInfo
+@{ status = [string]$signature.Status; signer = $signer; timestamped = [bool]$signature.TimeStamperCertificate
+  version = [string]$about.ProductVersion; name = [string]$about.InternalName } |
   ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii
 """
 
@@ -145,6 +147,10 @@ def choose(path, *, signing, publisher, live, download, signature, git=run_git):
         raise Stop(f"{url} has a signature with no timestamp, which ends with its certificate")
     if signed.get("signer") != publisher:
         return Choice(False, f"the last file is signed by {signed.get('signer')!r}, and this release signs as {publisher!r}")
+    # installer/build.rs writes both into the program, so the signature covers them.
+    if (signed.get("name"), signed.get("version")) != ("harness-install", built):
+        raise Stop(f"{url} says it is {signed.get('name')!r} {signed.get('version')!r}, not the harness-install {built} "
+                   "of the live manifest")
     return Choice(True, f"nothing that goes into it changed since {built}, which built it", built, sha256)
 
 
@@ -163,7 +169,7 @@ def fetch(url, limit, path):
 
 
 def authenticode(path):
-    """Windows' own answer about path's signature: {status, signer, timestamped}."""
+    """Windows' own answer about path: its signature {status, signer, timestamped} and its properties {version, name}."""
     done = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", SIGNATURE], capture_output=True,
                           env=dict(os.environ, INSTALLER=str(path)), timeout=120)
     if done.returncode:

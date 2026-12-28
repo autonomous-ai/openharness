@@ -762,7 +762,8 @@ test holds that step, and asks for a new file when it changes.
 next release then makes a new file.
 
 **When the last file is wrong, the release stops** before anything is built or uploaded: its size, its sha256, its
-signature or its timestamp does not hold, or it cannot be read. If the network failed, `gh run rerun <run> --failed`
+signature or its timestamp does not hold, its properties name another release than `built`, or it cannot be read. If the
+network failed, `gh run rerun <run> --failed`
 goes on with the same version. Otherwise ask for a new file by hand, which gets past the stop, and release it as the
 next version.
 
