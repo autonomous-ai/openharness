@@ -1113,6 +1113,27 @@ void main() {
       });
     }
 
+    testWidgets('a restart told twice, by its row that says starting and then '
+        'by its answer, never keeps one pasted into the new engine between: '
+        'it may be there, and the person decides', (tester) async {
+      final phone = await open(tester);
+      await phone.putThere('a.png');
+      await tester.pump(const Duration(seconds: 1));
+      final asked = phone.app.syncClock();
+      phone.app.sentMessages.engineGone('m', 'a');
+      await tester.pump();
+      await phone.pickPicture('b.png');
+      await tester.pump(const Duration(seconds: 1));
+      await phone.begins(2);
+      await phone.accepts();
+      await phone.pastes();
+      await tester.pump(const Duration(seconds: 1));
+      phone.app.sentMessages.engineGone('m', 'a', asked: asked);
+      await tester.pump();
+      expect(phone.shown, [there, unknown]);
+      await phone.close();
+    });
+
     // A restart or a switch asked on this phone, a stopped agent, a row that says starting, or another conversation:
     // what the old prompt had is in no prompt now (#6162).
     for (final (what, act) in <(String, _Step)>[
@@ -1232,6 +1253,35 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         expect(phone.sentTexts, [_words]);
         expect(phone.uploads, hasLength(1));
+        await phone.close();
+      });
+
+      testWidgets('$what: the cross of one kept is on its corner', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await act(phone);
+        await tester.pump();
+        _expectOnCorner(tester, phone.item(there));
+        await phone.close();
+      });
+
+      testWidgets('$what: a tap on one kept opens it, and leaves it in the '
+          'box', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await act(phone);
+        await tester.pump();
+        await tester.tap(phone.item(there));
+        await frames(tester);
+        expect(phone.shown, [there]);
+        expect(find.byType(MediaPreviewPage), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('tty-back')));
+        await frames(tester);
+        await frames(tester);
         await phone.close();
       });
 
