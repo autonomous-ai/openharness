@@ -987,6 +987,8 @@ mod tests {
             // After a first registration, so it says what that left.
             let at = |effect: &Effect| effects.iter().position(|each| each == effect);
             assert!(at(&Effect::RegisterLoginItem) < at(&Effect::ReadLoginItem), "{saved:?}");
+            // Before anything the CLI answers, so no menu with the dial's rows shows an item that is on as off.
+            assert_eq!(at(&Effect::ReadLoginItem), Some(usize::from(!saved.login_item)), "{saved:?}");
             // At each opening, with no wait between two, whatever became of the CLI.
             for _ in 0..2 {
                 assert_eq!(app.handle(Event::PointerOver), [Effect::ReadLoginItem]);
@@ -1051,10 +1053,10 @@ mod tests {
         assert!(has(&app.handle(Event::Menu(MenuAction::LoginOff)), &Effect::Save(kept)));
         let (_, effects) = App::new(kept, true, false, B, false);
         assert!(!has(&effects, &Effect::RegisterLoginItem));
-        // One turned on needs no such word: a registration that failed is tried again at the next start.
+        // One that is on needs no first registration either: taken away in the system later, it stays away.
         let (mut app, _) = App::new(saved, true, false, B, false);
-        let effects = app.handle(Event::Menu(MenuAction::LoginOn));
-        assert!(!effects.iter().any(|effect| matches!(effect, Effect::Save(_))), "{effects:?}");
+        assert!(!has(&app.handle(Event::Menu(MenuAction::LoginOn)), &Effect::Save(kept)));
+        assert!(has(&app.handle(Event::StartsAtLogin(Ok(true))), &Effect::Save(kept)));
     }
 
     /// The state an older version left, its item since removed or turned off in the system: the update's first start

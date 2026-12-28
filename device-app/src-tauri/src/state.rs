@@ -120,8 +120,9 @@ mod tests {
 
     #[test]
     fn an_unknown_or_unreadable_file_gives_defaults_with_the_cli_seen_and_one_log_line() {
-        // A file there is no first run: a CLI the person removed is never installed again on their behalf.
-        let seen = Saved { cli_seen: true, ..Saved::default() };
+        // A file there is no first run: a CLI the person removed is never installed again on their behalf,
+        // nor a login item they turned off registered.
+        let seen = Saved { cli_seen: true, login_item: true, ..Saved::default() };
         let contents = [
             "not json",
             "[]",
