@@ -180,7 +180,10 @@ void main() {
     server.listen((request) async {
       await request.drain<void>();
       if (answer case (final status, final error)?) {
+        // Nothing is kept for the next call: one sent on a connection that has just ended may have been
+        // heard, so it is not one the daemon never got.
         request.response
+          ..persistentConnection = false
           ..statusCode = status
           ..headers.contentType = ContentType.json
           ..write(jsonEncode({'error': error}));

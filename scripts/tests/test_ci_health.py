@@ -270,6 +270,20 @@ class RedRuns(Run):
         self.assertIn("CI: 16 runs, 4 red (4 read: draft 2 · receipt only 1 · real failure 1).", result["text"])
 
 
+class CheckoutsAgain(Run):
+    def test_second_tries_are_counted_in_passing_and_red_runs_and_a_skipped_one_is_not(self):
+        scene = Scene()
+        scene.steady()
+        tried = [dict(name="Check out", conclusion="success"), dict(name="Check out again", conclusion="success")]
+        skipped = [dict(name="Check out", conclusion="success"), dict(name="Check out again", conclusion="skipped")]
+        failed = [dict(name="Check out again", conclusion="failure")]
+        scene.run("ci.yml", 1.0, 20.0, jobs=[job("cli-tests (1)", 0, 5, steps=tried), job("cli-tests (2)", 0, 5, steps=skipped)])
+        scene.run("ci.yml", 1.0, 20.0, conclusion="failure", jobs=[job("plan", 0, 1, conclusion="failure", steps=failed)])
+        text = self.report(scene)[0]["text"]
+        self.assertIn("CI: 2 checkouts tried again in the 14 runs read.", text)
+        self.assertIn("CLI end to end: 0 checkouts tried again in the 12 runs read.", text)
+
+
 class KeptFromToday(Run):
     def test_a_red_trust_run_is_reported(self):
         scene = Scene()

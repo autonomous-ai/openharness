@@ -12,6 +12,8 @@ import tempfile
 import textwrap
 import unittest
 
+from workflow_text import plain
+
 ROOT = Path(__file__).resolve().parents[2]
 KEY = {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"}
 # The workflow grants every job id-token: write, from which build code could mint the token the GCP federation accepts.
@@ -24,8 +26,8 @@ def code(text):
 
 
 def jobs(text):
-    """Each job's lines under `jobs:`, comments left out."""
-    body = text.split("\njobs:\n", 1)[1]
+    """Each job's lines under `jobs:`, comments left out and anchors written out."""
+    body = plain(text).split("\njobs:\n", 1)[1]
     return {name: code(job) for name, job in re.findall(r"(?m)^  ([\w-]+):\n((?:(?:    .*)?\n)+)", body)}
 
 

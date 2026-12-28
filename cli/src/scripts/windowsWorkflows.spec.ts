@@ -82,7 +82,9 @@ describe('the Windows release workflows', () => {
   })
 
   it("checks out the head CI tested: the pull request's, else the run's commit", () => {
-    expect(read('windows.yml').match(/- uses: actions\/checkout@v7\n\s+with:\n\s+ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/g)).toHaveLength(2)
+    // The steps are written once and named in the other job.
+    expect(read('windows.yml')).toMatch(/- &checkout\n(?: {8}.*\n)*? {8}uses: actions\/checkout@v7\n(?: {8}.*\n)*? {8}with: &checkout-of\n {10}ref: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}\n/)
+    for (const id of ['windows-pty', 'install']) expect(job(read('windows.yml'), id)).toMatch(/\n {4}steps:\n(?: +#.*\n)*(?: {6}- \*checkout\n| {6}- &checkout\n)/)
   })
 
   it("leaves the lock to its caller, so one pull request event never cancels another's run", () => {

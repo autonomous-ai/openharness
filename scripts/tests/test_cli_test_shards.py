@@ -25,7 +25,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual([line.strip() for line in matrix.splitlines() if not line.strip().startswith("#")],
                          ["shard: [1, 2, 3, 4, 5]"])
         self.assertEqual(re.findall(r"--shard=(.+?) --", job), ["${{ matrix.shard }}/${{ strategy.job-total }}"])
-        self.assertIn("    timeout-minutes: 10\n", job)
+        self.assertIn("    timeout-minutes: 12\n", job)  # a shard takes 8.4 at most, a stalled checkout 3 more (#6389).
 
 
 class ShardTests(unittest.TestCase):

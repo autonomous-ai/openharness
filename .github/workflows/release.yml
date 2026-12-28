@@ -89,6 +89,8 @@ jobs:
   # Resolve and validate before anything else starts. A malformed tag fails here in seconds.
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       metadata_path: ${{ steps.resolve.outputs.metadata_path }}
@@ -164,6 +166,8 @@ jobs:
     needs: version
     runs-on: macos-15
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       recorded: ${{ steps.record.outputs.recorded }}
     steps:

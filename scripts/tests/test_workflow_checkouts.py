@@ -9,10 +9,13 @@ Every file the walk reaches must be in the checkout it runs in, process-checks' 
 A path is written "@/<repository path>" once it is resolved, so a load from a variable reads the same as one from a
 literal path."""
 import importlib.util
+import os
 from pathlib import Path
 import posixpath
 import re
 import subprocess
+import tempfile
+import textwrap
 import unittest
 
 from test_desktop_release_workflow import code, jobs
@@ -216,6 +219,29 @@ def checkout(workflow, name, job):
     return None
 
 
+def checks_out(step):
+    return (value(step, "uses", 8) or "").startswith("actions/checkout@")
+
+
+def tried_again_workflows():
+    """{name: text} of ci.yml, the workflows it calls, and the CLI's nightly end to end."""
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    called = re.findall(r"(?m)^    uses: \./\.github/workflows/([\w.-]+)$", text)
+    return {name: (ROOT / ".github/workflows" / name).read_text() for name in ["ci.yml", *called, "cli-e2e.yml"]}
+
+
+def health():
+    spec = importlib.util.spec_from_file_location("ci_health", ROOT / "scripts/ci-health.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The script that makes the folder quiet before a second try: ci.yml's; every other one is the same.
+END_CUT = value(next((step for step in steps(jobs((ROOT / ".github/workflows/ci.yml").read_text())["plan"], 4)
+                      if value(step, "name", 8) == "End the cut checkout"), ""), "run", 8) or ""
+
+
 def covered(path, patterns):
     return any(path == pattern.strip("/") or path.startswith(pattern.strip("/") + "/") for pattern in patterns)
 
@@ -267,6 +293,67 @@ class SparseCheckoutTests(unittest.TestCase):
             with self.subTest(path=path, loaded=loaded):
                 self.assertLessEqual(taken, set(listed))
                 self.assertIn(loaded, loads(path))
+
+
+class TriedAgainTests(unittest.TestCase):
+    """PR CI's checkouts and the CLI's end-to-end ones: each is ended after 3 minutes and tried once more in a
+    quiet folder, since some stand still until the job's own limit (#6389). ci-health.py counts the second tries."""
+
+    def test_every_checkout_is_bounded_and_tried_once_more(self):
+        wrong, tried, again = [], 0, health().CHECKOUT_AGAIN
+        for workflow, text in tried_again_workflows().items():
+            for name, job in jobs(text).items():
+                listed = steps(job, 4)
+                ids = [value(step, "id", 8) for step in listed]
+                for number, first in enumerate(listed):
+                    if not checks_out(first) or value(first, "name", 8) == again:
+                        continue
+                    left, second = (listed[number + 1:number + 3] + ["", ""])[:2]
+                    failed = f"steps.{value(first, 'id', 8)}.outcome == 'failure'"
+                    tried += 1
+                    for what, held in (
+                            ("its limit", [value(step, "timeout-minutes", 8) for step in (first, second)] == ["3"] * 2),
+                            ("its failure let through", value(first, "continue-on-error", 8) == "true"),
+                            ("its own id", ids.count(value(first, "id", 8)) == 1),
+                            ("a quiet folder for the second try", bool(END_CUT) and value(left, "run", 8) == END_CUT),
+                            ("a step between that can't stop the second try",
+                             (value(left, "continue-on-error", 8), value(left, "timeout-minutes", 8)) == ("true", "1")),
+                            ("both only when it failed", value(left, "if", 8) == value(second, "if", 8) == failed),
+                            ("a second try that fails the job", value(second, "continue-on-error", 8) is None),
+                            ("a second try ci-health.py counts", value(second, "name", 8) == again),
+                            ("the same checkout twice", checks_out(second) and all(
+                                value(first, key, 8) == value(second, key, 8) for key in ("uses", "with")))):
+                        if not held:
+                            wrong.append(f"{workflow}:{name}: a checkout lacks {what}")
+        self.assertEqual(wrong, [], "\n" + "\n".join(wrong))
+        self.assertGreater(tried, 40)
+
+    def test_the_workflows_are_ci_yml_those_it_calls_and_the_nightly(self):
+        self.assertEqual(set(tried_again_workflows()), {"ci.yml", "windows.yml", "website-checks.yml",
+                                                       "cli-e2e-dial-hosts.yml", "cli-e2e.yml"})
+
+    @unittest.skipIf(os.name == "nt", "Windows ends a step's processes with the step")
+    def test_only_what_stands_in_the_workspace_is_ended(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name in ("work/.sdk", "work-beside", "temp"):
+                (root / name).mkdir(parents=True)
+            left = {name: subprocess.Popen(["sleep", "60"], cwd=root / name)
+                    for name in ("work", "work/.sdk", "work-beside")}
+            try:
+                for _ in range(2):  # the second time nothing is left, which is no failure
+                    ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c",
+                                          textwrap.dedent(END_CUT)], cwd=root / "temp",
+                                         env={**os.environ, "GITHUB_WORKSPACE": str(root / "work")},
+                                         capture_output=True, text=True, timeout=60)
+                    self.assertEqual(ran.returncode, 0, ran.stderr)
+                    self.assertEqual(ran.stdout.count("::warning::"), 1)
+                self.assertEqual([left["work"].wait(10), left["work/.sdk"].wait(10)], [-9, -9])
+                self.assertIsNone(left["work-beside"].poll())
+            finally:
+                for process in left.values():
+                    process.kill()
+                    process.wait()
 
 
 class LoadsTests(unittest.TestCase):

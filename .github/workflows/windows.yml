@@ -100,9 +100,42 @@ jobs:
       REAL_BUILD_SPECS: src/lib/hostMove/hostMove.real.spec.ts src/lib/ptyHost/drain.spec.ts src/lib/windows/ptyInstall.windows.real.spec.ts src/scripts/installPs1.spec.ts src/testing/windowsPowerShell.spec.ts
     steps:
       # The head ci.yml tested: a pull request's own head, not GitHub's merge commit; else the run's commit.
-      - uses: actions/checkout@v7
-        with:
+      # Some checkouts stand still until the job's own limit, without a word (#6389): one is ended after 3 minutes, three
+      # times what the longest good one takes, and tried once more. A second failure fails the job; a cancelled run tries
+      # no more. An action of our own can't hold these steps, since it would need the checkout first.
+      - &checkout
+        name: Check out
+        id: checkout
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &checkout-of
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - &checkout-cut
+        name: End the cut checkout
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo '::warning::This checkout failed or stood still for 3 minutes: it is tried once more.'
+          # The second try starts in a quiet folder: a process that stands in the workspace is ended, by its pid.
+          if [ -d /proc ]; then
+            for at in /proc/[0-9]*/cwd; do
+              case "$(readlink "$at" || true)/" in
+                "$GITHUB_WORKSPACE"/*) pid="${at#/proc/}"; kill -9 "${pid%/cwd}" || true ;;
+              esac
+            done
+          else
+            for pid in $(lsof -t -a -d cwd +d "$GITHUB_WORKSPACE" || true); do kill -9 "$pid" || true; done
+          fi
+      - &checkout-again
+        name: Check out again
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *checkout-of
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -333,9 +366,9 @@ jobs:
     env:
       CLI_VERSION: 0.0.0-dev.ci${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - *checkout
+      - *checkout-cut
+      - *checkout-again
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
