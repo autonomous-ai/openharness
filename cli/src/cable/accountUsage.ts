@@ -29,7 +29,8 @@ export interface SeenDial { id?: string; mac?: string; board?: string; fw?: stri
 
 export interface ShownAgent { engine: DialUsageEngine; host: DialUsageHost }
 
-/** Who the dial's usage counts by (dialUsage.ts). A dial is named by the fleet's own id, which stays in memory. */
+/** Who the dial's usage counts by (dialUsage.ts). A dial is named by the fleet's own id and the account signed in as it was asked
+ *  for, which stay in memory: a ring or a voice that ends after another account signed in is counted for neither. */
 export interface AccountCounts {
   /** The dial whose press, words or answer is being handled now. */
   dial(): string | undefined
@@ -85,11 +86,17 @@ export class AccountUsageFile implements AccountCounts {
 
   constructor(private readonly deps: AccountUsageDeps) {}
 
-  dial(): string | undefined { return this.deps.dial() }
+  dial(): string | undefined {
+    const id = this.deps.dial()
+    return id && this.signedInHere() + id
+  }
+
+  /** What a dial's name starts with under the account signed in now. */
+  private signedInHere(): string { return `${this.deps.machineId()} ` }
 
   attached(): string[] {
     if (!this.account()) return []
-    return [...this.seen].filter(([, dial]) => dial.attached).map(([id]) => id)
+    return [...this.seen].filter(([, dial]) => dial.attached).map(([id]) => this.signedInHere() + id)
   }
 
   /** The fleet's dials, at each status it says. */
@@ -98,7 +105,7 @@ export class AccountUsageFile implements AccountCounts {
     const listed = new Map(now.flatMap((dial) => dial.id === undefined ? [] : [[dial.id, dial] as const]))
     for (const [id, was] of this.seen) {
       if (!was.attached || listed.get(id)?.attached) continue
-      if (at - (this.updatedAt.get(id) ?? -Infinity) >= UPDATE_RESTART_MS) this.count(id, 'disconnects')
+      if (at - (this.updatedAt.get(id) ?? -Infinity) >= UPDATE_RESTART_MS) this.add(id, 'disconnects')
       // Its address stays: words sent before it went can still be counted as they arrive.
       this.seen.set(id, { ...was, attached: false })
     }
@@ -108,7 +115,7 @@ export class AccountUsageFile implements AccountCounts {
       // Its end too: a transfer can outlast the restart's wait.
       if (dial.updating !== undefined || was?.updating !== undefined) this.updatedAt.set(id, at)
       this.seen.set(id, dial)
-      if (!was?.attached || was.fw !== dial.fw) this.count(id, 'connected')
+      if (!was?.attached || was.fw !== dial.fw) this.add(id, 'connected')
     }
   }
 
@@ -116,9 +123,14 @@ export class AccountUsageFile implements AccountCounts {
     for (const id of this.attached()) this.count(id, 'connected')
   }
 
-  count(id: string | undefined, name: AccountDialCount): void {
-    const seen = id === undefined ? undefined : this.seen.get(id)
-    if (id === undefined || !seen) return
+  count(dial: string | undefined, name: AccountDialCount): void {
+    const here = this.signedInHere()
+    if (dial?.startsWith(here)) this.add(dial.slice(here.length), name)
+  }
+
+  private add(id: string, name: AccountDialCount): void {
+    const seen = this.seen.get(id)
+    if (!seen) return
     const account = this.account()
     if (!account) return
     const dials = this.today(account).dials

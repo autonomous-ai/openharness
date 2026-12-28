@@ -319,7 +319,7 @@ it('from a press on a dial to its row, and none left once sharing is off', async
   const devices = new AccountUsageFile({ file: file(), choiceFile: choiceFile(), now: () => now, after: () => () => {}, machineId: () => 'mine', signedIn: () => true,
     hadDial: () => true, greetedAt: () => now, dial: () => 'SERIAL-1', system: 'macos', cli: '0.9.0', log: () => {} })
   devices.dials([{ id: 'SERIAL-1', mac: '02:00:00:00:00:01', board: 'pro', fw: '0.1.62', attached: true }])
-  devices.count('SERIAL-1', 'press_reply'); devices.turn(); devices.close()
+  devices.count(devices.dial(), 'press_reply'); devices.turn(); devices.close()
   now += 6 * HOUR; await sender.tick()
   expect(bodies[1].days).toEqual([{ day: '2026-12-21', system: 'macos', cli: '0.9.0', turns: 1, agents: {},
     dials: { [Object.keys(bodies[1].days[0].dials)[0]]: { board: 'pro', firmware: '0.1.62', counts: { connected: 1, press_reply: 1 } } } }])

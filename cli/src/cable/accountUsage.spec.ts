@@ -8,6 +8,7 @@ import {
   type AccountUsageDay,
 } from '../lib/dialUsageContract.js'
 import { readAccountChoice } from '../lib/accountUsageFile.js'
+import { createDialUsage } from './dialUsage.js'
 import { ACCOUNT_CHOICE_READ_MS, ACCOUNT_USAGE_WRITE_MS, AccountUsageFile, type AccountUsageDeps } from './accountUsage.js'
 
 // The real readers, their calls counted.
@@ -66,8 +67,8 @@ describe('AccountUsageFile', () => {
     choose()
     const { usage } = open()
     usage.dials([PRO])
-    usage.count(ID, 'used'); usage.count(ID, 'used')
-    usage.count(ID, 'voice_delivered'); usage.count(ID, 'voice_delivered')
+    usage.count(usage.dial(), 'used'); usage.count(usage.dial(), 'used')
+    usage.count(usage.dial(), 'voice_delivered'); usage.count(usage.dial(), 'voice_delivered')
     usage.turn()
     usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); usage.agent('a2', () => ({ engine: 'claude', host: 'orca' }))
     flush()
@@ -90,7 +91,7 @@ describe('AccountUsageFile', () => {
   ])('%s: nothing is counted', (_, set) => {
     set()
     const { usage } = open()
-    usage.dials([PRO]); usage.count(ID, 'used'); usage.turn(); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
+    usage.dials([PRO]); usage.count(usage.dial(), 'used'); usage.turn(); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
     flush(); usage.close()
     expect(existsSync(path())).toBe(false)
   })
@@ -107,10 +108,10 @@ describe('AccountUsageFile', () => {
   it('two accounts in one day are never mixed, and one dial has another id in each', () => {
     choose('m-a')
     const { usage, who } = open()
-    usage.dials([PRO]); usage.count(ID, 'rings'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
+    usage.dials([PRO]); usage.count(usage.dial(), 'rings'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
     flush()
     who.machineId = 'm-b'; choose('m-b')
-    usage.connected(); usage.count(ID, 'press_reply'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
+    usage.connected(); usage.count(usage.dial(), 'press_reply'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
     flush()
     expect(only('m-a').counts).toEqual({ connected: 1, rings: 1 })
     expect(only('m-b').counts).toEqual({ connected: 1, press_reply: 1 })
@@ -153,18 +154,18 @@ describe('AccountUsageFile', () => {
     rmSync(path(ACCOUNT_USAGE_CHOICE_FILE), { recursive: true }); choose()
     landed.run = () => rmSync(path(ACCOUNT_USAGE_CHOICE_FILE))
     vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
-    usage.count(ID, 'rings'); flush()
+    usage.count(usage.dial(), 'rings'); flush()
     expect(existsSync(path())).toBe(false)
   })
 
   it('off and on again between two looks starts anew, with another id', () => {
     choose()
     const { usage } = open()
-    usage.dials([PRO]); usage.count(ID, 'rings'); flush()
+    usage.dials([PRO]); usage.count(usage.dial(), 'rings'); flush()
     const was = Object.keys(dialsOf())
     rmSync(path())
-    usage.count(ID, 'used'); flush()
-    usage.count(ID, 'used'); flush()
+    usage.count(usage.dial(), 'used'); flush()
+    usage.count(usage.dial(), 'used'); flush()
     expect(only().counts).toEqual({ used: 1 })
     expect(Object.keys(dialsOf())).not.toEqual(was)
   })
@@ -180,7 +181,7 @@ describe('AccountUsageFile', () => {
 
   it('a choice made while the devices run is heard within a minute', () => {
     const { usage } = open()
-    usage.dials([PRO]); choose(); usage.count(ID, 'rings')
+    usage.dials([PRO]); choose(); usage.count(usage.dial(), 'rings')
     vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
     usage.connected(); flush()
     expect(only().counts).toEqual({ connected: 1 })
@@ -226,11 +227,11 @@ describe('AccountUsageFile', () => {
     const { usage } = open()
     usage.dials([PRO]); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
     rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); mkdirSync(path(ACCOUNT_USAGE_CHOICE_FILE)); flush()
-    usage.count(ID, 'rings')
+    usage.count(usage.dial(), 'rings')
     expect(existsSync(path())).toBe(false)
     rmSync(path(ACCOUNT_USAGE_CHOICE_FILE), { recursive: true }); choose()
     vi.advanceTimersByTime(ACCOUNT_USAGE_WRITE_MS)
-    usage.count(ID, 'used'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); flush()
+    usage.count(usage.dial(), 'used'); usage.agent('a1', () => ({ engine: 'claude', host: 'orca' })); flush()
     expect(only().counts).toEqual({ connected: 1, used: 1 })
     expect(accounts()['m-a']!.days[TODAY]!.agents).toEqual({ claude: { orca: 1 } })
   })
@@ -243,7 +244,7 @@ describe('AccountUsageFile', () => {
     rmSync(path(ACCOUNT_USAGE_CHOICE_FILE)); mkdirSync(path(ACCOUNT_USAGE_CHOICE_FILE))
     vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
     const read = vi.mocked(readAccountChoice).mockClear()
-    for (let i = 0; i < 5; i++) usage.count(ID, 'rings')
+    for (let i = 0; i < 5; i++) usage.count(usage.dial(), 'rings')
     expect(usage.chosen()).toBe(false)
     expect(read).toHaveBeenCalledTimes(1)
   })
@@ -254,6 +255,58 @@ describe('AccountUsageFile', () => {
     const shown = () => usage.agent('a1', () => ({ engine: 'claude', host: 'orca' }))
     shown(); choose('m-a', TODAY); vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS); shown(); flush()
     expect(accounts()['m-a']).toMatchObject({ startDay: TODAY, days: { [TODAY]: { agents: { claude: { orca: 1 } } } } })
+  })
+
+  // With the real counting (dialUsage.ts), which keeps a ring or a voice until it ends.
+  describe('another account signs in while one is open', () => {
+    const counting = (guest = false) => {
+      choose(); const out = open(); out.usage.dials([PRO])
+      const totals: string[] = []
+      const dial = createDialUsage({
+        sink: { add: (name) => { totals.push(name); return true }, unreached: () => false, firstEver: () => false }, account: out.usage,
+        guest: () => guest, now: () => Date.now(), after: (ms, run) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) },
+        describe: () => ({ engine: 'claude', host: 'tmux', page: 'tmux', held: false }), working: () => false, away: () => false, log: () => {}, skills: () => [],
+      })
+      dial.attached(true)
+      return { ...out, dial, totals, signIn: (machineId: string) => { out.who.machineId = machineId; choose(machineId); out.usage.connected() } }
+    }
+
+    it('a ring ends in the row of neither, and in the totals as before', () => {
+      const { dial, signIn, totals } = counting()
+      dial.waitOpened('q', 'a'); vi.advanceTimersByTime(1000)
+      signIn('m-b')
+      dial.answeredOnDial('q'); dial.waitEnded('q', 'answered'); vi.advanceTimersByTime(60_000); flush()
+      expect(only('m-a').counts).toEqual({ connected: 1, rings: 1 })
+      expect(only('m-b').counts).toEqual({ connected: 1 })
+      expect(totals).toContain('dial_wait_dial_under_30s')
+    })
+
+    it('a voice sent and not yet begun ends in the row of neither, and in the totals as before', () => {
+      const { dial, signIn, totals } = counting()
+      dial.voiceEnded({ outcome: 'sent', agentId: 'a', since: Date.now(), spoken: Date.now(), seconds: 3, lang: 'en' }); vi.advanceTimersByTime(1000)
+      signIn('m-b')
+      dial.turnStarted('a', true); flush()
+      expect(only('m-a').counts).toEqual({ connected: 1, used: 1, voice_short: 1 })
+      expect(only('m-b').counts).toEqual({ connected: 1 })
+      expect(totals.filter((name) => name.includes('delivered'))).not.toEqual([])
+    })
+
+    it('one begun before the sign-in was read counts for nobody', () => {
+      const { dial, who, usage, signIn } = counting()
+      who.machineId = ''
+      dial.voiceEnded({ outcome: 'sent', agentId: 'a', since: Date.now(), spoken: Date.now(), seconds: 3, lang: 'en' }); vi.advanceTimersByTime(1000)
+      signIn('m-a'); dial.turnStarted('a', true); flush()
+      expect(only('m-a').counts).toEqual({ connected: 1 })
+      expect(usage.attached()).toHaveLength(1)
+    })
+
+    it('back at the first account, its ring still ends in its row', () => {
+      const { dial, signIn } = counting()
+      dial.waitOpened('q', 'a'); vi.advanceTimersByTime(1000)
+      signIn('m-b'); signIn('m-a')
+      dial.answeredOnDial('q'); dial.waitEnded('q', 'answered'); vi.advanceTimersByTime(60_000); flush()
+      expect(only('m-a').counts).toEqual({ connected: 1, rings: 1, answered_dial_under_30s: 1 })
+    })
   })
 
   it('says whether any account is counted here', () => {
@@ -268,7 +321,7 @@ describe('AccountUsageFile', () => {
     usage.dials([PRO, { ...PRO, id: 'two', attached: false }])
     expect(usage.attached()).toEqual([])
     choose(); vi.advanceTimersByTime(ACCOUNT_CHOICE_READ_MS)
-    expect(usage.attached()).toEqual([ID])
+    expect(usage.attached()).toEqual([usage.dial()])
   })
 
   it('a board or firmware it does not know is never stored as it came', () => {
@@ -325,14 +378,14 @@ describe('AccountUsageFile', () => {
 
   it('keeps only known names and numbers from its file', () => {
     choose()
-    const seed = open(); seed.usage.dials([PRO]); seed.usage.count(ID, 'rings'); seed.usage.close()
+    const seed = open(); seed.usage.dials([PRO]); seed.usage.count(seed.usage.dial(), 'rings'); seed.usage.close()
     const file = JSON.parse(readFileSync(path(), 'utf8')) as { accounts: Accounts }
     const day = file.accounts['m-a']!.days[TODAY]!
     Object.assign(Object.values(day.dials)[0]!.counts, { email: 1, used: 7, open_ok: -1, open_failed: 'x' })
     Object.assign(day, { note: 'words', agents: { claude: { orca: 1, secret: 1 }, mine: { orca: 1 } } })
     file.accounts['m-a']!.days['2027-06-01'] = day
     writeFileSync(path(), JSON.stringify(file))
-    const { usage } = open(); usage.count(ID, 'rings'); usage.dials([PRO]); usage.count(ID, 'rings'); usage.close()
+    const { usage } = open(); usage.count(usage.dial(), 'rings'); usage.dials([PRO]); usage.count(usage.dial(), 'rings'); usage.close()
     expect(only().counts).toEqual({ connected: 1, rings: 2 })
     expect(accounts()['m-a']!.days[TODAY]!.agents).toEqual({ claude: { orca: 1 } })
     expect(Object.keys(accounts()['m-a']!.days)).toEqual([TODAY])
@@ -351,7 +404,7 @@ describe('AccountUsageFile', () => {
     const text = JSON.stringify(full)
     expect(Buffer.byteLength(text)).toBeLessThan(ACCOUNT_USAGE_FILE_MAX_BYTES)
     writeFileSync(path(), text)
-    const { usage } = open({ machineId: () => 'm0' }); usage.agent('new', () => ({ engine: 'claude', host: 'orca' })); usage.dials([PRO]); usage.count(ID, 'rings'); usage.turn(); usage.close()
+    const { usage } = open({ machineId: () => 'm0' }); usage.agent('new', () => ({ engine: 'claude', host: 'orca' })); usage.dials([PRO]); usage.count(usage.dial(), 'rings'); usage.turn(); usage.close()
     expect(accounts()['m2']!.days).toEqual(days)
   })
 
@@ -361,7 +414,7 @@ describe('AccountUsageFile', () => {
     usage.dials([PRO])
     vi.advanceTimersByTime(ACCOUNT_USAGE_WRITE_MS - 1)
     expect(existsSync(path())).toBe(false)
-    usage.close(); usage.dials([]); usage.count(ID, 'rings'); flush()
+    usage.close(); usage.dials([]); usage.count(usage.dial(), 'rings'); flush()
     expect(only().counts).toEqual({ connected: 1 })
   })
 })

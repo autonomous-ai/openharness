@@ -428,7 +428,8 @@ signed in now and its start day has come; without that file nothing is counted, 
 is read at most once a minute as something is counted (5 s after a read that failed), and at each write. To switch it
 off, the gateway deletes the choice first and the counts after it. A dial has an id made up for the account from its
 address and a secret kept in the file, so neither its address nor its serial is there. A guest's agents are not
-counted. No agent, email, name or hour is kept. Turns are counted with or without a dial attached, but for agents
+counted, nor the end of a ring or a sent voice that began under another account than the one signed in as it ends.
+No agent, email, name or hour is kept. Turns are counted with or without a dial attached, but for agents
 known only from a listing that runs while one is (herdr, OpenCode).
 
 The gateway sends them (`cli/src/gateway/accountUsage.ts`) to `POST /api/product-usage/days`, only for the account signed
