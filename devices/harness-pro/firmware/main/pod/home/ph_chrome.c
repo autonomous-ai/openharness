@@ -1,30 +1,9 @@
-// Pets chrome: the page dots, Home's equaliser, the room's frame and the Needs you band. Sizes and colours are the mockup's.
 #include <stdio.h>
 #include <string.h>
 
 #include "pod/home/ph.h"
 #include "pod/pod_view_shared.h"
 #include "pro_canvas.h"
-
-#define C(rgb) ht_rgb(rgb)
-static void text(ht_scene_t *s, int x, int cy, int w, const ht_pro_font_t *f, unsigned rgb, const char *t) { ph_text(s, x, cy, w, f, rgb, t); }
-
-
-// Home's equaliser: four 8 px bars 5 px apart in a 36 px box, each a triangle wave between 40 % and 100 % of its height, 900 ms.
-void ph_working_mark_big(ht_scene_t *s, int x, int y, uint32_t now_ms)
-{
-    static const int phase[4] = {-200, -500, -100, -700};   // the same wave, in the Home line's green
-    for (int i = 0; i < 4; i++) {
-        int t = ((int)(now_ms % 900u) + phase[i] + 900) % 900, tri = t < 450 ? t : 900 - t;
-        int h = 36 * (400 + 600 * tri / 450) / 1000;
-        ht_pro_rect(s, x + i * 13, y + 36 - h, 8, h, 3, C(PH_ROOM_GREEN));
-    }
-}
-
-int ph_runs(const pod_out_frame_t *f) { return f->scene->count; }
-
-
-// ---- The room's chrome ------------------------------------------------------------------------------------------------------
 
 bool ph_has_recap(const pod_agent_t *a)
 {
@@ -69,61 +48,3 @@ static void title(ht_scene_t *s, const char *t, int cy, unsigned rgb, int width)
     ph_text(s, (POD_W - w) / 2, cy, w + 2, f, rgb, buf);
 }
 void ph_title(ht_scene_t *s, const char *t, int cy) { title(s, t, cy, PH_ROOM_INK, NAME_MAX_W); }
-
-void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
-{
-    f->scene->background = C(PH_AGENT_BG);
-    const unsigned ink = f->asks >= POD_ASKS_OPEN ? ph_mix(PH_ROOM_INK, PH_AGENT_BG, PH_ASKS_DIM) : PH_ROOM_INK;   // behind the open asks
-    title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, ink, 364);
-}
-
-// ---- The Needs you band ------------------------------------------------------------------------------------------------------
-
-int ph_band_count(const pod_nav_t *nav, const pod_model_t *m, int *first)
-{
-    if (first) *first = -1;
-    if (!m->needs_on || nav->card.up) return 0;
-    const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
-    const bool home = !top || top->view == POD_V_TABS || top->view == POD_V_TAB;
-    // The agent's own screens: the room and its recap (#4933), so also an AGENT frame that draws the recap before the nav flips it.
-    const bool room = top && (top->view == POD_V_AGENT || top->view == POD_V_RECAP);
-    return home || room ? ht_needs_waiting(&m->needs, first) : 0;
-}
-
-enum { BAND_CY = PH_BAND_H / 2, CHEV_GAP = 8, CHEV_W = 16, CHEV_H = 10 };
-
-// The mockup's chevron, the path M2 2 l6 6 6-6 in a 16 x 10 box stroked 3 px with round caps and join, as one outline in sixteenths
-// of a px (17 ~ 1.5 / sqrt 2 px, 34 ~ 1.5 * sqrt 2): the caps cut at 45 degrees, the join's bottom 1.5 px under the corner. The
-// outline is star-shaped from that bottom point, so it fans from there; the fan's own edges are inner (no seam between triangles).
-static void chevron(ht_scene_t *s, int x, int y, uint16_t ink)
-{
-    static const int16_t P[][2] = {
-        {111, 145}, {15, 49}, {15, 15}, {49, 15}, {128, 94}, {207, 15}, {241, 15}, {241, 49}, {145, 145},
-    };
-    enum { HUB_X = 128, HUB_Y = 152, N = sizeof P / sizeof P[0] };
-    const int ox = x * 16, oy = y * 16;
-    for (int i = 0; i + 1 < N; i++) {
-        // Edge 0 (hub -> P[i]) and edge 2 (P[i+1] -> hub) are inside the outline, but for its first and last.
-        const unsigned inner = (i ? 1u : 0u) | (i + 2 < N ? 4u : 0u);
-        pod_tri_inner(s, ox + HUB_X, oy + HUB_Y, ox + P[i][0], oy + P[i][1], ox + P[i + 1][0], oy + P[i + 1][1], ink, inner);
-    }
-}
-
-void ph_band(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
-{
-    int first;
-    const int n = ph_band_count(nav, m, &first);
-    if (n <= 0) return;
-    ht_scene_t *s = f->scene;
-    const unsigned keep = f->asks >= POD_ASKS_OPEN ? PH_ASKS_DIM : 100;   // behind the open asks, of each colour over the room's ground
-    const unsigned ink = ph_mix(PH_LETTER_INK, PH_AGENT_BG, keep);
-    const uint16_t fill = C(ph_mix(PH_LETTER_BADGE, PH_AGENT_BG, keep));
-    ht_pro_rect_aa(s, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H, PH_BAND_H / 2, fill);
-    ht_pro_rect(s, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H / 2, 0, fill);   // squares the top corners: the band hangs from the edge
-    char t[24];
-    snprintf(t, sizeof t, "Needs you \xc2\xb7 %d", n);
-    const int tw = ht_pro_width(&ph_sb_22, t), x = (POD_W - (tw + CHEV_GAP + CHEV_W)) / 2;
-    text(s, x, BAND_CY, tw + 2, &ph_sb_22, ink, t);
-    chevron(s, x + tw + CHEV_GAP, BAND_CY - CHEV_H / 2, C(ink));
-    pod_hit_add_id(f, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H, POD_A_NEED_BAND, n, m->needs.row[first].id);
-}

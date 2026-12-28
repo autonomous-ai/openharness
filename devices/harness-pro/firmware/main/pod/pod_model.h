@@ -83,6 +83,7 @@ typedef struct {
     char host[16];                       // the app the agent lives in ("codex", "vscode", ...), "" when not said
     // POD_CAP_* granted (pod_model_agent_app, from the agent's `agent` row); POD_CAPS_ALL when the daemon sent no caps,
     // and for every agent that came from the library or a tab's members (no `agent` row).
+    bool live_question;
     uint8_t caps, live_order;   // frozen on entry to Live, 0 for new arrivals
 } pod_agent_t;
 
@@ -140,7 +141,7 @@ typedef struct {
     struct pod_chief {
         bool enabled, team, quiet, recording, sending, thinking, speaking;
         uint32_t audio, cue_focus, started, proposal, first_sound, last_sound;
-        bool chat, resume_window, voiced;
+        bool chat, resume_window, voiced, voice_reply;
         char direct[ID_MAX];
         uint32_t sent_until;
         uint8_t remaining;

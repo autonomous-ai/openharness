@@ -144,7 +144,7 @@ void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const 
                          const char *row, bool draft, int count, int watched, int finished, int group);
 void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
                    const char *first, const char *reviewer, const char *next,
-                   int remaining, const char *asker, const char *question);
+                   int remaining, const char *asker, const char *question, bool voice_reply);
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes);
 
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----

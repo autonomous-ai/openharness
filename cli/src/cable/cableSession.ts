@@ -27,6 +27,7 @@ import { DialLog } from './dialLog.js'
 import { DialPlainText, HEAD_BYTES, headOnce, plainHead } from './dialPlainText.js'
 import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
 import { VoiceStream, type VoiceStreamDial } from './voiceStream.js'
+import { projectEvidence } from './chiefProjects.js'
 import { ChiefWindow } from './chiefWindow.js'
 import { accountHome } from '../lib/accountHome.js'
 import { configuredChief, type Chief } from './chief.js'
@@ -1137,6 +1138,7 @@ export class CableSession {
     return configuredChief(mac, {
       observe: this.host.chiefRead,
       projects: {
+        read: projectEvidence,
         tabs: () => this.host.listSwarms().swarms,
         selected: () => this.host.listSwarms().selected,
         reports: async id => (await this.host.recentSummaries(id)).slice(0, 2).map(({ recap, text }) => ({
@@ -1168,7 +1170,9 @@ export class CableSession {
       audio: async bytes => {
         const link = this.link
         if (!link?.isOpen || this.transfer) throw new Error('unavailable')
-        await this.put(link, encodeCableFrame(CableType.Pcm, bytes))
+        const write = () => this.put(link, encodeCableFrame(CableType.Pcm, bytes))
+        if (this.chiefWindow) await this.chiefWindow.send(0, write)
+        else await write()
       },
       log: event => this.log(event),
     })
@@ -2750,7 +2754,14 @@ export class CableSession {
         const questionVoice = 'questionToken' in msg || 'questionIndex' in msg
         const carryVoice = 'carryId' in msg
         const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
-        if ('focusId' in msg) {
+        if ('proposalId' in msg) {
+          if (!this.pairedV2 || str('agentId') !== '@chief' || !alone || 'replyId' in msg || 'focusId' in msg ||
+              !this.chief?.listen(undefined, msg.proposalId)) {
+            this.voice = null
+            this.voiceRefusal = { generation: this.voiceGeneration, code: 'unlisted', message: 'That reply changed. Nothing was sent.' }
+            return
+          }
+        } else if ('focusId' in msg) {
           // A focused recording answers only the displayed question, never a terminal or the previous walk.
           if (!this.pairedV2 || str('agentId') !== '@chief' || !alone || 'replyId' in msg ||
               !this.chief?.listen(msg.focusId)) {
@@ -4070,7 +4081,10 @@ export class CableSession {
       const key = JSON.stringify([page.offset, page.total, machines, sessions.slice(page.offset, page.offset + PLAYER_PAGE_SIZE)])
       if (!forced && key === this.playerLibraryKey && Date.now() - this.playerLibraryAt < 10_000) return
       if (await this.send({ t: 'player.library', request, ...page, machines })) {
-        if (keys && keys === this.liveKeys) keys.library(sessions, this.host.chiefSessions?.())
+        if (keys && keys === this.liveKeys) {
+          keys.library(sessions, this.host.chiefSessions?.())
+          this.chief?.library(sessions)
+        }
         // The Pro can request the next page before the USB write returns. Never rewind that request.
         if (request !== this.playerRequest || offset !== this.playerOffset) return
         this.playerOffset = page.offset
@@ -5026,7 +5040,7 @@ export class CableSession {
     this.activityReads.delete(agentId)
     this.activityEndedAt.set(agentId, Date.now())
     recap = extendShortRecap(recap, text)
-    if (!subagent && !quota) this.chief?.summary(agentId, recap)
+    if (!subagent && !quota) this.chief?.summary(agentId, recap, fullText || text)
     const { name, engine, machine } = this.whoIs(agentId)
     // The card carries the answer; the host is asked only when it did not, and not for long. The card's is the stored
     // copy as written, masked here; the host's comes masked already, and a second pass would drop another word at its cut.

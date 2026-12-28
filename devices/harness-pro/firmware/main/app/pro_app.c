@@ -185,18 +185,10 @@ static bool clarify_effect(const char *agent, const char *row);
 static bool pick_effect(const char *row, const char *key);
 static bool ask_effect(const char *agent, const char *ask);
 static void send_library(uint32_t request, int offset);
-
-// Diego's glass rule (2026-12-16, #5553): a change starts the lit glass's 10 minutes to the rest screen again
-// (pod_wake.h) and ends the rest screen that is up. A change is something new for the person: a new Needs you row, a
-// card taking the screen, an alert, a turn starting or ending, a touch, the button; and the glass lighting, which one
-// of those, the update or the unlock does. An activity line, a step or a verb ticking inside a running turn is none: an
-// agent at work for an hour is no reason to keep the clock away. The caller holds the lock.
+// Activity time for power management. A new row never takes over the display.
 static void noticed(void)
 {
     atomic_store(&s_change_ms, ms());
-    if (!pod_ui_resting(&s_pod)) return;
-    pod_ui_rest_end(&s_pod);
-    change();
 }
 
 // An alert for someone else's screen (the caller holds the lock): wake the glass, and beep unless one was queued in the last
@@ -303,7 +295,7 @@ static bool s_greeted;
 static bool chief_visible(void)
 {
     const struct pod_chief *c = &s_pod.model.chief;
-    return c->enabled && !c->team && s_linked && !s_pod.ota && !s_pod.nav.card.up && !s_pod.rest &&
+    return c->enabled && !c->team && s_linked && !s_pod.ota &&
         s_pod.nav.depth == 1 && s_pod.nav.stack[0].scroll == POD_HOME_WORKING && !pro_app_asleep() && !atomic_load(&s_locked);
 }
 
@@ -361,7 +353,6 @@ void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const 
         f->watched = watched;
         f->finished = finished;
         f->group = group;
-        if (c->decisions && !f->draft && !ht_needs_waiting(&s_pod.model.needs,NULL)) c->decisions = false;
         if (chief_visible()) change();
     }
     pro_app_unlock();
@@ -369,7 +360,7 @@ void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const 
 
 void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
                    const char *first, const char *reviewer, const char *next,
-                   int remaining, const char *asker, const char *question)
+                   int remaining, const char *asker, const char *question, bool voice_reply)
 {
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
@@ -413,8 +404,7 @@ void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *
             (!plan || (first && *first && next && *next && strlen(first) < sizeof c->first &&
                       strlen(reviewer) < sizeof c->reviewer && strlen(next) < sizeof c->next)))
             c->proposal = id;
-        // A draft pauses an existing conversation until its preview is confirmed.
-        // The end of a queue is still a spoken answer and may have a follow-up.
+        c->voice_reply = voice_reply && c->proposal && !plan;
         c->started = ms();
     }
     c->voiced = false;
@@ -534,8 +524,6 @@ void pro_app_link_hint(pod_link_hint_t hint)
 void pro_app_agents(const pro_agent_row_t *rows, int n, bool machine_view, bool tab_open)
 {
     pro_app_lock();
-    // A paired Mac sends chief.ready before its roster or tabs.
-    s_pod.pairing = false;
     pod_model_clock(&s_pod.model, ms());   // a pick's wait is timed on this clock, which otherwise stands still while the glass sleeps
     int m = 0;
     memset(s_info, 0, sizeof s_info);
@@ -563,7 +551,6 @@ void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members
                     const cable_tile_t *tiles, int tile_n)
 {
     pro_app_lock();
-    s_pod.pairing = false;
     pod_model_clock(&s_pod.model, ms());   // the focus echo window is measured on this clock, which otherwise stands still while the glass sleeps
     settle(pod_ui_swarms(&s_pod, items, n, members, selected, tiles, tile_n));   // every frame, changed or not (P12)
     leave();
@@ -873,7 +860,6 @@ void pro_app_needs(const ht_need_t *rows, int count)
 {
     if (count > HT_NEEDS_MAX) count = HT_NEEDS_MAX;
     pro_app_lock();
-    s_pod.pairing = false;
     const uint32_t now = ms();
     for (int i = 0; i < count; i++) {
         s_need_rows[i] = rows[i];
@@ -883,13 +869,14 @@ void pro_app_needs(const ht_need_t *rows, int count)
     need_id_t held[HT_NEEDS_MAX];
     const int held_n = list->count;
     for (int i = 0; i < held_n; i++) memcpy(held[i], list->row[i].id, sizeof held[i]);
+    const int before = ht_needs_waiting(list,NULL);
     const bool rings = pod_ui_needs(&s_pod, s_need_rows, count, now);
-    const bool took = pod_ui_needs_take(&s_pod, now);
+    const int waiting = ht_needs_waiting(list,NULL);
     if (rings) alert_locked();
-    if (took || needs_new_row(list, held, held_n)) noticed();   // a card taking the screen: under the lock that puts it up
-    if (took) s_wakeq = true;
+    if (needs_new_row(list, held, held_n)) noticed();
     settle((pod_out_t){0});
     leave();
+    if (waiting != before) ESP_LOGI(TAG, "decisions waiting=%d", waiting);
 }
 
 void pro_app_needs_text(const char *id, const char *text)
@@ -1354,18 +1341,12 @@ bool pro_app_sleep(pro_sleep_t why)
         struct pod_chief *c = &s_pod.model.chief;
         if (c->enabled) {
             *c = (struct pod_chief){.enabled=true, .quiet=c->quiet};
+            (void)pod_nav_act(&s_pod.nav,&s_pod.model,POD_A_TABS,0,ms());
             change();
         }
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
         // A touch not yet built is not timed across the dark: nothing is built while dark (#5473).
         s_touch_us = 0;
-        // The clock is the lit glass's. Left up in the dark, a row that comes to wait would replace it and light the
-        // glass (pod_ui_needs_take), which only a row that may take the screen does; what lights it again ends it anyway.
-        // Stale at once: the wake draws the screen under it, never the clock's last frame until its next tick.
-        if (pod_ui_resting(&s_pod)) {
-            pod_ui_rest_end(&s_pod);
-            change();
-        }
         if (pod_ui_asks_close(&s_pod)) change();   // the pet's asks close with the glass
     }
     pro_app_unlock();
@@ -1457,22 +1438,6 @@ void pro_app_field_measures(field_measures_t *out)
     };
 }
 
-// The rest due (pod_glue.h): the rest screen (REST_CLOCK), counted each time it comes up, or the Needs you card that
-// waits, drawn in its place as a row that takes the screen is (REST_CARD, #5553). The caller holds the lock. REST_NONE:
-// the clock was up already, a card shows, or Talk or the update keeps it away.
-typedef enum { REST_NONE, REST_CLOCK, REST_CARD } rest_t;
-static rest_t rest_begin(void)
-{
-    if (pod_ui_resting(&s_pod)) return REST_NONE;
-    const bool up = pod_ui_card_up(&s_pod);
-    pod_ui_rest_begin(&s_pod, ms());
-    if (pod_ui_take_changed(&s_pod)) change();
-    if (!pod_ui_resting(&s_pod)) return !up && pod_ui_card_up(&s_pod) ? REST_CARD : REST_NONE;
-    s_rests++;
-    return REST_CLOCK;
-}
-static const char *const REST_WORDS[] = {"no rest", "rest", "card"};   // the unlock's log, by rest_t
-
 // The computer locked (pro_app_api.h, #5553): dark as the button's hold makes it, with no beep. Not while a voice is
 // under way (Talk or a card's Reply opening its recording, recording, or its send awaiting the reply): dark with the
 // mic on, the next tap would be swallowed as the wake tap. That `sleep` is counted as deferred and the lock stands:
@@ -1490,11 +1455,7 @@ void pro_app_host_sleep(void)
     if (dark) ESP_LOGI(TAG, "glass: lock sleep");
     if (deferred) ESP_LOGI(TAG, "glass: lock sleep deferred (voice)");
 }
-
-// The computer unlocked (#5553). Live always wakes to its keys. Other views can rest or show a waiting card.
-// A lit screen stays as it is and counts nothing.
-// Dark or not is decided under the lock with the wake, so a touch that lit the glass first is never covered by a rest
-// screen.
+// A dark display wakes to the same light as a cold start.
 void pro_app_host_wake(void)
 {
     pro_app_lock();
@@ -1505,9 +1466,8 @@ void pro_app_host_wake(void)
         return;
     }
     pro_app_wake(PRO_WAKE_UNLOCK);
-    const rest_t rest = rest_begin();
     pro_app_unlock();
-    ESP_LOGI(TAG, "glass: unlock wake (%s)", REST_WORDS[rest]);
+    ESP_LOGI(TAG, "glass: unlock wake");
 }
 
 // ---- the side button (board/ptt_pro.c calls these on its own task) ----------------------------------------
@@ -1521,14 +1481,8 @@ static bool s_button_woke;   // under the lock: the press in progress woke the s
 void pro_app_button_press(void)
 {
     pro_app_lock();
-    // A press on the rest screen (#5465) ends it, and does nothing else: what is under it was not on the glass. On a lit
-    // glass it is the tap on the clock (#5553): a Needs you card that waits shows. A dark glass lights as it wakes.
-    s_button_woke = pro_app_asleep() || pod_ui_resting(&s_pod);
+    s_button_woke = pro_app_asleep();
     if (s_button_woke) {
-        if (!pro_app_asleep()) {
-            pod_ui_rest_leave(&s_pod, ms());
-            change();
-        }
         pro_app_wake(PRO_WAKE_BUTTON);
     } else {
         pro_app_bump_activity();
@@ -1600,7 +1554,7 @@ void pro_app_tick(void)
     if (chief->speaking && !audio_speaking()) {
         chief->speaking = false;
         const bool alert = chief->cue_focus && chief->cue_focus == chief->focus.id && chief->focus.kind[0];
-        if (chief->audio && !chief->proposal && !s_pod.down && !chief->quiet && !chief->decisions && chief_visible() &&
+        if (chief->audio && (!chief->proposal || chief->voice_reply) && !s_pod.down && !chief->quiet && !chief->decisions && chief_visible() &&
             (alert || (chief->chat && chief->text[0]))) {
             chief->chat = true;
             chief->resume_window = false;
@@ -1668,9 +1622,15 @@ void pro_app_tick(void)
         chief->recording = true;
         if (!chief->resume_window) chief->started = now;
         chief->resume_window = false;
-        // Keep the answer for context while the light takes the next turn.
+        // Only automatic listening after playback can answer the draft just heard.
+        pod_out_t turn = {.fx=POD_FX_VOICE_BEGIN, .agent="@chief"};
+        if (chief->voice_reply && chief->proposal) {
+            snprintf(turn.row, sizeof turn.row, "#%lu", (unsigned long)chief->proposal);
+            chief->proposal = 0;
+            chief->voice_reply = false;
+        }
         chief->target[0] = 0;
-        settle((pod_out_t){.fx=POD_FX_VOICE_BEGIN, .agent="@chief"});
+        settle(turn);
         change();
     }
     // A cross-task abort (link lost, side button, nav sync) can land between leave() and pro_voice_begin claiming
@@ -1678,12 +1638,6 @@ void pro_app_tick(void)
     // clip is that orphan.
     const bool orphan = voice_open && !voice_waiting && !pod_ui_talking(&s_pod) &&
                         !(pod_ui_replying(&s_pod) && pod_ui_card_up(&s_pod));
-    // A row held back (a touch under 2 s old, a finger, Talk) takes the screen once that clears, the glass asleep or not.
-    if (pod_ui_needs_take(&s_pod, now)) {
-        noticed();   // under the lock that puts the card up, as alert_locked
-        s_wakeq = true;
-        change();
-    }
     const uint32_t asks_failed = s_pod.asks_failed;
     if (!pro_app_asleep() && pod_ui_clock_tick(&s_pod, now)) change();
     const bool unheard = s_pod.asks_failed != asks_failed;   // the ask's answer time ran out (pod_ui_clock_tick)
@@ -1780,15 +1734,9 @@ void pro_app_glass_tick(void)
     // A touch, a press or a frame that took the lock first has had its say: judge again.
     const pod_wake_do_t due = glass_due();
     const bool dark = due == POD_WAKE_SLEEP && pro_app_sleep(PRO_SLEEP_LOCKED);
-    rest_t rest = REST_NONE;
-    if (due == POD_WAKE_REST) {
-        atomic_store(&s_change_ms, ms());   // asked again 10 min on: a card, Talk or the update up keeps the clock away now
-        rest = rest_begin();
-    }
+    if (due == POD_WAKE_REST) noticed();
     pro_app_unlock();
     if (dark) ESP_LOGI(TAG, "glass: locked sleep (untouched 1 min)");
-    if (rest == REST_CLOCK) ESP_LOGI(TAG, "glass: rest (unchanged 10 min)");
-    if (rest == REST_CARD) ESP_LOGI(TAG, "glass: rest card (unchanged 10 min)");
 }
 
 // The CPU's minute (#5473), lit or dark: no power meter here, so the Pro's own run-time counters tell the two apart.

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ChiefThreads } from './chiefThreads.js'
 import { Chief, chiefContext, createRelay } from './chief.js'
 import type { readTeam } from './chiefLive.js'
 import type { NeedRow } from './needs.js'
@@ -28,7 +29,7 @@ const row = (id: string): NeedRow => ({
   act: 'v',
 })
 const draft = { answer: 'Here is my draft.', to: [1, 2], message: 'Check the failing tests.' }
-function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
+function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, threads?: ChiefThreads) {
   let roster = agents.slice(),
     needs: NeedRow[] = []
   const sent: Record<string, unknown>[] = []
@@ -42,6 +43,7 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   })
   const reply = vi.fn(async (_words: string) => ({ ok: true }))
   const pin = vi.fn((_row: NeedRow) => reply)
+  const read = vi.fn(async (_agent: PlayerSession, _kind: 'reports' | 'branch', _signal: AbortSignal): Promise<{ reports?: string[]; branch?: string }> => ({}))
   const bodies = new Map<string, string>()
   const tabs: Array<{ id: string; name: string; agentIds: string[] }> = []
   const reports = vi.fn(async (_id: string): Promise<string[]> => [])
@@ -49,7 +51,9 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   const chief: Chief = new Chief(language, {
     stateFile,
     observe,
+    threads,
     projects: {
+      read,
       tabs: () => tabs,
       selected: () => tabs[0]?.id,
       reports: async id => (await reports(id)).map(recap => ({ recap, text: bodies.get(id) ?? '' })),
@@ -71,6 +75,7 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam) {
   return {
     chief,
     bodies,
+    read,
     tabs,
     reports,
     update,
@@ -131,6 +136,202 @@ describe('Chief', () => {
     await chief.control('news', 'morning')
     expect(language.speak).toHaveBeenCalledTimes(1)
     expect(language.speak.mock.calls.at(-1)?.[0]).toContain('Should I wait?')
+    chief.close()
+  })
+  it('answers from a mid-turn human constraint and a worker observation before a report exists', async () => {
+    const threads = new ChiefThreads(async a => [
+      { role: 'request', text: a.id === agents[1].id ? 'Use the ceramic hinge.' : 'Unrelated hinge from elsewhere.' },
+      { role: 'agent', text: 'The hinge cracked at 24 degrees.' },
+    ], () => {})
+    const { chief, language, set, tabs } = harness(200, undefined, undefined, threads)
+    const team = agents.slice(0, 2)
+    set(team)
+    tabs.push({ id: 'l', name: 'Studio', agentIds: [agents[1].id] })
+    chief.library(team)
+    await vi.waitFor(() => expect(threads.forWorker(team[1])).toHaveLength(2))
+    await chief.ask('What did I ask for the Studio hinge?')
+    const input = language.ask.mock.calls.at(-1)![0]
+    expect(input).toContain('ceramic hinge')
+    expect(input).toContain('cracked at 24')
+    expect(input).not.toContain('Unrelated hinge')
+    expect(JSON.parse(input).project.coverage).toMatchObject({ conversations: 1, reported: 0 })
+    chief.sleep()
+    expect(threads.forWorker(team[1])).toHaveLength(0)
+    chief.wake()
+    await vi.waitFor(() => expect(threads.forWorker(team[1])).toHaveLength(2))
+    chief.close()
+  })
+  it('finds the buried regression from worker 43 through a flood of PM activity, and isolates the project', async () => {
+    const { chief, set, tabs, read, language } = harness()
+    const team = agents.slice(0, 48).map((a,i) => i ? a : { ...a, name: 'Orbit // PM' })
+    tabs.push({ id: 'orbit', name: 'Orbit', agentIds: team.map(a => a.id) })
+    set(agents.slice(48).concat(team))
+    read.mockResolvedValue({ reports: ['Reviewing the inbox', 'Planning the meeting', 'Routing other work'] })
+    chief.summary(agents[43].id, 'Display review', 'Calibration regressed to 2 of 16 under sunlight.')
+    chief.summary(agents[43].id, 'New fixture is ready.')
+    chief.summary(agents[65].id, 'Unrelated calibration story')
+    for (let i = 0; i < 43; i++) chief.summary(agents[i].id, 'Finished round ' + i)
+    for (let i = 0; i < 60; i++) chief.progress(team[0].id, 'Reading message ' + i)
+    await chief.ask('How is Orbit doing?')
+    let input = language.ask.mock.calls.at(-1)![0]
+    expect(input).toContain('Calibration regressed')
+    expect(input).not.toContain('Unrelated')
+    expect(JSON.parse(input).project.coverage.reported).toBe(44)
+    chief.listen()
+    await chief.ask('Why did calibration regress?')
+    input = language.ask.mock.calls.at(-1)![0]
+    expect(input).toContain('2 of 16 under sunlight')
+    expect(input.length).toBeLessThan(17000)
+    chief.close()
+  })
+  it('picks up a cold worker beyond the first page without sending the entire roster to the model', async () => {
+    const { chief, set, tabs, reports, language } = harness()
+    const team = agents.slice(0, 64)
+    set(team)
+    tabs.push({ id: 'orbit', name: 'Orbit', agentIds: team.map(a => a.id) })
+    reports.mockImplementation(async id => id === agents[51].id ? ['Orbit audio failed the long test.'] : ['Ran the build'])
+    await chief.ask('How is Orbit audio?')
+    const input = language.ask.mock.calls.at(-1)![0]
+    expect(input).toContain('Orbit audio failed')
+    expect(JSON.parse(input).project.coverage.reported).toBe(64)
+    expect(input.length).toBeLessThan(17000)
+    chief.close()
+  })
+  it('keeps a commitment quiet until that same worker reports a test and only brings it up once', async () => {
+    vi.useFakeTimers()
+    const { chief, language, set, send, reply } = harness()
+    set(agents, [row('unblock')])
+    chief.sync()
+    await chief.control('hello', 0)
+    chief.listen()
+    await chief.ask('Bring this back after the tests.')
+    expect(language.speak.mock.calls.at(-1)?.[0]).toMatch(/test/i)
+    language.speak.mockClear()
+    chief.stats(agents[12].id, { testsPassed: 27, testsFailed: 0 })
+    chief.done(agents[12].id)
+    await vi.advanceTimersByTimeAsync(1800000)
+    expect(language.speak).not.toHaveBeenCalled()
+    chief.stats(agents[2].id, { testsPassed: 13, testsFailed: 0 })
+    chief.done(agents[2].id)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(language.speak).toHaveBeenCalledOnce()
+    expect(language.speak.mock.calls[0][0]).toMatch(/test/i)
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(1800000)
+    expect(language.speak).toHaveBeenCalledOnce()
+    expect(send).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('reminds once at the requested time only if still open', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 0, 3, 14, 45))
+    const { chief, language, set } = harness()
+    set(agents, [row('deadline')])
+    chief.sync()
+    await chief.control('hello', 0)
+    chief.listen()
+    await chief.ask('Remind me at 3 PM.')
+    expect(language.speak.mock.calls.at(-1)?.[0]).toMatch(/3:00|15:00/)
+    language.speak.mockClear()
+    await vi.advanceTimersByTimeAsync(899000)
+    expect(language.speak).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(language.speak).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(7200000)
+    expect(language.speak).toHaveBeenCalledOnce()
+    chief.close()
+  })
+  it('keeps a test invitation distinct from a team rollout even when the model upgrades the claim', async () => {
+    const { chief, set, tabs, read, language, sent } = harness()
+    const pm = { ...agents[0], name: 'Orbit // PM' }
+    tabs.push({ id: 'o', name: 'Orbit', agentIds: [pm.id] })
+    set([pm])
+    read.mockResolvedValueOnce({ reports: ['The team can start today. Not yet tested on a second real lamp.'] })
+    language.ask.mockResolvedValue({ ...draft, answer: 'Orbit is live for the team. Settings fell to 15 of 20.' })
+    await chief.ask('How is Orbit doing?')
+    expect(sent.at(-1)?.text).toBe('Orbit is ready for team testing. Settings fell to 15 of 20.')
+    read.mockResolvedValueOnce({ reports: ['Orbit is live for the team. Settings fell to 15 of 20.'] })
+    await chief.ask('Is Orbit live?')
+    expect(sent.at(-1)?.text).toBe('Orbit is live for the team. Settings fell to 15 of 20.')
+    chief.close()
+  })
+  it('brings the PM report into the first physical AI lampOS answer even with a busy feed, and digs deeper on demand', async () => {
+    const { chief, set, tabs, read, language, send } = harness()
+    const pm = { ...agents[81], name: 'lampOS // PM' }
+    set([...agents.slice(0, 60), pm])
+    tabs.push({ id: 'lamp', name: 'lampOS', agentIds: [agents[2].id, pm.id] },
+      { id: 'phy', name: 'Physical AI', agentIds: [agents[3].id] })
+    chief.progress(pm.id, 'Reading the report')
+    chief.summary(pm.id, 'Work continues')
+    read.mockResolvedValue({ reports: ['Arm off until motion tests.', 'Lamp_privateexample ' + 'more '.repeat(99) + 'Voice settings fell to 15 of 20.', 'Mail awaits review.'] })
+    await chief.ask('Progress on Physical AI Lamp OS?')
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls[0].slice(0, 2)).toEqual([pm, 'reports'])
+    const input = language.ask.mock.calls.at(-1)![0]
+    expect(JSON.parse(input).project.name).toBe('lampOS')
+    expect(input).toContain('Voice settings fell to 15 of 20')
+    expect(input).toContain('Arm off')
+    expect(input).not.toMatch(/privateexample|private-|Physical AI",/)
+    read.mockResolvedValue({ reports: ['New result. 19 of 20 after recalibration.'] })
+    chief.listen()
+    await chief.ask('Tell me more about the settings.')
+    const next = JSON.parse(language.ask.mock.calls.at(-1)![0])
+    expect(next.project.manager.reports[0]).toContain('19 of 20')
+    expect(next.history[0].user).toMatch(/Physical AI/)
+    chief.listen()
+    await chief.ask('What went wrong with voice settings?')
+    expect(JSON.parse(language.ask.mock.calls.at(-1)![0]).project?.name).toBe('lampOS')
+    expect(send).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('answers the latest Harness Pro branch question from the owning checkout without asking the model', async () => {
+    const { chief, set, tabs, read, language, sent } = harness()
+    const worker = { ...agents[1], name: 'Harness Pro v2' }
+    set([worker, agents[0]])
+    tabs.push({ id: 'h', name: 'Harness', agentIds: [agents[0].id, worker.id] })
+    read.mockResolvedValueOnce({ branch: 'team/live-pro' }).mockResolvedValueOnce({ branch: 'team/next-pro' })
+    await chief.ask('What branch is the latest Harness Pro code on?')
+    expect(sent.at(-1)?.text).toContain('team/live-pro')
+    expect(read.mock.calls[0].slice(0,2)).toEqual([worker, 'branch'])
+    chief.listen()
+    await chief.ask('And which branch?')
+    expect(sent.at(-1)?.text).toContain('team/next-pro')
+    expect(language.ask).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('reads a decision that cannot take a voice reply and keeps it in the count', async () => {
+    const { chief, language, set, sent, send, reply } = harness()
+    set(agents, [{ ...row('read-only'), kind: 'wait', act: '', text: 'Pick a board?' },
+      { ...row('reply'), agentId: agents[3].id }])
+    chief.sync()
+    await chief.control('hello', 0)
+    chief.listen()
+    await chief.ask('What are they?')
+    expect(sent.at(-1)).toMatchObject({ remaining: 2, question: 'Pick a board?' })
+    chief.listen()
+    await chief.ask('Next')
+    expect(sent.at(-1)).toMatchObject({ remaining: 1, question: 'Should I wait?' })
+    expect(send).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
+    expect(language.ask).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it('reads the questions directly after the three-decision alert when I ask what are they', async () => {
+    const { chief, set, language, sent, send, reply } = harness()
+    set(agents, [2, 3, 4].map(i => ({ ...row('decision' + i), text: 'Should we run trial ' + i + '?', agentId: agents[i].id })))
+    chief.sync()
+    await chief.control('hello', 0)
+    expect(language.speak.mock.calls.at(-1)![0]).toContain('3 decisions')
+    chief.listen()
+    await chief.ask('What are they?')
+    expect(sent.at(-1)).toMatchObject({ t: 'chief.answer', remaining: 3, question: 'Should we run trial 2?' })
+    chief.listen()
+    await chief.ask('Next')
+    expect(sent.at(-1)).toMatchObject({ remaining: 2, question: 'Should we run trial 3?' })
+    expect(language.ask).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
     chief.close()
   })
   it('refreshes a named project for the reason behind the headline and masks the short card body', async () => {
@@ -329,7 +530,7 @@ describe('Chief', () => {
     reports.mockImplementation(async id => id === lead.id ? ['Palette QA'] : ['Greenhouse'])
     await chief.ask('How is Palette doing?')
     expect(reports.mock.calls[0]?.[0]).toBe(lead.id)
-    expect(reports.mock.calls.length).toBe(6)
+    expect(reports.mock.calls.length).toBe(91)
     chief.listen()
     await chief.ask('And Garden?')
     expect(language.ask.mock.calls.at(-1)![0]).not.toContain('Palette QA')
@@ -590,6 +791,64 @@ describe('Chief', () => {
     expect(pin).not.toHaveBeenCalled()
     chief.close()
   })
+  it('reads a reply and revision back, then sends the last one once, without another model call', async () => {
+    const { chief, sent, set, reply, send, language } = harness()
+    set(agents, [row('q')])
+    chief.sync()
+    const last = () => sent.filter((f) => f.t === 'chief.answer').at(-1)!
+    await chief.control('news', 'q')
+    await chief.ask('Reply, hold the change.')
+    expect(chief.listen(undefined, last().id)).toBe(true)
+    await chief.ask('Change that to ship the smaller fix.')
+    expect(last()).toMatchObject({ voiceReply: true, target: 'Worker 2', text: 'ship the smaller fix.' })
+    expect(language.speak.mock.calls.at(-1)?.[0]).toContain('ship the smaller fix.')
+    expect(reply).not.toHaveBeenCalled()
+    const id = last().id
+    expect(chief.listen(undefined, id)).toBe(true)
+    await chief.ask('Send it.')
+    await chief.control('confirm', id)
+    expect(reply).toHaveBeenCalledExactlyOnceWith('ship the smaller fix.')
+    expect(send).not.toHaveBeenCalled()
+    expect(language.ask).not.toHaveBeenCalled()
+    chief.close()
+  })
+  it.each(['Cancel.', 'Do not send it.', 'Should I send it?', 'Send it?', 'Yes, but change it.'])(
+    'never treats “%s” as confirmation', async (words) => {
+      const { chief, sent, set, reply, send } = harness()
+      set(agents, [row('q')])
+      chief.sync()
+      await chief.control('news', 'q')
+      await chief.ask('Reply, wait.')
+      const id = sent.filter(f => f.t === 'chief.answer').at(-1)!.id
+      expect(chief.listen(undefined, id)).toBe(true)
+      await chief.ask(words)
+      await chief.control('confirm', id)
+      expect(reply).not.toHaveBeenCalled()
+      expect(send).not.toHaveBeenCalled()
+      chief.close()
+    },
+  )
+  it('rejects stale, unheard and replaced voice replies', async () => {
+    const { chief, sent, set, reply, language } = harness()
+    set(agents, [row('q')])
+    chief.sync()
+    const id = () => sent.filter(f => f.t === 'chief.answer').at(-1)!.id
+    await chief.control('news', 'q')
+    await chief.ask('Reply, wait.')
+    const old = id()
+    expect(chief.listen(undefined, old)).toBe(true)
+    set(agents, [row('other')])
+    await chief.ask('Send it.')
+    expect(reply).not.toHaveBeenCalled()
+    chief.sync()
+    await chief.control('news','other')
+    language.speak.mockRejectedValueOnce(new Error('unavailable'))
+    await chief.ask('Reply, run tests.')
+    expect(chief.listen(undefined, id())).toBe(false)
+    expect(chief.listen(undefined, old)).toBe(false)
+    expect(reply).not.toHaveBeenCalled()
+    chief.close()
+  })
   it('walks the spoken queue and follows each confirmed answer with the next question', async () => {
     const { chief, sent, set, send, reply, language } = harness()
     const queue = [
@@ -604,7 +863,8 @@ describe('Chief', () => {
     expect(last()).toMatchObject({ remaining: 2, asker: 'Worker 2', question: 'Run the tests now?' })
     await chief.ask('Reply, run the Linux tests first.')
     expect(last()).toMatchObject({ target: 'Worker 2', text: 'run the Linux tests first.', remaining: 2 })
-    expect(language.speak.mock.calls.at(-1)?.[0]).toBe('I’ll wait for your approval before replying to Worker 2.')
+    expect(language.speak.mock.calls.at(-1)?.[0]).toBe('To Worker 2. “run the Linux tests first.” Send it?')
+    expect(last().voiceReply).toBe(true)
     expect(reply).not.toHaveBeenCalled()
     const id = last().id as number
     await chief.confirm(id)
@@ -1123,6 +1383,50 @@ describe('Chief', () => {
     await vi.advanceTimersByTimeAsync(65000)
     expect(language.speak).toHaveBeenCalledOnce()
   })
+  it('respects a spoken revisit later across reconnects and still announces a changed decision', async () => {
+    vi.useFakeTimers()
+    const dir = mkdtempSync(join(tmpdir(), 'chief-later-'))
+    const file = join(dir, 'desk.json')
+    try {
+      const first = harness(200, file)
+      first.set(agents, [row('defer-me')])
+      first.chief.sync()
+      await first.chief.control('hello', 0)
+      first.chief.listen()
+      await first.chief.ask('I’ll revisit that later.')
+      expect(first.language.ask).not.toHaveBeenCalled()
+      expect(first.language.speak.mock.calls.at(-1)?.[0]).toMatch(/Decisions/)
+      expect(first.reply).not.toHaveBeenCalled()
+      await first.chief.ask('My priority is shipping.')
+      first.chief.close()
+      expect(readFileSync(file, 'utf8')).not.toMatch(/defer-me|Should I wait|private-/)
+      const next = harness(200, file)
+      next.set(agents, [{ ...row('defer-me'), at: 47 }])
+      next.chief.sync()
+      await next.chief.control('hello', 0)
+      await vi.advanceTimersByTimeAsync(3600000)
+      expect(next.language.speak).not.toHaveBeenCalled()
+      next.set(agents, [{ ...row('defer-me'), text: 'Should we ship blue?' }])
+      next.chief.sync()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(next.language.speak).toHaveBeenCalledOnce()
+      next.chief.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('names the new kind of notice behind an older question and never teases another update', async () => {
+    vi.useFakeTimers()
+    const { chief, set, language } = harness()
+    set(agents, [row('one')])
+    chief.sync()
+    await chief.control('hello', 0)
+    set(agents, [row('one'), { ...row('two'), agentId: agents[3].id }])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(65000)
+    expect(language.speak.mock.calls.at(-1)?.[0]).toBe('One decision needs you.')
+    chief.close()
+  })
   it('snoozes just the visible issue and retires it when resolved elsewhere', async () => {
     vi.useFakeTimers()
     const { chief, set, sent, language } = harness()
@@ -1142,7 +1446,7 @@ describe('Chief', () => {
     expect(language.speak).not.toHaveBeenCalled()
     expect(sent.filter((m) => m.t === 'chief.focus').at(-1)!.row).toBe('')
   })
-  it('brings a snoozed decision back once and respects Silent', async () => {
+  it('leaves a deferred question in Decisions without a timed reminder, and respects Silent', async () => {
     vi.useFakeTimers()
     const { chief, set, sent, language } = harness()
     set(agents, [row('a')])
@@ -1151,7 +1455,9 @@ describe('Chief', () => {
     await vi.advanceTimersByTimeAsync(599990)
     expect(language.speak).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(5200)
-    expect(language.speak).toHaveBeenCalledOnce()
+    expect(language.speak).not.toHaveBeenCalled()
+    await chief.control('news', 'a')
+    expect(language.speak.mock.calls.at(-1)?.[0]).toContain('Should I wait?')
     await chief.control('quiet', 0)
     set(agents, [row('b')])
     chief.sync()
@@ -1452,7 +1758,7 @@ describe('Chief', () => {
     const queued: number[] = []
     const w = new ChiefWindow(() => {})
     const push = (n: number) => {
-      const receipt = w.reserve(2200)
+      const receipt = w.reserve(700)
       return w.send(receipt, async () => {
         queued.push(n)
       })
@@ -1688,7 +1994,7 @@ describe('Chief', () => {
     expect(reply).not.toHaveBeenCalled()
     chief.close()
   })
-  it.each([6, 0])('reports a watched fix with %i known passes alongside an older waiting decision', async (passed) => {
+  it.each([6, 0])('reports a watched fix with %i known passes without nagging about an older decision', async (passed) => {
     vi.useFakeTimers()
     const { chief, language, set, sent, send, reply } = harness()
     set(agents, [row('q')])
@@ -1708,7 +2014,7 @@ describe('Chief', () => {
     await vi.advanceTimersByTimeAsync(61000)
     expect(language.speak).toHaveBeenCalledOnce()
     const line = language.speak.mock.calls[0][0]
-    expect(line).toContain('A question still needs your answer.')
+    expect(line).not.toMatch(/question|decision|another update/)
     expect(line).not.toMatch(/private|Worker|Should|merged|shipped/i)
     if (passed) expect(line).toMatch(/6 (?:passing )?tests?/)
     else expect(line).not.toMatch(/pass|green/i)
@@ -1734,7 +2040,7 @@ describe('Chief', () => {
     expect(input).not.toMatch(/Worker 3|An unrelated decision/)
     const last = sent.filter((f) => f.t === 'chief.answer').at(-1)!
     expect(last).toMatchObject({ target: 'Worker 2', text: 'Wait for tests.' })
-    expect(language.speak.mock.calls.at(-1)?.[0]).toBe('With your approval, I’d tell Worker 2, “Wait for tests.”')
+    expect(language.speak.mock.calls.at(-1)?.[0]).toBe('To Worker 2. “Wait for tests.” Send it?')
     expect(reply).not.toHaveBeenCalled()
     await chief.confirm(last.id as number)
     expect(reply.mock.calls).toEqual([['Wait for tests.']])

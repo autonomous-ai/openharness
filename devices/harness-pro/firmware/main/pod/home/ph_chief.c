@@ -59,24 +59,6 @@ static void rows(ht_scene_t *s, const char *text, ht_need_line_t *lines, int n,
     }
 }
 
-void ph_voice_reply(pod_out_frame_t *f, const char *name, const char *question, bool sending, uint32_t now)
-{
-    ht_scene_t *s = f->scene;
-    s->background = ht_rgb(NIGHT);
-    ph_light(s,now,true,false,false,sending ? PH_LIGHT_THINK : PH_LIGHT_LISTEN,f->mic_level*25);
-    centered(s,360,320,&ph_sb_26,VIOLET,sending ? "Sending" : "Listening");
-    ph_title(s,name,question ? 376 : 420);
-    if (question) {
-        ht_need_line_t lines[4];
-        int n = ph_need_layout(question,lines,4);
-        rows(s,question,lines,n>3 ? 3 : n,482,INK,n>3);
-    }
-    if (!sending) {
-        action_button(f,26,319,POD_A_BACK,0,"Cancel",0);
-        action_button(f,371,323,POD_A_TALK,0,"Send",VIOLET);
-    }
-}
-
 // The second message is conditional. Both recipients and both instructions must
 // fit without scrolling before a single touch can authorize the plan.
 static bool plan(pod_out_frame_t *f, const struct pod_chief *c)
@@ -215,6 +197,8 @@ static void decisions(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     if (!shown && c->focus.draft) {
         decision(f,0,c->focus.name,c->focus.line,now);
         pod_hit_add(f,18,108,684,POD_DECISION_STEP,POD_A_CHIEF,CHIEF_REVIEW);
+    } else if (!shown) {
+        centered(f->scene,360,357,&ph_rg_36,STEEL,"No decisions");
     }
 }
 
@@ -261,15 +245,16 @@ void ph_chief(pod_out_frame_t *f, const pod_model_t *m, uint32_t now)
     if (c->reading && p->kind[0]) { priority(f,p); return; }
     const bool news = p->kind[0] || ht_needs_waiting(&m->needs,NULL)>0;
     // A spoken answer lives in the conversation. Show the words only when speech
-    // is off or the clip never arrives, and always show a draft before sending.
+    // is off or the clip never arrives. Multi-agent plans still need visual review.
     const bool loading = c->audio && !c->voiced && now-c->started<6000;
     const bool audible = !c->quiet && (c->voiced || loading);
-    if (c->remaining && c->proposal) {
+    const bool review = c->proposal && !c->voice_reply;
+    if (c->remaining && review) {
         char status[24];
         snprintf(status,sizeof status,"%u left", (unsigned)c->remaining);
         centered(s,360,53,&ph_sb_26,WARM,status);
     }
-    if (c->text[0] && !recording && !busy && (c->proposal || !audible)) {
+    if (c->text[0] && !recording && !busy && (review || !audible)) {
         answer(f,c);
         return;
     }

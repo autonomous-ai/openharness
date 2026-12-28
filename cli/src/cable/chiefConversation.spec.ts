@@ -3,6 +3,8 @@ import { asksAboutPlan, conversation, wantsPlan } from './chiefConversation.js'
 
 describe('spoken inbox', () => {
   it.each([
+    'What are the three decisions?',
+    'Read me the decisions',
     'Who needs me?',
     'Who needs',
     "Who's blocked on me?",

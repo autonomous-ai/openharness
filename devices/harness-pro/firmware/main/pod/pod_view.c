@@ -12,17 +12,9 @@ void pod_render(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32
 
 uint32_t pod_view_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
-    if (nav->card.up) return ph_need_next_ms(nav, m, now_ms);   // the card screen is what the glass shows
-    const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
-    switch (top ? top->view : POD_V_TABS) {
-    case POD_V_TABS:
-    case POD_V_TAB: return ph_home_next_ms(nav, m, now_ms);   // Home: 66 ms while the equaliser shows, else 1000
-    case POD_V_AGENT:
-    case POD_V_RECAP: return ph_room_next_ms(nav, m, now_ms);   // the room's pet and its seconds
-    case POD_V_TALK: return ph_talk_next_ms(nav, m, now_ms);   // the pet's own animation is all that moves, on its beat
-    case POD_V_INBOX: return ph_inbox_next_ms(nav, m, now_ms);   // Notices: when an age text changes
-    default: return POD_PET_STEP_MS;
-    }
+    (void)nav;
+    (void)m;
+    return POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
 }
 
 // Harness tabs first, then the other apps. Skip empty tabs, including terminal-only work.
@@ -49,27 +41,41 @@ int pod_teams(const pod_model_t *m, int *rows)
 
 int pod_members(const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t **out)
 {
-    if (nav->team_app) return pod_app_agents(m,nav->team_id,out,POD_AGENTS_MAX);
-    for (int i = 0; i < m->tab_count; i++) {
-        if (strcmp(nav->team_id,m->tabs[i].id)) continue;
-        const pod_agent_t *people[POD_PANES_MAX];
-        int count = pod_model_tab_agents(m,i,people,POD_PANES_MAX), n = 0;
-        for (int k = 0; k < count; k++) {
-            if (!pod_home_key(m,people[k])) continue;
-            if (out) {
-                int j = n;
-                const unsigned rank = people[k]->live_order;
-                while (j && rank && (!out[j-1]->live_order || out[j-1]->live_order > rank)) {
-                    out[j] = out[j-1];
-                    j--;
-                }
-                out[j] = people[k];
-            }
+    int n = 0;
+    if (!nav->team_id[0]) {
+        for (int i = 0; i < m->agent_count; i++) {
+            if (!pod_home_key(m,&m->agents[i])) continue;
+            if (out) out[n] = &m->agents[i];
             n++;
         }
-        return n;
+    } else if (nav->team_app) {
+        n = pod_app_agents(m,nav->team_id,out,POD_AGENTS_MAX);
+    } else {
+        for (int i = 0; i < m->tab_count; i++) {
+            if (strcmp(nav->team_id,m->tabs[i].id)) continue;
+            const pod_agent_t *people[POD_PANES_MAX];
+            const int count = pod_model_tab_agents(m,i,people,POD_PANES_MAX);
+            for (int k = 0; k < count; k++) {
+                if (!pod_home_key(m,people[k])) continue;
+                if (out) out[n] = people[k];
+                n++;
+            }
+            break;
+        }
     }
-    return 0;
+    // Keep personal order inside each group, including tabs and app filters.
+    if (out) for (int i = 1; i < n; i++) {
+        const pod_agent_t *a = out[i];
+        int j = i;
+        while (j) {
+            const pod_agent_t *b = out[j-1];
+            if (a->live_question != b->live_question ? !a->live_question :
+                !a->live_order || (b->live_order && b->live_order <= a->live_order)) break;
+            out[j--] = b;
+        }
+        out[j] = a;
+    }
+    return n;
 }
 
 bool pod_home_apps(const pod_nav_t *nav, const pod_model_t *m)
@@ -116,7 +122,6 @@ int pod_scroll_pitch(const pod_nav_t *nav)
 {
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     switch (top ? top->view : POD_V_TABS) {   // Home pages with a swipe and a recap is the host's pane: no device scroll
-    case POD_V_INBOX: return ph_inbox_pitch();
     default: return 0;
     }
 }
@@ -124,7 +129,6 @@ int pod_scroll_max(const pod_nav_t *nav, const pod_model_t *m)
 {
     const pod_frame_t *top = nav->depth ? &nav->stack[nav->depth - 1] : NULL;
     if (!top) return 0;
-    if (top->view == POD_V_INBOX) return ph_inbox_max_row(m);
     if (top->view == POD_V_TABS) return m->tab_count > 0 ? m->tab_count - 1 : 0;   // Home's scroll is the tab index
     return 0;
 }

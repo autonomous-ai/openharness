@@ -10,7 +10,7 @@ export class ChiefWindow {
   reserve(size: number) {
     this.bytes += size
     // Leave room in the frame for the optional receipt.
-    if (this.bytes < 6144 || size > 8100) return 0
+    if (this.bytes < 2048 || size > 8100) return 0
     this.bytes = 0
     return (this.seq = (this.seq % 0x7ffffffe) + 1)
   }

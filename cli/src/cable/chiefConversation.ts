@@ -12,7 +12,8 @@ export function conversation(words: string, walking: boolean): Command | undefin
     return { kind: 'end' }
 
   if (
-    /^(?:walk me through|(?:let's )?go through|read(?: me)?) (?:my |the )?(?:questions|queue|inbox)$/.test(command) ||
+    /^(?:walk me through|(?:let's )?go through|read(?: me)?) (?:my |the )?(?:questions|decisions|queue|inbox)$/.test(command) ||
+    /^what are (?:my |the |those )?(?:(?:\d+|two|three|four|five) )?(?:questions|decisions)(?: waiting)?$/.test(command) ||
     /^clear (?:my |the )?queue$/.test(command) ||
     // The microphone can cut off the final “me” in “Who needs me?”
     /^(?:who needs(?: me)?|who(?:'s| is) (?:waiting|blocked) on me)$/.test(command)

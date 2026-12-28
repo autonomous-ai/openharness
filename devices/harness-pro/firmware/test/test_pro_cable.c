@@ -181,9 +181,9 @@ void pro_app_chief_focus(uint32_t id, const char *kind, const char *name, const 
 { (void)id; (void)kind; (void)name; (void)line; (void)row; (void)draft; (void)count; (void)watched; (void)finished; (void)group; }
 void pro_app_chief(const char *kind, uint32_t id, const char *text, const char *target,
                    const char *first, const char *reviewer, const char *next,
-                   int remaining, const char *asker, const char *question)
+                   int remaining, const char *asker, const char *question, bool voice_reply)
 { (void)kind; (void)id; (void)text; (void)target; (void)first; (void)reviewer; (void)next;
-  (void)remaining; (void)asker; (void)question; }
+  (void)remaining; (void)asker; (void)question; (void)voice_reply; }
 int pro_app_chief_audio(uint32_t id, uint32_t offset, uint32_t total, const uint8_t *pcm, unsigned bytes)
 { (void)id; (void)offset; (void)total; (void)pcm; (void)bytes; return -1; }
 void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }

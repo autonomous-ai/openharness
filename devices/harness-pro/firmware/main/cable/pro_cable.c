@@ -463,8 +463,11 @@ bool pro_cable_voice_begin(const char *agent_id, const char *lang, int sample_ra
     msg_number(&root, "sr", sample_rate);
     msg_string(&root, "uploadId", upload_id);
     if (reply_id && reply_id[0]) {
-        // Dictation to Chief only drafts. A direct card reply is a separate destination.
-        if (agent_id && !strcmp(agent_id, "@chief")) msg_number(&root, "focusId", strtoul(reply_id, NULL, 10));
+        // An automatic turn after a spoken draft carries its proposal ID, never a terminal destination.
+        if (agent_id && !strcmp(agent_id, "@chief")) {
+            const bool reply = reply_id[0] == '#';
+            msg_number(&root, reply ? "proposalId" : "focusId", strtoul(reply_id + reply, NULL, 10));
+        }
         else msg_string(&root, "replyId", reply_id);
     }
     return send_voice_json(root);
@@ -1324,7 +1327,7 @@ static void handle_message(const cJSON *root)
         return;
     }
     if (!strcmp(t, "chief.end")) {
-        pro_app_chief(t, 0, "", "", "", "", "", 0, "", "");
+        pro_app_chief(t, 0, "", "", "", "", "", 0, "", "", false);
         return;
     }
     if (!strcmp(t, "chief.thinking") || !strcmp(t, "chief.answer") || !strcmp(t, "chief.cue")) {
@@ -1334,7 +1337,8 @@ static void handle_message(const cJSON *root)
         if (!stat_of(p, "remaining", 100, &remaining)) return;
         pro_app_chief(t, id ? (uint32_t)id->valueint : 0, str_of(p, "text"), str_of(p, "target"),
                       str_of(p, "first"), str_of(p, "reviewer"), str_of(p, "next"),
-                      remaining, str_of(p, "asker"), str_of(p, "question"));
+                      remaining, str_of(p, "asker"), str_of(p, "question"),
+                      cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "voiceReply")));
         return;
     }
 #endif

@@ -88,7 +88,7 @@ export function speakFocus(item: Focus, batch: Focus[], planReady = false) {
     case 'result':
       return count > 1
         ? count + ' results are in. Want the short version?'
-        : 'I have a result for you. Want the short version?'
+        : 'A turn you asked me to follow finished.'
     case 'question':
       return count > 1 ? count + ' decisions are waiting for you.' : 'One decision needs you.'
   }
@@ -218,7 +218,7 @@ export class ChiefFocus {
     if (!this.later.size) return
     return Math.max(1, Math.min(...this.later.values()) - Date.now())
   }
-  private cards(rows: NeedRow[], name: (id: string) => string, clean: (s: string, n: number) => string, walk: boolean) {
+  private cards(rows: NeedRow[], name: (id: string) => string, clean: (s: string, n: number) => string, walk: boolean, readOnly = false) {
     const seen = new Set<string>()
     const all: Focus[] = []
     const counts = new Map<string, number>()
@@ -232,7 +232,7 @@ export class ChiefFocus {
         (n.act === 'v' || n.act === 'vc') &&
         (kind === 'ci' || kind === 'question') &&
         counts.get(n.agentId) === 1
-      if (walk && !draft) continue
+      if (walk && !draft && !(readOnly && kind === 'question')) continue
       all.push({
         key: JSON.stringify([n.id, n.agentId, n.at, n.again, n.text, n.act]),
         kind,
@@ -280,8 +280,8 @@ export class ChiefFocus {
     }
   }
 
-  questions(rows: NeedRow[], name: (id: string) => string, clean: (s: string, n: number) => string, goal: string) {
-    const items = this.cards(rows, name, clean, true)
+  questions(rows: NeedRow[], name: (id: string) => string, clean: (s: string, n: number) => string, goal: string, readOnly = false) {
+    const items = this.cards(rows, name, clean, true, readOnly)
     this.rank(items, goal)
     return items.filter((item) => !this.later.has(item.key)).sort((a, b) => a.rank! - b.rank! || a.row!.at - b.row!.at)
   }

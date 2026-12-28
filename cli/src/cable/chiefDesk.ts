@@ -1,6 +1,7 @@
 import { readPrivateStateFile, atomicWriteJsonAsync } from '../lib/secureState.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Focus } from './chiefFocus.js'
+import { ChiefReminders } from './chiefReminders.js'
 import { ChiefAttention } from './chiefAttention.js'
 import { ReportTimes } from './chiefProjects.js'
 import { ChiefKeys } from './chiefKeys.js'
@@ -23,6 +24,7 @@ type Policy = ReturnType<typeof preferences>
 export class ChiefDesk {
   readonly keys: ChiefKeys
   readonly reports = new ReportTimes()
+  readonly reminders = new ChiefReminders(() => this.changed())
   private day = counts()
   private choices = preferences()
   private attention = new ChiefAttention()
@@ -59,6 +61,7 @@ export class ChiefDesk {
       this.attention = new ChiefAttention(record.attention)
       this.keys.restore(record.keys)
       this.reports.restore(record.reports)
+      this.reminders.restore(record.reminders)
       this.night = record.asleep === true
       this.choices = { priority: record.priority, style: record.style, tokenLimit: amount(record.tokenLimit) }
       if (record.today?.date === this.day.date) {
@@ -139,6 +142,7 @@ export class ChiefDesk {
       attention: this.attention.snapshot(),
       keys: this.keys.snapshot(),
       reports: this.reports.snapshot(),
+      reminders: this.reminders.snapshot(),
       ...(this.night ? { asleep: true } : {}),
       today: { ...this.today },
     }
@@ -182,6 +186,8 @@ export class ChiefDesk {
       const before = this.attention.snapshot()
       const keys = this.keys.snapshot()
       const reports = this.reports.snapshot()
+      const reminders = this.reminders.snapshot()
+      this.reminders.restore()
       this.reports.restore()
       this.attention.clear()
       this.keys.restore()
@@ -190,6 +196,7 @@ export class ChiefDesk {
         this.attention = new ChiefAttention(before)
         this.keys.restore(keys)
         this.reports.restore(reports)
+        this.reminders.restore(reminders)
       } else this.keys.show()
       return error || 'I cleared your preferences.'
     }
