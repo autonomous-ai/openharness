@@ -324,6 +324,31 @@ void main() {
     });
   });
 
+  test('a late echo from the old link says nothing of the new one', () {
+    fakeAsync((async) {
+      final (b, old, next) = renewing(async);
+      type(async, b, key(41));
+      open(async, next);
+      drained(async, old);
+      final piece = Uint8List.fromList([
+        ...key(42),
+        ...Uint8List(SentFrames.askEvery),
+      ]);
+      type(async, b, piece);
+      expect(next.sent.last, terminalP2pProbe);
+      old.receive(terminalP2pProbe);
+      ack(async, b, next);
+      b.plugin.kickRetry();
+      flush(async);
+      final third = b.links.last;
+      expect(third, isNot(next));
+      third.open();
+      flush(async);
+      drained(async, next);
+      expect(binary(third), [key(41), piece]);
+    });
+  });
+
   group('what is kept', () {
     var at = DateTime(2026, 12, 29);
     late SentFrames sent;
