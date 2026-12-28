@@ -3,10 +3,10 @@
  * against one backend that keeps an envelope under a revision, as routes/connectorVault.ts does.
  */
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FakeService } from '../../testing/connectorServers.js'
+import { FakeService, saving } from '../../testing/connectorServers.js'
 import { Flows } from './connect.js'
 import { LocalSignIn } from './oauth.js'
 import { refresh } from './renew.js'
@@ -362,6 +362,31 @@ describe('two computers and the backend', () => {
       expect(Object.keys(client).sort()).toEqual(['authorization_endpoint', 'client_id', 'client_secret', 'redirect_uri', 'registered_at', 'token_endpoint', 'token_endpoint_auth_method'])
       expect(JSON.parse(backend.envelope!.plaintext)).toEqual({ v: 1, connections: { linear: { token, client } }, removed: {} })
     })
+  })
+
+  it('waits for a connection that is being saved, and sends it whole (#6396)', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend)
+    a.vault.save('linear', token('new', 200))
+    a.vault.saveClient('https://mcp.linear.app', client('c-new'))
+    saving(a.vault, 'linear')
+    await a.sync.run()
+    expect(JSON.parse(backend.envelope!.plaintext).connections.linear).toEqual({ token: token('new', 200), client: client('c-new') })
+  })
+
+  it('asks the backend without holding the lock (#6396)', async () => {
+    const backend = new FakeBackend()
+    const a = computer('A', backend), b = computer('B', backend)
+    b.vault.save('notion', token('n1', 100))
+    await b.sync.run()
+    a.vault.save('linear', token('a1', 100))
+    const asked: string[] = []
+    const port = new Proxy(backend.port('A'), { get: (real, op: keyof VaultPort) => (...args: never[]) => {
+      asked.push(`${op} ${existsSync(join(a.vault.root, '.lock'))}`)
+      return (real[op] as (...args: never[]) => unknown)(...args)
+    } })
+    await new VaultSync({ vault: a.vault, port, env: env() }).run()
+    expect(asked).toEqual(['read false', 'open false', 'seal false', 'write false'])
   })
 
   it('reads a backend it cannot reach as nothing to do', async () => {

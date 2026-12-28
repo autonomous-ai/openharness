@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { hashOf } from '../log.js'
 import { managedNodePath } from '../nodeRuntime.js'
 import { resetDiscoveryForTests } from '../codexProfileDiscovery.js'
-import { FakeGateway, FakeService } from '../../testing/connectorServers.js'
+import { FakeGateway, FakeService, saving } from '../../testing/connectorServers.js'
 import { bridgeKey, harnessKey, resetProfileCache, sync, syncProfileHome } from './agents.js'
 import { createBridge } from './bridge.js'
 import { CATALOG, services } from './catalog.js'
@@ -217,6 +217,21 @@ describe('a new sign-in to a service that is connected (#6396)', () => {
     expect(fake.registered).toHaveLength(2)
     for (const n of order) { browse(pressed[n].url); await pressed[n].ends({ state: 'connected' }) }
     await renewsAs(pressed[order[1]].client_id)
+  })
+
+  it('a renewal that comes while the connection is being saved waits, and renews the new one', async () => {
+    const { client_id } = await connect()
+    saving(vault, 'linear')
+    await renewsAs(client_id)
+  })
+
+  it('a renewal asks the service without holding the lock', async () => {
+    await connect()
+    const held: boolean[] = [], real = fetch
+    const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => { held.push(existsSync(join(vault.root, '.lock'))); return real(url, init) })
+    onTestFinished(() => fetched.mockRestore())
+    await refresh(vault, 'linear', true)
+    expect(held).toEqual([false])
   })
 })
 
@@ -821,6 +836,13 @@ describe('the connector gateway', () => {
     expect(fake.calls.map(([path]) => path)).toEqual(['connectors/start', 'connectors/poll', 'connectors/poll', 'connectors/refresh', 'connectors/disconnect'])
     expect(vault.token('github')).toBeUndefined()
   }, 15_000)
+
+  it('renews a gateway connection whatever the registrations are', async () => {
+    await signedIn()
+    vault.save('github', { access_token: 'gho-old', refresh: true, source: 'gateway' })
+    writeFileSync(join(vault.root, 'clients.json'), 'not json', { mode: 0o600 })
+    expect((await refresh(vault, 'github', true)).access_token).toBe('gho-renewed')
+  })
 
   it('logs a grant the gateway no longer holds by the gateway\'s code', async () => {
     const fake = await signedIn()

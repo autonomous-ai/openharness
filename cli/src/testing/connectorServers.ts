@@ -4,7 +4,29 @@
  * Autonomous connector gateway.
  */
 import { createHash } from 'node:crypto'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
+import { onTestFinished, vi } from 'vitest'
+import type { Store } from '../lib/connectors/store.js'
+
+/**
+ * Another program saving [code], stopped between its two renames: the lock held, the registration in place, the token
+ * still an older one. The first wait for the lock lets it finish.
+ */
+export function saving(vault: Store, code: string): void {
+  const tokens = join(vault.root, 'tokens.json'), lock = join(vault.root, '.lock')
+  const saved = readFileSync(tokens, 'utf8'), data = JSON.parse(saved)
+  const older = { ...data[code], access_token: 'access-older', refresh_token: 'refresh-older', obtained_at: data[code].obtained_at - 60 }
+  writeFileSync(tokens, JSON.stringify({ ...data, [code]: older }))
+  writeFileSync(lock, '')
+  const wait = vi.spyOn(Atomics, 'wait').mockImplementationOnce(() => {
+    writeFileSync(tokens, saved)
+    rmSync(lock)
+    return 'timed-out'
+  })
+  onTestFinished(() => wait.mockRestore())
+}
 
 function listen(server: Server): Promise<number> {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve((server.address() as { port: number }).port)))
