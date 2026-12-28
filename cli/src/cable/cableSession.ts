@@ -608,6 +608,7 @@ export interface CableHost {
   playerLibrary?(): Promise<PlayerSession[]>
   /** Local session bindings stay on the host. Never use an open or engine activity as a prompt. */
   chiefSessions?(): ReadonlyMap<string, import('./chiefKeys.js').PromptSource>
+  chiefPolicy?(): import('./chiefPolicy.js').ChiefPolicy | undefined
   chiefRead?: typeof import('./chiefLive.js').readTeam
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
@@ -1136,7 +1137,10 @@ export class CableSession {
   private chiefWindow?: ChiefWindow
 
   private connectChief(mac: string, fullWalk: boolean) {
+    let policy
+    try { policy = this.host.chiefPolicy?.() } catch { this.log('chief policy unavailable') }
     return configuredChief(mac, {
+      policy,
       observe: this.host.chiefRead,
       projects: {
         read: projectEvidence,

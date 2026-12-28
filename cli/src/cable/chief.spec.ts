@@ -93,6 +93,38 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, thre
 }
 afterEach(() => vi.useRealTimers())
 describe('Chief', () => {
+  it('ranks a goal before the tray cut and unrelated limits, even as the oldest of 101 questions', async () => {
+    const { chief, sent, set } = harness()
+    await chief.ask('My priority is Friday launch')
+    const goal = { ...row('goal'), text: 'Friday launch: choose a build?' }
+    const limit = { ...row('limit'), act: 'm' as const, text: 'Usage limit reached.' }
+    set(agents, [goal, ...Array.from({length: 100}, (_, i) => row(String(i))), limit])
+    chief.sync(true)
+    expect(sent.filter(frame => frame.t === 'chief.focus').at(-1)).toMatchObject({ row: 'goal', count: 102 })
+    chief.close()
+  })
+  it('keeps a different decision pending until its own successful cue', async () => {
+    vi.useFakeTimers()
+    const { chief, language, set } = harness()
+    set(agents, [row('one'), { ...row('limit'), agentId: agents[1].id, act: 'm', text:'Usage limit reached.' }])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(language.speak.mock.calls[0][0]).toMatch(/limit/i)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(language.speak.mock.calls[1]?.[0]).toMatch(/question|answer|decision/i)
+    chief.close()
+  })
+  it('retries a refused cue once, without consuming the request', async () => {
+    vi.useFakeTimers()
+    const { chief, set, sent } = harness()
+    vi.spyOn(chief['port'], 'frame').mockImplementation(async frame => { sent.push(frame); return frame.t !== 'chief.cue' })
+    set(agents, [row('question')])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(200000)
+    expect(sent.filter(frame => frame.t === 'chief.cue')).toHaveLength(2)
+    expect(chief['focus'].pending).toHaveLength(1)
+    chief.close()
+  })
   it('stays silent through overnight updates, a new connection and unlock until I talk to Chief', async () => {
     vi.useFakeTimers()
     const dir = mkdtempSync(join(tmpdir(), 'chief-night-'))
@@ -620,7 +652,8 @@ describe('Chief', () => {
     set(agents, rows)
     chief.sync()
     const last = () => sent.filter((f) => f.t === 'chief.answer').at(-1)!
-    expect(sent.find((f) => f.t === 'chief.focus')?.row).toBe('q10')
+    // The oldest open question is now visible even when the newest 20 filled the tray.
+    expect(sent.find((f) => f.t === 'chief.focus')?.row).toBe('q0')
     await chief.ask('Who needs me?')
     expect(last()).toMatchObject({ remaining: 30, asker: 'Worker 0', question: 'Question 0?' })
     rows = [...rows, { ...row('q30'), agentId: agents[30].id, text: 'New arrival?', at: 31 }]

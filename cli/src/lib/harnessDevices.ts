@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { policyRequest, type ChiefPolicy } from '../cable/chiefPolicy.js'
 import type { DeviceSettingsPatch, DialStatus } from '../cable/cableSession.js'
 import { DEVICES_REQUESTS } from '../core/api.js'
 import { frameUrl, previewFrames, sheetStrips } from '../cable/pets/preview.js'
@@ -8,6 +9,7 @@ import { PET_ROWS, PetSheetError, type PetRow, type PetRows } from '../cable/pet
 import { PetStoreError, type PetMapping, type PetStore } from '../cable/pets/store.js'
 
 export interface HarnessDevicesService {
+  chief?(): ChiefPolicy | undefined
   status(): DialStatus
   revision?(): number
   set(id: string, patch: DeviceSettingsPatch): Promise<{ ok: boolean; error?: string }>
@@ -114,6 +116,11 @@ export async function harnessDevicesRequest(
   if (!service) return { error: 'UNSUPPORTED' }
   if ((PET_REQUESTS as readonly string[]).includes(type)) return petRequest(service, type, payload)
   if (type === 'harness_devices_list') return { protocol: 1, revision: service.revision?.() ?? 0, status: service.status() }
+  if (type === 'harness_device_settings' && payload.id === 'chief') {
+    const patch = z.object({ chief: z.record(z.string(), z.unknown()) }).strict().safeParse(payload.patch)
+    if (!patch.success) return { error: 'BAD_DEVICE_SETTINGS' }
+    return policyRequest(async () => service.chief?.(), patch.data.chief)
+  }
   const parsed = change.safeParse({ id: payload.id, patch: payload.patch })
   if (!parsed.success) return { error: 'BAD_DEVICE_SETTINGS' }
   const snapshot = service.status()

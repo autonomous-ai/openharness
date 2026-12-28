@@ -242,7 +242,7 @@ export class ChiefFocus {
         name: clean(name(n.agentId) || n.where || 'Agent', 52),
         draft,
       })
-      if (all.length === (walk ? 100 : 20)) break
+      if (all.length === 1000) break
     }
     return all
   }
@@ -275,7 +275,7 @@ export class ChiefFocus {
               ? 2.4
               : 2.7
             : every[f.kind]) -
-        (match && f.kind !== 'limit' ? 0.75 : 0) -
+        (match && f.kind !== 'limit' ? (f.kind === 'question' ? 3 : 0.75) : 0) -
         (f.group > 1 ? 0.2 : 0)
     }
   }

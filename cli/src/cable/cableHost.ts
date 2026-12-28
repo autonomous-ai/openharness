@@ -17,6 +17,7 @@
 // service. Its tests give it a bare fleet to route over by itself.
 import { coreAnswer, coreReviewed, dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
+import { accountHome } from '../lib/accountHome.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
 import type { RegisteredSession } from '../lib/registry.js'
@@ -32,6 +33,8 @@ import type { ForkResult } from '../core/api.js'
 import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
+import { chiefProvision } from './chief.js'
+import { ChiefPolicy, chiefFile } from './chiefPolicy.js'
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
@@ -349,6 +352,15 @@ const REFUSALS = new Set(['NEEDS_LINK', 'UNKNOWN_MACHINE', 'NOT_YOURS', 'BILLING
 const MARKING_SOURCES: ReadonlySet<string> = new Set(['observed', 'claude-app', 'codex-app'])
 
 export class DaemonCableHost implements CableHost {
+  private personal?: { owner: string; policy: ChiefPolicy }
+  readonly chiefPolicy = () => {
+    const owner = this.wiring.machineId()
+    if (!owner || !this.wiring.signedIn?.() || !chiefProvision()) return
+    if (this.personal?.owner !== owner) {
+      this.personal = { owner, policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner)) }
+    }
+    return this.personal.policy
+  }
   readonly chiefRead = readTeam
   /**
    * This host's own router: over the bare fleet it is given (its tests), or over none, for this computer

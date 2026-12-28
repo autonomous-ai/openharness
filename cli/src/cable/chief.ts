@@ -1,3 +1,4 @@
+import type { ChiefPolicy } from './chiefPolicy.js'
 import { randomInt } from 'node:crypto'
 import { join } from 'node:path'
 import { statfs } from 'node:fs/promises'
@@ -28,6 +29,7 @@ interface Language {
 }
 type Reply = (text: string) => Promise<SendOutcome>
 interface Port {
+  policy?: ChiefPolicy
   projects?: ProjectAccess
   threads?: ChiefThreads
   observe?: typeof readTeam
@@ -202,16 +204,24 @@ export function createRelay(key: string, request: typeof fetch = fetch): Languag
   }
 }
 
-export function configuredChief(mac: string, port: Port): Chief | undefined {
+export function chiefProvision(mac?: string): { key: string; training?: boolean } | undefined {
   try {
     const settings = JSON.parse(readPrivateStateFile(join(accountHome(), '.config', 'harness', 'pro-relay.key'), 1024))
     if (
       typeof settings.mac !== 'string' ||
       !/^(?:[a-f0-9]{2}:){5}[a-f0-9]{2}$/i.test(settings.mac) ||
-      settings.mac.toLowerCase() !== mac.toLowerCase() ||
+      (mac !== undefined && settings.mac.toLowerCase() !== mac.toLowerCase()) ||
       !/^Lamp_[a-zA-Z0-9_-]{20,160}$/.test(settings.key)
     )
       return
+    return { key: settings.key, training: settings.training === true }
+  } catch { return }
+}
+
+export function configuredChief(mac: string, port: Port): Chief | undefined {
+  try {
+    const settings = chiefProvision(mac)
+    if (!settings) return
     return new Chief(createRelay(settings.key), {
       ...port,
       threads: new ChiefThreads((agent, signal) => readThread(agent, signal, clean), line => port.log(line)),
@@ -354,8 +364,9 @@ export class Chief {
   private name(id: string) {
     return clean(this.port.name?.(id) ?? '', 52)
   }
-  private rows(scope?: 'walk') {
-    return this.port.needs(scope).filter((r) => r.pick !== false)
+  private rows(scope: 'walk' = 'walk') {
+    // The display tray keeps only the newest 20. A pending owner decision can be older.
+    return this.port.needs(scope).slice(0, 1000).filter((r) => r.pick !== false)
   }
   private snooze?: ReturnType<typeof setTimeout>
   private flush?: ReturnType<typeof setTimeout>
@@ -450,7 +461,9 @@ export class Chief {
       }
       if (this.lastPlan) return this.lastPlan.answer
     }
-    return this.desk.command(words)
+    const desk = await this.desk.command(words)
+    if (desk === 'I cleared your preferences.') this.port.policy?.clear()
+    return desk
   }
   private dropReview(status: string, answer = status, reviewer?: PlayerSession) {
     clearTimeout(this.deadline)
@@ -934,6 +947,8 @@ export class Chief {
     this.lastSound = Date.now()
   }
   sleep() {
+    this.port.policy?.end()
+    this.undelivered.clear()
     if (this.locked) return
     this.lockedSince = Date.now()
     this.locked = true
@@ -997,7 +1012,6 @@ export class Chief {
     const active = this.pendingNotices()
     const waiting = active.filter(item => item.row?.takes).length
     const item = active[0]
-    this.heard(active)
     this.topic = item
     if (item?.kind === 'ci' && (item.group ?? 0) > 1) {
       await this.cue(item, active)
@@ -1006,7 +1020,7 @@ export class Chief {
     const next = returnCue(item, this.focus.away, waiting)
     const storage = item?.kind !== 'disk' && active.some((f) => f.kind === 'disk')
     const message = storage ? (next + ' This Mac is low on storage.').trim() : next
-    if (message) await this.cue(message)
+    if (message) await this.cue(message, active.filter(f => f === item || f.row?.takes || (storage && f.kind === 'disk')))
   }
 
   private async select(op: string, id: unknown) {
@@ -1085,16 +1099,19 @@ export class Chief {
       if (this.focus.current) {
         const batch = this.pendingNotices()
         if (!batch.length) return
-        const message = this.updateCue(batch[0], batch)
-        this.heard(batch)
-        this.topic = batch[0]
-        await this.cue(message, batch)
+        await this.updateCue(batch[0], batch)
       } else await this.cue('I’m here. What’s on your mind?')
     }
   }
 
+  private readonly undelivered = new Map<string, number>()
   private pendingNotices() {
-    return this.desk.reminders.pending(this.focus.active, this.focus.pending).filter(item => this.desk.audible(item))
+    if (this.undelivered.size) {
+      const active = new Set(this.focus.active.map(f => f.key))
+      for (const key of this.undelivered.keys()) if (!active.has(key)) this.undelivered.delete(key)
+    }
+    return this.desk.reminders.pending(this.focus.active, this.focus.pending)
+      .filter(item => this.desk.audible(item) && (this.undelivered.get(item.key) ?? 0) < 2)
   }
   private heard(items: Focus[]) {
     this.focus.heard(items)
@@ -1111,12 +1128,14 @@ export class Chief {
   }
   // A watched completion can sit behind a decision the person has already heard.
   private updateCue(top: Focus | undefined, batch: Focus[]) {
+    const first = batch[0]
+    this.topic = first
     const due = this.desk.reminders.due(batch[0])
-    if (due === 'tests') return 'The test results are in. That decision is still open.'
-    if (due === 'pass') return 'Their tests passed. That decision is still open.'
-    if (due === 'done') return 'Their turn finished. That decision is still open.'
-    if (due === 'clock') return 'You asked me to bring this back. The decision is still open.'
-    const results = batch.filter((f) => f.kind === 'result')
+    if (due === 'tests') return this.cue('The test results are in. That decision is still open.', [first])
+    if (due === 'pass') return this.cue('Their tests passed. That decision is still open.', [first])
+    if (due === 'done') return this.cue('Their turn finished. That decision is still open.', [first])
+    if (due === 'clock') return this.cue('You asked me to bring this back. The decision is still open.', [first])
+    const results = batch.filter((f) => f.kind === 'result' && !f.source)
     if (
       results.length &&
       (top?.kind === 'result' || top?.kind === 'question') &&
@@ -1128,10 +1147,10 @@ export class Chief {
         : results.length === 1
           ? 'A turn I followed finished.'
           : results.length + ' results are in.'
-      if (top.kind === 'question' && batch.includes(top)) return outcome + ' A question still needs your answer.'
-      if (n) return outcome
+      this.topic = results[0]
+      return this.cue(outcome, results)
     }
-    return batch[0]
+    return this.cue(first, batch)
   }
   private schedule() {
     if (
@@ -1169,11 +1188,8 @@ export class Chief {
       const batch = this.pendingNotices()
       if (!batch.length) return
       const top = this.focus.current
-      const message = this.updateCue(top, batch)
-      this.heard(batch)
-      this.topic = batch[0]
       this.port.log('chief priority batch=' + batch.length)
-      void this.cue(message, batch).catch(() => this.port.log('chief cue failed'))
+      void this.updateCue(top, batch).catch(() => this.port.log('chief cue failed'))
     }, delay)
     this.timer.unref?.()
   }
@@ -1224,7 +1240,21 @@ export class Chief {
         if (this.suggested) this.endQueue()
       }
       const text = typeof input === 'string' ? input : speakFocus(input, batch, !!this.suggested)
-      if (await this.port.frame({ t: 'chief.cue', id })) await this.play(id, text, signal)
+      const first = batch[0]
+      const covered = typeof input === 'string'
+        ? batch
+        : batch.filter(item => item === input || (input.kind === 'ci' ? !!signature(input) && signature(input) === signature(item)
+          : input.kind === item.kind && !input.source && !item.source))
+      const delivered = await this.port.frame({ t: 'chief.cue', id }).catch(() => false) && await this.play(id, text, signal)
+      if (signal.aborted || this.quiet) return
+      if (delivered) {
+        this.heard(covered)
+        for (const item of covered) this.undelivered.delete(item.key)
+        if (first) this.port.policy?.proposed(first.name + ' · ' + first.line, 'Notify now')
+      } else {
+        for (const item of covered) this.undelivered.set(item.key, (this.undelivered.get(item.key) ?? 0) + 1)
+        this.port.log('chief cue unavailable · decision still visible')
+      }
     } finally {
       if (!signal.aborted) {
         this.busy = false
@@ -1321,6 +1351,13 @@ export class Chief {
       const queued = wantDraft ? undefined : this.queue?.items[0]
       const inputWords = clean(words, 1600)
       const command = inputWords.replace(/[.!?]+$/, '').trim()
+      if (!wantDraft && this.port.policy) {
+        const feedback = this.port.policy.feedback(inputWords)
+        if (feedback) {
+          await this.result(feedback, signal)
+          return
+        }
+      }
       const aboutDecisions = !wantDraft && (queued || (!this.project && initial?.kind === 'question')) &&
         /^(?:what are (?:they|those|these)|which ones|what (?:are|were) (?:the |those )?(?:three|two|four|five|\d+))$/i.test(command)
       const intent = wantDraft ? undefined : aboutDecisions ? { kind: 'start' as const } : conversation(inputWords, !!queued)
@@ -1328,7 +1365,7 @@ export class Chief {
       if (catchUp || intent?.kind === 'start') this.sync()
       const selected = queued ?? (catchUp ? this.focus.current : initial)
       this.topic = selected
-      this.focus.heard(selected ? [selected] : this.focus.active)
+      if (selected) this.focus.heard([selected])
       const planForItem = !wantDraft && selected && reminderPlan(inputWords)
       if (selected && planForItem) return await this.defer(selected, planForItem, signal)
       const completed = catchUp && this.focus.away ? returnCue(undefined, this.focus.away, 0) + ' ' : ''
@@ -1450,7 +1487,7 @@ export class Chief {
           let answer = notes.overnight ? 'I couldn’t verify any overnight updates.' : 'I haven’t received any project reports yet.'
           if (any) {
             try {
-              answer = (await this.language.ask(JSON.stringify({ overview, user }), signal)).answer
+              answer = (await this.language.ask(JSON.stringify({ overview, user, personal: this.port.policy?.context() }), signal)).answer
             } catch {
               this.port.log('chief overview unavailable')
               if (top) answer = clean(top.name + '. ' + (top.question || top.reported || top.current), 172)
@@ -1485,7 +1522,7 @@ export class Chief {
               data.work.find(w => w.reported.length)?.reported[0] || data.work.find(w => w.current)?.current
             try {
               // A project briefing has no recipients. Ignore any proposed actions in the model response.
-              const reply = await this.language.ask(JSON.stringify({ project: data, history, user }), signal, 'project')
+              const reply = await this.language.ask(JSON.stringify({ project: data, history, user, personal: this.port.policy?.context() }), signal, 'project')
               answer = groundRollout(reply.answer, data.manager?.reports ?? data.work.flatMap(w => w.reported))
             } catch {
               if (fallback) answer = clean(data.name + '. ' + fallback, 172)
@@ -1609,6 +1646,7 @@ export class Chief {
       }
       const context = {
         inRound: queued ? true : undefined,
+        personal: this.port.policy?.context(),
         selected: selected
           ? { index: selectedIndex || undefined, name: selected.name, issue: selected.line, type: selected.kind }
           : undefined,

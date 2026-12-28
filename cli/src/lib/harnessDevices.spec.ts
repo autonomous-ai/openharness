@@ -30,6 +30,14 @@ describe('owner device management', () => {
     const service: HarnessDevicesService = { status: () => ({ attached: true, devices }), revision: () => 4, set, ...petStubs() }
     return { service, set }
   }
+  it('reads the owner policy separately from device inventory without sending firmware settings', async () => {
+    const { service, set } = fixture()
+    expect(await harnessDevicesRequest(service, 'harness_device_settings', { id: 'chief', patch: { chief: { op: 'get' } } }))
+      .toEqual({ error: 'CHIEF_UNAVAILABLE' })
+    expect(await harnessDevicesRequest(service, 'harness_device_settings', { id: 'chief', patch: { chief: { op: 'get' }, muted: true } }))
+      .toEqual({ error: 'BAD_DEVICE_SETTINGS' })
+    expect(set).not.toHaveBeenCalled()
+  })
   it('reads the whole host and sends a sparse patch only to the named device', async () => {
     const { service, set } = fixture()
     expect(await harnessDevicesRequest(service, 'harness_devices_list', {})).toMatchObject({ protocol: 1, revision: 4, status: { devices: expect.any(Array) } })

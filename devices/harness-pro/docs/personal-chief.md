@@ -1,0 +1,42 @@
+# Personal Chief
+
+The owner's Chief runs in the existing devices process, outside the daemon core. The
+Pro keeps Decisions, Home and Live. Desktop uses the same coordinator from any
+owned computer. Neither needs a second session index or message transport.
+The first coordinator is the machine provisioned for the Pro relay.
+
+## Design
+
+| Record | Created and updated | End, loss and rejoin |
+| --- | --- | --- |
+| Preferences | Explicit owner feedback only. Keep the latest 32 masked instructions. | Forget removes the named entry. A reset removes all. Rejoining reads the same account file. |
+| Decisions | Keep at most 128 short, masked observations and explicit corrections. Show the last 20. | Remove on forget, reset or eviction. Skips and silence contribute no training label. |
+| Authority | One value per category. Only an owner settings request can increase authority. | Missing or invalid state never grants an action. Downgrade takes effect before the next dispatch. |
+| Session evidence | The player library and tabs identify sessions. On demand, read bounded reports and public messages from their own daemon. | Access loss, disconnect or lock cancels live reads. No transcript copy in policy state. |
+| Ranks | One bounded set of outstanding notices, keyed to the actual question revision. | Discard on revision, expiry, cancellation or disconnect. A timeout uses the local order. |
+| Training | Explicit comparisons only, isolated by owner. Keep candidate weights separate until evaluated. | A removed example invalidates derived weights. Do not pool owners or download raw transcripts. |
+
+1. Growth follows the table. Entries have text limits and the private file has a byte limit.
+2. One devices process owns updates. A synchronous atomic replacement publishes each complete revision.
+   Desktop writes compare the revision it displayed. Stale requests reload. Check recipients and
+   question versions again at delivery, even after an authorized choice. Never replay an uncertain send.
+3. The existing encrypted harness_device_settings request carries an explicit Chief query or edit.
+   No personal fields in inventory broadcasts. A reply includes the current bounded view, replacing
+   removed rows. Reuse the CLI's registered machine connections and session_get. No terminal scraping.
+4. At 1,000 sessions, rank before clipping the spoken queue. Cap each inference batch and run it
+   during the existing grouping delay. Record counts, inference time and timeouts without content.
+   Additional bursts coalesce. A model outage cannot hold an urgent cue.
+5. Older Desktop ignores this path. Older hosts reject the new patch. Existing dial settings,
+   replies and approved sends still use their own handlers. No change to the wire format of audio.
+6. New account state is separate from the old desk. Deploy the host before the clients.
+   Rollback leaves the file unread by old hosts. No production database migration.
+7. The service checks owner access before opening the policy. Only the signed-in coordinator
+   can use its relay. No private histories in logs, notifications, shares, or model-training traces.
+   Inference uses short masked text. GPU testing uses fictional data only.
+8. Scope the file to the signed-in account. Use the existing session owner checks.
+   A disconnected or shared host cannot take over. A model has no approval or shell tool.
+9. Report storage failures and unavailable hosts. Keep the local notification order during model
+   failures. Advance delivery only for covered items after successful transfer. Transfer does
+   not prove the human heard the sound.
+10. The host and Flutter client target macOS, Linux and Windows. A paired USB Pro handles
+    voice. The isolated TRL job runs on Linux with CUDA. No change to the phone or web.

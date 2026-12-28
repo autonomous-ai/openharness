@@ -6007,6 +6007,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // The Devices tab: physical devices belong to this machine, and only its owner may manage them.
   const tab = {
+    chief: cableHost.chiefPolicy,
     status: () => cableHost.currentDialStatus(),
     revision: () => revision,
     set: (id: string, patch: Parameters<CableFleet['setSettings']>[1]) => cable.setSettings(id, patch),
