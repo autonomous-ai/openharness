@@ -639,8 +639,7 @@ later. Rotating the key: delete every `product_usage_activity` document first. L
 marks live prevents deleting a person's marks when they turn sharing off.
 
 The daily counts by account roll out words first: release desktop, phone and CLI with their text, then turn the
-backend's switch on. It goes on no sooner than 14 days after the last of the new words is out, and once 95% of a
-week's Desktop and phone reports come from releases that have them. The other conditions are on #6375.
+backend's switch on. The conditions are on #6375.
 
 Suggested visible release note:
 
