@@ -526,7 +526,8 @@ are not collected.
 
 1. Run `cd backend && npm run usage:daily -- 14` with a read-only `DATABASE_URL` supplied through the
    environment. Keep output in ignored `.harness/usage/`; never commit credentials or production
-   exports. The command reads only allowlisted aggregate rows, performs no writes, and uses UTC days.
+   exports. The command prints only totals, performs no writes, and uses UTC days. Its `accounts` section adds up
+   the rows by account inside the database, and reads there who shares and whose email is the team's; it prints neither.
 2. Check collection coverage, missing days, unknown outcomes and participating-installation counts
    before interpreting a rate. Preserve the numerator and denominator. Today is partial; late
    reports can change earlier days. A 24-hour first check can catch friction; D7/D28 and calendar-month returns need their full follow-up windows. Missing metrics stay unknown during rollout, not evidence of zero use.
@@ -564,6 +565,12 @@ left out. Voice comes apart: the account-day buckets, labelled all voice on the 
 rest's clips and minutes, with the note that older CLIs' voice counts as the rest. Who got value from the dial
 follows who used it, and a Value section after it shows the value counts, computers then events, labelled counts,
 not proof. The dial-used margins by platform and release show only where the day's collector margin is 20 or more.
+
+The `accounts` section adds up the dial's counts kept by account, in the same columns, the team apart: how many different
+accounts and how much for each count and for each engine and app, turns, when a dial was last connected, and new accounts back
+on day 1, 7 and 28. Under 5 accounts show `"<5"`, with the total beside them, and a total that would give such a cell away shows
+`"hidden"`. It is a population of its own: never add it to the `dial` section. If it can't be read it is `null`, the command says
+so and ends with 1, and the rest of the report stands.
 
 The `review` output proposes investigations, not code changes or automatic deployments. Its unknown
 launch refusals and its engines that did not start after a create each name their five most frequent

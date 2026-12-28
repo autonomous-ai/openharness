@@ -26,7 +26,12 @@ try {
   })
   // A read of its own: the dial's section needs 28 days, not the 92 the cohorts above do.
   const dialRows = await readDialRows(db, new Date())
-  const accounts = await dailyAccountReview(db, new Date())
+  // Grows with the accounts, unlike the totals above: it may fail alone. The error itself can hold account ids.
+  const accounts = await dailyAccountReview(db, new Date()).catch(() => {
+    console.error('Could not read the accounts section: a read was refused or did not end in 15 s. The rest is whole.')
+    process.exitCode = 1
+    return null
+  })
   console.log(JSON.stringify({ generatedAt: new Date().toISOString(), timezone: 'UTC',
     definitions: {
       population: 'Daemon counts cover participating signed-in installations, including staff and both service environments. App flows and optional signed-out setup counts are separate populations, never unique people.',

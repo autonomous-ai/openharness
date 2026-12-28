@@ -2,8 +2,8 @@ import type { Prisma, PrismaClient } from '@prisma/client'
 import { ACCOUNT_DIAL_COUNTS, ACCOUNT_TURN_RANGES } from '../types/dialUsage.js'
 
 /** The `accounts` section of usage:daily (#6375): a dial's use by account, everybody's added up in the database. No account id leaves this
- *  module, and one account alone is read by `usage:accounts`, which logs it. */
-type Count = number | '<5'
+ *  module. */
+type Count = number | '<5' | 'hidden'
 type Cells = { day: Count; d7: Count; d28: Count }
 type Counted = { name: string; accounts: Cells; total: Cells }
 type Side = {
@@ -23,23 +23,25 @@ const RETURN_DAYS = [1, 7, 28] as const
 // As the dial's section (dailyDialReview.ts): a smaller cell is a person.
 const FEWEST = 5
 const count = (n = 0): Count => n < FEWEST ? '<5' : n
+/** Counts that add up to one printed beside them: delivered, failed and rings, or nearly. */
+const PARTS = [/^voice_lang_/, /^voice_(short|middle|long)$/, /^voice_failed_/, /^answered_/]
 const TEAM_EMAIL = /@autonomous\.ai$/.source
 
 export async function dailyAccountReview(db: PrismaClient, now: Date) {
   const today = Math.floor(now.getTime() / DAY) * DAY
   const ago = (days: number) => ({ $date: new Date(today - days * DAY).toISOString() })
-  const read = async <T>(collection: 'accountUsageDay' | 'accountUsageDial' | 'user', pipeline: object[], hint?: object): Promise<T[]> =>
-    await (db[collection] as PrismaClient['user']).aggregateRaw({ pipeline: pipeline as Stage[], options: { maxTimeMS: 15_000, allowDiskUse: false, ...hint ? { hint: hint as Stage } : {} } }) as unknown as T[]
+  const read = async <T>(collection: 'accountUsageDay' | 'accountUsageDial', pipeline: object[], hint?: object): Promise<T[]> =>
+    await (db[collection] as PrismaClient['accountUsageDay']).aggregateRaw({ pipeline: pipeline as Stage[], options: { maxTimeMS: 15_000, allowDiskUse: false, ...hint ? { hint: hint as Stage } : {} } }) as unknown as T[]
   const BY_DAY = { dayUtc: 1, userId: 1, computer: 1 }
 
-  // Whose rows are the team's, and whose are nobody's to read: sharing off, not started or deleted, their removal a moment away.
+  // Whose rows are the team's, and whose are nobody's to read: sharing off, not started or deleted, their removal up to a day away.
   const apart = await read<{ _id: string; team: boolean; shares: boolean }>('accountUsageDial', [
     { $project: { userId: 1 } }, { $unionWith: { coll: 'account_usage_days', pipeline: [{ $match: { dayUtc: { $gte: ago(28), $lt: ago(0) } } }, { $project: { userId: 1 } }] } },
     { $group: { _id: '$userId' } },
     { $lookup: { from: 'product_usage_preferences', localField: '_id', foreignField: 'userId', as: 'choice' } },
     { $set: { key: { $convert: { input: '$_id', to: 'objectId', onError: null, onNull: null } } } },
     { $lookup: { from: 'users', localField: 'key', foreignField: '_id', as: 'user', pipeline: [{ $project: { _id: 0, team: { $regexMatch: { input: { $ifNull: ['$email', ''] }, regex: TEAM_EMAIL, options: 'i' } } } }] } },
-    { $project: { team: { $in: [true, '$user.team'] }, shares: { $and: [{ $in: [true, '$choice.enabled'] }, { $gt: [{ $max: '$choice.accountUsageFrom' }, null] }] } } },
+    { $project: { team: { $in: [true, '$user.team'] }, shares: { $and: [{ $ne: ['$user', []] }, { $in: [true, '$choice.enabled'] }, { $gt: [{ $max: '$choice.accountUsageFrom' }, null] }] } } },
     { $match: { $or: [{ team: true }, { shares: false }] } },
   ])
   const hidden = apart.filter(({ shares }) => !shares).map(({ _id }) => _id), staff = apart.filter(({ team, shares }) => team && shares).map(({ _id }) => _id)
@@ -96,9 +98,17 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
       accounts: Object.fromEntries(COLUMNS.map(column => [column, count(accounts(column))])) as Cells,
       total: Object.fromEntries(COLUMNS.map(column => [column, accounts(column) < FEWEST ? '<5' : total(column)])) as Cells }]
     const sums = Object.fromEntries(COLUMNS.map(column => [column, mine(byColumn[column])[0]])) as unknown as Record<Column, Sums | undefined>
+    const counts = ACCOUNT_DIAL_COUNTS.flatMap(name => counted(name, column => sums[column]?.[`n_${name}`] ?? 0, column => sums[column]?.[`s_${name}`] ?? 0))
+    // What few accounts did is their sum less the other parts: the smallest of those goes too.
+    for (const parts of PARTS) for (const column of COLUMNS) {
+      const family = counts.filter(({ name }) => parts.test(name))
+      if (!family.some(({ name, accounts }) => accounts[column] === '<5' && sums[column]?.[`n_${name}`])) continue
+      const least = family.filter(({ total }) => typeof total[column] === 'number').sort((a, b) => Number(a.total[column]) - Number(b.total[column]))[0]
+      if (least) least.total[column] = 'hidden'
+    }
     const seen = mine(last)[0], returned = mine(back)[0]
     return {
-      counts: ACCOUNT_DIAL_COUNTS.flatMap(name => counted(name, column => sums[column]?.[`n_${name}`] ?? 0, column => sums[column]?.[`s_${name}`] ?? 0)),
+      counts,
       agents: mine(pairs).flatMap(row => counted(`${row._id.engine} in ${row._id.app}`, column => row[`n_${column}`]!, column => row[`s_${column}`]!)),
       turns: ACCOUNT_TURN_RANGES.flatMap((name, i) => mine(turns).filter(({ _id }) => _id.top === i).map(({ accounts, used }) => ({ name, accounts: count(accounts), usedInLast7: count(used) }))),
       lastConnected: seen ? [{ name: 'in the last 7 days', accounts: count(seen.week) }, { name: '8 to 28 days ago', accounts: count(seen.month) }, { name: 'before that', accounts: count(seen.before) }] : [],
@@ -108,10 +118,11 @@ export async function dailyAccountReview(db: PrismaClient, now: Date) {
   return {
     limits: [
       'Accounts that share, had a dial and whose Harness counts by account; the rest are in the dial section alone. Never add the two.',
-      'accounts are different accounts in the whole column, never account-days; any cell of fewer than 5, and the total beside it, shows "<5".',
+      'accounts are different accounts in the whole column, never account-days; any cell of fewer than 5, none too, and the total beside it, shows "<5".',
+      'hidden: this total would give away a "<5" beside it, as the voice languages, lengths and failures and the answers add up to another count.',
       'day is the last whole UTC day; d7 and d28 the 7 and 28 before today. A computer sends a few times a day, up to 14 days late, so the last days fill in.',
       'agents: an agent counts once a day, so its total is agent-days.',
-      "turns: accounts by their busiest day of the 28, and how many of them used a dial in the last 7.",
+      "turns: accounts by one computer's busiest day of the 28, and how many of them used a dial in the last 7.",
       'voice_lang: the language set on the dial, not the one spoken.',
       'lastConnected: by the last day any of its dials was connected, today included, kept for 13 months.',
       'newAccounts: a first dial that the computer did not have before the counts began. Used again on exactly that day, not within so many days; day 28 fills in as the weeks pass.',
