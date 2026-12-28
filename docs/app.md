@@ -93,9 +93,10 @@ OpenCode's database, off per provider until you switch it on.
 ## Machines
 
 The app talks to the daemon on this computer over a loopback socket and never dials the relay itself.
-Other machines are reached through that daemon: it links to them with a per-machine remote password,
-terminates the encryption locally, and hands the app plaintext. Machines ▸ Link Machine… runs the
-link flow; the CLI equivalent is under [The daemon and CLI](#the-daemon-and-cli).
+Other machines are reached through that daemon: computers signed in to the same account reach each
+other, and the daemon terminates the encryption locally and hands the app plaintext. Machines ▸ Link
+Machine… runs the link flow; the CLI equivalent is under [The daemon and CLI](#the-daemon-and-cli).
+A remote password set before still works until you run `harness remote-password clear` on that computer.
 
 **Show in this window**, at the top of Machines, keeps that one sign-in and chooses which
 computer's tabs this window draws. **All machines** is the shared desk. Choosing a computer hides

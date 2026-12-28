@@ -8,7 +8,6 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../auth/cli_link.dart';
 import '../core/models.dart';
 import '../core/machine_resources.dart';
 import '../screens/login_screen.dart';
@@ -429,13 +428,9 @@ class _MachinesPanelState extends State<_MachinesPanel>
         );
       case 'advanced':
         await showLinkMachineDialog(context, app);
-        // The advanced surface can change or clear the incoming password.
-        if (mounted) setState(() => _passwordRevision++);
     }
   }
 
-  int _passwordRevision = 0;
-  int _setupRequest = 0;
   bool _shareSetup = false;
   String? _onboardingConnect;
 
@@ -487,10 +482,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
             }
           : local == null
           ? null
-          : () => setState(() {
-              _shareSetup = true;
-              _setupRequest++;
-            }),
+          : () => setState(() => _shareSetup = true),
       onDismiss: () => widget.onboarding!.dismiss(OnboardingStep.machines),
     );
   }
@@ -513,9 +505,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           const SizedBox(height: 6),
           _CopyButton('Copy download link', kHarnessDownloadUrl.toString()),
           const SizedBox(height: 8),
-          _Detail(
-            '2. Open Machines → Connect to $name. Enter the password you set here.',
-          ),
+          _Detail('2. Open Machines → Connect to $name.'),
           const SizedBox(height: 8),
           _Detail('Keep $name awake and Harness running.'),
           TextButton(
@@ -527,11 +517,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
     );
   }
 
-  Widget _actions(
-    MachineState machine, {
-    required Widget child,
-    VoidCallback? onEditPassword,
-  }) {
+  Widget _actions(MachineState machine, {required Widget child}) {
     final controller = _rowMenu(machine.machine.machineId);
     void choose(String action) {
       controller.close();
@@ -555,8 +541,6 @@ class _MachinesPanelState extends State<_MachinesPanel>
         _restoreFocus();
       },
       children: [
-        if (onEditPassword != null)
-          AppMenuItem(label: 'Change password', onPressed: onEditPassword),
         AppMenuItem(label: 'Rename', onPressed: () => choose('rename')),
         if (!machine.isLocalMachine)
           AppMenuItem(
@@ -613,7 +597,7 @@ class _MachinesPanelState extends State<_MachinesPanel>
           ),
         ],
         const SizedBox(height: 16),
-        const Text('2. Open Machines and choose Set password.'),
+        const Text('2. On it, run harness remote-password set.'),
         const SizedBox(height: 6),
         _Detail(
           'Back here, ${clickWord(capital: false)} Connect and enter that '
@@ -695,10 +679,9 @@ class _MachinesPanelState extends State<_MachinesPanel>
         key: ValueKey('connect-password-$id'),
         app: app,
         machine: machine,
-        menuBuilder: (child, _) => menu(child),
+        menuBuilder: menu,
         autofocus: _focusMachine == id,
         onLinked: _onboardingConnect == id ? () => widget.onOpen(id) : null,
-        resources: _resources[id],
         onClose: widget.onClose,
       );
     }
@@ -735,18 +718,14 @@ class _MachinesPanelState extends State<_MachinesPanel>
 
   Widget _local(MachineState? machine) {
     if (machine != null && !app.isGuest) {
-      return _MachinePassword(
-        key: ValueKey(
-          'local-password-$_passwordRevision-${machine.machine.machineId}',
-        ),
-        app: app,
-        machine: machine,
-        resources: _resources[machine.machine.machineId],
-        setupRequest: _setupRequest,
-        menuBuilder: (child, editPassword) =>
-            _actions(machine, child: child, onEditPassword: editPassword),
-        onOpen: () => widget.onOpen(machine.machine.machineId),
-        onClose: widget.onClose,
+      final id = machine.machine.machineId;
+      return _MachineRow(
+        key: ValueKey('machine-$id'),
+        name: machine.machine.displayName,
+        local: true,
+        subtitle: _machineDetails(machine, _resources[id]),
+        onTap: () => widget.onOpen(id),
+        menuBuilder: (child) => _actions(machine, child: child),
       );
     }
     return _MachineRow(
@@ -1204,7 +1183,7 @@ Widget? _machineDetails(MachineState machine, MachineResources? resources) {
   );
 }
 
-/// The same small, inline form for incoming passwords and outgoing links.
+/// The small, inline form that links to another machine with its password.
 /// Password buffers belong only to this widget and are cleared on success.
 class _MachinePassword extends StatefulWidget {
   const _MachinePassword({
@@ -1213,23 +1192,15 @@ class _MachinePassword extends StatefulWidget {
     required this.machine,
     required this.onClose,
     this.menuBuilder,
-    this.onOpen,
-    this.resources,
     this.autofocus = false,
-    this.setupRequest = 0,
     this.onLinked,
   });
   final AppNotifier app;
   final MachineState machine;
   final VoidCallback onClose;
-  final Widget Function(Widget child, VoidCallback? onEditPassword)?
-  menuBuilder;
-  final VoidCallback? onOpen;
-  final MachineResources? resources;
-  String? get machineId =>
-      machine.isLocalMachine ? null : machine.machine.machineId;
+  final Widget Function(Widget child)? menuBuilder;
+  String get machineId => machine.machine.machineId;
   final bool autofocus;
-  final int setupRequest;
   final VoidCallback? onLinked;
   @override
   State<_MachinePassword> createState() => _MachinePasswordState();
@@ -1238,11 +1209,9 @@ class _MachinePassword extends StatefulWidget {
 class _MachinePasswordState extends State<_MachinePassword> {
   final _password = TextEditingController();
   final _input = FocusNode(debugLabel: 'Machine password');
-  RemotePasswordStatus? _status;
-  bool _loading = false, _busy = false, _editing = false, _obscure = true;
+  bool _busy = false, _obscure = true;
   bool _showHelp = false;
   String? _error;
-  bool get _local => widget.machineId == null;
   bool get _composing =>
       _password.value.composing.isValid &&
       !_password.value.composing.isCollapsed;
@@ -1250,15 +1219,7 @@ class _MachinePasswordState extends State<_MachinePassword> {
   @override
   void initState() {
     super.initState();
-    if (_local) {
-      if (widget.app.pendingRemotePasswordChange case final pending?) {
-        _busy = true;
-        unawaited(_finishPassword(pending));
-      } else {
-        unawaited(_load());
-      }
-    } else if (widget.app.pendingMachineLink(widget.machineId!)
-        case final pending?) {
+    if (widget.app.pendingMachineLink(widget.machineId) case final pending?) {
       _busy = true;
       unawaited(_finishLink(pending));
     }
@@ -1278,61 +1239,6 @@ class _MachinePasswordState extends State<_MachinePassword> {
     super.dispose();
   }
 
-  @override
-  void didUpdateWidget(covariant _MachinePassword oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.setupRequest > oldWidget.setupRequest &&
-        _status?.hasPassword == false &&
-        !_busy) {
-      _editPassword();
-    }
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    final status = await widget.app.remotePasswordStatus();
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _error = status.error;
-      if (status.error == null) {
-        _status = status;
-        _editing = widget.setupRequest > 0 && !status.hasPassword;
-      }
-    });
-    if (_editing) _editPassword();
-  }
-
-  Future<void> _finishPassword(Future<RemotePasswordStatus> request) async {
-    final result = await request;
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _error = result.error;
-      if (result.error == null) {
-        _status = result;
-        _editing = false;
-        _password.clear();
-        _obscure = true;
-        _showHelp = false;
-      }
-    });
-    // A reopened failed operation has no status yet. Never present it as unset.
-    if (result.error != null && _status == null) {
-      final status = await widget.app.remotePasswordStatus();
-      if (!mounted) return;
-      setState(() {
-        if (status.error == null) {
-          _status = status;
-          _editing = true;
-        }
-      });
-    }
-  }
-
   Future<void> _finishLink(Future<String?> request) async {
     final error = await request;
     if (!mounted) return;
@@ -1349,7 +1255,7 @@ class _MachinePasswordState extends State<_MachinePassword> {
   }
 
   void _submit() {
-    if (_busy || _loading || _composing) return;
+    if (_busy || _composing) return;
     if (_password.text.isEmpty || _password.text.contains(RegExp(r'[\r\n]'))) {
       setState(
         () => _error = _password.text.isEmpty
@@ -1363,87 +1269,15 @@ class _MachinePasswordState extends State<_MachinePassword> {
       _busy = true;
       _error = null;
     });
-    if (_local) {
-      unawaited(
-        _finishPassword(
-          widget.app
-              .setRemotePassword(_password.text)
-              .then(
-                (result) => RemotePasswordStatus(
-                  error: result.error,
-                  hasPassword: result.error == null,
-                  fingerprint: result.fingerprint,
-                ),
-              ),
-        ),
-      );
-    } else {
-      unawaited(
-        _finishLink(
-          widget.app.connectWithPassword(widget.machineId!, _password.text),
-        ),
-      );
-    }
+    unawaited(
+      _finishLink(
+        widget.app.connectWithPassword(widget.machineId, _password.text),
+      ),
+    );
   }
-
-  void _editPassword() {
-    setState(() {
-      _editing = true;
-      _error = null;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _input.requestFocus();
-    });
-  }
-
-  Widget _row({Widget? subtitle, Widget? action, VoidCallback? onTap}) =>
-      _MachineRow(
-        key: ValueKey('machine-${widget.machine.machine.machineId}'),
-        name: widget.machine.machine.displayName,
-        local: _local,
-        subtitle: subtitle,
-        action: action,
-        onTap: onTap,
-        menuBuilder: widget.menuBuilder == null
-            ? null
-            : (child) => widget.menuBuilder!(
-                child,
-                _local &&
-                        !_loading &&
-                        !_busy &&
-                        !_editing &&
-                        _status?.hasPassword == true
-                    ? _editPassword
-                    : null,
-              ),
-      );
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return _row(subtitle: const _MachineStatus('Checking password…'));
-    }
-    if (_local && _status == null) {
-      return _row(
-        subtitle: _Feedback(
-          _busy
-              ? 'Saving password…'
-              : _error ?? 'Couldn’t check your password.',
-          error: !_busy,
-        ),
-        action: _busy ? null : _button('Try again', () => unawaited(_load())),
-      );
-    }
-    if (_local && !_editing) {
-      final available = _status!.hasPassword;
-      return _row(
-        subtitle: _machineDetails(widget.machine, widget.resources),
-        onTap: widget.onOpen,
-        action: available
-            ? null
-            : _button('Set password', _editPassword, primary: true, width: 120),
-      );
-    }
     final form = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1456,11 +1290,7 @@ class _MachinePasswordState extends State<_MachinePassword> {
                 if (_error != null) setState(() => _error = null);
               },
               child: TextField(
-                key: ValueKey(
-                  _local
-                      ? 'make-available-password'
-                      : 'connect-password-${widget.machineId}-input',
-                ),
+                key: ValueKey('connect-password-${widget.machineId}-input'),
                 controller: _password,
                 focusNode: _input,
                 autofocus: widget.autofocus,
@@ -1471,7 +1301,7 @@ class _MachinePasswordState extends State<_MachinePassword> {
                 style: grid.AppType.monoLabel(),
                 textInputAction: TextInputAction.done,
                 decoration: InputDecoration(
-                  hintText: _local ? 'Choose a password' : 'Harness password',
+                  hintText: 'Harness password',
                   hintStyle: grid.AppType.monoLabel(
                     color: grid.AppPalette.textFaint,
                   ),
@@ -1540,11 +1370,7 @@ class _MachinePasswordState extends State<_MachinePassword> {
               ),
             );
             final button = _button(
-              _busy
-                  ? (_local ? 'Saving…' : 'Connecting…')
-                  : _local
-                  ? 'Save'
-                  : 'Connect',
+              _busy ? 'Connecting…' : 'Connect',
               _busy ? null : _submit,
               primary: true,
             );
@@ -1575,32 +1401,16 @@ class _MachinePasswordState extends State<_MachinePassword> {
         if (_showHelp) ...[
           const SizedBox(height: 8),
           _Detail(
-            _local
-                ? 'Use this password to connect to ${widget.machine.machine.displayName} from your other computers.'
-                : 'On ${widget.machine.machine.displayName}, open Machines → Set password.',
+            'On ${widget.machine.machine.displayName}, run harness remote-password set.',
           ),
         ],
-        if (!_local) DeviceListReviewLine(notifier: widget.app),
-        if (_local && _status?.hasPassword == true)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: _button(
-              'Cancel',
-              _busy
-                  ? null
-                  : () {
-                      setState(() {
-                        _editing = false;
-                        _password.clear();
-                        _error = null;
-                        _obscure = true;
-                      });
-                    },
-            ),
-          ),
+        DeviceListReviewLine(notifier: widget.app),
       ],
     );
-    return _row(
+    return _MachineRow(
+      key: ValueKey('machine-${widget.machine.machine.machineId}'),
+      name: widget.machine.machine.displayName,
+      menuBuilder: widget.menuBuilder,
       // Keep form shortcuts inside the row's MenuAnchor, so its traversal
       // shortcuts cannot intercept Escape or remapped password controls.
       subtitle: TerminalPromptKeys(

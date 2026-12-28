@@ -8,7 +8,6 @@ import '../shortcuts/app_keymap.dart';
 import '../state/app_state.dart';
 import '../terminal/terminal_text.dart';
 import 'box_chrome.dart';
-import 'link_machine_dialog.dart';
 import 'link_machine_screen.dart';
 import 'machine_actions.dart';
 import 'swarm_dialogs.dart';
@@ -97,12 +96,6 @@ class _MachinesManagerState extends State<_MachinesManager> {
               ? 'Saving name…'
               : 'Change the name in your account',
         ),
-        if (machine.isLocalMachine)
-          const _Entry(
-            'password',
-            'This computer’s password',
-            'Let another machine connect here',
-          ),
         if (!machine.isLocalMachine)
           _Entry(
             'delete',
@@ -333,8 +326,6 @@ class _MachinesManagerState extends State<_MachinesManager> {
               _error = false;
             });
           }
-        case 'password':
-          await showLinkMachineDialog(context, app);
         case 'link':
           await showLinkMachineScreenDialog(context, app, id!);
           if (mounted && app.stateOf(id)?.needsLink == false) {

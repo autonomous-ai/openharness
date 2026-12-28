@@ -4,37 +4,6 @@ import 'dart:io';
 import '../core/harness_cli_runner.dart';
 import 'peer_link_client.dart';
 
-/// Result of `harness remote-password set --stdin --json` — sets (or replaces) this machine's
-/// persistent remote password, the shared secret another machine's `harness link connect` PAKE
-/// handshake authenticates against. The app never sees the password's cryptographic use, only
-/// pipes it to the CLI on stdin, the same as typing it at a terminal prompt would.
-class RemotePasswordSetResult {
-  /// Null on success.
-  final String? error;
-
-  /// This machine's fingerprint after the password is set — shown so the user can verify it
-  /// matches on the connecting side.
-  final String? fingerprint;
-
-  const RemotePasswordSetResult({this.error, this.fingerprint});
-}
-
-/// Result of `harness remote-password status --json`.
-class RemotePasswordStatus {
-  /// Null on success. A query failure, not "no password set" — that's [hasPassword] false.
-  final String? error;
-  final bool hasPassword;
-  final String? fingerprint;
-  final DateTime? setAt;
-
-  const RemotePasswordStatus({
-    this.error,
-    this.hasPassword = false,
-    this.fingerprint,
-    this.setAt,
-  });
-}
-
 /// Result of `harness link connect <machineId> --stdin --json` — the password-authenticated
 /// replacement for the old token-based `import`.
 class CliLinkConnectResult {
@@ -87,64 +56,7 @@ class CliLink implements PeerLinkClient {
     multiLine: true,
   );
 
-  /// Sets (or replaces) this machine's persistent remote password. Stays valid until changed —
-  /// there is no expiry, unlike the old 7-day link tokens.
-  Future<RemotePasswordSetResult> setRemotePassword(String password) async {
-    final invocation = await _runStdinNdjson(
-      ['remote-password', 'set', '--stdin', '--json'],
-      password,
-      label: 'harness remote-password set',
-    );
-    if (invocation.error != null) {
-      return RemotePasswordSetResult(error: invocation.error);
-    }
-    final json = invocation.result!;
-    if (json['ok'] == true) {
-      return RemotePasswordSetResult(
-        fingerprint: json['fingerprint'] as String?,
-      );
-    }
-    return RemotePasswordSetResult(
-      error: json['error'] as String? ?? 'harness remote-password set failed',
-    );
-  }
-
-  /// Whether this machine currently has a remote password set, and its fingerprint/set time.
-  Future<RemotePasswordStatus> remotePasswordStatus() async {
-    final invocation = await _runJson([
-      'remote-password',
-      'status',
-      '--json',
-    ], label: 'harness remote-password status');
-    if (invocation.error != null) {
-      return RemotePasswordStatus(error: invocation.error);
-    }
-    final json = invocation.result!;
-    final setAtMs = json['setAt'];
-    return RemotePasswordStatus(
-      hasPassword: json['hasPassword'] == true,
-      fingerprint: json['fingerprint'] as String?,
-      setAt: setAtMs is num
-          ? DateTime.fromMillisecondsSinceEpoch(setAtMs.toInt())
-          : null,
-    );
-  }
-
-  /// Clears this machine's remote password, preventing new password-based links.
-  /// Existing trust and sessions are separate. Null on success.
-  Future<String?> clearRemotePassword() async {
-    final invocation = await _runJson([
-      'remote-password',
-      'clear',
-      '--json',
-    ], label: 'harness remote-password clear');
-    if (invocation.error != null) return invocation.error;
-    final json = invocation.result!;
-    if (json['ok'] == true) return null;
-    return json['error'] as String? ?? 'harness remote-password clear failed';
-  }
-
-  /// Connects to [machineId] using the password set with `setRemotePassword` on THAT machine —
+  /// Connects to [machineId] using the password `harness remote-password set` set on THAT machine —
   /// the password-authenticated replacement for the old token `import`. [onProgress], if given,
   /// is called with each stage name the CLI reports (`connecting`, `deriving_key`, `exchanging`,
   /// `verifying`) as the handshake proceeds; best-effort UI feedback only, never required for
@@ -256,43 +168,10 @@ class CliLink implements PeerLinkClient {
     }
   }
 
-  /// One-shot NDJSON invocation (no stdin) — spawns [arguments], runs to completion, and returns
-  /// the last valid JSON line decoded (a one-shot `--json` command prints exactly one such line —
-  /// `{"ok":true,...}` / `{"ok":false,"error":...}`, or a bare status object with no `ok` key for
-  /// commands like `remote-password status` that always succeed if they ran at all), or an error
-  /// if the CLI could not be run or never produced a JSON line.
-  Future<_ResultInvocation> _runJson(
-    List<String> arguments, {
-    required String label,
-  }) async {
-    final response = await _run(arguments);
-    if (response.error != null) return _ResultInvocation(error: response.error);
-    final result = response.result!;
-    final stdoutText = result.stdout as String;
-    Map<String, dynamic>? resultJson;
-    for (final raw in stdoutText.split('\n')) {
-      final line = raw.trim();
-      if (line.isEmpty) continue;
-      Map<String, dynamic> json;
-      try {
-        json = jsonDecode(line) as Map<String, dynamic>;
-      } catch (_) {
-        continue;
-      }
-      resultJson = json;
-    }
-    if (resultJson == null) {
-      return _ResultInvocation(
-        error: _errorMessage(result, stdoutText.trim(), label),
-      );
-    }
-    return _ResultInvocation(result: resultJson);
-  }
-
   /// Streaming NDJSON invocation with piped stdin — spawns [arguments], writes [stdinLine]
   /// followed by a newline, closes stdin, then streams NDJSON off stdout: a line carrying a
   /// `stage` key is a progress event and goes to [onLine]; every other valid JSON line is a
-  /// candidate final result (the last one wins — `link connect`/`remote-password set` print
+  /// candidate final result (the last one wins — `link connect` prints
   /// exactly one such line, `{"ok":true,...}` or `{"ok":false,"error":...}`). Mirrors
   /// `CliLogin.login()`'s NDJSON-over-stdout parsing style, plus the stdin write this app's other
   /// CLI invocations don't need.

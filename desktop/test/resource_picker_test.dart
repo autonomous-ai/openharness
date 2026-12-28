@@ -14,7 +14,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/dsh_catalog.dart';
-import 'package:harness/auth/cli_link.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/api_connections_controller.dart';
 import 'package:harness/models/model_search_catalog.dart'
@@ -125,7 +124,6 @@ class _MachineApp extends ModelManagerTestApp {
   String? editError;
   Completer<String?>? editReply;
   final pending = <String, Future<String?>>{};
-  bool passwordSet = false;
 
   Future<String?> change(String action, String id, String value) {
     if (pending[action] case final request?) return request;
@@ -147,10 +145,6 @@ class _MachineApp extends ModelManagerTestApp {
             );
           } else if (action == 'delete') {
             machineStates.remove(id);
-          } else if (action == 'password') {
-            passwordSet = true;
-          } else if (action == 'clear') {
-            passwordSet = false;
           }
           notifyListeners();
         }
@@ -180,14 +174,6 @@ class _MachineApp extends ModelManagerTestApp {
   @override
   Future<String?> deleteMachine(String machineId) =>
       change('delete', machineId, '');
-  @override
-  Future<RemotePasswordStatus> remotePasswordStatus() async =>
-      RemotePasswordStatus(hasPassword: passwordSet);
-  @override
-  Future<RemotePasswordSetResult> setRemotePassword(String password) async =>
-      RemotePasswordSetResult(error: await change('password', 'm', password));
-  @override
-  Future<String?> clearRemotePassword() => change('clear', 'm', '');
 }
 
 class _ModelSelectionApp extends _ReportedModelApp {
@@ -454,7 +440,7 @@ void main() {
         );
         expect(
           find.descendant(of: actions, matching: find.text('Password')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(
           find.descendant(of: actions, matching: find.text('Rename')),
@@ -467,10 +453,6 @@ void main() {
         await key(tester, LogicalKeyboardKey.enter);
         expect(controller.managing, isTrue);
         expect(controller.isMachineMode, isTrue);
-        expect(
-          find.byKey(const ValueKey('remote-password-field')),
-          findsNothing,
-        );
         TextButton button(String command) => tester.widget<TextButton>(
           find.descendant(
             of: find.byKey(ValueKey('resource-action:$command')),
@@ -479,21 +461,21 @@ void main() {
         );
         expect(button('picker.resource_view').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.arrowRight);
-        expect(button('picker.resource_settings').focusNode!.hasFocus, isTrue);
+        expect(button('picker.resource_rename').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.arrowLeft);
         expect(button('picker.resource_view').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.arrowDown);
-        expect(button('picker.resource_settings').focusNode!.hasFocus, isTrue);
+        expect(button('picker.resource_rename').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.arrowUp);
         expect(button('picker.resource_view').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.keyJ, ctrl: true);
-        expect(button('picker.resource_settings').focusNode!.hasFocus, isTrue);
+        expect(button('picker.resource_rename').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.keyK, ctrl: true);
         expect(button('picker.resource_view').focusNode!.hasFocus, isTrue);
         expect(controller.selected!.id, selectedId);
         expect(controller.managing, isTrue);
         await key(tester, LogicalKeyboardKey.tab);
-        expect(button('picker.resource_settings').focusNode!.hasFocus, isTrue);
+        expect(button('picker.resource_rename').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.tab, shift: true);
         expect(button('picker.resource_view').focusNode!.hasFocus, isTrue);
         await key(tester, LogicalKeyboardKey.escape);
@@ -555,83 +537,6 @@ void main() {
       }
     });
   }
-
-  testWidgets(
-    'password edits validate, clear drafts and confirm clearing in place',
-    (tester) async {
-      final app = _MachineApp();
-      await fixture(provided: app);
-      final map = MemoryKeymap();
-      try {
-        await configured.mount(tester, app, map);
-        await openHarnessPicker(tester);
-        await tester.enterText(field, '@This Mac');
-        await tester.pumpAndSettle();
-        Future<void> openPassword() async {
-          await tester.tap(
-            find.byKey(
-              const ValueKey('resource-action:picker.resource_settings'),
-            ),
-          );
-          await tester.pumpAndSettle();
-        }
-
-        final password = find.byKey(const ValueKey('remote-password-field'));
-        final confirm = find.byKey(
-          const ValueKey('remote-password-confirm-field'),
-        );
-        await openPassword();
-        await tester.enterText(password, 'fixture password');
-        await key(tester, LogicalKeyboardKey.enter);
-        expect(tester.widget<TextField>(confirm).focusNode!.hasFocus, isTrue);
-        await tester.enterText(confirm, 'different');
-        await key(tester, LogicalKeyboardKey.enter);
-        expect(find.text('Passwords do not match.'), findsOneWidget);
-        expect(app.edits, isEmpty);
-        await key(tester, LogicalKeyboardKey.escape);
-        await tester.pumpAndSettle();
-        await openPassword();
-        expect(tester.widget<TextField>(password).controller!.text, isEmpty);
-        expect(tester.widget<TextField>(confirm).controller!.text, isEmpty);
-        await tester.enterText(password, 'fixture password');
-        await tester.enterText(confirm, 'fixture password');
-        await key(tester, LogicalKeyboardKey.arrowDown);
-        await key(tester, LogicalKeyboardKey.arrowDown);
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(tester.widget<TextField>(password).obscureText, isFalse);
-        await key(tester, LogicalKeyboardKey.enter);
-        expect(tester.widget<TextField>(password).obscureText, isTrue);
-        await tester.tap(confirm);
-        await capture(tester, 'machine-password-inline');
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(app.edits.single.action, 'password');
-        expect(find.text('Password saved.'), findsOneWidget);
-        await openPassword();
-        expect(find.text('Password is set.'), findsOneWidget);
-        await tester.tap(find.byKey(const ValueKey('machine-form:Clear')));
-        await tester.pumpAndSettle();
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(app.edits, hasLength(1));
-        await openPassword();
-        await tester.tap(find.byKey(const ValueKey('machine-form:Clear')));
-        await tester.pumpAndSettle();
-        await key(tester, LogicalKeyboardKey.arrowLeft);
-        await key(tester, LogicalKeyboardKey.enter);
-        await tester.pumpAndSettle();
-        expect(app.edits.last.action, 'clear');
-        expect(find.text('Password cleared.'), findsOneWidget);
-        expect(find.byType(Dialog), findsNothing);
-        expect(tester.takeException(), isNull);
-      } finally {
-        await tester.pumpWidget(const SizedBox());
-        app.dispose();
-        map.dispose();
-      }
-    },
-  );
 
   testWidgets(
     'inline rename respects remaps and composition in a narrow pane',

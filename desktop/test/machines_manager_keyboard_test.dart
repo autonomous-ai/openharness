@@ -296,7 +296,7 @@ void main() {
       app.add('shared', 'Shared builder', shared: true);
       await _mount(tester, app);
       await _typeOpen(tester, 'work');
-      expect(find.text('This computer’s password'), findsOneWidget);
+      expect(find.text('Rename'), findsOneWidget);
       expect(find.text('Delete machine…'), findsNothing);
       await key(tester, LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
