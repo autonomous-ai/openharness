@@ -473,14 +473,25 @@ uint32_t pro_app_chief_take_played(bool *ok)
 
 void pro_app_chief_disconnect(void)
 {
-    // The screen survives a short unplug. Speech and its receipt belong to the old host.
+    // The board survives a short unplug. Recordings, drafts and delayed taps belong
+    // to the session that opened them, even when the same computer returns.
     pro_app_lock();
     struct pod_chief *c = &s_pod.model.chief;
+    const bool recording = c->recording;
     audio_silence();
     s_reply_cue = s_playback.id = 0;
-    if (c->audio || c->again_at) c->chat = false;   // a cancelled mic invitation cannot block the next cue
-    c->audio = c->cue_focus = c->again_at = 0;
+    if (c->enabled) {
+        if (recording) s_begin_upload[0] = 0;
+        *c = (struct pod_chief){.quiet = c->quiet};
+        s_pod.talk_after = s_pod.down_proposal = s_pod.down_focus = 0;
+        s_pod.chief_op = NULL;
+        memset(s_pod.model.familiar, 0, sizeof s_pod.model.familiar);
+        (void)pod_ui_touch_cancel(&s_pod);
+        (void)pod_nav_act(&s_pod.nav, &s_pod.model, POD_A_TABS, 0, ms());
+        change();
+    }
     pro_app_unlock();
+    if (recording) pro_voice_link_lost();
 }
 
 static void show_updated(void);
@@ -1178,6 +1189,11 @@ static void voice_begin_effect(const char *agent, const char *row)
     char upload[sizeof s_begin_upload];
     pro_app_lock();
     memcpy(upload, s_begin_upload, sizeof upload);
+    if (!upload[0]) {  // Lock or disconnect before the effect left the UI task.
+        s_begin_pending = false;
+        pro_app_unlock();
+        return;
+    }
     pro_app_unlock();
     bool see_it;
     const char *why = block_reason(agent, &see_it, row[0] != 0);
@@ -1190,6 +1206,11 @@ static void voice_begin_effect(const char *agent, const char *row)
     }
     pro_app_lock();
     s_begin_pending = false;   // the begin ran: from here a voice that is not open is none
+    if (!s_begin_upload[0]) {
+        pro_app_unlock();
+        pro_voice_link_lost();
+        return;
+    }
     if (why || !pro_voice_start_pending()) {
         // A start that was refused must not leave Talk up (a card's Reply: back on its page), and says why for a moment.
         // A link that is down says so on Home, the unlinked hint, as the round dial's does: no pill over it.
@@ -1382,6 +1403,7 @@ bool pro_app_sleep(pro_sleep_t why)
         audio_silence();
         struct pod_chief *c = &s_pod.model.chief;
         if (c->enabled) {
+            s_pod.talk_after = s_pod.down_proposal = s_pod.down_focus = 0;
             *c = (struct pod_chief){.enabled=true, .quiet=c->quiet};
             (void)pod_nav_act(&s_pod.nav,&s_pod.model,POD_A_TABS,0,ms());
             change();
@@ -1488,7 +1510,9 @@ void pro_app_host_sleep(void)
 {
     pro_app_lock();
     atomic_store(&s_locked, true);
-    const bool cancel = (s_pod.model.chief.chat || s_pod.model.chief.team) && s_pod.model.chief.recording;
+    // A manual recording has no chat flag when voice output is muted.
+    const bool cancel = s_pod.model.chief.recording;
+    if (cancel) s_begin_upload[0] = 0;
     const bool voice = !cancel && (pro_voice_open() || s_begin_pending), deferred = voice && !pro_app_asleep();
     if (deferred) s_deferred++;
     const bool dark = !voice && pro_app_sleep(PRO_SLEEP_LOCK);

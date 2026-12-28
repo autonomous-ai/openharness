@@ -254,6 +254,10 @@ def slide(t,left):
 def press(t, x, y):
     sim.cmd({"at":t+90,"touch":[[1,x,y,t],[0,x,y,t+90]]})
     sim.cmd({"at":t+140})
+def hold_light(t):
+    sim.cmd({"at":t+650,"touch":[[1,360,354,t],[1,364,355,t+650]]})
+    sim.cmd({"at":t+820,"touch":[[1,360,351,t+750],[0,360,351,t+820]]})
+    sim.cmd({"at":t+850})
 press(1000,360,290)
 sim.cmd({"at":1350})
 capture("02")
@@ -634,6 +638,47 @@ for moved in (False,True):
     sim.p.stdin.close()
     check(sim.p.wait(timeout=5)==0,"cue session replay exits cleanly")
 
+# A recording and a draft, like a playback receipt, belong to the connection that started them.
+for state in ("recording", "draft"):
+    for change in ("move", "replug", "restart"):
+        case = f"{state}-{change}"
+        sim = Sim(case)
+        sim.cmd({"at": 0, "host": True})
+        sim.rx(300, [FIXTURE[0], dict(t="chief.ready")])
+        press(600, 360, 356)
+        begin = next(m for m in sim.sent if m["t"] == "voice.begin")
+        check(begin.get("agentId") == "@chief" and sim.screen()["mic"], case + " starts a Chief recording")
+        if state == "draft":
+            finish(1000, dict(t="chief.answer", id=819, text="Please start.", target="Atlas"))
+        sim.rx(1500, FIXTURE[:1])   # a keepalive on the same link must preserve the turn
+        sim.cmd({"at": 1700})
+        check(sim.screen()["mic"] if state == "recording" else "Send" in texts(sim.screen()),
+              case + " survives a keepalive")
+        if change == "move":
+            sim.rx(1800, [dict(FIXTURE[0], machine=dict(id="another", name="Other"))])
+        elif change == "replug":
+            sim.cmd({"at": 1800, "host": False})
+            sim.cmd({"at": 2400, "host": True})
+            sim.rx(2500, FIXTURE[:1])
+        else:
+            # An unnumbered frame on a numbered link signals a daemon restart.
+            sim.cmd({"at": 1800, "rx": base64.b64encode(frame(dict(t="ping"))).decode()})
+            sim.rx(2500, FIXTURE[:1])
+        sim.rx(2600, [dict(t="chief.ready")])
+        sim.cmd({"at": 2850})
+        check(quiet_home() and not sim.screen()["mic"], case + " retires the previous conversation")
+        if state == "draft":
+            press(3000, 537, 641)   # former Send location
+            check(not any(m.get("op") == "confirm" for m in sim.sent), case + " cannot confirm the old draft")
+        else:
+            press(3000, 360, 356)
+            voices = [m for m in sim.sent if m["t"].startswith("voice.")]
+            check([m["t"] for m in voices] == ["voice.begin", "voice.begin"] and
+                  voices[-1].get("agentId") == "@chief" and voices[-1]["uploadId"] != begin["uploadId"] and
+                  sim.screen()["mic"], case + " starts fresh without sending or cancelling the old upload on the new link")
+        sim.p.stdin.close()
+        check(sim.p.wait(timeout=5) == 0, case + " exits cleanly")
+
 # Spoken notifications invite a reply only after successful playback.
 sim=Sim("cue")
 sim.cmd({"at":0,"host":True})
@@ -783,6 +828,25 @@ check(display_requests()==3 and sum(m["t"]=="voice.begin" for m in sim.sent)==1,
 sim.p.stdin.close()
 check(sim.p.wait(timeout=5)==0,"the return replay exits cleanly")
 
+# Muting Chief's speaker still permits one manual question. A lock must discard it just like spoken chat.
+sim = Sim("muted-lock")
+sim.cmd({"at": 0, "host": True})
+sim.rx(300, [FIXTURE[0], dict(t="chief.ready")])
+hold_light(600)
+press(1500, 360, 356)
+begin = next(m for m in sim.sent if m["t"] == "voice.begin")
+check(any(m.get("op") == "quiet" for m in sim.sent) and begin.get("agentId") == "@chief" and
+      sim.screen()["mic"], "a muted tap records a manual Chief question")
+sim.rx(1900, [dict(t="sleep")])
+sim.cmd({"at": 2200})
+check(not sim.screen()["mic"] and [m.get("uploadId") for m in sim.sent if m["t"] == "voice.abort"] ==
+      [begin["uploadId"]], "lock discards the muted question once")
+press(2300, 360, 356)
+check(display_requests() == 1 and not any(m["t"] == "voice.end" for m in sim.sent),
+      "the wake tap cannot submit a locked question")
+sim.p.stdin.close()
+check(sim.p.wait(timeout=5) == 0, "muted lock replay exits cleanly")
+
 sim=Sim("boot-light")
 sim.cmd({"at":0,"host":True})
 sim.cmd({"at":0})
@@ -810,10 +874,6 @@ sim.cmd({"at":0})
 sim.rx(300,FIXTURE[:1])
 sim.rx(500,[{"t":"chief.ready"}])
 sim.cmd({"at":800})
-def hold_light(t):
-    sim.cmd({"at":t+650,"touch":[[1,360,354,t],[1,364,355,t+650]]})
-    sim.cmd({"at":t+820,"touch":[[1,360,351,t+750],[0,360,351,t+820]]})
-    sim.cmd({"at":t+850})
 press(850,476,653)
 check(quiet_home(),"no invisible shortcuts below Chief")
 slide(1000,False)
