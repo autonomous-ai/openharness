@@ -11,7 +11,7 @@ import 'dart:typed_data';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart'
-    show ValueListenable, mapEquals, setEquals;
+    show ValueListenable, defaultTargetPlatform, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox;
@@ -2211,7 +2211,15 @@ class _PaneCell extends StatelessWidget {
       child: Listener(
         // The same press selects the pane and reaches its terminal or viewer.
         behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => notifier.focusPane(pane.id),
+        onPointerDown: (_) {
+          notifier.focusPane(pane.id);
+          // The keys typed right behind the click are this pane's: Linux may hand them on before
+          // Flutter's microtask would move the focus, and macOS keeps letters on their way by the
+          // click's time as it moves (#6298). Windows hands on a key only once the last is typed.
+          if (defaultTargetPlatform != TargetPlatform.windows) {
+            FocusManager.instance.applyFocusChangesIfNeeded();
+          }
+        },
         child: ValueListenableBuilder<PaneDragRef?>(
           valueListenable: paneDragging,
           builder: (context, inFlight, child) => PaneSplitEdges(

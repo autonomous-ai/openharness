@@ -6,7 +6,7 @@ import 'dart:convert';
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart'
-    show ValueListenable, kIsWeb, listEquals;
+    show ValueListenable, defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -1238,6 +1238,13 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _closeSearch();
     }
     _commands[id]?.call();
+    // A command that moved the keyboard (a pane, a tab) has it now: Linux hands on the keys
+    // typed right behind its key before Flutter's microtask would move the focus, and a Return
+    // among them sent the old pane's line (#6298). Windows hands on a key only once the last is
+    // typed.
+    if (defaultTargetPlatform != TargetPlatform.windows) {
+      FocusManager.instance.applyFocusChangesIfNeeded();
+    }
   }
 
   void _recordNavigation() {

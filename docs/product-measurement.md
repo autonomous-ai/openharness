@@ -135,8 +135,8 @@ linked to the account so the switch works everywhere.
 
 ## Daily counts by account
 
-Off until the backend's switch for them is on. The combined totals name nobody and go on unchanged. Beside them,
-while an account shares product usage, Harness will keep:
+On unless the backend's switch for them is off. They start with the first CLI that sends them. The combined totals name
+nobody and go on unchanged. Beside them, while an account shares product usage, Harness keeps:
 
 - a row for each account, computer and UTC day, only for computers that have had a dial, kept 10 weeks;
 - a record of each dial, kept until 13 months after its last day: its made-up id, its model, its first and last day,
@@ -660,8 +660,9 @@ are written); release desktop, phone and CLI with the updated "See what's shared
 later. Rotating the key: delete every `product_usage_activity` document first. Losing the key while
 marks live prevents deleting a person's marks when they turn sharing off.
 
-The daily counts by account roll out words first: release desktop and CLI with their text, then turn the backend's
-switch on; the phone follows in its next release. The conditions are on #6375.
+The daily counts by account are on in the backend by default, so the CLI's release starts them: an account's first day
+is the whole UTC day after one of its computers first asks. Tim and the phone show the new text once they are
+updated, and the old text until then. The conditions are on #6375.
 
 Suggested visible release note:
 
