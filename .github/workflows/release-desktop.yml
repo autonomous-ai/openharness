@@ -222,11 +222,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # tauri.conf.json: the key a reused candidate's Linux signatures are checked against, the one the apps pin.
           sparse-checkout: |
             /.github/actions/setup-gcloud/
             /scripts/publish-desktop-manifest.py
             /scripts/gcs_manifest.py
             /scripts/verify-desktop-release.py
+            /device-app/src-tauri/tauri.conf.json
             /scripts/desktop-release-candidate.py
             /scripts/record-ci-validation.py
             /scripts/gcs_put_once.py

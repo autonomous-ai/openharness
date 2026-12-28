@@ -493,8 +493,10 @@ reuse records both source identities and the matching input fingerprint. GitHub'
 immutable tree objects must independently confirm the producer's inputs. Truncated
 or malformed responses cannot authorize reuse. The workflow checks the
 producer run's successful completion, repository, workflow, source, attempt and
-immutable receipt digest. Promotion copies only the exact object generations
-whose sizes and SHA-256 hashes were verified, with atomic no-overwrite conditions.
+immutable receipt digest. Before the first copy it downloads the nine files and
+compares them with the receipt: size, SHA-256 and the Linux signatures. Promotion
+copies only the exact object generations whose sizes and SHA-256 hashes were
+verified, with atomic no-overwrite conditions.
 The normal version check, serialized manifest publication and nine public-download
 checks still apply. Candidate packaging never substitutes for application tests
 or authorizes a merge or release.

@@ -60,7 +60,16 @@ def main():
                 (root / name).write_text(json.dumps({key: entries[key] for key in keys}))
             recorded = candidate.publisher.recorded_line(entries)
             receipt = candidate.seal(version, bucket, prefix, root, recorded, identity, public_key=signer.public_key)
-            candidate.check_sources(receipt)
+            candidate.check_sources(receipt, public_key=signer.public_key)
+            other = json.loads(json.dumps(receipt))
+            other['artifacts'][candidate.publisher.INSTALLER]['sha256'] = '0' * 64
+            try:
+                candidate.check_sources(other, public_key=signer.public_key)
+            except ValueError as error:
+                assert 'not the ones its receipt names' in str(error), error
+            else:
+                raise AssertionError('a receipt that names another file went through')
+            print('PASS: a receipt that names another file is refused', flush=True)
             candidate.promote(receipt, destination, scratch)
             print(f'PASS: seal {len(candidate.FILES)} source generations and promote their exact bytes', flush=True)
             promoted = root / 'promoted'

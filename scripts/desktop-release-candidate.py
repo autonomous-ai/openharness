@@ -180,6 +180,13 @@ def describe(uri):
     return json.loads(gcloud('storage', 'objects', 'describe', uri, '--format=json'))
 
 
+def verified(artifacts, public_key):
+    """Whether each file, at the generation its URL pins, has the size, sha256 and Linux signature its entry names."""
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda item: verification.verify_artifact(item, 90, public_key), artifacts.items()))
+    return all(item['status'] == 'passed' for item in results)
+
+
 def seal(version, bucket, prefix, parts, recorded, identity, public_key=None):
     """Verify immutable source generations and retain their hashes in GitHub."""
     check_bucket(bucket)
@@ -202,9 +209,7 @@ def seal(version, bucket, prefix, parts, recorded, identity, public_key=None):
         require(re.fullmatch(r'[1-9][0-9]*', generation), 'missing source generation')
         require(int(metadata.get('size', -1)) == entry['size'], 'source size differs from the build manifest')
         pinned[key] = dict(entry, generation=generation, url=entry['url'] + '?generation=' + generation)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(lambda item: verification.verify_artifact(item, 90, public_key), pinned.items()))
-    require(all(item['status'] == 'passed' for item in results), 'candidate downloads failed verification')
+    require(verified(pinned, public_key), 'candidate downloads failed verification')
     return dict(schema=2, status='passed', version=version, bucket=bucket, prefix=prefix,
                 created_at=verification.utc_now(), **identity, artifacts=pinned)
 
@@ -337,13 +342,9 @@ def source_uri(receipt, key):
     return f'gs://{receipt["bucket"]}/{receipt["prefix"]}/{FILES[key]}#{receipt["artifacts"][key]["generation"]}'
 
 
-def check_sources(receipt):
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        descriptions = dict(zip(FILES, pool.map(lambda key: describe(source_uri(receipt, key)), FILES)))
-    for key, metadata in descriptions.items():
-        entry = receipt['artifacts'][key]
-        require(str(metadata.get('generation')) == entry['generation'] and int(metadata.get('size', -1)) == entry['size'],
-                'candidate source disappeared or changed')
+def check_sources(receipt, public_key=None):
+    """Before the first copy: the release's manifest takes its sums and signatures from the receipt."""
+    require(verified(receipt['artifacts'], public_key), "the candidate's files are not the ones its receipt names")
 
 
 def check_installer(receipt):
