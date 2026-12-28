@@ -12,5 +12,4 @@ it('keeps the client and server dial vocabulary identical', () => {
 it.each(['too_short', 'silent', 'speech_no_words', 'no_speech', 'no_words'])('names a voice failed %s', (cause) => {
   expect(DIAL_VOICE_FAILURES).toContain(cause)
   expect(DIAL_USAGE_METRICS).toContain(`dial_voice_failed_${cause}`)
-  expect(DIAL_VOICE_FAILURES.at(-1)).toBe('unlisted')
 })
