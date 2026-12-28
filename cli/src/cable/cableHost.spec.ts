@@ -1203,6 +1203,22 @@ describe('the dial with no window: this computer\'s agents', () => {
     capabilities: () => ({ status: true, voice: false, focus: false, answer: false }),
   })
 
+  it('Chief finds live app sessions by registry identity without adding duplicates or terminal panes to the player', async () => {
+    const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness, observed([
+      observedAgent({ id:'other', engine:'codex', state:'needs-you', name:'API', lastActivityAt:91 }),
+      observedAgent({ id:'done', ended:true }), observedAgent({ id:'shell', engine:'terminal' }),
+      observedAgent({ id:'duplicate', sessionId:'s-h2', engine:'codex' }),
+    ])]))
+    const normal = await host.playerLibrary()
+    expect(normal.some(a => a.id === 'other')).toBe(false)
+    expect(await host.playerLibrary('chief')).toEqual([...normal, {
+      id:'other', engine:'codex', name:'API', machineId:'mine', status:'question', lastActivityAt:91,
+    }])
+    host.setRegistry(null)
+    expect(await host.playerLibrary('chief')).toEqual(normal)
+  })
+
   it('no window and a registry: the rows of the ring with host and caps, and view machine', async () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, observed([

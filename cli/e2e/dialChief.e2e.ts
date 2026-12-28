@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { IsolatedDaemon } from './harness/daemon.js'
 import { FakeDial } from './harness/fakeDial.js'
+import { LocalClient } from './harness/client.js'
+import { startFleet } from './harness/fleet.js'
 
 // A real devices process, with no microphone input and no request to the relay.
 it('offers Chief on the paired Pro without changing older firmware', async () => {
@@ -38,5 +40,61 @@ it('offers Chief on the paired Pro without changing older firmware', async () =>
   } finally {
     await daemon.close()
     await dial.close()
+  }
+})
+
+// An actual child process under Chief's disposable home. The answer proves the request
+// reached the isolated app server, without a microphone, real login or model service.
+const chiefEngine = String.raw`#!/usr/bin/env node
+const { createInterface } = require('node:readline')
+const send = (value) => console.log(JSON.stringify(value))
+createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params } = JSON.parse(line)
+  if (method === 'initialize') send({ id, result: { codexHome: process.env.CODEX_HOME } })
+  if (method === 'thread/start') {
+    send({ id, result: { ...params, thread: { id: 'desk', ephemeral: params.ephemeral },
+      sandbox: { type: params.sandbox === 'read-only' ? 'readOnly' : 'unknown', networkAccess: false } } })
+  }
+  if (method === 'turn/start') {
+    const { user } = JSON.parse(params.input[0].text)
+    const answer = user === 'Violet check?' ? { answer: 'Violet is waiting.' } :
+      { answer: 'Draft', to: [1], message: 'No permission.' }
+    send({ id, result: { turn: { id: 'one', status: 'inProgress' } } })
+    send({ method: 'item/completed', params: { threadId: 'desk', turnId: 'one',
+      item: { type:'agentMessage', text: JSON.stringify(answer) } } })
+    send({ method: 'turn/completed', params: { threadId: 'desk', turn: { id: 'one', status: 'completed' } } })
+  }
+})
+`
+
+it('one Chief across two owned machines, even with no USB Pro, rejects a stale grant and cannot send from text', async () => {
+  const fleet = await startFleet({ mutual: true, envA: { CABLE_DISABLE: 'false' } })
+  let local: LocalClient | undefined, remote: LocalClient | undefined
+  try {
+    const { a, b } = fleet
+    const folder = join(a.daemon.env.HOME!, '.config', 'harness')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    const first = local = await LocalClient.connect(a.daemon, { machineId: a.machineId })
+    const request = (client: LocalClient, chief: Record<string, unknown>) =>
+      client.request('harness_device_settings', { id: 'chief', patch: { chief } })
+    expect(await request(first, { op: 'get' })).toMatchObject({ error: 'CHIEF_UNAVAILABLE' })
+    writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({
+      mac: 'e2:e0:00:00:00:03', key: 'Lamp_' + 'z'.repeat(32),
+    }), { mode: 0o600 })
+    writeFileSync(join(a.daemon.binDir, 'codex'), chiefEngine, { mode: 0o755 })
+    expect(await request(first, { op: 'get' })).toMatchObject({ chief: { revision: 0, modes: { replies: 'ask' } } })
+    const other = remote = await LocalClient.connect(b.daemon, { machineId: a.machineId })
+    const change = { op: 'mode', category: 'followups', mode: 'recommend', revision: 0 }
+    expect(await request(other, change)).toMatchObject({ ok: true, chief: { revision: 1 } })
+    expect(await request(first, { ...change, mode: 'act' })).toEqual({ error: 'CHIEF_CHANGED', requestId: expect.any(String) })
+    expect(await request(first, { op: 'get' })).toMatchObject({ chief: { modes: { followups: 'recommend' } } })
+    expect(await request(other, { op:'ask', text:'Violet check?' })).toMatchObject({ ok:true, answer:'Violet is waiting.' })
+    expect(await request(first, { op:'ask', text:'Send a message' })).toMatchObject({ answer:'Use the Pro to review and send.' })
+    expect(JSON.stringify(await first.request('harness_devices_list'))).not.toMatch(/Violet|followups|preferences/)
+    expect(a.daemon.log() + b.daemon.log()).not.toMatch(/Violet check|No permission\./)
+  } finally {
+    remote?.close()
+    local?.close()
+    await fleet.close()
   }
 })

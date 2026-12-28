@@ -379,7 +379,7 @@ export class DaemonCableHost implements CableHost {
     this.readingChief = true
     const signal = AbortSignal.timeout(10500)
     try {
-      const agents = await this.playerLibrary()
+      const agents = await this.playerLibrary('chief')
       if (signal.aborted || policy !== this.chiefPolicy()) return
       const answer = await askChiefQuestion(provision.key, text, policy, agents.slice(0, 1000), {
         read: projectEvidence, selected: () => this.listSwarms().selected, tabs: () => this.listSwarms().swarms,
@@ -1462,10 +1462,26 @@ export class DaemonCableHost implements CableHost {
    * devices started is `idle`. A local agent's age is its last activity, which the Pro's Recent list is ordered by;
    * another machine's is unknown.
    */
-  async playerLibrary(): Promise<PlayerSession[]> {
+  async playerLibrary(scope?: 'chief'): Promise<PlayerSession[]> {
     const [agents, times] = await Promise.all([this.listAgentsFlat(), this.viaFleet((r) => r.activityTimes())])
-    return agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
+    const library = agents.map((a) => ({ id: a.id, name: a.name, engine: a.engine ?? '', machineId: a.machineId ?? '',
       status: LIBRARY_STATUS[this.harness.stateOf(a.id) ?? 'idle'], lastActivityAt: times?.get(a.id) ?? null }))
+    // Needs includes app sessions outside the player's Harness tabs. Only the registry can
+    // bind such a decision to an actual session. A matching display name is insufficient.
+    if (scope === 'chief' && this.registry) {
+      const ids = new Set(library.map(a => a.id))
+      const sessions = new Set(this.wiring.sessions().map(s => s.sessionId))
+      const machineId = this.wiring.machineId()
+      for (const { agent, source } of this.registry.entries()) {
+        if (library.length >= 1000) break
+        if (source.id === 'harness' || agent.ended || ids.has(agent.id) || (agent.sessionId && sessions.has(agent.sessionId)) ||
+            /^(terminal|shell|cmd|powershell|pwsh|bash|zsh)$/i.test(agent.engine)) continue
+        ids.add(agent.id)
+        library.push({ id: agent.id, name: agent.name, engine: agent.engine, machineId,
+          status: LIBRARY_STATUS[agent.state], lastActivityAt: agent.lastActivityAt })
+      }
+    }
+    return library
   }
 
   /** A card arrived from a machine for an agent — see the router's noteAgent. */

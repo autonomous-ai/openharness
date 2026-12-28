@@ -605,7 +605,7 @@ export interface CableHost {
   /** `activityText` plus the timer and the assistant's latest paragraph. Preferred when present. */
   activitySnapshot?(agentId: string): Promise<ActivitySnapshot | null>
   /** Every session the library can page through, in the order to show them. Absent: no library. */
-  playerLibrary?(): Promise<PlayerSession[]>
+  playerLibrary?(scope?: 'chief'): Promise<PlayerSession[]>
   /** Local session bindings stay on the host. Never use an open or engine activity as a prompt. */
   chiefSessions?(): ReadonlyMap<string, import('./chiefKeys.js').PromptSource>
   chiefPolicy?(): import('./chiefPolicy.js').ChiefPolicy | undefined
@@ -1153,7 +1153,7 @@ export class CableSession {
       },
       name: id => this.host.describe(id)?.name,
       recap: async id => (await this.host.recentSummaries(id))[0]?.recap,
-      agents: async () => (await this.host.playerLibrary!()).map(a => ({
+      agents: async () => (await this.host.playerLibrary!('chief')).map(a => ({
         ...a, status: this.liveTurns.get(a.id) ?? a.status,
       })),
       needs: scope => this.host.needRows?.(fullWalk ? scope : undefined) ?? [],

@@ -351,6 +351,51 @@ describe('the Needs you rows of a round dial', () => {
     logHolds(d, id, engine.sessionId)
   })
 
+  it('Chief reads one Codex decision, keeps a dictated draft private and submits exactly once on Send', async () => {
+    const { d, desk } = await freshHearing()
+    const mac = 'e2:e0:00:00:00:0a'
+    const folder = join(d.env.HOME!, '.config', 'harness')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'pro-relay.key'), JSON.stringify({ mac, key:'Lamp_' + 'q'.repeat(32) }), { mode:0o600 })
+    const pro = await plugged(desk, { ...PRO, chief:'v2', needs:'v1' }, 'E2E-A', mac)
+    await pro.next(m => m.t === 'chief.ready', SEEN_MS, 'the paired Pro')
+    // Keep synthetic speech on the test backend. Text and the Send gesture work silently.
+    pro.send({ t:'chief.control', op:'quiet' })
+    const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM:'ghostty' })
+    await codex.hook('SessionStart', { source:'startup' })
+    await listed(pro, codex.id)
+    const caller = { CODEX_THREAD_ID:codex.sessionId }
+    const id = await rung(d, caller, codex.cwd)
+    await withVoice(pro, id, 'v')
+    await pro.next(m => m.t === 'chief.focus' && m.row === id && m.draft === true, SEEN_MS, 'a replyable decision')
+    const from = pro.messages.length
+    pro.send({ t:'chief.control', op:'news', id })
+    const selected = await pro.next(m => m.t === 'chief.answer', SEEN_MS, 'the tapped question', from)
+    expect(selected).toMatchObject({ asker:'api', question:WAITING })
+    const uploadId = 'ask-chief'
+    backend!.speech = 'Reply, ' + WORDS
+    pro.send({ t:'voice.begin', agentId:'@chief', uploadId, sr:16000, lang:'en' })
+    for (const piece of heardClip()) pro.audio(piece)
+    expect(await endReply(pro, uploadId)).toMatchObject({ t:'voice.transcript', text:'' })
+    const receipt = await pro.next(m => m.t === 'chief.answer' && m.id !== selected.id, SEEN_MS, 'dictation readback', from)
+    expect(receipt).toMatchObject({ target:'api', text:WORDS, voiceReply:true })
+    const ledger = join(d.root, 'codex-queue')
+    expect(existsSync(ledger)).toBe(false)
+    const send = { t:'chief.control', op:'confirm', id:receipt.id }
+    const sending = pro.messages.length
+    pro.send(send)
+    pro.send(send)
+    const done = await pro.next(m => m.t === 'chief.answer', SEEN_MS, 'completion', sending)
+    expect(done.text).toMatch(/sent|queued/i)
+    const calls = readFileSync(ledger,'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(calls.map(({ args }) => args.map(ageless))).toEqual([
+      ['queue','--thread',codex.sessionId,'--message=' + quoted(id, WAITING)],
+    ])
+    expect(await open(d, caller, codex.cwd)).toEqual([])
+    expect(d.log()).not.toContain(WORDS)
+    expect(await listAgain(pro)).toEqual([])
+  })
+
   it('a Codex session\'s card is answered by one codex queue call with the notice quoted', async () => {
     const { d, desk } = await freshHearing()
     const dial = await plugged(desk)
