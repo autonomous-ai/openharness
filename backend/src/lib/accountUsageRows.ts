@@ -37,12 +37,13 @@ export async function deleteAccountUsage(userId: string, before?: Date): Promise
   return gone[0].count + gone[1].count
 }
 
-/** The rows and the choice, once the account itself is deleted, never before or with it: a send under way sees it gone, or has ended
+/** The rows and a choice to share, once the account itself is deleted, never before or with it: a send under way sees it gone, or has ended
  *  and is removed here.
  *  A failure does not undo the account's deletion; the daily pass removes what is left. */
 export async function deleteGoneAccountUsage(userId: string): Promise<void> {
   try {
-    await prisma.productUsagePreference.deleteMany({ where: { userId } })
+    // An "off" stays: without it a connection still open reads as sharing (productUsageChoice).
+    await prisma.productUsagePreference.deleteMany({ where: { userId, enabled: true } })
     await deleteAccountUsage(userId)
   } catch {
     logger.error('[account-usage] rows of a deleted account were not removed; the daily pass removes them (lib/accountUsageSweep.ts)')
@@ -78,14 +79,14 @@ const withPair = (engine: string, app: string, n: number) => ({ $set: { agents: 
 /** Holds an account to [most] rows and [most] records after a write that may have passed them: the first made stay, whichever send
  *  asks, so the last of several at once leaves no more. */
 export async function trimAccountUsage(userId: string, most: { days?: number; dials?: number }): Promise<void> {
-  // Read whole by the account's index and sorted here: sorted by _id there, the database may walk every account's.
-  const past = (rows: Array<{ id: string }>, kept: number) => rows.map(({ id }) => id).sort().slice(kept)
+  // The account first in the order: by id alone, the database may walk every account's.
+  const past = { where: { userId }, orderBy: [{ userId: 'asc' as const }, { id: 'asc' as const }], select: { id: true } }
   if (most.days !== undefined) {
-    const ids = past(await prisma.accountUsageDay.findMany({ where: { userId }, orderBy: [{ userId: 'asc' }, { dayUtc: 'asc' }], select: { id: true } }), most.days)
+    const ids = (await prisma.accountUsageDay.findMany({ ...past, skip: most.days })).map(({ id }) => id)
     if (ids.length) await prisma.accountUsageDay.deleteMany({ where: { userId, id: { in: ids } } })
   }
   if (most.dials !== undefined) {
-    const ids = past(await prisma.accountUsageDial.findMany({ where: { userId }, orderBy: [{ userId: 'asc' }, { dial: 'asc' }], select: { id: true } }), most.dials)
+    const ids = (await prisma.accountUsageDial.findMany({ ...past, skip: most.dials })).map(({ id }) => id)
     if (ids.length) await prisma.accountUsageDial.deleteMany({ where: { userId, id: { in: ids } } })
   }
 }

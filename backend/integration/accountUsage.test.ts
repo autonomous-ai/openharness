@@ -229,6 +229,20 @@ it('a removed account keeps no choice, and a send under way makes it none', asyn
   expect(await choice(amid)).toBeNull()
 })
 
+it('an off choice outlives the account, so a connection still open counts nothing', async () => {
+  const { userService } = await import('../src/services/UserService.js')
+  const who = await account(5), totals = () => prisma.productUsageTotal.count()
+  const before = await totals()
+  await product.setProductUsageChoice(who.id, false)
+  await userService.remove(who.id)
+  product.resetRelayUsageForTests()
+  await product.recordRelayUsage(who.id, NOW, 'relay_desktop_opens'); await product.flushRelayUsage()
+  expect(await totals()).toBe(before)
+  // One that shares is counted: the count above was not missing for another reason.
+  await product.recordRelayUsage((await account(5)).id, NOW, 'relay_desktop_opens'); await product.flushRelayUsage()
+  expect(await totals()).toBeGreaterThan(before)
+})
+
 it('two first sends of a day at once are both kept: the one that lost the row runs again', async () => {
   const who = await account(5), real = prisma.$runCommandRaw.bind(prisma)
   let lost = 0
@@ -337,13 +351,15 @@ it('the daily pass removes what a crash left behind, in small steps, and nobody 
 it('trims one account by its own index, however many others there are', async () => {
   const row = (userId: string, i: number) => ({ userId, dayUtc: date(i % 60), computer: `c${i}`, system: 'macos', cli: '0.9.0', turns: 0, dials: {}, agents: {}, expiresAt: new Date('2099-01-01') })
   const record = (userId: string, i: number) => ({ userId, dial: i.toString(16).padStart(16, '0'), board: 'pro', firstDay: date(1), lastDay: date(1), earlier: false, expiresAt: new Date('2099-01-01') })
+  const { trimAccountUsage } = await import('../src/lib/accountUsageRows.js')
   // The account's own are the oldest: a sort by _id finds its first ones at once, and then walks everybody's.
   for (const [who, from, n] of [['mine', 0, 400], ['others', 0, 5_000]] as const) {
     const user = (i: number) => who === 'mine' ? 'mine' : `other-${i % 500}`
     await prisma.accountUsageDay.createMany({ data: Array.from({ length: n }, (_, i) => row(user(i), from + i)) })
     await prisma.accountUsageDial.createMany({ data: Array.from({ length: n }, (_, i) => record(user(i), from + i)) })
+    // While one account is the whole collection either index does, and the database remembers the one it took.
+    if (who === 'mine') for (let i = 0; i < 3; i++) await trimAccountUsage('mine', { days: 395, dials: 395 })
   }
-  const { trimAccountUsage } = await import('../src/lib/accountUsageRows.js')
   const entries = await profiled(prisma, () => trimAccountUsage('mine', { days: 30, dials: 30 }))
   for (const collection of ['account_usage_days', 'account_usage_dials']) {
     const found = plan(reads(entries, collection, ['userId'], ['_id']))
