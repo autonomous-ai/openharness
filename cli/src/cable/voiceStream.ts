@@ -174,9 +174,9 @@ export class VoiceStream implements VoiceRecording {
   }
 
   /**
-   * After a whole `done` with no words for speech the gate heard: the kept clip, as it came, to the backend's fallback
-   * transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback takes. A
-   * takeover's is today's path's own.
+   * After a whole `done` with no words, for a recording that held speech: the kept clip, as it came, to the backend's
+   * fallback transcriber, since the stream has tried Deepgram already (design §5.3). Once, for a clip the fallback
+   * takes. A takeover's is today's path's own.
    */
   again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined {
     if (this.batch) return this.batch.again(ms)
@@ -269,9 +269,9 @@ export class VoiceStream implements VoiceRecording {
       if (!this.finishing) return this.takeOver('unknown')
       if (frame.partial === true) return this.takeOver('partial')
       const text = typeof frame.text === 'string' ? frame.text.trim() : ''
-      // A quiet voice, which today's path would raise. Once: the takeover hears no later frame, and again() is for speech
-      // the gate heard. It raises nothing under a second, and VoiceSegments sends no such recording the gate heard
-      // nothing in. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
+      // A quiet voice the gate did not hear, which today's path would raise. Once: the takeover hears no later frame. It
+      // raises nothing under a second: a word that short, and speech today's path would not raise, are again()'s, which
+      // asks the fallback. Read only here, so a turn with words, or speech the gate heard, does not pay for it.
       if (!text && !this.level().heard && raisesAny(this.clip(), this.rate)) return this.takeOver('quiet')
       this.phase = 'done'
       this.emptyDone = !text
@@ -346,11 +346,11 @@ export class VoiceStream implements VoiceRecording {
       error => this.fail(error))
   }
 
-  /** The words of a rest that came back with none though the gate heard speech in it: the confirmed ones would otherwise
+  /** The words of a rest that came back with none though it held speech: the confirmed ones would otherwise
    *  go without it, and nothing would say so. '' when there are still none. */
   private async restAgain(batch: VoiceSegments): Promise<string> {
     const ms = Math.min(REST_AGAIN_MS, this.againByMs - (this.now() - this.endAt))
-    const again = batch.level().heard ? await batch.again(ms) : undefined
+    const again = batch.level().speech ? await batch.again(ms) : undefined
     if (!again) return ''
     this.log(`cable: voice rest again · ${again.end === 'answered' ? `transcript=${again.text.length}` : again.end}`)
     this.end = 'again'

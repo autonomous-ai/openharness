@@ -3558,11 +3558,12 @@ export class CableSession {
     })
     // One line per turn, numbers only: whether an empty transcript was silence on the dial or words the
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
-    // recording the gate heard nothing in does not (voiceSegments.ts). No audio and no text. The level is read once the
+    // recording with no speech in it does not (voiceSegments.ts). No audio and no text. The level is read once the
     // words are in: a stream that failed after the end reads today's path's (voiceStream.ts).
     const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.agentId ?? 'none'} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
-      `clip=${level.clip} heard=${level.heard ? 1 : 0} voice=${level.voice} floor=${level.floor} gain=${level.gain} ` +
+      `clip=${level.clip} heard=${level.heard ? 1 : 0} speech=${level.speech ? 1 : 0} ` +
+      `voice=${level.voice} floor=${level.floor} gain=${level.gain} ` +
       `sent=${segments.counts().segments > 0 ? 1 : 0} transcript=${transcript}`)
     let transcript: string
     try {
@@ -3584,11 +3585,11 @@ export class CableSession {
     const level = segments.level()
     logTurn(level, String(transcript.length))
     if (!current()) return
-    // Speech the gate heard and the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
+    // Speech the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
     // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered
     // the backend's fallback, which it then asks for (#5574). One that went up as it came with none offered is not, as it
     // would be the same request (#5340). Lengths only in the log.
-    const retry = !transcript && level.heard ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
+    const retry = !transcript && level.speech ? segments.again(VOICE_RETRY_BY_MS - (performance.now() - arrived)) : undefined
     if (retry) {
       const again = await retry
       transcript = again.text
@@ -3598,7 +3599,7 @@ export class CableSession {
     }
     if (!transcript) {
       // Speech by the dial's own gate with no word in the transcript is the transcriber's miss (language, noise,
-      // clipping), not a press with nothing said.
+      // clipping), not a press with nothing said. Counted by the gate alone, though the retry asks `speech` (#6372).
       decide({ outcome: 'failed', code: level.heard ? 'no_words' : 'no_speech', agentId: turn.agentId })
       this.cancelFormVoice()
       this.cancelSearchVoice()

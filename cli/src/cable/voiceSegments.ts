@@ -32,8 +32,9 @@ export interface SegmentCounts { segments: number; early: number; retries: numbe
 /** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
 export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 
-/** A recording's peak, RMS, clip share, whether the gate heard speech, its voice and floor, and its gain in dB. */
-export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; voice: number; floor: number; gain: number }
+/** A recording's peak, RMS, clip share, whether the dial's gate heard it, whether it held speech (voiceLevel.ts), its voice
+ *  and floor, and its gain in dB. */
+export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; speech: boolean; voice: number; floor: number; gain: number }
 
 /** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
  *  spoken (VoiceStream, #5666). */
@@ -184,8 +185,8 @@ export class VoiceSegments implements VoiceRecording {
   }
 
   /** Complete once finish() has been called: the whole recording's peak, RMS and share of samples at full scale and
-   *  whether the dial's gate heard speech in it, as the dial sent it; its voice and floor over 20 ms frames
-   *  (voiceGain.ts); and the largest gain a segment went up with, in dB. */
+   *  whether the dial's gate heard it and whether it held speech, as the dial sent it; its voice and floor over 20 ms
+   *  frames (voiceGain.ts); and the largest gain a segment went up with, in dB. */
   level(): RecordingLevel {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
@@ -226,9 +227,9 @@ export class VoiceSegments implements VoiceRecording {
     const levels = new FrameLevels(this.frameSamples)
     levels.add(pcm)
     this.frameLevels.merge(levels)
-    // The tail of a recording no segment was cut from is all of it: under a second with no speech by the dial's gate, it
-    // is a press with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
-    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard &&
+    // The tail of a recording no segment was cut from is all of it: under a second with no speech in it, it is a press
+    // with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
+    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().speech &&
       !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
       return this.next()
     }

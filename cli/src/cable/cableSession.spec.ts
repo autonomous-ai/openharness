@@ -3030,7 +3030,7 @@ describe('cable session', () => {
     }
     /** One recording to a1, answered in turn by `answers` (then nothing), each offering a fallback when `offered`: what
      *  the dial was told, what the transcriber was handed, and what it was asked. */
-    async function speak(answers: string[], pcm = quietVoice(), offered = false) {
+    async function speak(answers: string[], pcm: Buffer = quietVoice(), offered = false) {
       const lines: string[] = []
       const handed: Buffer[] = []
       const asked: unknown[] = []
