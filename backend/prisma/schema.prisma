@@ -542,6 +542,8 @@ model ProductUsagePreference {
   userId   String  @unique
   enabled  Boolean
   revision Int     @default(1)
+  /// The first UTC day whose counts may be kept by account (lib/accountUsage.ts). Unset: none are taken. Unset by turning sharing off.
+  accountUsageFrom DateTime?
 
   @@map("product_usage_preferences")
 }
@@ -594,6 +596,54 @@ model ProductUsageActivity {
   @@index([expiresAt], map: "product_usage_expiry")
   /// The hourly people rollup reads the marks of its last days (services/ProductUsagePeopleRollupService.ts).
   @@index([dayUtc])
+}
+
+/// A dial's use by account (#6375): one row for an account, a computer and a UTC day, fixed names and numbers only
+/// (ACCOUNT_DIAL_COUNTS of types/dialUsage.ts). Removed 70 to 71 days after its day by a TTL index (account_usage_expiry), and when
+/// sharing is turned off or the account is deleted; what a send cut off at that moment still writes, and what a crash left, by the daily
+/// pass (lib/accountUsageSweep.ts).
+model AccountUsageDay {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String
+  /// Machine.id, never its key or name.
+  computer  String
+  dayUtc    DateTime
+  system    String
+  cli       String
+  /// The place in ACCOUNT_TURN_RANGES.
+  turns     Int
+  /// By the made-up id of each dial, at most 4: board, firmware and counts.
+  dials     Json
+  /// Engine, then app: how many agents, at most 40 pairs.
+  agents    Json
+  expiresAt DateTime
+
+  /// The write of a day, and everybody's report.
+  @@unique([dayUtc, userId, computer])
+  /// One account's rows: its own reading, its deletion and the daily pass.
+  @@index([userId, dayUtc])
+  /// Expires these rows. Made with its expiry before the push (lib/accountUsageRows.ts).
+  @@index([expiresAt], map: "account_usage_expiry")
+  @@map("account_usage_days")
+}
+
+/// The first and last day an account's dial was connected, under an id made up for that account: at most 32 an account. Removed 13
+/// months after the last day by a TTL index (account_usage_expiry), and otherwise with the rows above.
+model AccountUsageDial {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String
+  dial      String
+  board     String
+  firstDay  DateTime
+  lastDay   DateTime
+  /// The computer had it before the account's start day: firstDay is not its first ever.
+  earlier   Boolean
+  expiresAt DateTime
+
+  @@unique([userId, dial])
+  /// Expires these rows. Made with its expiry before the push (lib/accountUsageRows.ts).
+  @@index([expiresAt], map: "account_usage_expiry")
+  @@map("account_usage_dials")
 }
 
 /// Legacy individual counters. New ingestion is disabled; dayUtc TTL removes these after 35 days.

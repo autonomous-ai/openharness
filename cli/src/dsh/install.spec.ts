@@ -519,13 +519,19 @@ describe('installDsh, every way it can go', () => {
 
     it('git is run with a stall limit and no credential prompt, on top of the daemon\'s environment', async () => {
       stubGit(`printf 'env %s %s %s %s\\n' "$GIT_HTTP_LOW_SPEED_LIMIT" "$GIT_HTTP_LOW_SPEED_TIME" "$GIT_TERMINAL_PROMPT" "$DSH_SPEC_MARK" >&2\nexit 1`)
-      process.env.DSH_SPEC_MARK = 'still-here'
+      // Values of the daemon's own that install.ts never uses, so only its own can print: CI sets the two stall ones too.
+      const own = { GIT_HTTP_LOW_SPEED_LIMIT: '7', GIT_HTTP_LOW_SPEED_TIME: '9', GIT_TERMINAL_PROMPT: '1', DSH_SPEC_MARK: 'still-here' }
+      const before = Object.fromEntries(Object.keys(own).map((name) => [name, process.env[name]]))
+      Object.assign(process.env, own)
       try {
         const lines: string[] = []
         await installDsh({ source: 'https://example.com/thing.git', onLine: (line) => lines.push(line) })
         expect(lines).toContain('env 1024 60 0 still-here')
       } finally {
-        delete process.env.DSH_SPEC_MARK
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
       }
     })
 

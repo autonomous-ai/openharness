@@ -11,9 +11,10 @@
 # holds is refused unless --allow-downgrade is given.
 #
 # Only a zip whose every file Windows found signed is promoted: PTY_SIGNED_ZIPS names them, `<key>=<sha256>` each,
-# space-separated, as cli/scripts/windows-ci/check-pty-signatures.ps1 prints them (release.yml's pty-signatures job runs
-# it on a Windows runner). From 2026-11-04 to 11-09 production named an unsigned host, and Smart App Control then blocked
-# harness-launch.exe, so Harness could neither start nor update itself on those computers.
+# space-separated, a dot after each character of a sum, as cli/scripts/windows-ci/check-pty-signatures.ps1 prints them
+# (release.yml's pty-signatures job runs it on a Windows runner). From 2026-11-04 to 11-09 production named an unsigned
+# host, and Smart App Control then blocked harness-launch.exe, so Harness could neither start nor update itself on those
+# computers.
 #
 # The owner's production order for Windows, once the staging E2E (docs/testing/windows-cli-e2e.md) has passed, and
 # after the merge to main. Each step reads what the one before it published:
@@ -105,8 +106,8 @@ JS
   fi
   { read -r version; read -r url; read -r sha; read -r size; } <<< "$fields"
   case " ${PTY_SIGNED_ZIPS:-} " in
-    *" $key=$sha "*) ;;
-    *) echo "error: the $key zip of $VERSION (sha256 $sha) is not one Windows found signed (PTY_SIGNED_ZIPS): run cli/scripts/windows-ci/check-pty-signatures.ps1 -Version $VERSION on Windows first; nothing was promoted." >&2
+    *" $key=$(printf %s "$sha" | sed 's/./&./g') "*) ;;
+    *) echo "error: the $key zip of $VERSION (sha256 $sha) is not one Windows found signed (PTY_SIGNED_ZIPS): rerun the job pty-signatures, or run cli/scripts/windows-ci/check-pty-signatures.ps1 -Version $VERSION on Windows; nothing was promoted." >&2
        exit 1 ;;
   esac
   echo ">> checking $key: $url"

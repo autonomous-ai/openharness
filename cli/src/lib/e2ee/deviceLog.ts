@@ -26,6 +26,12 @@ export const DEVLOG_VERSION = 1
 export const DEVLOG_MAX_ACTIVE = 256
 export const DEVLOG_LABEL_MAX = 60
 
+/** Marks that move or hide the text around them, and letters that draw a blank. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]/gu
+
+/** A name another device gave itself, as what is seen of it; '' when that is nothing. */
+export const seenName = (label: string): string => label.replace(UNSEEN, '').trim()
+
 export type DevLogOp = 'add' | 'remove'
 export type DevLogKind = 'machine' | 'viewer'
 

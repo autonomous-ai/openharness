@@ -8,6 +8,7 @@ import argparse
 import atexit
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -39,7 +40,13 @@ PARTS = {
     "windows-x64.json": {"tim-windows-x64", "tim-windows-installer"},
     "windows-arm64.json": {"tim-windows-arm64"},
 }
-INSTALLER = "tim-windows-installer"
+INSTALLER = verification.INSTALLER
+FILES = dict(zip(verification.KEYS, (
+    "Tim-macos.zip", "Tim-macos.dmg", "Tim-macos-arm64.zip",
+    "Tim-macos-arm64.dmg", "Tim-linux-x64.AppImage", "Tim-linux-arm64.AppImage",
+    "Tim-windows-x64.zip", "Tim-windows-arm64.zip", "Tim-install.exe",
+)))
+AGAIN = "nothing was published: start a new run; a release goes out as the next version"
 
 
 def version_tuple(value):
@@ -123,7 +130,45 @@ def require_installer(entries, version, live=None):
         raise ValueError(f"{INSTALLER}: an earlier release's file that is not the live one ({'; '.join(differs)})")
 
 
-def read_parts(directory, version):
+def recorded_line(entries):
+    """Each file's name and sha256 as the release's jobs hand them on, `<name>=<sha256>`. A dot follows each character of
+    a sum: GitHub may drop an output."""
+    return " ".join(f"{FILES[key]}=" + "".join(f"{character}." for character in entry["sha256"])
+                    for key, entry in entries.items())
+
+
+def require_recorded(entries, version, recorded):
+    """The manifest names only files the job that made them recorded (#6365)."""
+    said = [item.partition("=")[::2] for item in recorded.split()]
+    sums = dict(said)
+    if not said:
+        raise ValueError("no job handed on a sha256: not the ones that made the files, nor preflight for a reused "
+                         f"candidate; {AGAIN}")
+    for key, entry in entries.items():
+        name = FILES[key]
+        if not sums.get(name):
+            job = ("build-macos" if key.startswith("tim-macos") else "sign-linux" if key.startswith("tim-linux")
+                   else "windows-installer" if key == INSTALLER and entry["built"] != version
+                   else "sign-windows (build-windows while Windows signing is off)")
+            raise ValueError(f"{job} handed on no sha256 of {name}; {AGAIN}")
+        if f"{name}={sums[name]}" != recorded_line({key: entry}):
+            raise ValueError(f"{name} is not the file its job recorded: its part has sha256 {entry['sha256']}, "
+                             f"the job {sums[name]}; {AGAIN}")
+    if len(said) != len(entries):
+        names = " ".join(name for name, _ in said)
+        raise ValueError(f"the recorded sums do not name each file once: {names}; {AGAIN}")
+
+
+def require_address(entries, address):
+    """Each file is at the address this release wrote it to, promote and every upload alike (#6365)."""
+    for key, entry in entries.items():
+        right = f"{address}/{FILES[key]}"
+        if entry["url"] != right:
+            raise ValueError(f"{FILES[key]} is not at the address of this release: its part says {entry['url']!r}, "
+                             f"not {right}; {AGAIN}")
+
+
+def read_parts(directory, version, recorded, address):
     files = {path.name for path in directory.glob("*.json")}
     if files != set(PARTS):
         raise ValueError(f"expected {len(PARTS)} platform manifests; missing={sorted(set(PARTS) - files)}, "
@@ -136,11 +181,13 @@ def read_parts(directory, version):
         entries.update(part)
     verification.entries_for_version(entries, version)
     require_installer(entries, version)
+    require_recorded(entries, version, recorded)
+    require_address(entries, address)
     return entries
 
 
-def publish(uri, version, parts, allow_initialize=False):
-    entries = read_parts(parts, version)
+def publish(uri, version, parts, recorded, address, allow_initialize=False):
+    entries = read_parts(parts, version, recorded, address)
     live, generation = read_live(uri, allow_initialize)
     require_new_version(version, live, allow_initialize)
     require_shape(live, allow_initialize)
@@ -157,11 +204,12 @@ def main(argv=None):
     parser.add_argument("version")
     parser.add_argument("manifest")
     parser.add_argument("--parts", type=Path)
+    parser.add_argument("--address", help="where this release's files are, without a file's name")
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--allow-initialize", action="store_true", help="only for an explicitly new scratch manifest")
     args = parser.parse_args(argv)
-    if not args.check_only and args.parts is None:
-        parser.error("publication requires --parts")
+    if not args.check_only and None in (args.parts, args.address):
+        parser.error("publication requires --parts and --address")
     try:
         version_tuple(args.version)
         if args.check_only:
@@ -170,7 +218,8 @@ def main(argv=None):
             require_shape(live, args.allow_initialize)
             print(f"Desktop {args.version} is newer than the live manifest")
         else:
-            publish(args.manifest, args.version, args.parts, args.allow_initialize)
+            publish(args.manifest, args.version, args.parts, os.environ.get("FILES_SHA256", ""), args.address,
+                    args.allow_initialize)
             print(f"Published all {len(verification.KEYS)} Desktop {args.version} entries to {args.manifest}")
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"error: {error}", file=sys.stderr)

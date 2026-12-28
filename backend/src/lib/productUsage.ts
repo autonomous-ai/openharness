@@ -16,6 +16,7 @@ import { ACTIVITY_DAYS, ACTIVITY_SURFACES, type ActivitySurface } from '../types
 import { PRODUCT_USAGE_RECEIPT_DAYS, PRODUCT_USAGE_RECEIPT_EXPIRY_DAYS } from '../types/productUsageReceipt.js'
 import { incrementUsageTotals, type UsageIncrement } from './productUsageWrite.js'
 import { createUsageBatch } from './productUsageBatch.js'
+import { deleteAccountUsage, eraseAccountUsage } from './accountUsageRows.js'
 import { createRelayTotals } from './productUsageRelay.js'
 
 const DAY = 86_400_000
@@ -34,10 +35,11 @@ export async function setProductUsageChoice(userId: string, enabled: boolean): P
   // Every explicit save advances the generation. A queue prepared before an off/on cycle is refused.
   const choice = await saveChoice(tx => tx.productUsagePreference.upsert({
     where: { userId }, create: { userId, enabled, revision: 1 },
-    update: { enabled, revision: { increment: 1 } }, select: { enabled: true, revision: true },
+    // Off ends the counts by account too: on again, they start from a new day (lib/accountUsage.ts).
+    update: { enabled, revision: { increment: 1 }, ...enabled ? {} : { accountUsageFrom: null } }, select: { enabled: true, revision: true },
   }))
   dropRelayChoice(userId)
-  if (!enabled) await deleteActivity(userId)
+  if (!enabled) await Promise.all([deleteActivity(userId), deleteAccountUsage(userId)])
   return choice
 }
 
@@ -415,6 +417,7 @@ export async function deleteLegacyProductUsage(userId: string): Promise<void> {
     prisma.machineDailyPresence.deleteMany({ where: { userId } }),
     prisma.agentDailyPresence.deleteMany({ where: { userId } }),
     deleteActivity(userId),
+    eraseAccountUsage(userId),
   ])
 }
 
