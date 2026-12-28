@@ -1044,7 +1044,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
     { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
-  /** One tap on a row: go, wait, dismiss, go back, cancel, or Now, which stops the turn a switch waits for and [mayEnd] of its
+  /** One tap on a row: go, wait, dismiss, go back, cancel, close, or Now, which stops the turn a switch waits for and [mayEnd] of its
    *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
    *  the account its button named, which it goes to or nowhere. [menu]: the rows of Claude Code's own menu at that limit, where
    *  the person saw it open as they chose to wait. */
