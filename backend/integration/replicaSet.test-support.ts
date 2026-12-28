@@ -6,11 +6,11 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server-core'
 /**
  * A fresh loopback replica set of one member for each of `priorities` (0: never elected). Its primary gives up once it has
  * not heard from a majority for MongoDB's own default of 10 s: the library's 0.5 s made it step down, and cut off the write
- * under way, whenever a busy computer held the other members still for a moment (#5755).
+ * under way, whenever a busy computer held the other members still for a moment (#5755). `args` are mongod's own.
  */
-export async function replicaSetOf(priorities: number[]): Promise<MongoMemoryReplSet> {
+export async function replicaSetOf(priorities: number[], args: string[] = []): Promise<MongoMemoryReplSet> {
   const set = new MongoMemoryReplSet({ binary: { version: '7.0.24', downloadDir: join(tmpdir(), 'harness-super-tab-mongodb-binaries') },
-    instanceOpts: priorities.map(priority => ({ replicaMemberConfig: { priority } })),
+    instanceOpts: priorities.map(priority => ({ replicaMemberConfig: { priority }, args })),
     replSet: { count: priorities.length, ip: '127.0.0.1', storageEngine: 'wiredTiger', configSettings: { electionTimeoutMillis: 10_000 } } })
   let up = false
   await Promise.all([set.start().finally(() => { up = true }), standAtOnce(set, () => up)])

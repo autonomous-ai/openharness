@@ -238,7 +238,7 @@ The native desktop target uses the CLI for cloud access and SSO tokens:
   (`widgets/sign_in_step.dart`, `AppNotifier.signInStepShowing`; design
   `../docs/research/2026-10-08-onboarding-redesign/index.html` 1b, owner 2026-10-12).
   The tour has five slides: machines, agents, persistent sessions, phone and device;
-  the ⌘P and ⌘N slides are removed. The sign-in page keeps its four benefits and
+  the ⌘P and ⌘N slides are removed. The sign-in page keeps its three benefits and
   standalone Google and Apple buttons, with Continue with email centered underneath;
   there is no surrounding card or Skip. It applies to existing signed-out installations and relaunches after
   setup too. A successful explicit sign-out brings it back. A signed-in offline launch

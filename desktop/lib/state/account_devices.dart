@@ -193,6 +193,7 @@ String registerRefusalSentence(String code) => code == 'TOO_MANY'
 class AccountDevices {
   const AccountDevices({
     required this.devices,
+    this.head,
     this.frozenReason,
     this.frozenPeers = const [],
     this.pending = const [],
@@ -205,6 +206,9 @@ class AccountDevices {
   });
 
   final List<AccountDevice> devices;
+
+  /// The last change of the list; null when it could not be read, or a daemon does not send it.
+  final DevLogHead? head;
 
   /// Set when this end's copy of the log is FROZEN: the backend served a list that does not match
   /// what was verified before (`fork`, `rollback` or `invalid`). No device is added until someone
@@ -317,6 +321,7 @@ class AccountDevices {
       for (final d in devices)
         d.withLastSeen(seen[d.pub] == null ? null : signedTime(seen[d.pub]!)),
     ],
+    head: head,
     frozenReason: frozenReason,
     frozenPeers: frozenPeers,
     pending: pending,
@@ -341,6 +346,7 @@ class AccountDevices {
                 .whereType<AccountDevice>()
                 .toList()
           : const [],
+      head: DevLogHead.fromJson(raw['head']),
       frozenReason: frozen is Map && frozen['reason'] is String
           ? frozen['reason'] as String
           : null,
@@ -368,6 +374,7 @@ class AccountDevices {
 
   static AccountDevices fromListing(DeviceLogListing listing) => AccountDevices(
     devices: listing.members.map(AccountDevice.fromRow).toList(),
+    head: listing.head,
     frozenReason: listing.frozen?.reason,
     frozenPeers: listing.frozenPeers,
     pending: listing.pending,
@@ -458,6 +465,9 @@ Map<String, int> parseLastSeen(Object? raw) => {
       if (e.key is String && e.value is int) e.key as String: e.value as int,
 };
 
+/// What a device's row says in place of when it was active, while its removal is not confirmed yet.
+const removalAskedRow = 'Removal not confirmed yet';
+
 /// The line under a device's name in the list: `Computer · active now`, `App · last active 2 days ago`.
 /// With [sameName] — another device goes by the same name — it ends in the first group of the key code,
 /// the one thing that tells the two apart without putting the whole code in the row.
@@ -465,13 +475,12 @@ String deviceDetailLine(
   AccountDevice d, {
   required DateTime now,
   required bool sameName,
+  bool asked = false,
 }) {
   final what = d.isMachine ? 'Computer' : 'App';
-  final when = activityPhrase(
-    lastSeen: d.lastSeen,
-    addedAt: d.addedAt,
-    now: now,
-  );
+  final when = asked
+      ? removalAskedRow
+      : activityPhrase(lastSeen: d.lastSeen, addedAt: d.addedAt, now: now);
   final tail = sameName && d.fingerprint.isNotEmpty
       ? ' · ${d.fingerprint.split('·').first}…'
       : '';

@@ -336,12 +336,12 @@ jobs:
             /.github/actions/windows-signing/
           sparse-checkout-cone-mode: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: device-windows-*-unsigned
           path: unsigned
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tauri-cli-windows
           path: tauri
@@ -462,7 +462,7 @@ jobs:
       - name: Install minisign
         run: bash device-app/scripts/release-setup.sh minisign
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: harness-device-${{ needs.version.outputs.version }}-windows
           path: out
@@ -569,10 +569,16 @@ jobs:
             /website/scripts/device-install.sh
           sparse-checkout-cone-mode: false
 
-      # Each build's artifact in a folder of its own: each job recorded the sums of its own part.
-      - uses: actions/download-artifact@v4
+      # Each build's artifact in a folder of its own: each job recorded the sums of its own part. macOS's by its name:
+      # where platforms is macos it is the only one, and the only match of a pattern gets no folder of its own.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: harness-device-${{ needs.version.outputs.version }}*
+          name: harness-device-${{ needs.version.outputs.version }}
+          path: parts/harness-device-${{ needs.version.outputs.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.platforms == 'all'
+        with:
+          pattern: harness-device-${{ needs.version.outputs.version }}-*
           path: parts
 
       - name: Check the files are the ones each build checked

@@ -447,8 +447,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertIn(f"name: {artifact}", self.job(name))
                 self.assertIn(sums, self.job(name))
-        self.assertIn(f"pattern: harness-device-{version}*", job)
         named = steps(job)
+        # The macOS artifact by its name: where platforms is macos it is the only one, and the only match of a pattern
+        # gets no folder of its own.
+        macos, others = (index for index, step in enumerate(named) if step.startswith("uses: actions/download-artifact@"))
+        self.assertIn(f"          name: harness-device-{version}\n          path: parts/harness-device-{version}\n", named[macos])
+        self.assertIn("        if: inputs.platforms == 'all'\n", named[others])
+        self.assertIn(f"          pattern: harness-device-{version}-*\n          path: parts\n", named[others])
         check = self.step(job, '--part "$part" --check')
         for part in ("windows", "linux-x64", "linux-arm64"):
             self.assertIn(part, named[check])

@@ -15,6 +15,7 @@ import '../widgets/login_fleet_map.dart';
 import '../widgets/login_relay_diagram.dart';
 import '../widgets/or_divider.dart';
 import '../widgets/quiet_link.dart';
+import '../widgets/reveal_on_show.dart';
 import '../widgets/sign_in_provider_button.dart';
 import '../widgets/sign_in_step.dart';
 import '../widgets/web_download_button.dart';
@@ -371,7 +372,7 @@ class _ActionState extends State<_Action> {
     // A phone scanning the QR, then whose account approved it: someone else's phone may have
     // scanned the code, and nothing is signed in until the person here says yes.
     if (notifier.approvalSignIn case final method?) {
-      return _RevealOnShow(
+      return RevealOnShow(
         child: ApprovalSignInPanel(
           method: method,
           qrLink: notifier.pendingQrLink,
@@ -730,29 +731,4 @@ class _SignInSheetState extends State<_SignInSheet> {
     if (notifier.canCancelLogin) notifier.cancelLogin();
     Navigator.of(context).pop(false);
   }
-}
-
-/// Scrolls its child into view when it first appears: the QR and its Cancel are taller than the
-/// button they replace, and on a short window they would otherwise land below the fold.
-class _RevealOnShow extends StatefulWidget {
-  const _RevealOnShow({required this.child});
-
-  final Widget child;
-
-  @override
-  State<_RevealOnShow> createState() => _RevealOnShowState();
-}
-
-class _RevealOnShowState extends State<_RevealOnShow> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      unawaited(Scrollable.ensureVisible(context, alignment: 1));
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
