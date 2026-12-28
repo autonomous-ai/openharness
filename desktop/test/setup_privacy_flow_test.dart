@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/measurement/product_measurement.dart';
 import 'package:harness/measurement/setup_usage_choice.dart';
+import 'package:harness/measurement/usage_shared_fields.dart';
 import 'package:harness/settings/settings_screen.dart';
 import 'package:harness/settings/settings_section.dart';
 import 'package:harness/settings/settings_nav.dart';
@@ -56,6 +58,41 @@ Future<void> _readWhatIsShared(
   await tester.pumpAndSettle();
   expect(passage, findsNothing);
   expect(open, findsOneWidget);
+}
+
+/// Opens “See what’s shared” from the keyboard, selects some of it with the mouse, and leaves Settings with Escape.
+Future<void> _readByKeyboardAndEscape(WidgetTester tester) async {
+  final button = find.text('See what’s shared');
+  bool focused() => Focus.of(tester.element(button)).hasPrimaryFocus;
+  for (var tabs = 0; tabs < 40 && !focused(); tabs++) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+  }
+  expect(focused(), isTrue);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pumpAndSettle();
+  final passage = find.textContaining(usageDailyCounts);
+  expect(passage, findsOneWidget);
+  await tester.ensureVisible(passage);
+  await tester.pumpAndSettle();
+  final start = tester.getTopLeft(passage) + const Offset(4, 30);
+  final mouse = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+  await tester.pump();
+  await mouse.moveBy(const Offset(200, 0));
+  await tester.pump();
+  await mouse.up();
+  await tester.pumpAndSettle();
+  final text = tester.state<EditableTextState>(
+    find.descendant(
+      of: find.byType(UsageSharedFields),
+      matching: find.byType(EditableText),
+    ),
+  );
+  expect(text.textEditingValue.selection.isCollapsed, isFalse);
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  // The setup page under Settings may show a spinner, which never settles.
+  await tester.pump(const Duration(milliseconds: 100));
+  expect(find.byType(SettingsScreen), findsNothing);
 }
 
 class _FailingWriteStore extends MemoryKeyValueStore {
@@ -216,14 +253,19 @@ void main() {
         await captureWindow(tester, capture, 'setup-${status.name}');
 
         // Deliver the same message as macOS's pre-workspace Settings menu.
-        final closed = Completer<void>();
-        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          'harness/app_menu',
-          const StandardMethodCodec().encodeMethodCall(
-            const MethodCall('settings'),
-          ),
-          (_) => closed.complete(),
-        );
+        Completer<void> openSettings() {
+          final closed = Completer<void>();
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'harness/app_menu',
+            const StandardMethodCodec().encodeMethodCall(
+              const MethodCall('settings'),
+            ),
+            (_) => closed.complete(),
+          );
+          return closed;
+        }
+
+        final closed = openSettings();
         await tester.pumpAndSettle();
         expect(find.byType(SettingsScreen), findsOneWidget);
         expect(find.text('Share product usage data'), findsOneWidget);
@@ -260,6 +302,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         await closed.future;
         expect(find.byType(SettingsScreen), findsNothing);
+        final closedByEscape = openSettings();
+        await tester.pumpAndSettle();
+        await _readByKeyboardAndEscape(tester);
+        await closedByEscape.future;
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         app.dispose();

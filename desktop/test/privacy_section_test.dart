@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -198,6 +199,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining(usageDailyCounts), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('what’s shared stays open when turning sharing off fails', (
+    tester,
+  ) async {
+    await show(tester, ({bool? enabled}) async {
+      if (enabled != null) throw StateError('PRIVATE_CANARY');
+      return {'enabled': true};
+    });
+    // The page's feedback, below the text, leaves as the error arrives above it.
+    expect(find.text('How did your latest task go?'), findsOneWidget);
+    await tester.tap(find.text('See what’s shared'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining(usageDailyCounts), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('Reload'), findsOneWidget);
+    expect(find.text('How did your latest task go?'), findsNothing);
+    expect(find.textContaining(usageDailyCounts), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the what’s shared button says if it is open', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await show(tester, ({bool? enabled}) async => {'enabled': true});
+    void expectButton(String label, Tristate expanded) {
+      final data = tester
+          .getSemantics(find.widgetWithText(TextButton, label))
+          .getSemanticsData();
+      expect(data.label, label);
+      expect(data.flagsCollection.isButton, isTrue);
+      expect(data.flagsCollection.isExpanded, expanded);
+    }
+
+    expectButton('See what’s shared', Tristate.isFalse);
+    await tester.tap(find.text('See what’s shared'));
+    await tester.pumpAndSettle();
+    expectButton('Hide shared fields', Tristate.isTrue);
+    semantics.dispose();
   });
 
   testWidgets('See what’s shared discloses long stalls', (tester) async {
