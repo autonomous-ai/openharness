@@ -401,3 +401,24 @@ it('answers a read-only question about verified help across restarts and never t
     expect(after.activities('Who did you help?',[agent])).toMatch(/no .*recorded/i)
   }finally{vi.useRealTimers()}
 })
+
+it('summarizes separate actions by acceptance time, without exposing a queued worker’s private label', () => {
+  const { policy } = setup()
+  vi.useFakeTimers()
+  try {
+    const workers = [
+      { id:'a', machineId:'desk', name:'Wake' },
+      { id:'b', machineId:'remote', name:'private@example.invalid' },
+    ]
+    for (const w of workers) {
+      policy.predicted(w.id, 'A check is failing.', ['Compare settings and rerun', 'Ask the owner'], 0)
+      policy.delivered(w.id, w, w.id === 'b')
+      vi.advanceTimersByTime(400)
+    }
+    policy.outcome('a', 'Rerun passed 20 of 20.')
+    const latest = policy.activities('Who did you help last night?', workers)
+    expect(latest).toMatch(/2 follow-ups.*queued a request for the worker to compare settings and rerun/)
+    expect(latest).not.toMatch(/Wake|example|passed/)
+    expect(policy.examples()).toEqual([])
+  } finally { vi.useRealTimers() }
+})

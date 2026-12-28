@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { errorKind } from '../lib/log.js'
 import { type SendOutcome } from './cableSession.js'
-import { actions, changedRelation, confirmsResolution, manage, usageStop, type Issue, type Work } from './chiefManager.js'
+import { actions, cancelledBooking, changedRelation, confirmsResolution, manage, references, sharedWork, usageStop, type Issue, type Work } from './chiefManager.js'
 import { factFields, sessionFacts } from './chiefFacts.js'
 import type { ChiefPolicy } from './chiefPolicy.js'
-import { freshRepeat, suiteOf } from './chiefTestRuns.js'
+import { freshRepeat, matchingPass, suiteOf } from './chiefTestRuns.js'
 import type { ChiefSignal } from './chiefSignal.js'
 import { dialText, noticeSummary } from './dialText.js'
 import type { NeedRow } from './needs.js'
@@ -30,6 +30,7 @@ interface Port {
 type Card = { row: NeedRow; stale?: boolean; delivered?: boolean; pin?: ReplyPin; sending?: boolean; gone?: boolean; peer?: Slot; issue: Issue['kind']; escalated?: boolean; followup?: { suite: string; message: string } }
 type Slot = {
   machine: string; session: string; agent: string; engine: string; seen: Set<string>; events: ChiefSignal[]
+  references?: ReturnType<typeof references>
   updated: number; version: number; reviewed: number; retried?: boolean; links?: string[]; name?: PlayerSession; card?: Card; due?: number; gap: boolean; looked?: boolean
 }
 type Review = { slot: Slot; version: number; agent: PlayerSession; work: Work }
@@ -158,17 +159,24 @@ export class ChiefSupervisor {
       // new instruction, evidence of success or a reason to spend a model turn.
       if (e.kind === 'request' && slot.card?.followup?.message === e.text) continue
       if (!revise(slot, e)) continue
+      const superseded = e.kind === 'request' || e.kind === 'cancel'
+      const cancelled = cancelledBooking(e)
+      if (cancelled && slot.card?.issue === 'conflict') this.finish(slot, 'Booking cancelled')
       if (slot.card) {
         slot.card.pin = undefined
         slot.card.stale = true
       }
       for (const other of this.cards.values()) if (other.card?.peer === slot) {
         slot.due = Date.now()
+        if (superseded || cancelled && other.card.issue === 'conflict') {
+          this.finish(other, 'Related work changed')
+          continue
+        }
         other.card.pin = undefined
         other.card.stale = true
       }
       // Reject any outstanding pin synchronously when the owner or source supersedes it.
-      if (e.kind === 'answered' || e.kind === 'cancel' || e.kind === 'request') this.finish(slot, 'Question closed')
+      if (e.kind === 'answered' || superseded) this.finish(slot, 'Question closed')
       this.slots.delete(id)
       this.slots.set(id, slot)
       this.arm(slot.due!)
@@ -221,6 +229,57 @@ export class ChiefSupervisor {
     }
   }
 
+  // Reserve a place for the other side of a decision before filling the review
+  // with recent work. If a pair cannot fit, leave its original deadline intact.
+  private batch(pending: Review[], active: Map<Slot, { due: number }>, start: number, read: (slot: Slot) => Review | undefined) {
+    const projects = new Set(pending.flatMap(r => r.work.groups))
+    const quiet = [...this.slots.values()].reverse().filter(slot =>
+      !active.has(slot) && slot.due === undefined && slot.name && start - slot.updated <= 12 * 3600000 &&
+      (slot.card?.peer && active.has(slot.card.peer) || slot.links?.some(p => projects.has(p)) ||
+       this.port.related(slot.name).some(p => projects.has(p))))
+    if (!quiet.length) return pending
+    const rows: Review[] = []
+    const included = new Set<Slot>()
+    const extra = new Set<Slot>()
+    const include = (peer: Slot) => {
+      if (included.has(peer)) return
+      included.add(peer)
+      const other = read(peer)
+      if (other) rows.push(other)
+    }
+    for (const row of pending) {
+      const { slot, work } = row
+      const fresh = references(work.events.slice(-work.changed!))
+      let peer = quiet.find(q => q === slot.card?.peer || q.card?.peer === slot)
+      if (!peer && freshRepeat(work, start)) {
+        const match = matchingPass(work, quiet.map(q => ({ groups: q.links ?? [], events: q.events, gap: q.gap })), start)
+        if (match) peer = quiet[match.row - 1]
+      }
+      let best = 0
+      let closest: Slot | undefined
+      for (const q of quiet) {
+        if (q.card?.peer === slot) extra.add(q)
+        if (!q.references || !q.links?.some(p => work.groups.includes(p))) continue
+        const score = sharedWork(fresh, q.references)
+        if (!score) continue
+        extra.add(q)
+        if (score > best) { best = score; closest = q }
+      }
+      peer ??= closest
+      if (rows.length + (peer && !included.has(peer) ? 2 : 1) > 16) {
+        slot.due = active.get(slot)!.due
+        continue
+      }
+      rows.push(row)
+      if (peer) include(peer)
+    }
+    for (const slot of extra) {
+      if (rows.length === 16) break
+      include(slot)
+    }
+    return rows
+  }
+
   private async review() {
     if (!this.current()) return
     const start = Date.now()
@@ -228,7 +287,7 @@ export class ChiefSupervisor {
       .sort((a, b) => a.due! - b.due!).slice(0, 16)
     if (!slots.length || slots[0].due! > start) return
     // New changes during the await get a new deadline and invalidate that slot's response.
-    const versions = new Map(slots.map(slot => [slot, slot.version]))
+    const versions = new Map(slots.map(slot => [slot, { version: slot.version, due: slot.due! }]))
     for (const slot of slots) slot.due = undefined
     let roster: PlayerSession[]
     let timer: NodeJS.Timeout | undefined
@@ -243,8 +302,7 @@ export class ChiefSupervisor {
     if (!this.current()) return
     const agents = new Map<string, PlayerSession | undefined>()
     for (const a of roster.slice(0, 1000)) agents.set(a.id, agents.has(a.id) ? undefined : a)
-    const rows: Review[] = []
-    const append = (slot: Slot, changed = 0) => {
+    const read = (slot: Slot, changed = 0): Review | undefined => {
       const agent = agents.get(slot.agent)
       if (!agent || agent.machineId !== slot.machine || slot.engine !== agent.engine ||
           agent.status === 'offline' || !this.port.bound(agent, slot.session)) {
@@ -254,28 +312,26 @@ export class ChiefSupervisor {
       const events = slot.events.slice()
       const groups = this.port.related(agent, events)
       slot.links = groups
+      if (changed) slot.references = references(events)
       const memory = sessionFacts(events.slice(events.length - changed).filter(e => e.text).map(e => ({
         role: e.kind === 'request' ? 'request' : 'agent', text: e.text,
       })))
       slot.name = agent
-      rows.push({ slot, version: slot.version, agent, work: { groups, events, changed, memory, gap:slot.gap } })
+      return { slot, version: slot.version, agent, work: { groups, events, changed, memory, gap: slot.gap } }
     }
+    const pending: Review[] = []
     for (const slot of slots) {
-      if (versions.get(slot) === slot.version && this.slots.get(key(slot.machine, slot.agent)) === slot) append(slot, Math.min(slot.events.length, slot.version - slot.reviewed))
+      if (versions.get(slot)?.version !== slot.version || this.slots.get(key(slot.machine, slot.agent)) !== slot) continue
+      const row = read(slot, Math.min(slot.events.length, slot.version - slot.reviewed))
+      if (row) pending.push(row)
     }
-    if (!rows.length) return
+    if (!pending.length) return
+    const rows = this.batch(pending, versions, start, read)
     await this.recover(rows)
     for (let i = rows.length - 1; i >= 0; i--) if (!this.fresh(rows[i])) rows.splice(i, 1)
-    if (!rows.length) return
-    // A changed booking can retire a conflict on a quiet peer. Preserve the original order.
-    const affected = new Set(slots)
-    const projects = new Set(rows.flatMap(r => r.work.groups))
-    for (const slot of [...this.slots.values()].reverse()) {
-      if (rows.length === 16) break
-      if (affected.has(slot) || slot.due !== undefined || !slot.name || start - slot.updated > 12 * 3600000) continue
-      if (slot.card?.peer && affected.has(slot.card.peer)) append(slot)
-      else if (slot.links?.some(p => projects.has(p)) || this.port.related(slot.name).some(p => projects.has(p))) append(slot)
-    }
+    const affected = new Set(rows.filter(row => row.work.changed).map(row => row.slot))
+    if (!affected.size) return
+
     rows.sort((a,b) => a.agent.id.localeCompare(b.agent.id))
     for (const row of rows) row.slot.reviewed = row.version
     const result = await manage(rows.map(r => r.work), this.port.ask, this.controller.signal)

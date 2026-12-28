@@ -27,19 +27,22 @@ export type Issue = z.infer<typeof issue>
 type Ask = (system: string, input: string, signal: AbortSignal) => Promise<string>
 
 const instructions = [
-  'Review the current batch of workers. Return a JSON object with one key "issues", an array with at most one issue per affected row. Return {"issues":[]} for ordinary progress.',
-  'Each issue must contain row (current row number), kind, and options (exactly two actions in recommended order). Include related (another row number) only for a dependency or conflict.',
-  'History and memory are new changes, oldest first. Rows without history are linked context. Ignore old batches. Project and topic numbers apply only within this batch.',
-  'An active state is the exact issue kind. Copy question, limit, blocked or repeated from state. A repeated check failure is repeated. A successful check has no such state.',
-  'If a worker is waiting for work in another row with the same topic and project, report dependency with that other row in related.',
-  'For these issues the two options are owner (ask the person) and check (request a progress check).',
-  'On a repeated failure, matchingPass means another worker passed the same tests on the same build and hardware with different settings. Here check proposes comparing settings and rerunning. No related field is needed.',
-  'Compare resource windows. If an exclusive test and demo need the same resource at overlapping times in the same project, report conflict once on the smaller row with the other row in related. Use options protectDemo and protectTest.',
-  'No other keys, prose or code fences.',
+  'Review only these rows. Ignore earlier turns. Row, project and topic numbers are local to this batch.',
+  'Return one JSON object, no prose. Default {"issues":[]}. A failed check without state is ordinary progress.',
+  'For each row with state, copy the row number and state into {"row":1,"kind":"repeated","options":["check","owner"]}.',
+  'Use its actual state (question, limit, blocked or repeated). Put your recommendation first. owner asks the person. check requests progress or, with matchingPass, compares settings and reruns the same tests.',
+  'Across rows sharing a project, look for two exceptions. A row waiting for matching work in another row can have kind dependency. An exclusive test overlapping a demo on the same resource can have kind conflict, on the smaller row with options protectDemo and protectTest.',
+  'Only for these exceptions include related with the other row number. Rows without history supply context only. One issue per row inside issues, no other keys.',
 ].join('\n')
 
 const plan = /\b(?:demo|presentation|test(?:ing)?|book(?:ed|ing)?|reserv(?:ed|ing)|using)\b/i
 const bookingChange = /\b(?:cancell?ed|rescheduled|moved|spare|free|another|different)\b/i
+// An explicit cancellation can retire all cards for this booking, even if
+// more workers depend on it than fit in a single model request.
+export function cancelledBooking(event: ChiefSignal) {
+  return event.kind === 'progress' && /\b(?:demo|presentation|booking|reservation|test slot) (?:is |was |has been )?cancell?ed\b/i.test(event.text)
+}
+
 function windowOf(text: string) {
   const resource = /\b(prototype|fixture|test rig|device|lab)\b/i.exec(text)?.[1]?.toLowerCase()
   if (!resource || !plan.test(text) || /\b(?:other|different|another|cancel(?:led|ed)|free|spare|two available)\b/i.test(text)) return
@@ -58,13 +61,54 @@ function windowOf(text: string) {
 
 export const usageStop = /\b(?:hit (?:my |the )?(?:usage |rate |token |context )?limit|(?:usage|rate|token|context) limit (?:reached|exceeded|exhausted)|out of (?:tokens|credits|quota)|quota (?:exhausted|exceeded)|too many requests|rate limited)\b/i
 
+const waitingFor = /\b(?:waiting (?:on|for)|blocked (?:on|by|until)|depends? on)\b/i
+const resolution = /\b(?:unblocked|resolved|no longer (?:blocked|waiting|rate limited)|no blockers?|fixed the issue)\b/i
+const topicWords = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\d]{5,}/gu))]
+  .filter(t => !/^(?:waiting|check|blocked|working|trying|progress|build|fixing|testing|about|their|using|going|before|after|still|needs|until|should|these|report|failed|errors|tests)$/.test(t))
+  .slice(0, 6)
+
+// Shortlist a quiet worker before the 16-session limit. These references
+// stay local. The manager still checks the full evidence on the selected rows.
+export function references(events: ChiefSignal[]) {
+  let wait: string[] = []
+  let booking: ReturnType<typeof windowOf>
+  const topics = new Set<string>()
+  for (const { kind, text } of events) {
+    if (kind === 'cancel' || kind === 'request' || kind === 'answered') wait = []
+    if (kind === 'cancel' || kind === 'request') {
+      booking = undefined
+      topics.clear()
+    }
+    if (!text) continue
+    const words = topicWords(text)
+    for (const word of words) topics.add(word)
+    if (kind !== 'progress') continue
+    if (resolution.test(text)) wait = []
+    else if (waitingFor.test(text)) wait = words
+    booking = windowOf(text) ?? (bookingChange.test(text) ? undefined : booking)
+  }
+  return { wait, booking, topics }
+}
+
+type References = ReturnType<typeof references>
+export function sharedWork(a: References, b: References) {
+  if (a.booking && b.booking && conflict(a.booking, b.booking)) return Infinity
+  if (!a.wait.length && !b.wait.length) return 0
+  return Math.max(a.wait.filter(t => b.topics.has(t)).length, b.wait.filter(t => a.topics.has(t)).length)
+}
+
+function conflict(a: NonNullable<References['booking']>, b: NonNullable<References['booking']>) {
+  return a.resource === b.resource && a.demo !== b.demo && a.tomorrow === b.tomorrow &&
+    (a.exclusive || b.exclusive) && a.start < b.end && b.start < a.end
+}
+
 function hints(text: string) {
   const tags = factFields(text, []).tags.filter(t => !t.startsWith('topic:'))
-  if (/\b(?:unblocked|resolved|no longer (?:blocked|waiting|rate limited)|no blockers?|fixed the issue)\b/i.test(text)) {
+  if (resolution.test(text)) {
     tags.push('resolved')
   } else {
     if (usageStop.test(text)) tags.push('limit')
-    if (/\b(?:waiting (?:on|for)|blocked (?:on|by|until)|depends? on)\b/i.test(text)) tags.push('waiting')
+    if (waitingFor.test(text)) tags.push('waiting')
     if (/\b(?:i(?:'m| am) (?:blocked|stuck)|(?:cannot|can't|unable to) (?:continue|proceed)|(?:need|requires?) (?:your |a |an )?(?:decision|approval|answer)|blocked (?:on|by|until))\b/i.test(text)) tags.push('blocked')
   }
   if (/\b(?:deploy|rollout|release|ship)\w*\b/i.test(text)) tags.push('release')
@@ -82,9 +126,7 @@ function describe(batch: Work[]) {
     if (!names.has(key)) names.set(key, names.size + 1)
     return names.get(key)!
   }
-  const topics = (text: string) => [...new Set(text.toLowerCase().match(/[\p{L}\d]{5,}/gu))]
-    .filter(t => !/^(?:waiting|check|blocked|working|trying|progress|build|fixing|testing|about|their|using|going|before|after|still|needs|until|should|these|report|failed|errors|tests)$/.test(t))
-    .slice(0, 6).map(t => index('topic:' + t))
+  const topics = (text: string) => topicWords(text).map(t => index('topic:' + t))
   return batch.map(({ groups, memory, events, changed = events.length }, i) => {
     let state: 'blocked' | 'limit' | 'question' | 'repeated' | undefined
     let window: ReturnType<typeof windowOf>
@@ -173,8 +215,7 @@ function supported(proposal: Issue, rows: Row[], required = 1) {
   if (related && (!peer || peer === current || !current.projects.some(p => peer.projects.includes(p)))) return false
   if (kind === 'conflict') {
     const a = current.window, b = peer?.window
-    return a && b && (newBooking(current) || newBooking(peer)) && current.row < peer.row && a.resource === b.resource && a.demo !== b.demo &&
-      a.tomorrow === b.tomorrow && (a.exclusive || b.exclusive) && a.start < b.end && b.start < a.end &&
+    return a && b && (newBooking(current) || newBooking(peer)) && current.row < peer.row && conflict(a, b) &&
       options.includes('protectDemo') && options.includes('protectTest')
   }
   if (!options.includes('owner') || !options.includes('check')) return false
@@ -232,9 +273,9 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
     const kind = row.state
     if (kind && row.history.some(h => h.fresh) && !results.has(row.row)) results.set(row.row, { row: row.row, kind, options: ['owner', 'check'] })
   }
-  if (!model) for (const row of rows) {
+  for (const row of rows) {
     if (results.has(row.row)) continue
-    if (row.waiting) {
+    if (!model && row.waiting) {
       // During an outage one shared noun is too weak. Require two facts from the latest wait.
       for (const peer of rows) {
         const proposal: Issue = { row: row.row, related: peer.row, kind: 'dependency', options: ['owner','check'] }
@@ -244,6 +285,8 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
         }
       }
     }
+    // A verified overlap needs a decision even if the model returned no
+    // issues. A local finding never enters the set of model proposals.
     if (!row.window || results.has(row.row)) continue
     for (const peer of rows.slice(row.row)) {
       const proposal: Issue = { row: row.row, related: peer.row, kind: 'conflict', options: ['protectDemo','protectTest'] }

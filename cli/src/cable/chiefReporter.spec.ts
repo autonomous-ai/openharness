@@ -82,6 +82,24 @@ describe('Chief observations from one computer', () => {
     expect(runs[0]).toEqual(runs[1])
   })
 
+  it('keeps a plain check identity for oversized counts and unjoinable fragments', async () => {
+    const { live, received } = setup()
+    const clip = '\n…[truncated]'
+    for (const [n, summary] of ['129 passed', '0 passed', '2 passed', '2 failed'].entries()) {
+      const id = 'fragment' + n
+      const result = end(id, 'Build: ' + 'a'.repeat(40) + '\n' + summary)
+      if (result.type !== 'tool_end') throw Error('no result')
+      result.payload.output = n > 1 ? 'x' + clip : result.payload.outputTail!
+      if (n === 3) result.payload.outputTail = 'x\nsuite.py::test_color FAILED\n2 failed'
+      live([start(id), result])
+      await tick()
+    }
+    const rows = received.filter(e => e.kind === 'result')
+    expect(rows).toHaveLength(4)
+    expect(rows[0].check).toMatch(/^tests:[0-9a-f]{32}$/)
+    expect(new Set(rows.map(e => e.check)).size).toBe(1)
+  })
+
   it('reports the same test failing twice and passing, once for each invocation, before turn end', async () => {
     const { live, received } = setup()
     const failure = 'private output\nTests: 2 failed, 18 passed'
@@ -333,6 +351,18 @@ describe('Chief observations from one computer', () => {
       { kind: 'progress', text: 'Last words' }, { kind: 'cancel' }, { kind: 'request' }, { kind: 'cancel' },
       { kind: 'result', error: true, text: '' }, { kind: 'end', error: true },
     ])
+  })
+
+  it('retries a listener rejection with the same event identity and no error contents', async () => {
+    const { live, received } = setup()
+    send.mockRejectedValueOnce(Error('private listener failure'))
+    live([text('Checking the amplifier.'), done])
+    await tick(260)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send.mock.calls[1][1]).toEqual(send.mock.calls[0][1])
+    expect(received.map(e => e.kind)).toEqual(['progress', 'end'])
+    expect(JSON.stringify(received)).not.toContain('private')
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('serializes batches, reuses the same observations after a lost receipt and forgets a purged retry', async () => {

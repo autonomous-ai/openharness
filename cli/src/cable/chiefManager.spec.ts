@@ -172,7 +172,9 @@ it('uses the local booking evidence on outage and rejects different days, cancel
   const b = work(item('Demo on the device at 10:30 am.'))
   const plain = await decide([a,b],[{...bad,options:['protectTest','protectDemo']}])
   expect(plain.result.issues).toEqual([])
-  expect((await decide([first,b],[bad])).result.issues).toEqual([])
+  const wrongActions = await decide([first,b], [bad])
+  expect(wrongActions.result.proposed.size).toBe(0)
+  expect(wrongActions.result.issues).toEqual([{row:1, kind:'conflict', related:2, options:['protectDemo','protectTest']}])
 })
 
 it('keeps a successful rerun separate from an unresolved error and a deadline', async () => {
@@ -213,4 +215,28 @@ it('sends a quiet booking only for a newly observed relevant booking', async()=>
   const update = work(item('Prototype demo at 3 pm.'),item('Writing a description.'))
   const {input}=await decide([{...previous,changed:0},{...update,changed:1}])
   expect(JSON.parse(input).rows).toHaveLength(1)
+})
+
+it('rejects an absent row and withholds old matching evidence when the only new event is ordinary progress', async () => {
+  const result = (failed: number) => item('', {kind:'result', check:'same', failed, passed:20-failed})
+  const active = { ...work(result(2), result(2), item('Writing status notes.')), changed:1 }
+  const { input, result: decision } = await decide([active], [{row:2, kind:'repeated', options:['check','owner']}])
+  expect(decision.proposed.size).toBe(0)
+  expect(decision.issues).toEqual([{row:1, kind:'repeated', options:['owner','check']}])
+  expect(JSON.parse(input).rows[0].history).toHaveLength(1)
+  expect(input).not.toContain('matchingPass')
+  const unknown = item('', { kind:'result', check:'same' })
+  expect((await decide([work(result(2), result(2), unknown)])).result.issues[0].kind).toBe('repeated')
+})
+
+it('preserves a verified exclusive overlap when an otherwise valid review omits it', async () => {
+  const test = work(item('Testing the only prototype between 2 and 4 pm.'))
+  const demo = work(item('Demo at 3 pm on the prototype.'))
+  const { result } = await decide([test, demo])
+  expect(result.model).toBe(true)
+  expect(result.proposed.size).toBe(0)
+  expect(result.issues).toEqual([{ row:1, kind:'conflict', related:2, options:['protectDemo','protectTest'] }])
+  const stale = { ...work(...demo.events, item('Writing a report.')), changed:1 }
+  expect((await decide([{ ...test, changed:0 }, stale])).result.issues).toEqual([])
+  expect((await decide([test, { ...demo, groups:['other'] }])).result.issues).toEqual([])
 })
