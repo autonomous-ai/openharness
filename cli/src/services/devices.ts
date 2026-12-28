@@ -36,6 +36,8 @@ import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
 import { coreWords, dialCommandCard } from '../cable/dialCommand.js'
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
+import { declines } from '../engines/kit/questionPane.js'
+import { AccountUsageFile } from '../cable/accountUsage.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
 import { RINGS_KEPT, createRingCounts, failedKindOf, ringRemote, type OutsideRing, type RingCounts } from '../cable/ringCounts.js'
@@ -151,7 +153,7 @@ import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
-import { DIAL_USAGE_FILE, type DialNoNudge, type DialRingFailedSource, type DialStoppedWhere } from '../lib/dialUsageContract.js'
+import { ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE, DIAL_USAGE_FILE, type DialNoNudge, type DialRingFailedSource, type DialStoppedWhere } from '../lib/dialUsageContract.js'
 import { claudeProjectsRoots, codexHomeRoots, movedEngineHomes } from '../lib/engineHomes.js'
 import { harnessDevicesRequest } from '../lib/harnessDevices.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
@@ -756,13 +758,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // The dial's usage counts (docs/plans/2026-11-23-dial-usage-counts-design.md): fixed names in a file of the devices'
   // own, which the gateway reads, so no count goes through the core. Signed-in computers only.
   const wallClock = (): number => Date.now()
+  // The setup's mark is written since CLI 0.6.79; a board's greeting has been kept since 0.4.54.
+  const hadDial = () => readSetup(core.dataDir).dial || greetedAsDial(dialPorts)
   const usageFile = new DialUsageFile({
     file: join(core.dataDir, DIAL_USAGE_FILE),
     now: wallClock,
     after: timerIn('dialUsage'),
     signedIn: () => core.account.signedIn(),
-    // The setup's mark is written since CLI 0.6.79; a board's greeting has been kept since 0.4.54.
-    hadDial: () => readSetup(core.dataDir).dial || greetedAsDial(dialPorts),
+    hadDial,
     log,
   })
   /** Where the dial would place an agent with no window: its first page for one outside a pane (`pagesOf`: its terminal
@@ -793,10 +796,35 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const claudeHome = dirname(env.CLAUDE_PROJECTS_DIR)
   /** The engines' default homes, the dial setup's own: the dial skill is looked for where the setup writes it. */
   const skillHomes = { claude: claudeHome, codex: env.CODEX_HOME }
-  const dialUsage = createDialUsage({ sink: usageFile, now: wallClock, after: timerIn('dialUsage'), describe: usageAgent,
+  /** The same day kept by account and dial, while the gateway's choice file says so (#6375). */
+  const accountUsage = new AccountUsageFile({
+    file: join(core.dataDir, ACCOUNT_USAGE_FILE),
+    choiceFile: join(core.dataDir, ACCOUNT_USAGE_CHOICE_FILE),
+    now: wallClock,
+    after: timerIn('dialUsage'),
+    machineId: () => core.machine.id(),
+    signedIn: () => core.account.signedIn(),
+    hadDial,
+    greetedAt: (id) => verdicts.greetedAt(id),
+    dial: () => cable.dialNow(),
+    system: ({ darwin: 'macos', linux: 'linux', win32: 'windows' } as const)[process.platform as string] ?? 'other',
+    cli: VERSION,
+    log,
+  })
+  const dialUsage = createDialUsage({ sink: usageFile, account: accountUsage,
+    guest: (agentId) => core.agents.byAgent(agentId)?.guest !== undefined, now: wallClock, after: timerIn('dialUsage'), describe: usageAgent,
     working: usageWorking, away: usageAway, log, skills: () => installedSkills(core.dataDir, skillHomes) })
   /** A count is the devices' own part: one that throws never reaches the dial. */
   const count = (run: (usage: DialUsage) => void): void => part.call('dialUsage', () => run(dialUsage))
+  /** A turn of this computer's, by account. The devices' list says whose agent it is and who is signed in: read each second
+   *  while a dial is attached, and here before the count with none, or for a Harness agent it does not have yet. */
+  const turnHere = (agentId: string, harness: boolean): void => part.call('dialUsage', () => {
+    if (!accountUsage.chosen()) return
+    const listed = (): boolean => !harness || core.agents.byAgent(agentId) !== undefined
+    const turned = (): void => { if (listed()) count((usage) => usage.turned(agentId)) }
+    if (dialOn && listed()) return turned()
+    void (deps.refresh?.() ?? Promise.resolve()).then(turned)
+  })
   /** Each wait and failed turn that rang, and whether it cleared on its own (cable/ringCounts.ts): a count, guarded as one. */
   const ringCounts = createRingCounts({ sink: usageFile, now: monotonic, after: timerIn('dialUsage') })
   const rung = (run: (rings: RingCounts) => void): void => part.call('dialUsage', () => run(ringCounts))
@@ -806,6 +834,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  RINGS_KEPT. Apart from the questions heard: the core tells its open ones as the devices connect and again as a dial
    *  comes, and one told first with no dial rang none. */
   const questionsRung = new Map<string, string>()
+  /** Each agent's newest question that is a permission, by its request, here or on another computer: an answer to it on
+   *  the dial is counted as allowed or denied. At most RINGS_KEPT. */
+  const permissionsOpen = new Map<string, string>()
+  const permissionNoted = (agentId: string, requestId: string, permission: boolean): void => {
+    permissionsOpen.delete(agentId)
+    if (permission) permissionsOpen.set(agentId, requestId)
+    if (permissionsOpen.size > RINGS_KEPT) permissionsOpen.delete(permissionsOpen.keys().next().value!)
+  }
   const questionRing = (agentId: string, row: string): string => `question:${agentId}:${row}`
   /** That agent's question was told, or its row came: a ring heard is a ring counted, once a question. A dial that says
    *  `needs` rings by the row ([rang]: it rang), an older one by the frame. [here]: the agent it hangs on here. */
@@ -1850,10 +1886,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     answer: (agentId, requestId, answers) => core.questions.answer(agentId, requestId, answers),
     answerReviewed: (answer) => core.questions.answerReviewed(answer),
     // Told by the host for each answer on the dial, the fleet's route too, which never reaches the doors above.
-    answered: (agentId, requestId) => {
+    answered: (agentId, requestId, rows) => {
       rung((rings) => rings.acted(agentId))
       count((usage) => {
         usage.used()
+        if (rows.length > 0 && permissionsOpen.get(agentId) === requestId) usage.pressed(rows.every(declines) ? 'deny' : 'allow', agentId)
         usage.answeredOnDial(questionWait(agentId, requestId))
       })
     },
@@ -1911,10 +1948,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // when this press cleared it, so a second press, or another dial's, counts nothing.
     needsIgnore: (id, kind) => {
       let cleared = false
+      // Read before it goes.
+      const agentId = needRows().find((row) => row.id === id)?.agentId
       if (REMOTE_ROW_ID.test(id)) cleared = remoteIgnored(id)
       else if (kind === 'card') part.call('notices', () => { cleared = notices.ignored(id) })
       else cleared = rowIgnored(id, kind)
-      if (cleared) count((usage) => usage.needsIgnored(kind))
+      if (cleared) {
+        count((usage) => {
+          usage.needsIgnored(kind)
+          usage.pressed('dismiss', agentId)
+        })
+      }
       return cleared
     },
     needsPick: (id, key) => REMOTE_ROW_ID.test(id) ? remotePick(id, key) : menuPickedHere(id, key),
@@ -1951,6 +1995,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // machines, through the encrypted device-management event.
     dialStatus: (status) => {
       revision++
+      part.call('dialUsage', () => accountUsage.dials(status.devices ?? []))
       sayStatus(status)
       core.clients.devicesChanged({ status, revision })
     },
@@ -2047,7 +2092,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     replyPin: (id, agentId) => QUOTA_ROW_ID.test(id) ? needs.quotaPin(id, agentId)
       : REMOTE_ROW_ID.test(id) ? remotePin(id, agentId) : notices.pin(id, agentId),
     sendReply: (pin, words, tell) => REMOTE_ROW_ID.test(pin.id) ? remoteReply(pin, words) : replySends.voice(pin, words, tell),
-    clarify: (id, tell) => replySends.clarify(id, tell),
+    clarify: async (id, tell) => {
+      const sent = await replySends.clarify(id, tell)
+      if (sent.ok) count((usage) => usage.pressed('clarify', sent.agentId))
+      return sent
+    },
     openEnded: (agentId, end) => count((usage) => usage.opened(agentId, end)),
     // With a window open, the tab or the shown app's ring: a measure as `switched` is, a view and a cause, never an app.
     // After the list read that can turn it, as a switch: every dial gets its tabs and list at once, the outside agents'
@@ -2644,6 +2693,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { agentId, requestId } = event
       // A command's card as this computer's are (#6063): its own words on the dial, and its answer back in that machine's.
       const questions = dialCommandCard(agentId, requestId, event.questions, event.permission)
+      permissionNoted(agentId, requestId, event.permission !== undefined)
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const row = questionRowId(requestId), queued = event.queued === true
@@ -3837,7 +3887,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       // Only an observed agent has a hook to say its turn started (port.observed): another's going busy is its next turn.
       if (entry.source !== observed && busy(entry) && !(was && busyState(was.state))) {
-        count((usage) => usage.turnStarted(agent.id))
+        count((usage) => {
+          // One listed at work the first time may have begun before this look, and been counted: a dial comes back mid-turn.
+          if (was) usage.turned(agent.id)
+          usage.turnStarted(agent.id)
+        })
         rung((rings) => rings.turnStarted(agent.id, false))
       }
       // An agent a listing names for the first time ended no turn the dial saw: herdr says done of any turn that ended in a
@@ -5276,9 +5330,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  in place ends the one it replaces (toCable). */
   const questionWaits = new Map<string, Set<string>>()
   /** [quiet]: a queued question's next in place, which never rings, so its answer is no ring answered. */
-  const questionAsked = (agentId: string, requestId: string, quiet: boolean): void => {
+  const questionAsked = (agentId: string, requestId: string, quiet: boolean, rings: boolean): void => {
     questionWaits.set(agentId, (questionWaits.get(agentId) ?? new Set<string>()).add(requestId))
-    count((usage) => usage.waitOpened(questionWait(agentId, requestId), agentId, false, quiet))
+    count((usage) => usage.waitOpened(questionWait(agentId, requestId), agentId, false, quiet, rings))
   }
   const questionAnswered = (agentId: string, requestId: string): void => {
     questionWaits.get(agentId)?.delete(requestId)
@@ -5402,7 +5456,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     if (question) {
-      const { agentId, requestId, questions, queued } = question
+      const { agentId, requestId, questions, queued, permission } = question
+      permissionNoted(agentId, requestId, permission === true)
       // One ring per agent's row (#5520, Decision 3): a queued question that follows its agent's open queued one in the
       // same turn takes that row in place. The row keeps its id, so each dial's `told` record holds the first ring, and
       // every dial gets it held, read when its row is opened and never asked, with no alert of its own.
@@ -5418,7 +5473,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         questionCloseRung(agentId, questionRowId(open!.requestId), questionRowId(requestId))
         questionAnswered(agentId, open!.requestId)
       }
-      questionAsked(agentId, requestId, follows)
+      questionAsked(agentId, requestId, follows, said !== 'quiet' && said !== 'same')
       cableHost.harness.noteCard(agentId, 'question')
       // Counted only when it rings a dial that says `needs`: the core says it again as a dial comes ('same'). The log
       // names what became of its row, never its words.
@@ -5455,6 +5510,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // started the turn, so the other card may go at another session's message (rule 5).
       part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
       if (!ran.payload.unstreamed) count((usage) => usage.turnStarted(agentId))
+      turnHere(agentId, true)
       // Not the start of the turn that failed, told after its failure (Review Focus 4). Whose start it is only the core
       // knows: the person's when its tile is on the window in front (decided question 1).
       if (!over && !ran.payload.unstreamed) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
@@ -5867,6 +5923,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
           if (prompted.size > PROMPTED_MAX) prompted.delete(prompted.keys().next().value as string)
           // After the source took the event, so the wait this prompt ended is marked before its clear is decided.
           rung((rings) => rings.turnStarted(hooked, byPerson || source === 'clarify'))
+          turnHere(hooked, false)
           // Its voice delivered, and once a day where the dial found it: on no list, held, on the Other page or placed. Only
           // a dial on counts where, so with none the registry is not merged for it.
           count((usage) => {
@@ -5992,6 +6049,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // What no view came for is dropped: whether this computer is signed in was never known.
       heldWaiting.length = 0
       part.call('dialUsage', () => usageFile.close())
+      part.call('dialUsage', () => accountUsage.close())
       herdrApp.stop()
       // Every ask told exit 5 while its stream is still open, and the Eye's files deleted: the listener's close would end
       // the streams with no answer.

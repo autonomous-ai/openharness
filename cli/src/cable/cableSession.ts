@@ -952,7 +952,7 @@ const PET_TRANSIENT = new Set(['timeout', 'unreadable', 'memory', 'busy'])
 
 /** Voice capture in flight: how many PCM bytes arrived, plus what `voice.begin` said about them. The audio itself goes to
  *  `voiceSegments`. */
-type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; bytes: number;
+type VoiceTurn = { agentId?: string; cmd?: string; lang: string; /** The dial named its language itself. */ langSaid: boolean; rate: number; bytes: number;
   selectionId?: string; selection?: Promise<SelectionResult>;
   carry?: CarryRead;
   reply?: { pin: ReplyPin; name: string };
@@ -963,6 +963,10 @@ type VoiceTurn = { agentId?: string; cmd?: string; lang: string; rate: number; b
 
 /** Words for a draft, a question, a field or a search: use of the dial, not voice to an agent's turn (its usage counts). */
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search)
+
+/** What a sent voice's counts keep of its recording, 16-bit mono: how long it was, and the language its dial named. */
+const heardOf = (turn: VoiceTurn): { seconds: number; lang?: string } =>
+  ({ seconds: turn.bytes / (turn.rate * 2), ...(turn.langSaid && { lang: turn.lang }) })
 
 /** Numbers each session, for a key of its own that its port and greeting cannot change. */
 let sessions = 0
@@ -2750,6 +2754,7 @@ export class CableSession {
           agentId,
           cmd: str('cmd'),
           lang: str('lang') ?? this.host.voiceLang(),
+          langSaid: str('lang') !== undefined,
           // The DIAL's rate, never this side's guess. Describing 8 kHz audio as 16 kHz does not make the
           // speech sound fast — the transcriber is handed a container that lies about itself and answers
           // with nothing at all.
@@ -3679,7 +3684,7 @@ export class CableSession {
         : ({ t: 'unavailable' } as const)
       // Sent whatever happened here meanwhile: an abort or a newer recording does not take back what the window delivered.
       if (inWindow.t === 'sent') {
-        decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken })
+        decide({ outcome: 'sent', agentId: inWindow.agentId, since, spoken, ...heardOf(turn) })
         this.spoke(inWindow.agentId)
         if (this.wantsNeeds) await this.rowsFirst(false)
       }
@@ -3797,7 +3802,7 @@ export class CableSession {
       await reply({ t: 'voice.error', message: 'Could not send. Check the terminal before trying again.' })
       return
     }
-    decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }) })
+    decide({ outcome: 'sent', agentId, since, spoken, ...(turn.reply && { card: true }), ...heardOf(turn) })
     if (!turn.reply) this.spoke(agentId)
     if (carried) {
       this.passageCarry.clear(carried.id)

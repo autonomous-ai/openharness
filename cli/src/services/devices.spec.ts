@@ -18,6 +18,7 @@ import { CableSession } from '../cable/cableSession.js'
 import { localOffsetMin } from '../cable/dialClock.js'
 import { MENU_LINES, limitMenu, menuCard } from '../cable/limitMenu.js'
 import { DialLog } from '../cable/dialLog.js'
+import { AccountUsageFile } from '../cable/accountUsage.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
 import { line, RAN } from '../cable/hosts/__fixtures__/approvedCommandLines.js'
@@ -64,7 +65,7 @@ import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import { newestWrite, SUBAGENT_TIMEOUT_MS } from '../engines/kit/runningSubagents.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
-import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
+import { ACCOUNT_USAGE_CHOICE_FILE, ACCOUNT_USAGE_FILE, DIAL_FILE_METRICS, DIAL_USAGE_FILE, type AccountUsageDay } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type Asker, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
 import { deviceErrorText } from '../core/cardText.js'
@@ -224,6 +225,9 @@ vi.mock('../cable/cableFleet.js', async (real) => {
     wants = true
     connected = true
     get isConnected() { return this.connected }
+    /** The dial whose input a spec says is handled now. */
+    handled: string | undefined
+    dialNow() { return this.handled }
     wantsStats() { return this.wants }
     apps = true
     wantsApps() { return this.apps }
@@ -19558,10 +19562,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
       it('a Clarify, on, that nobody rang after answers no notice', async () => {
         const { port, listener } = attached()
+        const pressed = vi.spyOn(AccountUsageFile.prototype, 'count')
         const poll = polls(port)
         const id = ring(listener, ASK)
         expect(await host().clarify(id)).toEqual({ ok: true, agentId: ID })
         expect(await poll).toEqual({ text: clarify(id, ASK) })
+        expect(pressed.mock.calls.filter(([, name]) => name.startsWith('press_'))).toEqual([[undefined, 'press_clarify']])
         const counts = await counted(port)
         expect(moved(counts)).toEqual(['dial_used_installation_days', 'dial_notice_waiting_claude_clarified', 'dial_wait_none'])
       })
@@ -26949,10 +26955,10 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
   }
   /** Harness agents h1-h3, each with the engine session the core bound to it, and the listener a notice comes through.
    *  The devices' clock is the faked wall clock: a notice an agent a minute. */
-  const withNotices = ({ account, ...over }: Parameters<typeof start>[0] & { account?: Partial<CoreApi['account']> } = {}) => {
+  const withNotices = ({ account, machine, ...over }: Parameters<typeof start>[0] & { account?: Partial<CoreApi['account']>; machine?: string } = {}) => {
     const listener = fakeListener()
     const sessions = ['h1', 'h2', 'h3'].map((agentId) => ({ agentId, registeredAt: 1, engine: 'claude', sessionId: `s-${agentId}` }))
-    const core = fakeCore({ dataDir, account, agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
+    const core = fakeCore({ dataDir, account, ...(machine && { machine: { id: () => machine } }), agents: { advertised: vi.fn(() => sessions as RegisteredSession[]) } })
     return { ...start({ core, faults: ['fleet'], listen: listener.listen, now: () => Date.now(), ...over }), listener }
   }
   const notice = (listener: ReturnType<typeof fakeListener>, agentId: string, text: string) =>
@@ -26979,6 +26985,124 @@ describe('the dial\'s usage counts, in dial-usage.json (docs/plans/2026-11-23-di
         dial_active_installation_days: 1, dial_funnel_connected_installation_days: 1, dial_first_attach_installations: 1,
       },
     ])
+  })
+
+  describe('by account (#6375)', () => {
+    const accountFile = () => join(dataDir, ACCOUNT_USAGE_FILE)
+    const choose = () => writeFileSync(join(dataDir, ACCOUNT_USAGE_CHOICE_FILE), JSON.stringify({ version: 1, machineId: 'rec-1', startDay: '2020-01-01' }))
+    const PRO = { id: 'usb-1', mac: '02:00:00:00:00:01', board: 'pro', fw: '0.1.62', attached: true }
+    /** Agents the core has and the devices' list gets at its next read. */
+    const late: RegisteredSession[] = []
+    const settle = () => new Promise((resolve) => { setImmediate(resolve) })
+    const desk = () => {
+      let at = 0
+      const agents = [{ agentId: 'h1', registeredAt: 1, engine: 'claude' }, { agentId: 'g1', registeredAt: 2, engine: 'claude', guest: 'acct-2' }] as RegisteredSession[]
+      const made = start({ faults: ['fleet'], core: fakeCore({ dataDir, machine: { id: () => 'rec-1' }, agents: {
+        advertised: vi.fn(() => agents), byAgent: vi.fn((id: string) => agents.find((a) => a.agentId === id)),
+      } }), now: () => at, refresh: async () => { agents.push(...late.splice(0)) } })
+      // Past the moment a dial that comes is told what is still open, which rings nothing.
+      const plug = () => { seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true); at += 10_000 }
+      const unplug = () => { seen.dial.onDialStatus({ ...PRO, attached: false, devices: [{ ...PRO, attached: false }] }); seen.host.watching!(false) }
+      return { ...made, plug, unplug }
+    }
+    const on = async (run: () => unknown) => {
+      const cable = seen.cable as unknown as { handled?: string }
+      cable.handled = PRO.id
+      await run()
+      cable.handled = undefined
+    }
+    const day = async (port: DevicesPort) => {
+      await port.stop()
+      const { accounts } = JSON.parse(readFileSync(accountFile(), 'utf8')) as { accounts: Record<string, { days: Record<string, AccountUsageDay> }> }
+      return Object.values(accounts['rec-1'].days)[0]
+    }
+    const asks = (port: DevicesPort, agentId: string, requestId: string, permission?: object) => port.card({ type: 'commander_question', agentId, payload: {
+      requestId, questions: [{ key: 'q', q: 'Go?', options: ['Yes', 'No, stop'] }], ...(permission && { permission }) } })
+
+    it('counts nothing with no choice made', async () => {
+      const { port, plug } = desk()
+      plug(); turnTo('h1')
+      await port.stop()
+      expect(existsSync(accountFile())).toBe(false)
+    })
+
+    it('counts the dial\'s day: its board, release, use, answers and presses', async () => {
+      choose()
+      const { port, plug } = desk()
+      plug()
+      await on(() => turnTo('h1'))
+      asks(port, 'h1', 'r1', { command: 'npm test', whole: true })
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r1' } })
+      asks(port, 'h1', 'r2', {})
+      await on(() => host().answer('h1', 'r2', { q: 'No, stop' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r2' } })
+      // A question that is no permission: answered, neither allowed nor denied.
+      asks(port, 'h1', 'r3')
+      await on(() => host().answer('h1', 'r3', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r3' } })
+      const { dials, system } = await day(port)
+      expect(system).toBe({ darwin: 'macos', linux: 'linux', win32: 'windows' }[process.platform as string])
+      expect(Object.values(dials)).toEqual([{ board: 'pro', firmware: '0.1.62', counts: {
+        connected: 1, used: 1, rings: 3, answered_dial_under_30s: 3, press_allow: 1, press_deny: 1,
+      } }])
+    })
+
+    it('counts this computer\'s turns with a dial or none, never a guest\'s', async () => {
+      choose()
+      writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+      const { port } = desk()
+      const turn = (agentId: string, unstreamed?: boolean) => port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started', ...(unstreamed && { unstreamed }) } })
+      turn('h1', true); turn('g1', true); turn('h1')
+      port.observed(hook('turn-start'))
+      await settle()
+      expect(await day(port)).toMatchObject({ turns: 3, dials: {} })
+    })
+
+    it('a turn of an agent not listed yet waits for the list, which says whose it is', async () => {
+      choose()
+      writeSetup(dataDir, { dial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+      const { port } = desk()
+      late.push(...[{ agentId: 'g2', registeredAt: 3, engine: 'claude', guest: 'acct-2' }, { agentId: 'h2', registeredAt: 4, engine: 'claude' }] as RegisteredSession[])
+      for (const agentId of ['g2', 'h2', 'nobody']) port.card({ type: 'commander_event', agentId, payload: { kind: 'turn_started', unstreamed: true } })
+      await settle()
+      expect(await day(port)).toMatchObject({ turns: 1 })
+    })
+
+    it('a question open as the dial comes back is no second ring, and a guest\'s is never counted', async () => {
+      choose()
+      const { port, plug, unplug } = desk()
+      plug()
+      asks(port, 'h1', 'r1'); asks(port, 'g1', 'r9', {})
+      unplug(); plug()
+      asks(port, 'h1', 'r1')
+      const guests = seen.host.needRows!().find(({ agentId }) => agentId === 'g1')!
+      await on(() => host().answer('g1', 'r9', { q: 'Yes' }))
+      await on(() => { expect(seen.host.needsIgnore!(guests.id, 'pane')).toBe(true) })
+      await on(() => host().answer('h1', 'r1', { q: 'Yes' }))
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'r1' } })
+      expect(Object.values((await day(port)).dials)[0].counts).toEqual({ connected: 1, disconnects: 1, used: 1, rings: 1, answered_dial_under_30s: 1 })
+    })
+
+    it('a refusal in an engine\'s own words is denied', async () => {
+      choose()
+      const { port, plug } = desk()
+      plug()
+      port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: [{ key: 'q', q: 'Go?', options: ['Allow', 'Reject'] }], permission: {} } })
+      await on(() => host().answer('h1', 'r1', { q: 'Reject' }))
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ press_deny: 1 })
+    })
+
+    it('counts a row the dial cleared, once', async () => {
+      choose()
+      const { port, listener } = withNotices({ machine: 'rec-1' })
+      seen.dial.onDialStatus({ ...PRO, devices: [PRO] }); seen.host.watching!(true)
+      notice(listener, 'h1', 'Ship it?')
+      const [id] = listed(listener, 's-h1')
+      await on(() => { expect(seen.host.needsIgnore!(id, 'card')).toBe(true) })
+      await on(() => { expect(seen.host.needsIgnore!(id, 'card')).toBe(false) })
+      expect(Object.values((await day(port)).dials)[0].counts).toMatchObject({ press_dismiss: 1, rings: 1, answered_none: 1 })
+    })
   })
 
   it('a computer that had a dial before this file spends no first use', async () => {
