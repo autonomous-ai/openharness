@@ -80,6 +80,43 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  for (final (waits, otherKey, name) in [
+    (true, false, 'set up again: what it waits for, and no It’s mine'),
+    (true, true, 'linked with another key: says so, and no It’s mine'),
+    (false, false, 'that came in: new, with It’s mine'),
+  ]) {
+    testWidgets('a computer $name', (tester) async {
+      final notifier = DevicesApp();
+      addTearDown(notifier.dispose);
+      final was = computer();
+      await pump(
+        tester,
+        notifier,
+        DeviceLogRow(
+          was.member,
+          fingerprint: was.fingerprint,
+          self: false,
+          pending: true,
+          waits: waits,
+          otherKey: otherKey,
+        ),
+      );
+      expect(
+        find.text('mbp was set up again. Link it again to open it.'),
+        waits && !otherKey ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Another key holds mbp’s place on your account.'),
+        otherKey ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byKey(const Key('device-detail-mine')),
+        waits ? findsNothing : findsOneWidget,
+      );
+      expect(find.byKey(const Key('device-detail-remove')), findsOneWidget);
+    });
+  }
+
   testWidgets('a computer: its facts, its whole key code, and how to check it '
       'there', (tester) async {
     final notifier = DevicesApp();

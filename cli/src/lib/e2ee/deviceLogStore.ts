@@ -256,6 +256,11 @@ export class DeviceLogStore {
     return kept?.state && kept.state.acct === acct ? kept : null
   }
 
+  /** The kept accounts whose list names `pub`. */
+  archivedNaming(pub: string): string[] {
+    return Object.entries(this.archived()).filter(([, f]) => !!f.state?.active[pub]).map(([acct]) => acct)
+  }
+
   /** A suspension lifted here holds for every kept account too: none of them keeps the key out. */
   unsuspendArchived(pubs: readonly string[]): void {
     if (!pubs.length) return

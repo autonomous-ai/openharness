@@ -1141,7 +1141,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (device == null) return const [];
       final removing = _devices?.removing.contains(device.pub) == true;
       return [
-        if (_devices?.isNew(device) == true && !device.self)
+        if (_devices?.canBeMine(device) == true)
           _ResourceAction(
             'It’s mine',
             removing ? null : () => _mine(device),
@@ -1337,6 +1337,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             command: 'picker.resource_unlock',
           ),
         if (!machine.isLocalMachine &&
+            _devices?.isThisComputer(machine.machine.machineId) != true &&
+            _device?.self != true &&
             !machine.machine.isShared &&
             !machine.machine.isSharedMachine)
           _ResourceAction(
@@ -1344,8 +1346,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
             () => _editMachine(MachinePickerFormKind.delete),
             command: 'picker.resource_remove',
           ),
-        if (_device case final device?
-            when _devices?.isNew(device) == true && !device.self)
+        if (_device case final device? when _devices?.canBeMine(device) == true)
           _ResourceAction(
             'It’s mine',
             () => _mine(device),
@@ -1841,14 +1842,41 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       if (resources?.memoryUsedBytes != null &&
           resources?.memoryTotalBytes != null)
         'RAM ${(resources!.memoryUsedBytes! / (1024 * 1024 * 1024)).toStringAsFixed(1)} / ${(resources.memoryTotalBytes! / (1024 * 1024 * 1024)).toStringAsFixed(0)} GB',
-      ?machine.linkAskLine,
+      ?machine.linkAskLine ??
+          switch (_device) {
+            final device? => _devices?.waitsLine(device),
+            null => null,
+          },
       '${machine.agents.length} ${machine.agents.length == 1 ? 'harness' : 'harnesses'}',
       ..._internFacts(machine),
       ..._deviceFacts(_device),
+      ..._ownCodeFacts(row!.machineId!),
       ?app.machineListError,
       ?_messages[row!.id],
       ?_devices?.error,
     ], controls: true);
+  }
+
+  /// This computer's own code while its key is not on the account's list.
+  List<Object> _ownCodeFacts(String machineId) {
+    final code = _devices?.ownCodeOf(machineId);
+    if (code == null) return const [];
+    final list = _devices!.devices!;
+    return [
+      '',
+      ('Code', ''),
+      FingerprintText(
+        code,
+        large: false,
+        copyKey: const ValueKey('device-code-copy:own'),
+      ),
+      if (list.conflict != null)
+        'This device’s code. Another key holds its place on your account.'
+      else if (list.devices.isEmpty)
+        'This device’s code.'
+      else
+        'This device’s code. It isn’t on your account’s list.',
+    ];
   }
 
   /// What the account's device list says about [device]: when it joined and was last active, and
@@ -1893,6 +1921,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         else if (_devices?.isNew(device) == true)
           'New',
       ].join(' · '),
+      ?_devices?.waitsLine(device),
       ..._deviceFacts(device),
       ?_devices?.error,
     ], controls: true);
