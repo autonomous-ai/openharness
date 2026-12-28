@@ -410,10 +410,12 @@ without a dial attached, but for agents known only from a listing that runs whil
 
 The gateway sends them (`cli/src/gateway/accountUsage.ts`) to `POST /api/product-usage/days`, only for the account signed
 in now. The settings answer it reads anyway, hourly, says whether counts by account are on. The first time it asks with no
-days, once every Tim found on the computer is a release with the words about the account (`cli/src/gateway/timWords.ts`; no Tim
-found: at once; one whose version can't be read holds it back, and it looks again every ten minutes), within ten minutes at random, and the backend answers with the account's start day; after a choice saved anew or
-another account's sign-in it asks at once. Then every six hours, from a random moment the choice file keeps, it sends the
-days that changed, and only those counted from that start day. A failed send is one log line and one
+days, within ten minutes at random, and the backend answers with the account's start day; after a choice saved anew or
+another account's sign-in it asks at once. It asks only when every Tim found on the computer is a release that says the
+days are kept with the account (`cli/src/gateway/timWords.ts`): one that is older, or whose version can't be read, is looked
+at again every ten minutes, and until then nothing is sent. With no Tim the CLI's own words are enough. Then every six
+hours, from a random moment the choice file keeps, it sends the days that changed, and only those counted from that start
+day. A failed send is one log line and one
 `dial_account_send_failed`, and is tried again within half an hour; days refused as wrong are then sent one at a time, and
 the wrong one is given up. Sharing off, the backend's switch off, or a computer that is no longer the account's removes both
 files; a refused deletion is tried again each minute. A file nobody has written for a day loses its days past the fourteen,
