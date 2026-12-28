@@ -7,6 +7,7 @@ import 'experimental_features.dart';
 import 'sections/about_section.dart';
 import 'sections/account_section.dart';
 import 'sections/accounts/accounts_screen.dart';
+import 'sections/chief_section.dart';
 import 'sections/connectors_section.dart';
 import 'sections/debug_section.dart';
 import 'sections/experimental_section.dart';
@@ -46,6 +47,7 @@ class SettingsBody extends StatelessWidget {
     final screen = switch (section) {
       SettingsSection.account => AccountSection(notifier: notifier),
       SettingsSection.usage => UsageSection(subscriptions: notifier.modelsMenu),
+      SettingsSection.chief => ChiefSection(notifier: notifier),
       SettingsSection.connectors => ConnectorsSection(notifier: notifier),
       SettingsSection.accounts => AccountsScreen(
         notifier: notifier,

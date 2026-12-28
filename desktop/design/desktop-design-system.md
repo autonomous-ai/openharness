@@ -311,7 +311,7 @@ The gallery (`test/elements_gallery_test.dart`) draws these elements in light
 and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
-`browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
+`browser-settings`, `browser-pane`, `chief`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
 `pane-model`, `keys-not-sent`, `agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
@@ -2106,6 +2106,52 @@ sends no Node.
 
 Pane-resize guidance is app navigation: use the shared popover surface, system
 type and wrapping keyboard hints. It must not look like terminal output.
+
+## Chief
+
+Settings ▸ Agents ▸ Chief. The computer at the top owns everything below it. Show its name alone for one
+computer or an `AppSelectField` for several, with Refresh alongside. The three `SettingRow` controls name
+the current choice and explain what it does. Each menu explains all three choices before selection.
+Agent permissions always stay with the person. The two lists use plain, wrapping text, newest first.
+Leave out empty groups. Each preference and decision has one Forget action with a confirmation.
+Gallery section `chief` uses invented data.
+
+```text
+Chief
+Mac Studio v                                     Refresh
+
+Alerts                                          [Ask v]
+Follow-ups                                [Recommend v]
+Replies                                         [Act v]
+
+Personal preferences
+Keep summaries short.                             Forget
+
+Recent decisions
+Wait for the tests before following up.            Forget
+```
+
+### Design
+
+1. The paired computer keeps the records. Tim holds one snapshot in the open page. A new answer replaces
+   it, including removals. Leaving, losing access or changing computers drops it. No local copy survives.
+2. One edit at a time. The host checks the revision shown, including for Forget by ID. Ignore late answers
+   from a previous account, connection or page. Never repeat a write or move it to another computer.
+3. Opening looks for the paired host through the existing device connections, one read at a time, up to
+   12 online computers. A manual choice or refresh reads one. A successful edit includes the new snapshot.
+   No polling or database reads in Tim.
+4. Follow the [host's limits](../../devices/harness-pro/docs/personal-chief.md) of 32 preferences and
+   20 decisions, each with up to 240 characters of text and a 36-character ID. Reject oversized replies
+   before layout, even at ten times the input. Record elapsed time, outcome and counts only.
+5. Only this page reads `chief` in the `harness_device_settings` reply. Old clients never ask. Ignore extra
+   fields. Unknown modes or incomplete answers leave all edits unavailable. Old hosts get an update hint.
+6. Either side can roll back independently. No Desktop schema or migration.
+7. The devices service checks ownership. Use the existing encrypted remote route. No preference text,
+   decision or item ID goes into logs, notifications, desk sync, shares or agent sessions.
+8. Use only the signed-in person's linked computers. Exclude both kinds of share and team sessions.
+9. Show a skeleton while opening. Pairing, offline and timeout messages offer a fresh read.
+   A conflict reloads the same computer once and says the edit failed. Only another deliberate edit can send it again.
+10. Same page on macOS, Windows and Linux. The phone, browser and viewer builds have no device settings.
 
 ## Desk sync
 

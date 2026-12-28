@@ -4,6 +4,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/logging/redact.dart';
 
 void main() {
+  test('Chief records and Forget IDs stay out of device frame logs', () {
+    final line = summariseForLog({
+      'id': 'chief',
+      'patch': {
+        'chief': {'op': 'forget', 'id': 'private-choice', 'revision': 1},
+      },
+    });
+    expect(line, isNot(contains('private-choice')));
+    final reply = summariseForLog({
+      'ok': true,
+      'chief': {
+        'history': [
+          {'id': 'old-choice', 'text': 'A private decision.'},
+        ],
+      },
+    });
+    expect(reply, isNot(contains('old-choice')));
+    expect(reply, isNot(contains('A private decision.')));
+  });
+
   test('a key nested inside a frame payload never reaches the log', () {
     final payload = {
       'engine': 'codex',

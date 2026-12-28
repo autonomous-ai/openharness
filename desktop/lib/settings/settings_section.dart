@@ -2,6 +2,7 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import '../core/viewer_mode.dart';
 import '../logging/debug_surface.dart';
 
 /// A Settings navigation entry. Appearance ([customize]) returns to the workspace and opens its
@@ -43,6 +44,17 @@ enum SettingsSection {
     keywords: ['claude code', 'codex', 'subscription', 'limit', 'sign in'],
   ),
   usage(AppIcons.chartNoAxesColumn, 'Usage'),
+  chief(
+    AppIcons.brain,
+    'Chief',
+    keywords: [
+      'preferences',
+      'decisions',
+      'harness pro',
+      'follow-ups',
+      'replies',
+    ],
+  ),
   tabInvites(
     AppIcons.users,
     'Tab invites',
@@ -112,6 +124,7 @@ List<SettingsGroup> settingsGroupsFor({required bool debugSurface}) {
           section != SettingsSection.connectors &&
               section != SettingsSection.accounts) &&
       (kIsWeb || section != SettingsSection.privacy) &&
+      (!kViewerMode || section != SettingsSection.chief) &&
       (debugSurface || !_kDeveloperSections.contains(section));
   return [
     for (final group in _kSettingsGroups)
@@ -148,6 +161,7 @@ const _kSettingsGroups = [
     // What the agents on this machine have spent. It carries the switches that decide which logs
     // are read at all — the pane is off until somebody sets it.
     SettingsSection.usage,
+    SettingsSection.chief,
   ]),
   SettingsGroup('Labs', [
     SettingsSection.tabInvites,

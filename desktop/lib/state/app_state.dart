@@ -122,6 +122,7 @@ import 'take_over.dart';
 import '../widgets/engine_identity.dart'
     show allEngines, engineIdentity, isCloudAgentId, isTerminalEngine;
 import '../store/store_screen.dart' show openStoreAgent;
+import 'chief_settings.dart';
 import 'dial_status.dart';
 import 'machine_list_watch.dart';
 import 'grid_pictures.dart';
@@ -3084,6 +3085,60 @@ class AppNotifier extends ChangeNotifier {
       return false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Chief lives on the paired computer. Its address is independent of the
+  /// cable's USB id and must never fall back to a local dial.
+  Future<ChiefSettings> chiefRequest(
+    String machineId,
+    Map<String, Object> operation,
+  ) async {
+    final machine = machineStates[machineId];
+    final account = currentUser?.id;
+    final generation = _authRevision;
+    bool current() =>
+        _authWorkCurrent(generation) &&
+        devicesEnabled &&
+        account != null &&
+        currentUser?.id == account &&
+        identical(machineStates[machineId], machine) &&
+        machine != null &&
+        machine.isOwnComputer &&
+        !machine.needsLink &&
+        !machine.isOffline &&
+        machine.connectionStatus == ConnectionStatus.connected;
+    if (!current()) throw ChiefFailure.offline;
+    final connection = _connectionOf(machineId);
+    if (connection == null || !connection.isReady) throw ChiefFailure.offline;
+    final watch = Stopwatch()..start();
+    try {
+      final reply = await connection.request(
+        'harness_device_settings',
+        payload: {
+          'id': 'chief',
+          'patch': {'chief': operation},
+        },
+        timeout: const Duration(seconds: 6),
+      );
+      if (!current() ||
+          !identical(_connectionOf(machineId), connection) ||
+          !connection.isReady) {
+        throw ChiefFailure.offline;
+      }
+      final settings = ChiefSettings.fromReply(reply);
+      appLog.debug(
+        'chief',
+        'received ${settings.preferences.length} preferences, '
+            '${settings.history.length} decisions in ${watch.elapsedMilliseconds} ms',
+      );
+      return settings;
+    } on WsRequestFailure catch (failure) {
+      throw ChiefFailure.fromCode(failure.code);
+    } on ChiefFailure {
+      rethrow;
+    } catch (_) {
+      throw ChiefFailure.failed;
     }
   }
 

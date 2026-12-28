@@ -43,6 +43,7 @@ import 'package:harness/settings/sections/accounts/account_row.dart'
     show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
+import 'package:harness/settings/sections/chief_section.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
 import 'package:harness/widgets/notification_inbox.dart';
 import 'package:harness/devices/device_app.dart';
@@ -57,6 +58,7 @@ import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/status_line_style.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/chief_settings.dart';
 import 'package:harness/state/clone_pane.dart';
 import 'package:harness/state/close_children.dart';
 import 'package:harness/state/new_harness.dart';
@@ -583,7 +585,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 20600);
+  tester.view.physicalSize = const Size(760, 21200);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1862,6 +1864,36 @@ class _Gallery extends StatelessWidget {
                 (_leftInPrompt, 320.0),
               ])
                 SizedBox(width: width, child: SentMessageLine(line)),
+            ],
+          ),
+          section(
+            'chief',
+            'Chief modes, personal preferences and recent decisions',
+            [
+              SizedBox(
+                width: 620,
+                child: ChiefControls(
+                  settings: const ChiefSettings(
+                    revision: 7,
+                    modes: {
+                      ChiefCategory.alerts: ChiefMode.ask,
+                      ChiefCategory.followups: ChiefMode.recommend,
+                      ChiefCategory.replies: ChiefMode.act,
+                    },
+                    preferences: [
+                      (id: 'summary', text: 'Keep summaries short.'),
+                    ],
+                    history: [
+                      (
+                        id: 'tests',
+                        text: 'Wait for the tests before following up.',
+                      ),
+                      (id: 'later', text: 'Save the update for tomorrow.'),
+                    ],
+                  ),
+                  onChange: (_) {},
+                ),
+              ),
             ],
           ),
         ],

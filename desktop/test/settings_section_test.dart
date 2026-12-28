@@ -5,6 +5,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
+import 'package:harness/core/viewer_mode.dart';
 import 'package:harness/logging/debug_surface.dart';
 import 'package:harness/settings/settings_section.dart';
 
@@ -39,6 +40,7 @@ void main() {
       // files, and it reads nothing at all until a provider is switched on, so
       // there is nothing here for a shipped build to hide.
       SettingsSection.usage,
+      if (!kViewerMode) SettingsSection.chief,
       SettingsSection.tabInvites,
       SettingsSection.experimental,
       SettingsSection.about,
@@ -66,6 +68,7 @@ void main() {
         if (!kIsWeb) SettingsSection.connectors,
         if (!kIsWeb) SettingsSection.accounts,
         SettingsSection.usage,
+        if (!kViewerMode) SettingsSection.chief,
       ],
       [SettingsSection.tabInvites, SettingsSection.experimental],
       [SettingsSection.about, SettingsSection.debug],
