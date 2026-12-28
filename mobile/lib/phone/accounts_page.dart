@@ -12,6 +12,8 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/usage/usage_controller.dart';
+import 'package:harness_mobile/usage/usage_window.dart';
 
 import 'phone_header.dart';
 import 'phone_navigation.dart';
@@ -20,16 +22,153 @@ import 'phone_status.dart';
 import 'settings_row.dart';
 import 'tty.dart';
 
-/// The Settings ▸ Accounts row. Null while no computer could show any.
-Widget? buildAccountsSettingsRow(BuildContext context, AppNotifier notifier) =>
-    notifier.accountsMachines.isEmpty
-    ? null
-    : SettingsRow(
-        title: 'Accounts',
-        onTap: () =>
-            Navigator.of(context)
-                .push(phoneRoute((_) => AccountsPage(notifier: notifier))),
+/// The Settings ▸ Accounts row, in Usage's place (#6278): its value is the account closest to its end, as the page's rows
+/// say it. While Settings is in front it holds each of the person's own computers' lists open, so they are read as it
+/// opens, and not again within a minute, and what a Harness from before accounts says ([AppNotifier.olderUsage]); a
+/// computer shared with them is never among them.
+class AccountsSettingsRow extends StatefulWidget {
+  const AccountsSettingsRow({super.key, required this.notifier});
+
+  final AppNotifier notifier;
+
+  @override
+  State<AccountsSettingsRow> createState() => _AccountsSettingsRowState();
+}
+
+class _AccountsSettingsRowState extends State<AccountsSettingsRow>
+    with WidgetsBindingObserver {
+  AppNotifier get _notifier => widget.notifier;
+
+  /// The computers whose lists it holds open, each by a form of its own: a form names one computer.
+  final _forms = <String, Object>{};
+
+  /// Settings is in front: not in a pocket.
+  bool _inFront = true;
+
+  /// What it said last while Settings is open, worded anew as of each drawing: a read that fails or is slow leaves it,
+  /// rather than a value that comes and goes, and a reset that has passed since is not said as still to come (#6267).
+  /// Nothing of it outlives the page, or the account.
+  String? Function(DateTime now)? _said;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _notifier.addListener(_openEach);
+    _comeInFront();
+  }
+
+  void _comeInFront() {
+    _inFront = true;
+    _notifier.openOlderUsage(this);
+    _openEach();
+  }
+
+  void _goAway() {
+    _inFront = false;
+    _notifier.closeOlderUsage(this);
+    for (final form in _forms.values) {
+      _notifier.accounts.closeFor(form);
+    }
+    _forms.clear();
+  }
+
+  /// Holds open each own computer not held yet: one may be linked, or listed, while Settings is open.
+  void _openEach() {
+    if (!_inFront) return;
+    for (final machine in _notifier.accountsMachines) {
+      final id = machine.machine.machineId;
+      if (_forms.containsKey(id)) continue;
+      _notifier.accounts.openForNames(_forms[id] = Object(), id);
+    }
+  }
+
+  /// In a pocket nothing is asked for it; back in front, each list older than a minute is read.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.hidden || AppLifecycleState.paused:
+        if (_inFront) _goAway();
+      case AppLifecycleState.resumed:
+        if (!_inFront) _comeInFront();
+      case AppLifecycleState.inactive || AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _notifier.removeListener(_openEach);
+    _goAway();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = _notifier.syncClock();
+    // Signed out, or none of the person's own: nothing said before stands.
+    if (_notifier.accountsMachines.isEmpty) _said = null;
+    _said = _closestToEnd(now) ?? _said;
+    return SettingsRow(
+      title: 'Accounts',
+      value: _said?.call(now),
+      onTap: () =>
+          Navigator.of(context)
+              .push(phoneRoute((_) => AccountsPage(notifier: _notifier))),
+    );
+  }
+
+  /// Of the accounts signed in on the person's own computers, the one closest to its end as of [now], as its row says it:
+  /// Limited before any that runs, else the fullest week. One account on two computers is one figure, its newest
+  /// ([AccountsController.usageOf]); an older Harness's figure counts as its line says it. Null while nothing is read: no
+  /// figure is never 0%. What it gives words that reading as of the time it is asked.
+  String? Function(DateTime now)? _closestToEnd(DateTime now) {
+    ({bool limited, double used, String? Function(DateTime) line})? closest;
+    void consider(bool limited, double used, String? Function(DateTime) line) {
+      final other = closest;
+      if (other == null ||
+          limited && !other.limited ||
+          limited == other.limited && used > other.used) {
+        closest = (limited: limited, used: used, line: line);
+      }
+    }
+
+    final accounts = _notifier.accounts;
+    for (final machine in _notifier.accountsMachines) {
+      for (final engine in accounts.of(machine.machine.machineId)) {
+        for (final account in engine.accounts) {
+          if (account.state != AccountState.signedIn) continue;
+          final usage = accounts.usageOf(account);
+          String? line(DateTime at) =>
+              limitLine(account, usage, at) ??
+              switch (usage?.shown(at)) {
+                final shown? => figureUsed(shown),
+                null => null,
+              };
+          if (limitLine(account, usage, now) != null) {
+            consider(true, 100, line);
+          } else if (usage?.shown(now) case final shown?) {
+            consider(false, shown.usedPercent, line);
+          }
+        }
+      }
+    }
+    for (final account in _notifier.olderUsage.accounts) {
+      final reading = account.reading, figure = reading.figureAt(now);
+      if (!reading.hasFigures || figure == null) continue;
+      consider(
+        reading.limitedUntil(now) != null,
+        figure.usedPercent,
+        (at) => reading.figureAt(at) == null ? null : reading.figureLine(at),
       );
+    }
+    return closest?.line;
+  }
+}
+
+/// A computer, by its id, and one of its accounts where that is known.
+typedef AccountsPlace = ({String machineId, String? accountId});
 
 /// Settings ▸ Accounts: the Claude Code and Codex accounts on each of the person's computers, what is used of them, and
 /// the one new agents start on. An account is added and signed in to as on the Desktop's page: its computer runs the
@@ -44,8 +183,9 @@ class AccountsPage extends StatefulWidget {
 
   final AppNotifier notifier;
 
-  /// The computer whose accounts are brought into view as it opens, by its id.
-  final String? opensOn;
+  /// What is brought into view as it opens: the account, where it is known and its computer's list has it, else that
+  /// computer's accounts.
+  final AccountsPlace? opensOn;
 
   /// The account it begins to sign in to, as that row's `Sign in` does: as it opens, or once a list has it.
   final SignInFinder? signInTo;
@@ -77,7 +217,7 @@ class _AccountsPageState extends State<AccountsPage>
   /// Until every list that can be read is, what is over [AccountsPage.opensOn]'s section grows, and it is brought into
   /// view again.
   late bool _follows = widget.notifier.accountsMachines.any(
-    (each) => each.machine.machineId == widget.opensOn,
+    (each) => each.machine.machineId == widget.opensOn?.machineId,
   );
   final _opensOn = GlobalKey();
 
@@ -134,6 +274,7 @@ class _AccountsPageState extends State<AccountsPage>
   void _comeInFront() {
     _accounts.open();
     _automatic.open();
+    widget.notifier.openOlderUsage(this);
     _redraw ??= Timer.periodic(
       const Duration(minutes: 1),
       (_) => setState(() {}),
@@ -143,6 +284,7 @@ class _AccountsPageState extends State<AccountsPage>
   void _goAway() {
     _accounts.close();
     _automatic.close();
+    widget.notifier.closeOlderUsage(this);
     _redraw?.cancel();
     _redraw = null;
   }
@@ -230,11 +372,14 @@ class _AccountsPageState extends State<AccountsPage>
     return null;
   }
 
-  Widget _computer(MachineState machine) {
+  Widget _computer(MachineState machine, {String? opensAt}) {
     final id = machine.machine.machineId;
     return _ComputerAccounts(
       key: ValueKey('accounts-$id'),
       accounts: _accounts,
+      olderUsage: widget.notifier.olderUsage,
+      opensAt: opensAt,
+      opensOn: _opensOn,
       machine: machine,
       adding: _adding,
       addError: _addError,
@@ -250,6 +395,24 @@ class _AccountsPageState extends State<AccountsPage>
     );
   }
 
+  /// [machine]'s accounts, with what [AccountsPage.opensOn] brings into view: its account's row once the list has it,
+  /// else the computer.
+  Widget _placed(MachineState machine) {
+    final place = widget.opensOn;
+    if (place == null || place.machineId != machine.machine.machineId) {
+      return _computer(machine);
+    }
+    final account = place.accountId;
+    final listed =
+        account != null &&
+        _accounts
+            .of(place.machineId)
+            .any((engine) => engine.accounts.any((each) => each.id == account));
+    return listed
+        ? _computer(machine, opensAt: account)
+        : KeyedSubtree(key: _opensOn, child: _computer(machine));
+  }
+
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
@@ -262,8 +425,12 @@ class _AccountsPageState extends State<AccountsPage>
             const PhoneHeader(title: 'Accounts'),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () =>
-                    Future.wait([_accounts.refresh(), _automatic.refresh()]),
+                onRefresh: () => Future.wait([
+                  _accounts.refresh(),
+                  _automatic.refresh(),
+                  // A Harness from before accounts: through its minute, which the spinner doesn't wait for.
+                  widget.notifier.olderUsage.refresh(),
+                ]),
                 child: Listener(
                   onPointerDown: (_) => _asked = null,
                   child: ListenableBuilder(
@@ -284,14 +451,11 @@ class _AccountsPageState extends State<AccountsPage>
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _AutomaticChoice(_automatic),
+                            if (widget.notifier.accountsMachines.isEmpty)
+                              const _Line(kLinkComputer, top: 22),
                             for (final machine
                                 in widget.notifier.accountsMachines)
-                              KeyedSubtree(
-                                key: machine.machine.machineId == widget.opensOn
-                                    ? _opensOn
-                                    : null,
-                                child: _computer(machine),
-                              ),
+                              _placed(machine),
                           ],
                         ),
                       );
@@ -315,6 +479,9 @@ class _ComputerAccounts extends StatelessWidget {
   const _ComputerAccounts({
     super.key,
     required this.accounts,
+    required this.olderUsage,
+    required this.opensAt,
+    required this.opensOn,
     required this.machine,
     required this.adding,
     required this.addError,
@@ -323,6 +490,13 @@ class _ComputerAccounts extends StatelessWidget {
   });
 
   final AccountsController accounts;
+
+  /// What a Harness from before accounts says of its accounts' usage, in place of its accounts.
+  final UsageController olderUsage;
+
+  /// The account whose row is brought into view as the page opens, by [opensOn].
+  final String? opensAt;
+  final GlobalKey opensOn;
   final MachineState machine;
 
   /// Where an account is being added, on any computer: nothing here can be pressed meanwhile.
@@ -373,9 +547,10 @@ class _ComputerAccounts extends StatelessWidget {
         if (isAway)
           const _Line('Offline')
         else ...[
-          if (status == AccountsStatus.unsupported)
-            _Line(updateLine(_name))
-          else if (status == AccountsStatus.failed)
+          if (status == AccountsStatus.unsupported) ...[
+            for (final line in _olderLines(DateTime.now())) _Line(line),
+            _Line(updateLine(_name)),
+          ] else if (status == AccountsStatus.failed)
             _Line(unreadLine(_name))
           else if (status == AccountsStatus.reading && engines.isEmpty)
             const Padding(
@@ -396,7 +571,10 @@ class _ComputerAccounts extends StatelessWidget {
                   SettingsGroup(
                     children: [
                       for (final account in engine.accounts) ...[
-                        _row(context, engine, account),
+                        KeyedSubtree(
+                          key: account.id == opensAt ? opensOn : null,
+                          child: _row(context, engine, account),
+                        ),
                         if (engine.moving case final moving?
                             when moving.to == account.id)
                           _MoveLine(
@@ -422,6 +600,16 @@ class _ComputerAccounts extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  /// What [machine], from before accounts, said each of its accounts used, or that it gave no answer (#6278). Lines, not
+  /// rows: nothing can be done with them from here.
+  List<String> _olderLines(DateTime now) {
+    final answer = olderUsage.answerOf(_id);
+    if (answer == null) return [if (olderUsage.unanswered(_id)) kNoAnswer];
+    return [
+      for (final reading in answer.readings) ?olderUsageLine(reading, now),
+    ];
   }
 
   /// An engine's name, with how many of its agents are still moving to another account when any are and `Add account`
@@ -484,6 +672,7 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final actions = _actions(context, engine, account);
+    final details = _details(account);
     final detail = [
       if (account.paused) kPaused,
       ?usageLine(account, accounts.usageOf(account), DateTime.now()),
@@ -506,13 +695,23 @@ class _ComputerAccounts extends StatelessWidget {
               child: const Text(kSignIn),
             )
           : null,
-      onTap: actions.isEmpty || !idle
+      onTap: actions.isEmpty && details.isEmpty || !idle
           ? null
           : () => unawaited(
               showPhoneSheet(
                 context,
                 title: accountName(account),
                 place: '${account.engine.label} · $_name',
+                // What a later read says fills the lines it opened with.
+                rebuildOn: accounts,
+                details: () => _details(
+                  accounts
+                          .of(_id)
+                          .expand((each) => each.accounts)
+                          .where((each) => each.id == account.id)
+                          .firstOrNull ??
+                      account,
+                ),
                 actions: actions,
                 sections: [
                   // A card of its own, apart from what can be undone.
@@ -533,6 +732,42 @@ class _ComputerAccounts extends StatelessWidget {
     );
     // Heard as one, also where nothing can be done with it; but merged, a tap on Sign in would be the row's.
     return signsIn ? row : MergeSemantics(child: row);
+  }
+
+  /// What is used of [account]'s limits, for the lines over its sheet's actions (#6278): its 5-hour limit and its week,
+  /// and each model's own week. None for an account nobody is signed in to. The 5-hour line is left out only where a
+  /// reading says the account has no such limit; before any reading it stands, empty.
+  List<PhoneSheetDetail> _details(EngineAccount account) {
+    if (account.state != AccountState.signedIn) return const [];
+    final now = DateTime.now();
+    final usage = accounts.usageOf(account);
+    final windows = usage?.windows ?? const <AccountWindow>[];
+    AccountWindow? of(String window) =>
+        windows.where((each) => each.window == window).firstOrNull;
+    final fiveHour = of('five_hour');
+    return [
+      if (fiveHour != null || !(usage?.isOfAccount ?? false))
+        PhoneSheetDetail(
+          id: 'five_hour',
+          label: k5HourLimit,
+          value: fiveHour == null ? null : windowLine(fiveHour, now),
+        ),
+      PhoneSheetDetail(
+        id: 'seven_day',
+        label: kWeek,
+        value: switch (of('seven_day')) {
+          final week? => windowLine(week, now),
+          null => null,
+        },
+      ),
+      for (final window in windows)
+        if (window.model case final model?)
+          PhoneSheetDetail(
+            id: 'model:$model',
+            label: modelWeekLabel(model),
+            value: windowLine(window, now),
+          ),
+    ];
   }
 
   /// An account signed in on another computer only: what to do for it to be here too. Titled as a row of the phone

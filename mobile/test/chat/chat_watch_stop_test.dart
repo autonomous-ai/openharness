@@ -13,7 +13,7 @@ import 'watch_computer.dart';
 /// A [WatchComputer] that also hears the keys the phone presses on its terminal, and while [away] holds the opens it
 /// is sent, unanswered, until it [comesBack].
 class _KeysComputer extends WatchComputer {
-  _KeysComputer({super.chatWatches, super.answers, super.respond});
+  _KeysComputer({super.watchingChat, super.answers, super.respond});
 
   final List<String> keys = [];
   bool away = false;
@@ -59,12 +59,12 @@ void main() {
   /// Agent `a`'s chat, opened by the app on a [_KeysComputer], in the middle of a turn.
   Future<(ChatPhone, _KeysComputer)> working(
     WidgetTester tester, {
-    bool chatWatches = true,
+    bool watchingChat = true,
   }) async {
     final phone = ChatPhone(
       tester,
       line: (answers, respond) => _KeysComputer(
-        chatWatches: chatWatches,
+        watchingChat: watchingChat,
         answers: answers,
         respond: respond,
       ),
@@ -167,10 +167,10 @@ void main() {
     await phone.close();
   });
 
-  testWidgets('on a computer without chatWatches Stop presses Esc as today', (
+  testWidgets('on a computer without watchingChat Stop presses Esc as today', (
     tester,
   ) async {
-    final (phone, computer) = await working(tester, chatWatches: false);
+    final (phone, computer) = await working(tester, watchingChat: false);
 
     await stop(tester);
 

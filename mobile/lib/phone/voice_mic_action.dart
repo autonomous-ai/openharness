@@ -34,6 +34,7 @@ VoiceMicAction voiceMicAction(
 /// A take begins, or a first task goes the way one does: meant for what runs in [session]'s pane now, or in a search or
 /// a form for no agent's. Words still held stay meant for theirs, with what is said on top.
 void beginWords(VoiceInputController voice, [TerminalSession? session]) {
+  voice.forAgent = session != null;
   if (voice.transcript.isEmpty) voice.meantFor.clear();
   if (session != null) _meantFor(voice, session);
 }

@@ -46,8 +46,9 @@ export function linkedIn(peers: Pick<MachinePeerStore, 'get'>): (machineId: stri
  *  the log this computer verified, or is and was not adopted yet; `frozen`, the log froze here as the server served one
  *  that does not match; `suspended`, a fork suspended its key; `removed`, its key was taken out of the trust group, which
  *  its next sign-in undoes, being newer (e2ee/trustGroup.ts `remove`); `unpaired`, `harness unpair` blocked it here, which
- *  only linking it again lifts (e2ee/groupSyncer.ts `linked`). */
-export type NotLinkedReason = 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired'
+ *  only linking it again lifts (e2ee/groupSyncer.ts `linked`); `set_up_again`, it has another key than the one known here,
+ *  which the link brings too (e2ee/machineKeys.ts). */
+export type NotLinkedReason = 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired' | 'set_up_again'
 
 /** What the device log and the trust group say, as `notLinkedReason` reads them. */
 export interface TrustRead {
@@ -58,6 +59,8 @@ export interface TrustRead {
   blocked: string[]
   /** The keys taken out of the trust group and not back in it. */
   removed: string[]
+  /** The machines' active keys that are not taken here: another one is known. */
+  otherKey: string[]
 }
 
 /** Why [machineId] holds no pin here, in `deviceLogSyncer.trustFromLog`'s order. [read] null: no log here to read. */
@@ -69,6 +72,7 @@ export function notLinkedReason(machineId: string, read: TrustRead | null): NotL
   if (read.suspended.includes(pub)) return 'suspended'
   if (read.blocked.includes(pub)) return 'unpaired'
   if (read.removed.includes(pub)) return 'removed'
+  if (read.otherKey.includes(pub)) return 'set_up_again'
   return 'not_yet'
 }
 
@@ -80,12 +84,15 @@ export function readTrust(): TrustRead | null {
     const group = new TrustGroupStore()
     const roster = group.read()
     const inGroup = new Set(roster.members.map((m) => m.pub))
+    const active = Object.values(file.state.active)
+    const keys = new MachinePeerStore().keys()
     return {
       frozen: file.frozen !== null,
-      members: Object.values(file.state.active).map(({ pub, machineId }) => ({ pub, machineId })),
+      members: active.map(({ pub, machineId }) => ({ pub, machineId })),
       suspended: file.suspended ?? [],
       blocked: [...group.blocked()],
       removed: roster.removed.map((t) => t.pub).filter((pub) => !inGroup.has(pub)),
+      otherKey: active.filter((m) => m.kind === 'machine' && !keys.takes(m.machineId, m.pub, true)).map((m) => m.pub),
     }
   } catch {
     return null
@@ -141,10 +148,10 @@ export function notLinkedLine(dials: AccountDials): string | null {
   if (removed.length === 1) lines.push(`no dial: ${removed[0]} was removed from your devices; sign in on ${removed[0]} again to add it back`)
   else if (removed.length > 1) lines.push(`no dial: ${removed.join(', ')} were removed from your devices; sign in on each again to add them back`)
   // `harness link connect` takes the computer's id: one is named whole, so the command runs as it is printed.
-  const unpaired = dials.unlinked.filter((m) => m.reason === 'unpaired')
-  if (unpaired.length === 1) lines.push(`no dial: ${unpaired[0].name} was unpaired here; link it again with harness link connect ${unpaired[0].machineId}`)
-  else if (unpaired.length > 1) {
-    lines.push(`no dial: ${unpaired.map((m) => m.name).join(', ')} were unpaired here; link each again with harness link connect <its id>`)
+  for (const [reason, was, were] of [['unpaired', 'was unpaired here', 'were unpaired here'], ['set_up_again', 'was set up again', 'were set up again']] as const) {
+    const these = dials.unlinked.filter((m) => m.reason === reason)
+    if (these.length === 1) lines.push(`no dial: ${these[0].name} ${was}; link it again with harness link connect ${these[0].machineId}`)
+    else if (these.length > 1) lines.push(`no dial: ${these.map((m) => m.name).join(', ')} ${were}; link each again with harness link connect <its id>`)
   }
   return lines.join('\n')
 }

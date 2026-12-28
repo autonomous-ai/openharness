@@ -33,11 +33,12 @@ describe('input frames', () => {
     ]
     for (const payload of rest) expect(inputPiece(payload), JSON.stringify(payload).slice(0, 60)).toBeNull()
 
-    // What a window sends up: keystrokes, a paste, an image's and a file's upload chunks.
-    for (const kind of [TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile]) {
+    // What a window sends up: keystrokes, a paste, an image's and a file's upload chunks, and its app's own puts.
+    for (const kind of [TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste, TerminalBinaryKind.pasteFile,
+      TerminalBinaryKind.appPaste, TerminalBinaryKind.appInput]) {
       expect(inputKind(kind), `kind ${kind}`).toBe(true)
     }
-    for (const kind of [0, TerminalBinaryKind.output, TerminalBinaryKind.keyframe, TerminalBinaryKind.sync, TerminalBinaryKind.browser, 9]) {
+    for (const kind of [0, TerminalBinaryKind.output, TerminalBinaryKind.keyframe, TerminalBinaryKind.sync, TerminalBinaryKind.browser, 11]) {
       expect(inputKind(kind), `kind ${kind}`).toBe(false)
     }
   })

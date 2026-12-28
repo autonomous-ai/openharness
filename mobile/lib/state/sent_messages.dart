@@ -310,17 +310,33 @@ class _Agent {
 
   bool get mayBeRead => messages.any((message) => message.mayBeRead);
 
-  /// The messages of [among] that [line] is: the earliest it can be, or several sent one after another that it has one
-  /// under the other, as Codex sends what an Esc gave back.
+  /// The messages of [among] that [line] is: the earliest one whose words it is, or several sent one after another that
+  /// it has one under the other, as Codex sends what an Esc gave back, or one right behind the other's words, as the
+  /// computer types a message behind this app's own words it finds in the agent's box, and both go as one turn (#6217).
   List<_Message> linesOf(String line, Iterable<_Message> among) {
     final open = among.toList(), said = _folded(line);
     if (open.isEmpty || said.isEmpty) return const [];
+    // One message's words whole are that message, never shorter ones joined: "fix" and "it" are not "fix it".
+    final whole = open.where((message) => message.folded == said).firstOrNull;
+    if (whole != null) return [whole];
     for (var first = 0; first < open.length; first++) {
-      var words = open[first].folded;
-      for (var last = first; said.startsWith(words);) {
-        if (words == said) return open.sublist(first, last + 1);
-        if (++last == open.length) break;
-        words = '$words ${open[last].folded}';
+      // How much of [said] the messages from [first] on are, so far.
+      var at = 0;
+      for (var last = first; last < open.length; last++) {
+        final words = open[last].folded;
+        if (words.isEmpty) break;
+        if (last > first) {
+          if (said.startsWith(' ', at)) {
+            at++;
+          } else if (!open[last - 1].sent) {
+            // Right behind another's words only where the computer may have left those in the box: told sent, and with
+            // no line yet.
+            break;
+          }
+        }
+        if (!said.startsWith(words, at)) break;
+        at += words.length;
+        if (at == said.length) return open.sublist(first, last + 1);
       }
     }
     return open.where((message) => message.isLine(line)).take(1).toList();

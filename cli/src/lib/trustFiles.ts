@@ -14,7 +14,7 @@ import { hookSecretFiles } from './hookAuth.js'
 import { probeState, type TrustFile } from './secureState.js'
 
 /** What an account switch keeps of each account (accountTrust.ts `stashTrust`). */
-const KEPT = ['group.json', 'group-blocked.json', 'machinePeers.json', 'paired.json']
+const KEPT = ['group.json', 'group-blocked.json', 'machinePeers.json', 'machinePeers-former.json', 'paired.json']
 
 /** The live files, then each kept account's copies, read with the parse of the live file of the same name. */
 export function trustFiles(): TrustFile[] {

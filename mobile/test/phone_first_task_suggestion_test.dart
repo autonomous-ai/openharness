@@ -982,6 +982,7 @@ void main() {
     testWidgets('its page gone before the words are heard out, they still '
         'replace the task left there', (tester) async {
       listIt();
+      app.stateOf('m')!.messageOutcomeAvailable = true;
       drawPrompt();
       await open(
         tester,
@@ -1005,6 +1006,7 @@ void main() {
       }
       expect(messages(), ['add a login page']);
       expect(keysBeforeMessage(), contains('\x15'));
+      app.sentMessages.clear();
     });
 
     for (final left in [ideas.first, 'in the web folder,']) {
@@ -1149,7 +1151,7 @@ void main() {
       transcriber.fails = true;
       await speak(tester, 'add a login page');
       expect(messages(), isEmpty);
-      expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+      expect(find.text('audio is kept · tap the mic to send'), findsOneWidget);
       transcriber.fails = false;
       await tester.tap(find.byType(VoiceMicButton));
       for (var i = 0; i < 4; i++) {

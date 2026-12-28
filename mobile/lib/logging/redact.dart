@@ -152,20 +152,26 @@ final List<_Redaction> _textRedactions = [
     replace: (_) => 'sk-<redacted>',
   ),
   // `"session_token": "…"`, `key = …`, `password=…` — the value after any
-  // secret-named field, however it is punctuated.
+  // secret-named field, however it is punctuated. The name is taken whole, once
+  // (`(?=(…))\2`): tried again from each `token` in it, a long line of them
+  // took time by its square.
   (
     pattern: RegExp(
-      '''(["']?\\b\\w*(?:token|secret|password|passphrase|credential|api[_-]?key)\\w*\\b["']?\\s*[:=]\\s*["']?)([^\\s"',}]{6,})''',
+      '''(["']?\\b(?=(\\w*(?:token|secret|password|passphrase|credential|api[_-]?key)\\w*))\\2["']?\\s*[:=]\\s*["']?)([^\\s"',}]{6,})''',
       caseSensitive: false,
     ),
     replace: (m) => '${m[1]}<redacted>',
   ),
   // A `?…token=…` or `?…key=…` inside a logged URL — and the two a sign-in
   // puts there: an OAuth redirect's one-time `code`, which is a credential
-  // until it is spent, and a password (`pass…`, `pwd`).
+  // until it is spent, and a password (`pass…`, `pwd`). It starts only where a
+  // run of name characters does, and looks for a name only in one that ends in
+  // `=` and a value: tried from each `?` and each `key`, a line of `?key` took
+  // time by its cube.
   (
     pattern: RegExp(
-      r'([?&][^=\s&]*(?:token|key|secret|sig|signature|code|pass|pwd)[^=\s&]*=)[^\s&]+',
+      r'((?<![^=\s&])(?:(?<=&)|[^=\s&?]*\?)(?=[^=\s&]*=[^\s&])'
+      r'[^=\s&]*(?:token|key|secret|sig|signature|code|pass|pwd)[^=\s&]*=)[^\s&]+',
       caseSensitive: false,
     ),
     replace: (m) => '${m[1]}<redacted>',

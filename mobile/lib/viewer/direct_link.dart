@@ -12,6 +12,10 @@ import 'group_sync.dart';
 import 'password_link.dart';
 import 'viewer_key_store.dart';
 
+/// What a link says when the account's list has no room for one more ([ViewerDeviceLog.hasRoom]).
+const tooManyDevices =
+    'Your account has too many devices. Remove ones you no longer use.';
+
 /// `harness link connect/list/unlink` for a device with no harness CLI: the password exchange runs
 /// here ([linkWithPassword]) and the pin lands in [ViewerKeyStore] rather than `machinePeers.json`.
 class DirectLink implements PeerLinkClient {
@@ -39,7 +43,7 @@ class DirectLink implements PeerLinkClient {
     String? displayName,
     String? label,
   }) async {
-    final start = await _start();
+    final start = await _start(machineId);
     if (start.failed != null) return start.failed!;
     final result = await linkWithPassword(
       machineId: machineId,
@@ -74,7 +78,7 @@ class DirectLink implements PeerLinkClient {
     required String label,
     String? displayName,
   }) async {
-    final start = await _start();
+    final start = await _start(machineId);
     if (start.failed != null) return start.failed!;
     final result = await linkWithCode(
       machineId: machineId,
@@ -102,12 +106,20 @@ class DirectLink implements PeerLinkClient {
   // disabled until an answer comes, the QR's pairing screen under "Pairing…". A state file that
   // was locked or full threw straight through here, and left each of them waiting for good.
 
-  /// The session's token and this device's identity — what either link needs before it dials.
+  /// The session's token and this device's identity — what either link needs before it dials, and room
+  /// on the account's list.
   Future<
     ({String? token, E2eeIdentity? identity, CliLinkConnectResult? failed})
   >
-  _start() async {
+  _start(String machineId) async {
     try {
+      if (!(await deviceLog?.hasRoom(machineId) ?? true)) {
+        return (
+          token: null,
+          identity: null,
+          failed: const CliLinkConnectResult(error: tooManyDevices),
+        );
+      }
       return (
         token: await auth.accessToken(),
         identity: await keys.identity(),
@@ -177,6 +189,7 @@ class DirectLink implements PeerLinkClient {
       devlog: await log?.gossip(),
       suspended: log?.suspendedPubs,
       removed: log?.removedPubs,
+      named: log?.namedPubs,
       onDevlog: log?.heard,
     );
   }

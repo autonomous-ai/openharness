@@ -356,7 +356,7 @@ async function neverJoined(rig: Awaited<ReturnType<typeof fake>>) {
   await rig.back()
   const c = rig.clients.at(-1)!, since = c.frames.length
   rig.send(AFTER)
-  const told = () => c.frames.slice(since).some((f) => /\bwaits\b/.test(String(f.payload?.message)))
+  const told = () => c.frames.slice(since).some((f) => /^Waiting: words are still in /.test(String(f.payload?.message)))
   await until('the next message sent, or told to wait', () => rig.submits().some((line) => line.includes(AFTER)) || told() || null, 45_000, 50)
   if (!rig.submits().some((line) => line.includes(AFTER))) await rig.d.tmux.run('send-keys', '-t', rig.pane, 'Enter')
   await rig.typed(AFTER)

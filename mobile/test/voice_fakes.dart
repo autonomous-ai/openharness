@@ -2,11 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:dio/dio.dart' show CancelToken;
+import 'package:dio/dio.dart';
+import 'package:harness_mobile/api/access_token_source.dart';
+import 'package:harness_mobile/api/api_client.dart';
+import 'package:harness_mobile/auth/auth_session.dart';
+import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/core/local_key_value_store.dart';
 import 'package:harness_mobile/phone/voice_recorder.dart';
 import 'package:harness_mobile/phone/voice_stream.dart';
 import 'package:harness_mobile/phone/voice_wav.dart';
+
+/// Longer than every wait of an upload tried again by itself: 2, 5 and 10 s.
+const allTries = Duration(seconds: 18);
 
 /// A microphone the test talks into: [captured] is what the next [stop] hands
 /// back — speech-loud unless a test says otherwise — and [pendingPermission]
@@ -276,4 +283,95 @@ class MemoryKeyValueStore implements LocalKeyValueStore {
 
   @override
   Future<void> delete(String key) async => values.remove(key);
+}
+
+/// `/api/voice/stt` behind the app's own client, in memory: [answer] replies to each upload once
+/// its body is in, and [pace] says how long each chunk of it takes to go.
+class FakeUploads implements HttpClientAdapter {
+  final uploads = <({String lang, bool fallback, int bytes})>[];
+  FutureOr<ResponseBody> Function(int upload) answer = (_) =>
+      reply(200, words('chạy lại các test'));
+  Future<void> Function(int upload, int chunk)? pace;
+
+  /// The sign-in: a failure for as long as it is set, asked for by force or at all.
+  final tokens = FakeTokens();
+
+  late final ApiClient api = ApiClient(
+    config: const AppConfig(
+      apiBaseUrl: 'https://api.invalid',
+      autonomousEnv: 'stag',
+    ),
+    session: AuthSession(storage: MemoryKeyValueStore()),
+    httpClientAdapter: this,
+    auth: tokens,
+  );
+
+  Future<({String transcript, bool fallback})> transcribe(
+    Uint8List wav,
+    String lang, {
+    required bool fallback,
+    required CancelToken cancel,
+  }) =>
+      api.transcribeVoice(wav, lang: lang, fallback: fallback, cancel: cancel);
+
+  static Object words(String transcript, {bool fallback = false}) => {
+    'success': true,
+    'data': {'transcript': transcript, 'fallback': fallback},
+  };
+
+  static Object refusal(String code) => {
+    'success': false,
+    'error': {'code': code, 'message': 'a server message'},
+  };
+
+  static ResponseBody reply(int status, Object body) => ResponseBody.fromString(
+    body is String ? body : jsonEncode(body),
+    status,
+    headers: {
+      Headers.contentTypeHeader: [
+        body is String ? 'text/html' : Headers.jsonContentType,
+      ],
+    },
+  );
+
+  var _count = 0;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final upload = _count++;
+    var bytes = 0;
+    Future<void> body() async {
+      var chunk = 0;
+      await for (final part in requestStream!) {
+        bytes += part.length;
+        await pace?.call(upload, chunk++);
+      }
+    }
+
+    await body();
+    uploads.add((
+      lang: options.uri.queryParameters['lang']!,
+      fallback: options.uri.queryParameters['fallback'] == '1',
+      bytes: bytes,
+    ));
+    return answer(upload);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class FakeTokens implements AccessTokenSource {
+  Object? fails;
+  Object? refreshFails;
+
+  @override
+  Future<String> accessToken({bool force = false, String? failedToken}) async {
+    if (force ? refreshFails ?? fails : fails case final error?) throw error;
+    return force ? 'fresh' : 'token';
+  }
 }

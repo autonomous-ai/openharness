@@ -12,6 +12,7 @@ Change its model in iTerm2.
 Change its model in Terminal.
 Change its model in Ghostty.
 Change its model in cmux.
+Change its model in CTerm.
 Change its model in VS Code.
 Change its model in Cursor.
 Change its model in Warp.
@@ -30,6 +31,7 @@ Stop it in iTerm2.
 Stop it in Terminal.
 Stop it in Ghostty.
 Stop it in cmux.
+Stop it in CTerm.
 Stop it in VS Code.
 Stop it in Cursor.
 Stop it in Warp.
@@ -48,6 +50,7 @@ Answer it in iTerm2.
 Answer it in Terminal.
 Answer it in Ghostty.
 Answer it in cmux.
+Answer it in CTerm.
 Answer it in VS Code.
 Answer it in Cursor.
 Answer it in Warp.
@@ -66,6 +69,7 @@ iTerm2 did not open it.
 Terminal did not open it.
 Ghostty did not open it.
 cmux did not open it.
+CTerm did not open it.
 VS Code did not open it.
 Cursor did not open it.
 Warp did not open it.
@@ -95,6 +99,7 @@ Not sent: iTerm2 refused it.
 Not sent: Terminal refused it.
 Not sent: Ghostty refused it.
 Not sent: cmux refused it.
+Not sent: CTerm refused it.
 Not sent: VS Code refused it.
 Not sent: Cursor refused it.
 Not sent: Warp refused it.

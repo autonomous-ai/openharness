@@ -732,14 +732,19 @@ show while a take is spoken; the mic's face says what it is doing (green with
 its halo while it records, busy while it is heard or heard again). A line in
 the meta size shows only when something went wrong: above the mic on the
 terminal page, above the field on the new-agent page and over Chat's composer.
-`trying again · audio is kept` during the second try. A kept take, its mic on
-the retry face, reads `couldn't transcribe · tap the mic` in red, or
-`offline · tap the mic to send` or `take interrupted · tap the mic to send` in
-yellow; a tap sends it, a swipe down deletes it (VoiceOver: Delete). Chat's
-mic and the new-agent field's mic do the same; the field's mic draws the retry
-arrow then. `no words heard`, `no sound from the mic · check its input`,
-`take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
-while it records drops the take with no line.
+`trying again · audio is kept` during the second try, and while an upload that
+failed is sent again by itself. A kept take, its mic on the retry face, reads
+`audio is kept · tap the mic to send` in red, or `offline · tap the mic to
+send`, `slow connection · tap the mic to send` or `take interrupted · tap the
+mic to send` in yellow; a tap sends it, a swipe down deletes it (VoiceOver:
+Delete). Chat's mic and the new-agent field's mic do the same, as does Find's
+with a take said into it, without the swipe; a field's mic draws the retry
+arrow then. While something said to an agent is in hand, Find has no mic, and
+its keyboard leaves that take alone. `no words heard`, `no sound from the mic ·
+check its input`, `take lost · nothing was sent` and the limits' lines keep
+nothing. A swipe down while it records drops the take with no line. Opening
+another agent keeps a take with the backend, a kept one and words not sent for
+the agent they were said to; its mic shows them when it is opened again.
 
 **Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
 meta size, red for one that didn't go and faint for one that waits, never cut.
@@ -1051,6 +1056,24 @@ picker offers them no button. One Limited only by its reading says so and still 
 dialog asks first (`2 background commands will stop.`, `Switch anyway`, which
 sends `mayEnd`); any other refusal is a snack bar with the Desktop's line.
 
+**Phone usage in Accounts** (`mobile/lib/phone/accounts_page.dart`, #6278): the phone has no Usage page. Settings has one
+`Accounts` row under the account, also with no computer and in the sample; its value is the account closest to its end
+on the person's own computers, as its row says it: `Limited · resets in 2h` before any that runs, else the fullest week,
+`26% used`, and nothing while nothing is read. A phone settings row's value takes all the width its title leaves, the
+title whole first, so `Limited · resets in 3h 11m` is whole on a 390-point phone; a longer one ends in an ellipsis. The row stands at once and only its value fills in; a read that fails
+keeps it, until its reset passes. A computer shared with the person never counts. A computer whose Harness is from before accounts has, in
+place of its accounts, one quiet line per engine: `Claude Code: 40% used · resets in 3d 9h`, `Codex: Not signed in`,
+its own reason it couldn't be read, or `No answer`; no row, switch or sheet, then `Update Harness on <computer>.` With
+no computer of their own the page says `Link a computer to see its accounts.` The limit card's `Sign in`, the agent
+menu's `Account` and its `All accounts` open the page at that computer's account, brought into view. A tap on a signed-in
+account's row opens its sheet with its limits first, quiet lines in a card of their own over its actions that do
+nothing at a tap (`showPhoneSheet`'s `details`): `5-hour limit`, `Week` and each model's week known as it opens
+(`Fable week`), each `26% used · resets in 3h` or `Limited · resets in 3h`, nothing at the end while it isn't known,
+never `0%`. They stand from the start, as the rows do (#6277): a later read fills their values in; a model's week first
+read meanwhile is there next time. With a reading that has no 5-hour window as it opens there is no `5-hour limit` line;
+before any reading it stands, empty. A row with nothing to do opens its sheet with its lines alone. The phone's picture
+of it is `phone-account-sheet` (`HARNESS_PHONE_PICTURES`); the Desktop's gallery draws no phone sheet.
+
 **Phone accounts** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/sign_in_sheet.dart`, #5897): Settings ▸ Accounts adds,
 signs in and removes as the Desktop's page does, in its words. Each engine's
@@ -1137,6 +1160,13 @@ computer's name in error ink: `Update Harness on <computer>.` where that compute
 no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are paused`
 where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
 for a switch refused so, with `Not now` alone.
+
+**Phone's Export logs** (`mobile/lib/phone/settings_page.dart`, #6301): a plain
+row in Settings ▸ About under Build, with the chevron `SettingsRow` gives every
+row that opens something, and no value. It opens the phone's share sheet with
+one zip, on an iPad from the row. `No logs yet` and `Couldn't export logs` are
+snack bars; a sheet put away says nothing. A second tap while it works does
+nothing. Once the person has left Settings, no sheet and no snack bar comes.
 
 **Phone lists' marks** (`mobile/lib/phone/find_row.dart`,
 `mobile/lib/phone/phone_search_row.dart`, #6164): each agent's row in Find and
@@ -2123,14 +2153,11 @@ before. Where the computer's Harness has no accounts, the subscriptions read as 
 
 **Subscription rows** (`ProviderUsage.figureLine`) — where the lab's own answer is printed, an account's figure is its
 week, `8% used`, its bar at the week: Models' Subscriptions, the pane's model picker, the accounts listed where an
-agent is changed and in New Harness, and on the phone the model sheet, the Usage page's card and the Settings ▸ Usage
-row. While its 5-hour window or its week is spent and resets ahead (one model's own week, as Fable's, never counts), it
-says `Limited · resets in 21m` instead, over the week's bar, in warning amber (`AppPalette.warn`) in Models, the picker
-and the phone's card; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
-figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one. The phone's Usage card
-heads with `Weekly` and that line; under the week's bar it says `Resets in 3d 8h`, and while Limited the week's own
-figure with its reset, `8% used · resets in 3d 8h`, so the card never says two resets. It says `Expired. Pull down to refresh.` only once its week has started over, not a
-shorter window, which is left out of its list until the next read.
+agent is changed and in New Harness, and on the phone the model sheet and the lines of a computer whose Harness is from
+before accounts on Settings ▸ Accounts. While its 5-hour window or its week is spent and resets ahead (one model's own
+week, as Fable's, never counts), it says `Limited · resets in 21m` instead, over the week's bar, in warning amber
+(`AppPalette.warn`) in Models and the picker; with both spent, the later reset. Once that reset passes it is the week again. In the pane's model picker that line stands alone, its reset under `Limited` as the column is narrow; `Running low` is under the
+figure for a week at 80% or more that stops nothing yet, and nothing is under a plain one.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

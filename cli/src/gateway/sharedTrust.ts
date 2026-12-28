@@ -29,7 +29,7 @@ export interface SharedTrustDesired { pins?: SharedPeer[]; keys?: SharedPeer[] }
 export const SHARED_TRUST_MAX = 1000
 
 export interface SharedTrustDeps {
-  peers: Pick<MachinePeerStore, 'get' | 'pin' | 'unlink' | 'list'>
+  peers: Pick<MachinePeerStore, 'get' | 'pin' | 'unlink' | 'list' | 'keys'>
   paired: () => PairedClient[]
   trust: (peer: LinkedPeer) => void
   untrust: (pub: string) => void
@@ -75,10 +75,11 @@ function applyPins(deps: SharedTrustDeps, desired: SharedPeer[]): number {
     deps.peers.unlink(held.machineId)
     deps.dropSessions(held.machineId)
   }
+  const former = pins.size ? deps.peers.keys().former : new Map<string, never>()
   let pinned = 0
   for (const want of pins.values()) {
     const held = deps.peers.get(want.machineId)
-    if (held && !held.shared) continue // the account's own machine: its pin is the trust group's
+    if (held ? !held.shared : former.has(want.machineId)) continue // the account's own machine: its key is the trust group's
     if (!held || held.pub !== want.pub) deps.peers.pin(want.machineId, want.pub, want.label, Date.now(), true)
     pinned++
   }

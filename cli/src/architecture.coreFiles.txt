@@ -406,6 +406,7 @@ lib/machineListReply.ts
 lib/machineMcp.ts
 lib/machineNames.ts
 lib/messageHolds.ts
+lib/messagePictures.ts
 lib/mountView.ts
 lib/nativeConversation.ts
 lib/nativeHistoryEvidence.ts

@@ -201,12 +201,55 @@ void main() {
     );
   });
 
+  group(
+    'who told of a removal (cli/src/lib/e2ee/deviceToldBy.vectors.json)',
+    () {
+      final vectors = jsonDecode(
+        File('test/viewer/deviceToldBy.vectors.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final pubs = (vectors['pubs'] as Map).cast<String, String>();
+      for (final c in (vectors['cases'] as List).cast<Map<String, dynamic>>()) {
+        test('${c['name']}', () async {
+          final entries = [
+            for (final e in c['entries'] as List) DevLogEntry.parse(e)!,
+          ];
+          final state = (await applyDevLogEntries(
+            DevLogState.empty(vectors['acct'] as String),
+            [for (final e in entries) e.toJson()],
+          )).state;
+          final row = devLogHistory(
+            [
+              for (final e in entries)
+                if (e.seq >= (c['from'] as int)) e,
+            ],
+            selfPub: '',
+            pending: [for (final k in c['pending'] as List) pubs[k]!],
+            active: state.active,
+          ).firstWhere((r) => r.seq == 4);
+          final told = row.toldBy;
+          expect(
+            told == null
+                ? null
+                : {
+                    'pub': told.pub,
+                    'label': told.label,
+                    'fingerprint': told.fingerprint,
+                    'flagged': told.flagged,
+                  },
+            c['toldBy'],
+          );
+        });
+      }
+    },
+  );
+
   group('copy', () {
     DevLogHistoryRow histRow(
       String op, {
       String label = 'Mac',
       String? previous,
       String? by,
+      DevLogToldBy? toldBy,
       bool frozen = false,
     }) => DevLogHistoryRow(
       seq: 1,
@@ -220,6 +263,7 @@ void main() {
       by: by == null
           ? null
           : DevLogHistoryBy(pub: 'q', label: by, fingerprint: 'BBBB'),
+      toldBy: toldBy,
       at: 0,
       thisDevice: false,
       afterJoin: false,
@@ -242,6 +286,25 @@ void main() {
       expect(
         historySentence(histRow('removed', by: '')),
         'Mac removed by another device',
+      );
+      String told(String pub, String label, String fingerprint) =>
+          historySentence(
+            histRow(
+              'removed',
+              by: 'iPad',
+              toldBy: DevLogToldBy(
+                pub: pub,
+                label: label,
+                fingerprint: fingerprint,
+                flagged: true,
+              ),
+            ),
+          );
+      expect(told('r', 'Pixel', 'CC'), 'Mac removed by iPad, told by Pixel');
+      expect(told('r', '', 'CC'), 'Mac removed by iPad, told by CC');
+      expect(
+        told('', '', ''),
+        'Mac removed by iPad, told by an unknown device',
       );
       expect(historySentence(histRow('removed')), 'Mac removed');
       expect(historySentence(histRow('signedOut')), 'Mac signed out');

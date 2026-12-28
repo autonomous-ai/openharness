@@ -31,6 +31,13 @@ export interface SubmissionPolicy {
   readonly opensList?: RegExp
   /** A turn that a No or an Esc to what it asked ends puts a message typed into it, and not yet read, back in its box, unsent. */
   readonly abortGivesBack?: true
+  /** The keys that clear its box whole, pressed in turn [clearKeyGapMs] apart, and only right after a read of exactly the words
+   *  they clear: on an empty box they do something else. Absent: Harness never clears its box (#6252). */
+  readonly clearKeys?: readonly string[]
+  /** How long between two of [clearKeys], for the engine to take them as one clear. */
+  readonly clearKeyGapMs?: number
+  /** Quote the path of a picture to paste on its own. Absent where the engine cannot read its marks. */
+  readonly pictures?: { readonly quote: (path: string) => string }
 }
 
 /**
@@ -66,20 +73,35 @@ export interface StopPolicy {
   readonly leftRunning?: { readonly others: string, readonly unsent: string, readonly both: string }
 }
 
+/** The pictures in a box, and no word of what else it holds. */
+export interface BoxPictures {
+  /** The numbers of its `[Image #n]`, in order, at most 64. */
+  marks: readonly number[]
+  /** What else it holds: the first 16 hex letters of its SHA-256, every space out; '' for nothing. */
+  rest: string
+}
+
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
 export interface SubmissionReading {
   /** The prompt's text is still in the composer: the box's rows hold it, unsent, where the engine's reader finds
-   *  them; else the rows from the last prompt marker down (the whole pane when none is drawn). */
+   *  them; else the rows from the last prompt marker down (the whole pane when none is drawn). Not with another picture
+   *  behind a prompt that begins with pictures: its Enter would send that too. */
   draft: boolean
   /** A row starts with a prompt marker: a composer is on screen. */
   composer: boolean
   /** The Device's stricter reading of the same: only the engine's own prompt rows count, and a pane
-   *  with none drawn is unreadable rather than read whole. */
+   *  with none drawn is unreadable rather than read whole. So is a box that shows what may be the prompt's end alone, and,
+   *  its `box` then `other`, one with the prompt and another picture behind it: no draft, and not gone. */
   nativeDraft: 'pending' | 'clear' | 'unreadable'
   /** What the engine's input box holds, against the prompt: `own`, exactly it; `maybe`, what it would look like folded into
    *  the engine's label or shown in part, which a person's text could too; `empty`; `other`, text that is not the prompt;
    *  `unreadable`, no box on screen. */
   box: 'empty' | 'own' | 'maybe' | 'other' | 'unreadable'
+  /** The box's rows are the prompt to the letter, every space and line break where it was typed: what a box is cleared on
+   *  (#6252). [box] leaves spaces out, as rows wrap anywhere, so a wrapped prompt is never read so. Absent: not read so. */
+  exact?: true
+  /** The pictures in it. Null with no box, with one that shows only part of what it holds, and for an engine that takes none. */
+  pictures?: BoxPictures | null
 }
 
 /** Where, in a prompt as the engine recorded it, the text that was typed lies: its own wrapping left out. */

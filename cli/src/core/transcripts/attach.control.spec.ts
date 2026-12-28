@@ -725,7 +725,7 @@ it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => (['replaced', '
   t.cancels.turnStartedAt.set(t.row.sessionId, 1)
   expect(await t.cancel(t.row.agentId)).toBe(true)
   expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
-  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId, expect.any(Function))
+  expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId, expect.any(Function), 'app')
   expect(t.cancels.device.turnEnded).toHaveBeenCalledExactlyOnceWith(t.row.agentId, true)
   for (const told of [t.cancels.stopHeartbeat, t.cancels.mirror.cancel, t.cancels.tell]) {
     expect(told).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)

@@ -29,7 +29,7 @@ function setup(engine = 'claude', over: Partial<FunnelDeps> = {}) {
     clients: { send: vi.fn((frame: { type: string }) => { calls.push(`send ${frame.type}`) }) },
     search: { touch: vi.fn(log('search')) },
     turnStartedAt: new Map(),
-    input: { onTurnStarted: vi.fn(log('input started')), onTurnEnded: vi.fn(log('input ended')) },
+    input: { onTurnStarted: vi.fn(log('input started')), onTurnEnded: vi.fn(log('input ended')), onTurnOutput: vi.fn(log('input output')) },
     deviceInput: { onTurnStarted: vi.fn(log('deviceInput started')), onTurnEnded: vi.fn(log('deviceInput ended')) },
     submission: inlineSubmission,
     device: () => ({ turnStarted: vi.fn(log('device started')), turnEnded: vi.fn(log('device ended')), stream: vi.fn(log('device stream')) }),
@@ -93,6 +93,17 @@ describe('the event funnel', () => {
     expect((deps.input.onTurnEnded as ReturnType<typeof vi.fn>).mock.calls).toEqual([['a1', false, true], ['a1', false, false]])
   })
 
+  // What a turn's record holds after its prompt: a prompt a Stop put back takes the next message in its place only with none (#6252).
+  it('tells the input of each record a turn holds after its prompt, never of its start or its end', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { funnel, deps } = setup('claude')
+    const tool = { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: {} } } as Event
+    funnel('s1', [started(), ended(true)])
+    expect(deps.input.onTurnOutput).not.toHaveBeenCalled()
+    funnel('s1', [started(), text(), tool, ended()])
+    expect((deps.input.onTurnOutput as ReturnType<typeof vi.fn>).mock.calls).toEqual([['a1'], ['a1']])
+  })
+
   it('sends the clients a shell result without its outputTail, and still feeds the commander mirror with it', () => {
     const sent: Array<{ payload: object }> = []
     const { funnel, deps } = setup('claude', { clients: { send: vi.fn((f: { payload: object }) => { sent.push(f) }) } as never })
@@ -113,7 +124,7 @@ describe('the event funnel', () => {
     expect(calls).toEqual([
       'send turn_started', 'search',
       'input started', 'deviceInput started', 'heartbeat', 'questions start', 'questions pre-turn',
-      'send text_delta',
+      'send text_delta', 'input output',
       'send turn_ended', 'search',
       'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror',
@@ -130,7 +141,7 @@ describe('the event funnel', () => {
     expect(calls).toEqual([
       'send turn_started', 'search',
       'input started', 'deviceInput started', 'device started', 'heartbeat', 'questions start', 'questions pre-turn',
-      'send text_delta',
+      'send text_delta', 'input output',
       'send turn_ended', 'search',
       'device ended', 'deviceInput ended', 'input ended', 'questions linger after turn',
       'mirror', 'device stream',

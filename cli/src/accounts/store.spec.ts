@@ -65,12 +65,27 @@ beforeEach(() => {
   now = NOW
   environment = {}
 })
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
-  silent.folder = ''; silent.looks = 0; unflushed.folder = ''; held.file = ''
+  silent.answer()
+  await everyDiskAnswered()
+  silent.folder = ''; silent.looks = 0; silent.answer = () => {}; unflushed.folder = ''; held.file = ''
   rmSync(root, { recursive: true, force: true })
   for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { recursive: true, force: true })
 })
+
+/** Two questions fit at a time (answered.ts), so two that are under way together say that no other is. One left without
+ *  an answer would take its place from the next test's, and two would refuse them all (#6308). */
+async function everyDiskAnswered(): Promise<void> {
+  await vi.waitFor(async () => {
+    let asked = 0, go = (): void => {}
+    const both = new Promise<void>((resolve) => { go = resolve })
+    await Promise.all(['one', 'other'].map((name) => answeredAt(join(root, name), () => {
+      if (++asked === 2) go()
+      return both
+    })))
+  }, { timeout: 8_000 })
+}
 
 /** What can't be read now, as a folder in its place can't be, until the answer is called. */
 const unreadable = (path: string): (() => void) => {
@@ -344,8 +359,16 @@ describe('the folders', () => {
     async function asIts<T>(folder: string, ask: () => Promise<T>, then: () => unknown): Promise<T> {
       silent.folder = join(folder, ADDING)
       const asked = ask()
+      let over = false
+      const end = (): void => { over = true }
+      asked.then(end, end)
       // Not by `waitFor`, which moves a fake clock on.
-      while (silent.looks === 0) await new Promise((resolve) => { setImmediate(resolve) })
+      while (silent.looks === 0 && !over) await new Promise((resolve) => { setImmediate(resolve) })
+      // It ended without that look: what it says is why.
+      if (silent.looks === 0) {
+        await asked
+        throw new Error('the mark was never looked at')
+      }
       await then()
       silent.answer()
       return asked
@@ -358,7 +381,8 @@ describe('the folders', () => {
         let givenUp = false
         // One more question about it has its turn after this one, and is refused as this one is given up on.
         answeredAt(realpathSync(folder), async () => {}).catch(() => { givenUp = true })
-        while (!givenUp) await vi.advanceTimersByTimeAsync(LOOK_MS)
+        // In steps far shorter than a disk's time: what is asked next, of a disk that answers, is not given up on too.
+        while (!givenUp) await vi.advanceTimersByTimeAsync(LOOK_MS / 20)
       })
     }
 

@@ -110,7 +110,7 @@ import { newerPtyForUpdate } from './lib/windows/ptyUpdateCommand.js'
 import { runUpdateSteps } from './lib/updateCommand.js'
 import { PTY_PROTOCOL } from './lib/ptyHost/protocol.js'
 import { runAutonomousDeviceCommand } from './lib/autonomous-device/command.js'
-import { E2eeStore, identitySpent, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
+import { E2eeStore, identitySpent, linkedByPerson, peekIdentityPub, REMOTE_PASSWORD_NOT_DELETED } from './lib/e2ee/store.js'
 import { deleteHeld, errnoOf, SecretNotDeleted } from './lib/deleteSecretFile.js'
 import type { DevLogToldBy } from './lib/e2ee/deviceHistory.js'
 import { confirmsRemoval, deviceRegistration, deviceStatusValue, formatDeviceDetail, formatDeviceHistory, formatDeviceList, logOrder, removeConfirmation } from './lib/e2ee/deviceDisplay.js'
@@ -2292,6 +2292,7 @@ function humanizeLinkError(error: string, machine: string, retryAt?: number): st
     SELECT_FAILED: `Could not find machine ${machine}, or it isn't reachable right now. Check the id and that it has run \`harness start\`.`,
     PAIR_FAILED: `Linking failed on ${machine}'s side. Try again; if it persists, check its status there with \`harness status\`.`,
     PROTOCOL_ERROR: 'Something unexpected happened during the handshake. Try again; if it persists, update harness on both machines.',
+    TOO_MANY: 'Your account has too many devices. Remove ones you no longer use.',
     CONNECTION_ERROR: 'Could not reach the relay. Check your network connection and try again.',
   }
   return messages[error] ?? `Linking failed (${error}). Try again; if it persists, check both machines are on the latest harness version.`
@@ -2358,6 +2359,9 @@ async function linkMachineWithPassword(
 ): Promise<{ ok: true; fingerprint: string; mutual: boolean } | { ok: false; error: string; message: string; retryAt?: number }> {
   const session = readAuthSession()
   if (!session) return { ok: false, error: 'NOT_SIGNED_IN', message: 'Not signed in. Run: harness login' }
+  const store = new E2eeStore()
+  store.init()
+  if (!roomToLink(machineId, store)) return { ok: false, error: 'TOO_MANY', message: humanizeLinkError('TOO_MANY', machineId) }
   const auth = new AuthSessionManager(backendHttpBase())
   let accessToken: string
   try {
@@ -2366,8 +2370,6 @@ async function linkMachineWithPassword(
     const detail = err instanceof Error ? err.message : String(err)
     return { ok: false, error: 'AUTH_FAILED', message: `Could not refresh this computer's SSO session (${detail}). Run: harness login` }
   }
-  const store = new E2eeStore()
-  store.init()
   const result = await connectWithPassword({
     targetMachineId: machineId,
     password,
@@ -2380,10 +2382,22 @@ async function linkMachineWithPassword(
   })
   if (!result.ok) return { ok: false, error: result.error, message: humanizeLinkError(result.error, displayName || machineId, result.retryAt), retryAt: result.retryAt }
   const label = displayName || machineId
-  new MachinePeerStore().pin(machineId, b64e(result.peerPub), label, Date.now())
+  const peerPub = b64e(result.peerPub)
+  new MachinePeerStore().pin(machineId, peerPub, label, new TrustGroupStore().linkStamp(peerPub))
   const mutual = result.mutual && !!session.machineId
   if (mutual) await trustLinkedMachine({ pub: b64e(result.peerPub), machineId, kind: 'machine', label })
   return { ok: true, fingerprint: result.fingerprint, mutual }
+}
+
+/** Whether the account's device list and this computer have room for one more. Yes while either cannot be read: the link
+ *  itself then says so. */
+function roomToLink(machineId: string, store: E2eeStore): boolean {
+  try {
+    const active = new DeviceLogStore().read().state?.active ?? {}
+    return new MachinePeerStore().keys(linkedByPerson(store.list())).roomFor(machineId, Object.values(active))
+  } catch {
+    return true
+  }
 }
 
 /** Trust a just-linked machine as a client of THIS one. The running daemon holds paired.json in memory

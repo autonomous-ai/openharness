@@ -239,7 +239,8 @@ describe('what the devices ask of the core', () => {
     expect(await devices.answer('stop', { agentId: 'a1' })).toEqual({ ok: true })
     vi.mocked(core.turns.stop).mockResolvedValueOnce(false)
     expect(await devices.answer('stop', { agentId: 'a1' })).toEqual({ ok: false })
-    expect(vi.mocked(core.turns.stop).mock.calls).toEqual([['a1'], ['a1']])
+    // A dial's press, the person's own (#6252).
+    expect(vi.mocked(core.turns.stop).mock.calls).toEqual([['a1', 'device'], ['a1', 'device']])
     expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: null })
     vi.mocked(core.questions.open).mockResolvedValue('r1')
     expect(await devices.answer('openQuestion', { agentId: 'a1' })).toEqual({ open: 'r1' })

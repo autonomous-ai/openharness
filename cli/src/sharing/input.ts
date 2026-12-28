@@ -6,9 +6,10 @@ import { CHAT_SEND } from './protocol.js'
 const INPUT = new Set(['binary', 'terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel', 'terminal_resize',
   'terminal_scroll', CHAT_SEND])
 /** The binary kinds a window sends up, as the owner's own remote panes do: keystrokes, a paste, and an image's or a
- *  file's upload chunks. A write guest pastes and drops files as the owner does (#5035). */
+ *  file's upload chunks, and what its app puts in the box itself (#6217). A write guest pastes and drops files as the
+ *  owner does (#5035). */
 const INPUT_KINDS = new Set<number>([TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste,
-  TerminalBinaryKind.pasteFile])
+  TerminalBinaryKind.pasteFile, TerminalBinaryKind.appPaste, TerminalBinaryKind.appInput])
 
 /** A binary frame, at most: the backend's bound on one, which is the longest paste the owner's own remote panes send. */
 export const INPUT_FRAME_MAX_BYTES = 512 * 1024

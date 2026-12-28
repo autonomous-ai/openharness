@@ -3247,7 +3247,7 @@ describe('the dial that shows one app at a time', () => {
     expect(await ids()).toEqual(['ghostty', 'vscode'])
   })
 
-  it('eighteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
+  it('nineteen other apps and a window agent: the Pro\'s tab apps are Harness and the first fifteen', async () => {
     const others = APP_IDS.filter((app) => app !== 'harness')
     const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
     onTab(host, ['h1'])
@@ -3291,9 +3291,9 @@ describe('the dial that shows one app at a time', () => {
     expect((await bare.listAgentSnapshot({ apps: true })).apps).toStrictEqual({ shown: 'harness', apps: [] })
   })
 
-  it('eighteen other apps: the tab\'s apps are the first sixteen', async () => {
+  it('nineteen other apps: the tab\'s apps are the first sixteen', async () => {
     const others = APP_IDS.filter((app) => app !== 'harness')
-    expect(others).toHaveLength(18)
+    expect(others).toHaveLength(19)
     const host = setup(others.map((app) => agent(`a-${app}`, app)), { sessions })
     onTab(host, ['h1'])
     expect((await host.listAgentSnapshot({ apps: true })).apps?.apps.map((a) => a.id)).toEqual(others.slice(0, 16))

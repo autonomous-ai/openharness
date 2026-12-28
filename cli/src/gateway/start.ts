@@ -43,7 +43,7 @@ import {
 import { GroupSyncer, relayRequester, SELF_STAMP } from '../lib/e2ee/groupSyncer.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { applySharedTrust, isSharedKey } from './sharedTrust.js'
-import { E2eeStore } from '../lib/e2ee/store.js'
+import { E2eeStore, linkedByPerson } from '../lib/e2ee/store.js'
 import { TrustGroupStore, type GroupMember } from '../lib/e2ee/trustGroup.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { RemoteRelayPool } from '../lib/remoteRelay.js'
@@ -111,6 +111,8 @@ const TRUST_OUTCOME: Record<DeviceLogTrustOutcome, string> = {
   suspended: 'not trusted: suspended on the device list until it is reviewed (harness devices)',
   blocked: 'not trusted: blocked, it was unpaired here',
   tombstoned: 'not trusted: removed from this machine\'s trust group',
+  otherKey: 'not trusted: this machine has another key here, only a link changes it (harness link connect)',
+  noRoom: 'not trusted: this machine\'s trust group is full, or cannot be read',
   frozen: 'not trusted: the device log is frozen here until it is reviewed (harness devices)',
   unavailable: 'not trusted: the device log could not be read',
 }
@@ -282,6 +284,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
         if (expected) void devLogSyncer?.refresh()
         return expected
       },
+      unlinkedWhy: (machineId) => devLogSyncer?.unlinkedWhy(machineId) ?? null,
     },
   )
   // The Share relay: a window here watching a harness someone shared with this account, over its own
@@ -306,18 +309,22 @@ export function startGateway(given: GatewayHost): StartedGateway {
     const machineId = account.machineId
     return { pub: b64e(relayIdentityStore.getIdentity().pub), kind: 'machine', label: hostname(), at: SELF_STAMP, ...(machineId ? { machineId } : {}) }
   }
+  /** A machine's key here went or changed. Once whoever changed it is done, so that a window hears what then holds. */
+  const cutRelay = (machineId: string): void => queueMicrotask(() => relayPool.cut(machineId))
   // Every machine and phone linked to this one, directly or through another member, trusts every other:
   // rosters are swapped over any session that opens, and pushed on whenever they change.
   const syncer = new GroupSyncer({
     store: new TrustGroupStore(),
     peers: new MachinePeerStore(),
     self: groupSelf,
-    trust: (peer) => gateway.trustPeer(peer),
+    trust: (peer, linkedAt) => gateway.trustPeer(peer, linkedAt),
     untrust: (pub) => { gateway.untrustPeer(pub) },
     paired: () => gateway.pairedPeers(),
     request: relayRequester(relayPool, () => host.autonomousEnv),
-    dropSessions: (machineId) => { relayPool.invalidate(machineId); relayPool.invalidateIsolated(machineId) },
+    dropSessions: cutRelay,
+    dropKey: (pub) => queueMicrotask(() => relayPool.cutKey(pub)),
     suspended: () => new Set(devLogSyncer?.suspendedKeys() ?? []),
+    named: () => devLogSyncer?.named() ?? [],
     // Only a list the backend answered says who is offline; otherwise try every member.
     reachable: () => reachable,
     shared: (pub) => isSharedKey(gateway.pairedPeers(), pub),
@@ -336,7 +343,6 @@ export function startGateway(given: GatewayHost): StartedGateway {
     groupStarted = true
     syncer.start()
   }
-  if (host.signedIn) { groupStarted = true; syncer.start() }
   // When each key last opened a session or read the log, from the backend, and since when that record
   // runs: the Devices list's "last active", and what `sweepStale` judges an unused app key by. null when
   // it could not be asked; `since` null from a backend that does not say.
@@ -404,6 +410,9 @@ export function startGateway(given: GatewayHost): StartedGateway {
     ])],
     tombstoned: (pub) => !!syncer.tombstoned(pub),
     teller: (pub) => syncer.teller(pub),
+    machineKeys: () => relayPeers.keys(linkedByPerson(gateway.pairedPeers())),
+    letGo: (former) => syncer.letGo(former),
+    askGroup: () => syncer.syncAll(true),
     blocked: (pub) => !!syncer.isBlocked(pub),
     isTrusted: (pub) => gateway.pairedPeers().some((p) => p.identityPub === pub),
     announce: (m) => announceNewDevice(host.events, m),
@@ -439,10 +448,12 @@ export function startGateway(given: GatewayHost): StartedGateway {
   // not this machine signed out: the log re-read that follows registers this key (deviceLogSyncer).
   gateway.isOwnDeviceKey = (pub) => pub === b64e(relayIdentityStore.getIdentity().pub)
   syncer.onDropped = signDropped(devlog)
+  // Only now: which keys the device log holds back is known, and no member is trusted before that.
+  if (host.signedIn) { groupStarted = true; syncer.start() }
   gateway.onDeviceKeysChanged = () => { void devlog.refresh() }
   // Every time the link comes up: a sign-in from before the log existed joins it with no one doing
-  // anything, and one that joined already only reads what it missed while offline. Wired signed out
-  // too, and register() rather than refresh() on the timer: a daemon that was signed out when it started
+  // anything, and one that joined already reads what it missed while offline and asks again for the
+  // removals the backend did not take. Wired signed out too, and register() rather than refresh() on the timer: a daemon that was signed out when it started
   // never registered after `harness login` signed it in (register does nothing while signed out).
   gateway.onLinkUp = () => {
     startGroup()
@@ -475,7 +486,9 @@ export function startGateway(given: GatewayHost): StartedGateway {
 
   /** A trust-group member by machine id, list number, or fingerprint (full or unique prefix). */
   const findGroupMember = (selector: string): { ok: true; pub: string; label: string; fingerprint: string } | { ok: false; error: 'NOT_FOUND' | 'AMBIGUOUS' } => {
-    const members = new TrustGroupStore().list()
+    const listed = new TrustGroupStore().list()
+    // One that gave up its place on a full list is linked all the same (groupSyncer.ts).
+    const members = [...listed, ...relayPeers.list().filter((p) => !p.shared && !listed.some((m) => m.pub === p.pub))]
     const norm = (v: string): string => v.toUpperCase().replace(/[·\s-]/g, '')
     const byIndex = /^\d+$/.test(selector) ? members[Number(selector) - 1] : undefined
     const byMachine = members.find((m) => m.machineId === selector)
@@ -604,7 +617,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       paired: () => gateway.pairedPeers(),
       trust: (peer) => gateway.trustPeer(peer),
       untrust: (pub) => { gateway.untrustPeer(pub) },
-      dropSessions: (machineId) => { relayPool.invalidate(machineId); relayPool.invalidateIsolated(machineId) },
+      dropSessions: cutRelay,
       selfPub: () => b64e(relayIdentityStore.getIdentity().pub),
     }, desired),
     connectorVault: {

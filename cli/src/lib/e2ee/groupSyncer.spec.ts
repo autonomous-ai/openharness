@@ -2,6 +2,9 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vite
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { fileURLToPath } from 'url'
+import { MachineKeys, type FormerKey } from './machineKeys.js'
+import vectors from './machineKeys.vectors.json' with { type: 'json' }
 
 // ADAPTER_DATA_DIR must be set before config/env.js loads (see manager.test.ts). Every store here is
 // in memory anyway — several "machines" share this one process.
@@ -9,6 +12,7 @@ type Frame = Record<string, unknown>
 let C: typeof import('./core.js')
 let G: typeof import('./trustGroup.js')
 let S: typeof import('./groupSyncer.js')
+let P: typeof import('./machinePeers.js')
 let Sx: typeof import('../secureState.js')
 
 beforeAll(async () => {
@@ -16,23 +20,43 @@ beforeAll(async () => {
   C = await import('./core.js')
   G = await import('./trustGroup.js')
   S = await import('./groupSyncer.js')
+  P = await import('./machinePeers.js')
   Sx = await import('../secureState.js')
 })
 
 afterEach(() => { vi.useRealTimers() })
 
-interface Pin { machineId: string; pub: string; label: string; linkedAt: number; shared?: true }
+interface Pin { machineId: string; pub: string; label: string; linkedAt: number; shared?: true; byPerson?: true }
 class MemPeers {
   pins = new Map<string, Pin>()
   get(id: string): Pin | null { return this.pins.get(id) ?? null }
   pin(machineId: string, pub: string, label: string, at = 1, shared = false): void {
-    this.pins.set(machineId, { machineId, pub, label, linkedAt: at, ...(shared ? { shared: true as const } : {}) })
+    const had = this.pins.get(machineId)
+    if (had?.byPerson && had.pub !== pub) this.former.set(machineId, { pub: had.pub, letGo: false })
+    this.pins.set(machineId, { machineId, pub, label, linkedAt: at, ...(shared ? { shared: true as const } : { byPerson: true as const }) })
   }
-  unlink(id: string): boolean { return this.pins.delete(id) }
+  former = new Map<string, FormerKey>()
+  keys(byPerson: Iterable<string> = []): MachineKeys {
+    return new MachineKeys(new Map([...this.pins].map(([id, p]) => [id, p.pub])), new Map(this.former),
+      new Set([...byPerson, ...[...this.pins.values()].filter((p) => p.byPerson).map((p) => p.pub)]))
+  }
+  adopt(id: string, pub: string, label: string, at?: number, fromLog = false): boolean {
+    if (!this.keys().takes(id, pub, fromLog)) return false
+    if (this.pins.get(id)?.pub === pub) return true
+    if (this.goneIds.has(id)) this.former.set(id, { pub, letGo: false })
+    else this.pins.set(id, { machineId: id, pub, label, linkedAt: at ?? 1, ...(this.former.get(id)?.pub === pub && this.former.get(id)?.byPerson ? { byPerson: true as const } : {}) })
+    return true
+  }
+  takenOut(pub: string): void { for (const [id, f] of this.former) if (f.pub === pub) this.former.set(id, { pub, letGo: f.letGo }) }
+  letGo(id: string, former: FormerKey): boolean { this.former.set(id, former); return this.pins.delete(id) }
+  unlink(id: string): boolean {
+    const held = this.pins.get(id)
+    return !!held && this.letGo(id, { pub: held.pub, letGo: false, ...(held.byPerson ? { byPerson: true as const } : {}) })
+  }
   list(): Array<Pin & { fingerprint: string }> { return [...this.pins.values()].map((p) => ({ ...p, fingerprint: 'fp' })) }
   goneIds = new Set<string>()
   gone(): Set<string> { return new Set(this.goneIds) }
-  markGone(id: string): void { this.pins.delete(id); this.goneIds.add(id) }
+  markGone(id: string): void { this.unlink(id); this.goneIds.add(id) }
   restore(listed: Iterable<string>): boolean { let any = false; for (const id of listed) any = this.goneIds.delete(id) || any; return any }
 }
 
@@ -41,14 +65,19 @@ interface Node {
   pub: string
   machineId: string | null
   peers: MemPeers
-  trusted: Map<string, { kind?: string; machineId?: string; shared?: boolean }>
+  trusted: Map<string, { kind?: string; machineId?: string; shared?: boolean; byPerson?: boolean; linkedAt?: number }>
   syncer: InstanceType<typeof S.GroupSyncer>
   online: boolean
   /** What `ready` answers: the device key log is this sign-in's. */
   ready: boolean
   droppedSessions: string[]
+  /** The machines the account's list last said were online; none: not known. */
+  listedOnline?: Set<string>
   /** The machines this one sent a request to. */
   asked: string[]
+  /** The keys the signed log names. */
+  named: Set<string>
+  said: string[]
 }
 
 /** A small fleet whose "relay" is a direct call: a request reaches the target only if the caller pinned
@@ -76,14 +105,16 @@ function fleet(): { add: (name: string, machine?: boolean) => Node; link: (joine
       ready: true,
       droppedSessions: [],
       asked: [],
+      named: new Set(),
+      said: [],
     } as unknown as Node
     node.syncer = new S.GroupSyncer({
       store: memStore,
       peers: node.peers as unknown as import('./machinePeers.js').MachinePeerStore,
       self: () => ({ pub: node.pub, kind: machine ? 'machine' : 'viewer', label: name, at: S.SELF_STAMP, ...(node.machineId ? { machineId: node.machineId } : {}) }),
-      trust: (p) => { node.trusted.set(p.pub, { kind: p.kind, machineId: p.machineId }) },
+      trust: (p, at = 1) => { const had = node.trusted.get(p.pub); node.trusted.set(p.pub, { ...had, kind: p.kind, machineId: p.machineId, linkedAt: Math.max(had?.linkedAt ?? 0, at) }) },
       untrust: (p) => { node.trusted.delete(p) },
-      paired: () => [...node.trusted].map(([identityPub, t]) => ({ identityPub, label: 'x', pairedAt: 1, role: 'web' as const, ...(t.kind ? { kind: t.kind as 'machine' } : {}), ...(t.machineId ? { machineId: t.machineId } : {}), ...(t.shared ? { shared: true as const } : {}) })),
+      paired: () => [...node.trusted].map(([identityPub, t]) => ({ identityPub, label: 'x', pairedAt: t.linkedAt ? 9_000_000 : 1, role: 'web' as const, ...(t.linkedAt ? { linkedAt: t.linkedAt } : {}), ...(t.kind ? { kind: t.kind as 'machine' } : {}), ...(t.machineId ? { machineId: t.machineId } : {}), ...(t.shared ? { shared: true as const } : {}), ...(t.byPerson ? { byPerson: true as const } : {}) })),
       shared: (pub) => node.trusted.get(pub)?.shared === true,
       request: async (machineId, frame: Frame) => {
         node.asked.push(machineId)
@@ -96,7 +127,11 @@ function fleet(): { add: (name: string, machine?: boolean) => Node; link: (joine
         return { type: 'group_sync_result', payload: target.syncer.handle(node.pub, frame.payload as Record<string, unknown>) }
       },
       dropSessions: (machineId) => { node.droppedSessions.push(machineId) },
+      dropKey: (pub) => { node.droppedSessions.push(pub) },
       ready: () => node.ready,
+      named: () => node.named,
+      log: (line) => { node.said.push(line) },
+      reachable: () => node.listedOnline ?? null,
       now: () => ++clock,
     })
     nodes.push(node)
@@ -117,6 +152,556 @@ function fleet(): { add: (name: string, machine?: boolean) => Node; link: (joine
 }
 
 describe('GroupSyncer', () => {
+  it('asks a machine last listed offline only when told to ask everyone: the list may be old', async () => {
+    vi.useFakeTimers()
+    const f = fleet()
+    const [a, b] = [f.add('a'), f.add('b')]
+    f.link(a, b)
+    a.listedOnline = new Set()
+    a.asked.length = 0
+    await a.syncer.syncAll()
+    expect(a.asked).toEqual([])
+    await a.syncer.syncAll(true)
+    expect(a.asked).toEqual([b.machineId])
+    a.syncer.stop(); b.syncer.stop()
+    vi.useRealTimers()
+  })
+
+  describe('a full list', () => {
+    const X = 'c'.repeat(32)
+    const key = (n: number) => { const k = Buffer.alloc(32, 7); k.writeUInt32BE(n); return k.toString('base64') }
+    const box = (n: number) => ({ pub: key(n), kind: 'machine' as const, label: 'box', machineId: n.toString(16).padStart(32, '0'), at: 1_000 + n })
+    const one = { pub: key(9_000), kind: 'machine' as const, label: 'one', machineId: X }
+    const full = (byPerson: boolean) => {
+      const f = fleet()
+      const [a, b] = [f.add('a'), f.add('b')]
+      f.link(b, a)
+      const boxes = Array.from({ length: 255 }, (_, i) => box(i + 1))
+      if (byPerson) for (const m of boxes) a.syncer.linked(m)
+      else a.syncer.handle(b.pub, { members: boxes, removed: [] })
+      expect(a.syncer.roster().members).toHaveLength(256)
+      return { ...f, a, b, boxes, has: (pub: string) => [a.syncer.roster().members.some((m) => m.pub === pub), a.trusted.has(pub)], stop: () => { a.syncer.stop(); b.syncer.stop() } }
+    }
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('takes no more from a member', () => {
+      const t = full(false)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...one, at: 1_900 }], removed: [] })
+      expect(t.has(one.pub)).toEqual([false, false])
+      expect(t.a.peers.get(X)).toBeNull()
+      t.stop()
+    })
+
+    it.each([['the log names', false], ['the person links', true]])('takes one %s for the oldest a member brought, which stays linked', (_name, linked) => {
+      const t = full(false)
+      t.a.named = new Set(linked ? [t.boxes[0].pub] : [t.boxes[0].pub, one.pub])
+      if (linked) t.a.syncer.linked(one)
+      else t.a.syncer.adoptFromLog([{ ...one, addedAt: 1 }])
+      expect(t.has(one.pub)).toEqual([true, true])
+      expect(t.has(t.b.pub)).toEqual([true, true]) // the person linked it
+      expect(t.has(t.boxes[0].pub)).toEqual([true, true])
+      expect(t.has(t.boxes[1].pub)).toEqual([false, true])
+      expect(t.a.peers.get(t.boxes[1].machineId)?.pub).toBe(t.boxes[1].pub)
+      // It takes no place back: not here, nor from a member.
+      t.a.syncer.handle(t.b.pub, { members: [t.boxes[1]], removed: [] })
+      expect(t.has(t.boxes[1].pub)).toEqual([false, true])
+      expect(t.has(one.pub)).toEqual([true, true])
+      t.stop()
+    })
+
+    it('of ones the log names gives the oldest one’s place to the person’s link, for good; that one stays linked', () => {
+      const t = full(false)
+      t.a.named = new Set(t.boxes.map((m) => m.pub))
+      t.a.syncer.linked(one)
+      expect(t.has(one.pub)).toEqual([true, true])
+      expect(t.has(t.boxes[0].pub)).toEqual([false, true])
+      expect(t.a.syncer.tombstoned(t.boxes[0].pub)).toBe(false)
+      t.a.syncer.adoptFromLog(t.boxes.map((m) => ({ ...m, addedAt: m.at })))
+      expect(t.has(one.pub)).toEqual([true, true])
+      expect(t.has(t.boxes[0].pub)).toEqual([false, true])
+      expect(t.has(t.boxes[1].pub)).toEqual([true, true])
+      t.stop()
+    })
+
+    it('one without a place on it goes like any other when a member takes it out, or this computer does', () => {
+      const t = full(false)
+      t.a.named = new Set([one.pub])
+      t.a.syncer.adoptFromLog([{ ...one, addedAt: 1 }])
+      const [out, other] = t.boxes
+      expect(t.has(out.pub)).toEqual([false, true])
+      const dropped = vi.fn()
+      t.a.syncer.onDropped = dropped
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: out.pub, at: out.at - 1 }] })
+      expect(t.has(out.pub)).toEqual([false, true]) // told of an older link of it
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: out.pub, at: 9_000 }] })
+      expect(t.has(out.pub)).toEqual([false, false])
+      expect(t.a.peers.get(out.machineId)).toBeNull()
+      expect(dropped.mock.calls).toEqual([[out.pub, t.b.pub]])
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: out.pub, at: 9_000 }] })
+      expect(dropped).toHaveBeenCalledOnce()
+      t.a.syncer.remove(other.pub)
+      expect(t.has(other.pub)).toEqual([false, false])
+      t.stop()
+    })
+
+    it('one without a place on it goes by its last link, wherever that was made and whenever this computer heard of it', () => {
+      const t = full(false)
+      t.a.named = new Set([one.pub])
+      t.a.syncer.adoptFromLog([{ ...one, addedAt: 1 }])
+      const out = t.boxes[0]
+      expect(t.has(out.pub)).toEqual([false, true])
+      const dropped = vi.fn()
+      t.a.syncer.onDropped = dropped
+      // Taken out and linked again elsewhere, told at once.
+      t.a.syncer.handle(t.b.pub, { members: [{ ...out, at: 6_000 }], removed: [{ pub: out.pub, at: 5_000 }] })
+      expect(t.has(out.pub)).toEqual([false, true])
+      expect(t.a.syncer.tombstoned(out.pub)).toBe(false)
+      expect(dropped).not.toHaveBeenCalled()
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: out.pub, at: 7_000 }] })
+      expect(t.has(out.pub)).toEqual([false, false])
+      expect(dropped).toHaveBeenCalledOnce()
+
+      // Removed here, it is not back by the link it had, stamped ahead of the clock as that was.
+      const next = t.boxes[1]
+      t.a.syncer.handle(t.b.pub, { members: [{ ...next, at: 50_000 }], removed: [] })
+      t.a.syncer['deps'].store.leave(new Set([next.pub]))
+      t.a.syncer.remove(next.pub)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...next, at: 50_000 }], removed: [] })
+      expect(t.has(next.pub)).toEqual([false, false])
+      t.stop()
+    })
+
+    it('one without a place on it comes back to it with the stamp of its last link', () => {
+      const t = full(false)
+      t.a.syncer.linked({ pub: one.pub, kind: 'viewer', label: 'phone' })
+      const at = t.a.trusted.get(one.pub)!.linkedAt!
+      t.a.syncer['deps'].store.leave(new Set([one.pub]))
+      t.a.syncer.start()
+      expect(t.a.syncer.roster().members.find((m) => m.pub === one.pub)?.at).toBe(at)
+      t.stop()
+    })
+
+    it.each([['a guest’s, with room on it', true, false], ['a guest’s, when it is full', true, true],
+      ['one it may dial, with room on it', false, false], ['one it may dial, when it is full', false, true]])('one of another account stays that, whatever a member calls it: %s', (_name, guest, isFull) => {
+      const t = full(false)
+      if (!isFull) t.a.syncer['deps'].store.leave(new Set(t.boxes.slice(0, 9).map((m) => m.pub)))
+      if (guest) t.a.trusted.set(one.pub, { kind: 'machine', machineId: X, shared: true })
+      else t.a.peers.pin(X, one.pub, 'one', 1, true)
+      const before = [t.a.trusted.get(one.pub), t.a.peers.get(X)]
+      t.a.syncer.handle(t.b.pub, { members: [{ ...one, at: 60_000 }], removed: [] })
+      expect([t.a.trusted.get(one.pub), t.a.peers.get(X)]).toEqual(before)
+      expect(t.a.syncer.roster().members.some((m) => m.pub === one.pub)).toBe(false)
+      t.stop()
+    })
+
+    it('one without a place on it is taken out though another’s pairing cannot be written', () => {
+      const t = full(false)
+      const two = { ...box(2_000), at: 1 }
+      t.a.named = new Set([one.pub, two.pub])
+      t.a.syncer.adoptFromLog([{ ...one, addedAt: 1 }, { ...two, addedAt: 1 }])
+      const [out, gone] = [t.boxes[0], t.boxes[1]]
+      expect([t.has(out.pub), t.has(gone.pub)]).toEqual([[false, true], [false, true]])
+      const { trust } = t.a.syncer['deps']
+      t.a.syncer['deps'].trust = (p, at) => { if (p.pub === out.pub) throw new Error('disk full'); trust(p, at) }
+      t.a.syncer.handle(t.b.pub, { members: [{ ...out, at: 3 }], removed: [{ pub: gone.pub, at: 9_000 }] })
+      expect(t.has(gone.pub)).toEqual([false, false])
+      t.stop()
+    })
+
+    it('a phone without a place on it is still a phone', () => {
+      const t = full(false)
+      t.a.syncer.linked({ pub: one.pub, kind: 'viewer', label: 'phone' })
+      t.a.syncer['deps'].store.leave(new Set([one.pub]))
+      t.a.syncer.handle(t.b.pub, { members: [{ ...one, at: 60_000 }], removed: [] })
+      expect(t.a.peers.get(X)).toBeNull()
+      expect(t.a.trusted.get(one.pub)?.kind).toBe('viewer')
+      t.stop()
+    })
+
+    it('of the person’s own links gives none of them up, and says so', () => {
+      const t = full(true)
+      t.a.named = new Set([one.pub])
+      t.a.syncer.adoptFromLog([{ ...one, addedAt: 1 }])
+      expect(t.has(one.pub)).toEqual([false, false])
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.syncer.adoptFromLog([{ ...one, addedAt: 1 }])
+      expect(t.a.said.filter((line) => line.includes('no room'))).toEqual(['[group] no room for 1 of the device log\'s keys: 256 are kept'])
+      t.stop()
+    })
+
+    it('has a place for a phone the person links, for good', () => {
+      const t = full(false)
+      t.a.named = new Set(t.boxes.map((m) => m.pub))
+      t.a.trusted.set(one.pub, { kind: 'viewer', byPerson: true }) // as the link pairs it
+      t.a.syncer.linked({ pub: one.pub, kind: 'viewer', label: 'phone' })
+      expect(t.has(one.pub)).toEqual([true, true])
+      for (let n = 1; n <= 255; n++) t.a.syncer.linked(box(n + 1_000))
+      expect(t.has(one.pub)).toEqual([true, true])
+      expect(t.a.syncer.roster().members).toHaveLength(256)
+      t.stop()
+    })
+
+    it('gives no place up while the computers’ keys cannot be read', () => {
+      const t = full(false)
+      const before = t.a.syncer.roster().members
+      t.a.named = new Set([one.pub])
+      vi.spyOn(t.a.peers, 'keys').mockImplementation(() => { throw new Sx.StateFileUnreadable('machinePeers.json', 'parse') })
+      t.a.syncer.adoptFromLog([{ ...one, kind: 'viewer', machineId: '', addedAt: 1 }])
+      expect(t.a.syncer.roster().members).toEqual(before)
+      t.stop()
+    })
+  })
+
+  describe('a computer known here', () => {
+    const X = 'c'.repeat(32)
+    const known = () => {
+      const f = fleet()
+      const [a, b] = [f.add('a'), f.add('b')]
+      f.link(b, a)
+      const [first, next, third] = [1, 2, 3].map((n) => Buffer.alloc(32, n).toString('base64'))
+      a.peers.pin(X, first, 'box')
+      a.syncer.linked({ pub: first, kind: 'machine', label: 'box', machineId: X })
+      return { ...f, a, b, first, next, third, named: (pub: string) => ({ pub, kind: 'machine' as const, label: 'box', machineId: X, at: 1_000 }) }
+    }
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    it('keeps its key whatever another computer names, asked or asking, and does not hand that on', async () => {
+      const t = known()
+      const said = t.b.syncer.handle(t.a.pub, {})
+      const request = { ...said, members: [...(said.members as unknown[]), t.named(t.next)] }
+      t.a.syncer.handle(t.b.pub, request)
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).not.toContain(t.next)
+
+      vi.spyOn(t.b.syncer, 'handle').mockReturnValue(request)
+      await t.a.syncer.syncAll()
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).not.toContain(t.next)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('keeps it when a member says it is that computer itself', () => {
+      const t = known()
+      t.a.syncer.handle(t.b.pub, { self: { ...t.named(t.b.pub) } })
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('is still known after a member brought and took out any number of others', () => {
+      const t = known()
+      const box = (n: number) => ({ pub: Buffer.alloc(32, `k${n}`).toString('base64'), kind: 'machine' as const, label: 'x', machineId: n.toString(16).padStart(32, '0'), at: 6_000 })
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: t.first, at: 5_000 }] })
+      const many = Array.from({ length: 200 }, (_, n) => box(n))
+      t.a.syncer.handle(t.b.pub, { members: many, removed: [] })
+      t.a.syncer.handle(t.b.pub, { members: [], removed: many.map((m) => ({ pub: m.pub, at: 7_000 })) })
+      expect(t.a.peers.former.get(many[0].machineId)).toEqual({ pub: many[0].pub, letGo: false })
+      expect(t.a.peers.former.get(X)).toEqual({ pub: t.first, letGo: false })
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('named by the device log, is kept as one of its own when a member takes it out', () => {
+      const t = known()
+      const Y = 'd'.repeat(32)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.third), machineId: Y }], removed: [] })
+      t.a.named = new Set([t.third])
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: t.third, at: 5_000 }] })
+      expect(t.a.peers.former.get(Y)).toEqual({ pub: t.third, letGo: false })
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('let go just as this computer stopped, is out once it starts, and its next key is taken', () => {
+      const t = known()
+      t.a.peers.letGo(X, { pub: t.first, letGo: true })
+      t.a.syncer.start()
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).toEqual([t.b.pub])
+      expect(t.a.syncer.roster().removed).toEqual([])
+      t.a.syncer.adoptFromLog([{ pub: t.next, kind: 'machine', machineId: X, label: 'box', addedAt: 1 }])
+      expect(t.a.peers.get(X)?.pub).toBe(t.next)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('is still known once a member took it out: the next key named for it waits for the link', () => {
+      const t = known()
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: t.first, at: 5_000 }] })
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.next), at: 6_000 }], removed: [] })
+      t.a.syncer.adoptFromLog([{ pub: t.next, kind: 'machine', machineId: X, label: 'box', addedAt: 1 }])
+      expect(t.a.peers.get(X)).toBeNull()
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('takes the next key the log names once it was let go, and no other after it; a member cannot name it', () => {
+      const t = known()
+      t.a.droppedSessions.length = 0
+      t.a.syncer.letGo(new Map([[X, { pub: t.first, letGo: true }]]))
+      expect(t.a.droppedSessions).toEqual([X])
+      t.a.syncer.remove(t.first)
+      t.a.syncer.handle(t.b.pub, { members: [t.named(t.next)], removed: [] })
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.syncer.adoptFromLog([{ pub: t.next, kind: 'machine', machineId: X, label: 'box', addedAt: 1 }])
+      expect(t.a.peers.get(X)?.pub).toBe(t.next)
+      expect(t.a.trusted.has(t.next)).toBe(true)
+      t.a.syncer.adoptFromLog([{ pub: t.third, kind: 'machine', machineId: X, label: 'box', addedAt: 1 }])
+      expect(t.a.peers.get(X)?.pub).toBe(t.next)
+      expect(t.a.trusted.has(t.third)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('set up again while its machine was deleted, comes back with the key the log names, and no other after it', () => {
+      const t = known()
+      t.a.syncer.letGo(new Map([[X, { pub: t.first, letGo: true }]]))
+      t.a.peers.markGone(X)
+      t.a.syncer.adoptFromLog([{ pub: t.next, kind: 'machine', machineId: X, label: 'box', addedAt: 1 }])
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.peers.restore([X])
+      t.a.syncer.resume()
+      expect(t.a.peers.get(X)?.pub).toBe(t.next)
+      expect(t.a.trusted.has(t.next)).toBe(true)
+      t.a.peers.unlink(X)
+      t.a.syncer.adoptFromLog([{ pub: t.third, kind: 'machine', machineId: X, label: 'box', addedAt: 1 }])
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('linked again after a removal stamped ahead of the clock here, stays', () => {
+      const t = known()
+      const removed = [{ pub: t.first, at: 50_000_000 }]
+      t.a.syncer.handle(t.b.pub, { members: [], removed })
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.syncer.linked({ pub: t.first, kind: 'machine', label: 'box', machineId: X })
+      t.a.syncer.handle(t.b.pub, { members: [], removed })
+      t.a.syncer.start()
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).toContain(t.first)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('linked with another key, is not let in by the one before under another kind', () => {
+      const t = known()
+      t.a.syncer.linked({ pub: t.next, kind: 'machine', label: 'box', machineId: X })
+      t.a.syncer.handle(t.b.pub, { members: [{ pub: t.first, kind: 'viewer', label: 'phone', at: 60_000 }], removed: [] })
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      t.a.syncer.linked({ pub: t.first, kind: 'machine', label: 'box', machineId: X }) // the person's link lets it in again
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('and a phone keep what they are, whatever another member calls their key; only a computer itself says it has another id', () => {
+      const t = known()
+      const [Y, Z] = ['d'.repeat(32), 'e'.repeat(32)]
+      const phone = Buffer.alloc(32, 9).toString('base64')
+      t.a.syncer.linked({ pub: phone, kind: 'viewer', label: 'phone' })
+      for (const pub of [phone, t.first]) t.a.syncer.handle(t.b.pub, { members: [{ pub, kind: 'machine', label: 'box', machineId: Y, at: 60_000 }], removed: [] })
+      expect(t.a.peers.get(Y)).toBeNull()
+      t.a.syncer.linked({ pub: t.third, kind: 'machine', label: 'new', machineId: Y })
+      expect([phone, t.first].map((pub) => t.a.trusted.has(pub))).toEqual([true, true])
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).toEqual(expect.arrayContaining([phone, t.first, t.third]))
+
+      t.a.syncer.handle(t.first, { self: { pub: t.first, kind: 'machine', label: 'box', machineId: Z, at: S.SELF_STAMP } })
+      expect(t.a.peers.get(Z)?.pub).toBe(t.first)
+      expect(t.a.trusted.get(t.first)?.machineId).toBe(Z)
+      expect(t.a.syncer.roster().members.find((m) => m.pub === t.first)?.machineId).toBe(Z)
+      // Another member that has not heard does not call it back to the one before.
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.first), at: 80_000 }], removed: [] })
+      expect(t.a.syncer.roster().members.find((m) => m.pub === t.first)?.machineId).toBe(Z)
+      // Out, it is not back by its own word.
+      t.a.syncer.remove(t.first)
+      t.a.syncer.handle(t.first, { self: { pub: t.first, kind: 'machine', label: 'box', machineId: Z, at: S.SELF_STAMP } })
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('is a phone’s once the device log says so', () => {
+      const t = known()
+      t.a.syncer.letGo(new Map([[X, { pub: t.first, letGo: true }]]))
+      t.a.syncer.remove(t.first, '')
+      t.a.syncer.handle(t.b.pub, { members: [{ pub: t.first, kind: 'viewer', label: 'phone', at: 60_000 }], removed: [] })
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      vi.spyOn(t.a.syncer as unknown as { now: () => number }, 'now').mockReturnValue(80_000)
+      t.a.syncer.adoptFromLog([{ pub: t.first, kind: 'viewer', machineId: '', label: 'phone', addedAt: 70_000 }])
+      expect(t.a.trusted.has(t.first)).toBe(true)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it.each([false, true])('held off for a while is the person’s still; taken out and brought back by a member it is not (its pin gone before: %s)', (denied) => {
+      const t = known()
+      t.a.syncer.suspend([t.first])
+      expect(t.a.peers.get(X)).toBeNull()
+      t.a.syncer.resume()
+      expect(t.a.peers.get(X)?.byPerson).toBe(true)
+      if (denied) t.a.peers.unlink(X)
+      t.a.syncer.remove(t.first)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.first), at: 60_000 }], removed: [] })
+      expect(t.a.peers.get(X)).toMatchObject({ pub: t.first })
+      expect(t.a.peers.get(X)).not.toHaveProperty('byPerson')
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('has the key of the person’s link, and its old sessions go', () => {
+      const t = known()
+      t.a.droppedSessions.length = 0
+      t.a.syncer.linked({ pub: t.next, kind: 'machine', label: 'box', machineId: X })
+      expect(t.a.peers.get(X)?.pub).toBe(t.next)
+      expect(t.a.trusted.has(t.next)).toBe(true)
+      expect(t.a.droppedSessions).toEqual([X])
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it.each([['by the daemon', false], ['by the command, which pins it first', true]])('linked again with another key %s, has that one alone: the other is not let in, handed on or taken back', (_name, pinnedFirst) => {
+      const t = known()
+      t.a.droppedSessions.length = 0
+      if (pinnedFirst) t.a.peers.pin(X, t.next, 'box')
+      t.a.trusted.set(t.third, { kind: 'machine', machineId: X }) // an older pairing, on no roster
+      t.a.syncer.linked({ pub: t.next, kind: 'machine', label: 'box', machineId: X })
+      const holds = () => [t.a.trusted.has(t.first), t.a.syncer.roster().members.some((m) => m.pub === t.first), t.a.trusted.has(t.next), t.a.peers.get(X)?.pub]
+      expect(holds()).toEqual([false, false, true, t.next])
+      expect(t.a.trusted.has(t.third)).toBe(false)
+      expect(t.a.droppedSessions).toEqual([X])
+      // Its going is this computer's alone: nobody else is told to remove it.
+      expect(t.a.syncer.roster().removed).toEqual([])
+      t.a.syncer.handle(t.b.pub, { members: [t.named(t.first)], removed: [] })
+      expect(holds()).toEqual([false, false, true, t.next])
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('removed after its pin went, still loses its sessions', () => {
+      const t = known()
+      t.a.peers.unlink(X)
+      t.a.droppedSessions.length = 0
+      t.a.syncer.remove(t.first)
+      expect(t.a.droppedSessions).toContain(t.first)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('taken out while this computer could not write it down, is out once it starts', () => {
+      const t = known()
+      t.a.syncer['deps'].store.merge({ members: [], removed: [{ pub: t.first, at: 9_000 }] }, t.a.pub)
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      t.a.syncer.start()
+      expect(t.a.peers.get(X)).toBeNull()
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('linked again while the daemon was off, has its new key alone once it starts', () => {
+      const t = known()
+      t.a.peers.pin(X, t.next, 'box')
+      t.a.trusted.set(t.next, { kind: 'machine', machineId: X })
+      t.a.syncer.start()
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      expect(t.a.trusted.has(t.next)).toBe(true)
+      expect(t.a.syncer.roster().members.map((m) => m.pub).sort()).toEqual([t.b.pub, t.next].sort())
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('a device linked under this computer’s own id is on no list', () => {
+      const t = known()
+      const before = t.a.syncer.roster()
+      t.a.syncer.linked({ pub: t.next, kind: 'machine', label: 'box', machineId: t.a.machineId! })
+      expect(t.a.syncer.roster()).toEqual(before)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('linked again, does not let the key it had in though the list cannot be written', () => {
+      const t = known()
+      vi.spyOn(t.a.syncer['deps'].store, 'leave').mockImplementation(() => { throw new Error('ENOSPC') })
+      expect(() => t.a.syncer.linked({ pub: t.next, kind: 'machine', label: 'box', machineId: X })).toThrow('ENOSPC')
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('brought by another device, leaves its other pairing as it is at the start', () => {
+      const t = known()
+      const Y = 'd'.repeat(32)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.third), machineId: Y }], removed: [] })
+      t.a.trusted.set(t.next, { kind: 'machine', machineId: Y })
+      t.a.syncer.start()
+      expect(t.a.peers.get(Y)?.pub).toBe(t.third)
+      expect(t.a.trusted.has(t.next)).toBe(true)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('of another account, is no member’s to take out', () => {
+      const t = known()
+      const Y = 'd'.repeat(32)
+      t.a.trusted.set(t.next, { kind: 'viewer', shared: true })
+      t.a.peers.pin(Y, t.third, 'kims', 1, true)
+      t.a.syncer.handle(t.b.pub, { members: [], removed: [{ pub: t.next, at: 9_000 }, { pub: t.third, at: 9_000 }] })
+      expect(t.a.trusted.has(t.next)).toBe(true)
+      expect(t.a.peers.get(Y)?.pub).toBe(t.third)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('pinned alone, loses its sessions when it is linked with another key', () => {
+      const t = known()
+      t.a.syncer['deps'].store.leave(new Set([t.first]))
+      t.a.trusted.delete(t.first)
+      t.a.droppedSessions.length = 0
+      t.a.syncer.linked({ pub: t.next, kind: 'machine', label: 'box', machineId: X })
+      expect(t.a.droppedSessions).toEqual([X])
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('brought by a member, is the person’s own once they link it', () => {
+      const t = known()
+      const Y = 'd'.repeat(32)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.third), machineId: Y }], removed: [] })
+      expect(t.a.peers.get(Y)?.byPerson).toBeUndefined()
+      t.a.syncer.linked({ pub: t.third, kind: 'machine', label: 'box', machineId: Y })
+      expect(t.a.peers.get(Y)?.byPerson).toBe(true)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('keeps it at the start, whatever key an older pairing or an older roster has for it', () => {
+      const t = known()
+      t.a.trusted.set(t.next, { kind: 'machine', machineId: X })
+      t.a.syncer['deps'].store.merge({ members: [t.named(t.next)], removed: [] }, t.a.pub)
+      t.a.syncer.start()
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      expect(t.a.peers.get(X)?.pub).toBe(t.first)
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).not.toContain(t.next)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('deleted, trusts no other key named for it', () => {
+      const t = known()
+      t.a.syncer.remove(t.first)
+      t.a.peers.markGone(X)
+      const roster = t.a.syncer.roster()
+      roster.members.push(t.named(t.next))
+      vi.spyOn(t.a.syncer['deps'].store, 'read').mockReturnValue(roster)
+      t.a.syncer.resume()
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('new, has the first of two keys named for it at once', () => {
+      const t = known()
+      const Y = 'd'.repeat(32)
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.next), machineId: Y }, { ...t.named(t.third), machineId: Y }], removed: [] })
+      expect(t.a.peers.get(Y)?.pub).toBe(t.next)
+      expect(t.a.trusted.has(t.third)).toBe(false)
+      expect(t.a.syncer.roster().members.map((m) => m.pub)).not.toContain(t.third)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+
+    it('takes no new computer while the keys here cannot be read, and a removal still lands', () => {
+      const t = known()
+      vi.spyOn(t.a.peers, 'keys').mockImplementation(() => { throw new Sx.StateFileUnreadable('machinePeers-former.json', 'parse') })
+      t.a.syncer.handle(t.b.pub, { members: [{ ...t.named(t.next), machineId: 'd'.repeat(32) }], removed: [{ pub: t.first, at: 5_000 }] })
+      expect(t.a.trusted.has(t.next)).toBe(false)
+      expect(t.a.trusted.has(t.first)).toBe(false)
+      t.a.syncer.stop(); t.b.syncer.stop()
+    })
+  })
+
   // Roadmap Phase 1.1: a machine deleted from the account stayed in the roster, so every round pinned it again and the relay
   // dialled it again, for good. Once the relay marks it gone (the backend said it was deleted), nothing here pins or dials it,
   // until the account's machine list shows it again.
@@ -271,12 +856,12 @@ describe('GroupSyncer', () => {
     await a.syncer.syncAll()
     expect(b.syncer.remove(c.pub)).toBe(true)
     expect(b.peers.get(c.machineId!)).toBeNull()
-    expect(b.droppedSessions).toEqual([c.machineId]) // a pooled session to C must not outlive the pin
+    expect(b.droppedSessions).toContain(c.pub) // a pooled session to C must not outlive the pin
     expect(b.trusted.has(c.pub)).toBe(false)
     await b.syncer.syncAll()
     expect(a.peers.get(c.machineId!)).toBeNull()
     expect(a.trusted.has(c.pub)).toBe(false)
-    expect(a.droppedSessions).toEqual([c.machineId])
+    expect(a.droppedSessions).toContain(c.pub)
     // C describing itself cannot bring it back (its self entry is older than any removal).
     await c.syncer.syncWith(a.machineId!) // refused: A no longer trusts C
     a.syncer.handle(c.pub, { self: { pub: c.pub, kind: 'machine', machineId: c.machineId, label: 'c', at: S.SELF_STAMP }, members: [], removed: [] })
@@ -527,7 +1112,7 @@ describe('GroupSyncer — suspended keys', () => {
     a.syncer.suspend([b.pub])
     expect(a.peers.get(b.machineId!)).toBeNull()
     expect(a.trusted.has(b.pub)).toBe(false)
-    expect(a.droppedSessions).toContain(b.machineId)
+    expect(a.droppedSessions).toContain(b.pub)
     a.syncer.resume()
     expect(a.peers.get(b.machineId!)).toBeNull() // still suspended: not re-pinned
     suspended.clear()
@@ -641,16 +1226,16 @@ describe('GroupSyncer — on the real store, with a file torn', () => {
   afterEach(() => { vi.restoreAllMocks() })
 
   /** Machine A on the real TrustGroupStore, pinning and trusting machine B, which the roster holds. */
-  function machine() {
+  function machine(peers: MemPeers | InstanceType<typeof P.MachinePeerStore> = new MemPeers()) {
     const self = { pub: key(), kind: 'machine' as const, label: 'a', machineId: 'a'.repeat(32), at: S.SELF_STAMP }
     const b = { pub: key(), kind: 'machine' as const, label: 'b', machineId: 'b'.repeat(32), at: 10 }
     const store = new G.TrustGroupStore()
-    store.add(b, self.pub)
-    const peers = new MemPeers()
+    store.merge({ members: [b], removed: [] }, self.pub)
     peers.pin(b.machineId, b.pub, b.label)
     const trusted = new Set([b.pub])
     const asked: string[] = []
     const log = vi.fn()
+    const dropped: string[] = []
     const syncer = new S.GroupSyncer({
       store,
       peers: peers as unknown as import('./machinePeers.js').MachinePeerStore,
@@ -659,9 +1244,11 @@ describe('GroupSyncer — on the real store, with a file torn', () => {
       untrust: (pub) => { trusted.delete(pub) },
       paired: () => [],
       request: async (machineId) => { asked.push(machineId); return null },
+      dropSessions: (machineId) => { dropped.push(machineId) },
+      dropKey: (pub) => { dropped.push(pub) },
       log,
     })
-    return { syncer, store, peers, trusted, b, asked, log }
+    return { syncer, store, peers, trusted, b, asked, log, dropped }
   }
 
   // start() ran synchronously in the service socket's listener: a throw there ended the gateway, which then crash-looped.
@@ -693,6 +1280,24 @@ describe('GroupSyncer — on the real store, with a file torn', () => {
     expect(trusted.has(b.pub)).toBe(false)
     expect(log).toHaveBeenCalledWith(`[group] ${b.pub.slice(0, 8)} is removed here, but the group is not told: StateFileUnreadable`)
     expect(bytes('group.json')).toBe(TORN['group.json'])
+  })
+
+  it('a member removed while the former keys cannot be read is unpinned and untrusted here, and its sessions go', () => {
+    const real = new P.MachinePeerStore()
+    const { syncer, trusted, b, log, dropped } = machine(real)
+    writeFileSync(join(E2E(), 'machinePeers-former.json'), '[{')
+    syncer.remove(b.pub)
+    expect(real.get(b.machineId)).toBeNull()
+    expect(trusted.has(b.pub)).toBe(false)
+    expect(dropped).toContain(b.pub)
+    expect(log).toHaveBeenCalledWith(`[group] could not keep which key ${b.pub.slice(0, 8)} was: StateFileUnreadable`)
+    // Nor does the device log's word stop there.
+    real.pin(b.machineId, b.pub, b.label)
+    dropped.length = 0
+    expect(() => syncer.letGo(new Map([[b.machineId, { pub: b.pub, letGo: true }]]))).not.toThrow()
+    expect(real.get(b.machineId)).toBeNull()
+    expect(dropped).toEqual([b.machineId])
+    rmSync(join(E2E(), 'machinePeers-former.json'))
   })
 
   it('a member removed while the block list cannot be read is unpinned, untrusted and removed from the group', () => {
@@ -830,10 +1435,10 @@ describe('which device a removal came from', () => {
     a.syncer.remove(c.pub)
     await a.syncer.syncWith(b.machineId!)
     const answer = b.syncer.handle(a.pub, { members: [], removed: [] })
-    expect(answer.removed).toEqual([{ pub: c.pub, at: expect.any(Number) }])
+    expect(answer.removed).toEqual([{ pub: c.pub, at: expect.any(Number), told: true }])
     const handle = vi.spyOn(a.syncer, 'handle')
     await b.syncer.syncWith(a.machineId!)
-    expect(handle.mock.calls[0][1].removed).toEqual([{ pub: c.pub, at: expect.any(Number) }])
+    expect(handle.mock.calls[0][1].removed).toEqual([{ pub: c.pub, at: expect.any(Number), told: true }])
     // A peer that names another device as the one that asked.
     const [d] = [C.b64e(C.newIdentity().pub)]
     b.syncer.handle(a.pub, { members: [{ pub: d, kind: 'viewer', label: 'd', at: 5 }], removed: [] })
@@ -846,11 +1451,52 @@ describe('which device a removal came from', () => {
     const { a, b, c, done } = await three()
     a.syncer.remove(c.pub)
     await a.syncer.syncWith(b.machineId!)
-    b.syncer.remove(c.pub)
+    b.syncer.remove(c.pub, '')
     expect(b.syncer.teller(c.pub)).toBe(a.pub)
     const other = C.b64e(C.newIdentity().pub)
     b.syncer.handle(other, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
     expect(b.syncer.teller(c.pub)).toBe(a.pub)
+    done()
+  })
+
+  it('is not known once another device handed it on, however far, and the lists agree all the same', async () => {
+    const { a, b, c, dropped, done } = await three()
+    const at = 9_000
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at, told: true }] })
+    expect(dropped).toEqual([[c.pub, '']])
+    expect(b.syncer.teller(c.pub)).toBe('')
+    // Told again by one that made it itself: the first word stays.
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at }] })
+    expect(b.syncer.teller(c.pub)).toBe('')
+    const answer = b.syncer.handle(a.pub, { members: [], removed: [] })
+    expect(answer.removed).toEqual([{ pub: c.pub, at, told: true }])
+    a.syncer.handle(C.b64e(C.newIdentity().pub), { members: [], removed: [{ pub: c.pub, at }] })
+    const removals = (n: Node) => G.rosterDigest({ members: [], removed: n.syncer.roster().removed })
+    expect(removals(a)).toBe(removals(b))
+    // Nor does one that says it, or not, start a round.
+    await vi.advanceTimersByTimeAsync(600_000)
+    b.asked.length = 0
+    for (const told of [{ told: true }, {}]) b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at, ...told }] })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(b.asked).toEqual([])
+    done()
+  })
+
+  it('is not known for one the device log took out here, which is handed on as told', async () => {
+    const { a, b, c, dropped, done } = await three()
+    b.syncer.remove(c.pub, '')
+    expect(dropped).toEqual([[c.pub, '']])
+    expect(b.syncer.handle(a.pub, { members: [], removed: [] }).removed).toEqual([{ pub: c.pub, at: expect.any(Number), told: true }])
+    done()
+  })
+
+  it.each([['another device', ''], ['a named one', 'a']])('told by %s, is this computer’s own once it is removed here by hand, though the first is stamped later', async (_name, from) => {
+    const { a, b, c, done } = await three()
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 3_600_000, ...(from ? {} : { told: true }) }] })
+    expect(b.syncer.teller(c.pub)).toBe(from && a.pub)
+    b.syncer.remove(c.pub)
+    expect(b.syncer.teller(c.pub)).toBeUndefined()
+    expect(b.syncer.handle(a.pub, { members: [], removed: [] }).removed).toEqual([{ pub: c.pub, at: 3_600_000 }])
     done()
   })
 
@@ -862,6 +1508,208 @@ describe('which device a removal came from', () => {
     b.syncer.remove(c.pub)
     expect(dropped.at(-1)).toEqual([c.pub, undefined])
     expect(b.syncer.teller(c.pub)).toBeUndefined()
+    done()
+  })
+
+  it('is held on to while the log still names the key, however many others are told', async () => {
+    const { a, b, c, done } = await three()
+    b.named.add(c.pub)
+    b.syncer.remove(c.pub)
+    b.syncer.handle(a.pub, { members: [], removed: Array.from({ length: 256 }, () => ({ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 })) })
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    b.named.clear() // nor after
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 }] })
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    done()
+  })
+
+  it.each([['can', false, true], ['cannot', true, true], ['cannot', true, false]])('is kept as it is made, with as many later ones there already, while the log %s be read (unread: %s, on the roster: %s)', async (_name, unread, listed) => {
+    const { a, b, c, done } = await three()
+    const flood = (): void => { b.syncer.handle(a.pub, { members: [], removed: Array.from({ length: 256 }, () => ({ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 })) }) }
+    flood()
+    if (unread) b.syncer['deps'].named = () => { throw new Sx.StateFileUnreadable('devlog.json', 'parse') }
+    else b.named.add(c.pub)
+    if (!listed) b.syncer['deps'].store.leave(new Set([c.pub]))
+    b.syncer.remove(c.pub)
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    flood()
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    done()
+  })
+
+  it.each([['made here', 'can', false], ['made here', 'cannot', true], ['told of a key the log names', 'can', false]])('%s is kept before others a member tells, though those take out devices here, while the log %s be read', async (whose, _can, unread) => {
+    const { a, b, c, done } = await three()
+    b.named.add(c.pub)
+    if (whose === 'made here') b.syncer.remove(c.pub)
+    else b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+    if (unread) b.syncer['deps'].named = () => { throw new Sx.StateFileUnreadable('devlog.json', 'parse') }
+    for (const round of [1, 2]) {
+      const phones = Array.from({ length: 200 }, () => ({ pub: C.b64e(C.newIdentity().pub), kind: 'viewer' as const, label: 'phone', at: 2_000_000 }))
+      b.syncer.handle(a.pub, { members: phones, removed: [] })
+      b.syncer.handle(a.pub, { members: [], removed: phones.map((m) => ({ pub: m.pub, at: 3_600_000 + round })) })
+    }
+    expect(b.syncer.roster().removed).toHaveLength(256)
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    done()
+  })
+
+  it.each([true, false])('told by a member is kept too, with as many later ones there already, while the log cannot be read (on the roster: %s)', async (listed) => {
+    const { a, b, c, done } = await three()
+    b.syncer.handle(a.pub, { members: [], removed: Array.from({ length: 256 }, () => ({ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 })) })
+    b.syncer['deps'].named = () => { throw new Sx.StateFileUnreadable('devlog.json', 'parse') }
+    if (!listed) b.syncer['deps'].store.leave(new Set([c.pub]))
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+    expect(b.trusted.has(c.pub)).toBe(false)
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    done()
+  })
+
+  describe('stands against an entry older than it, the log naming the key or not', () => {
+    const pub = () => C.b64e(C.newIdentity().pub)
+    /** 400 later removals, of phones the group took in first when `planted`. */
+    const flood = (to: Node, by: Node, planted = false): void => {
+      for (let round = 0; round < 2; round++) told(to, by, planted, Array.from({ length: 200 }, pub))
+    }
+    const told = (to: Node, by: Node, planted: boolean, pubs: string[]): void => {
+      if (planted) to.syncer.handle(by.pub, { members: pubs.map((p) => ({ pub: p, kind: 'viewer', label: 'phone', at: 2_000_000 })), removed: [] })
+      to.syncer.handle(by.pub, { members: [], removed: pubs.map((p) => ({ pub: p, at: 3_600_000 })) })
+    }
+    const old = (c: Node) => ({ pub: c.pub, kind: 'machine' as const, label: 'c', machineId: c.machineId!, at: 2 })
+    const back = (b: Node, by: Node, c: Node): boolean => {
+      b.syncer.handle(by.pub, { members: [old(c)], removed: [] })
+      b.syncer.adoptFromLog([{ ...old(c), addedAt: 2 }])
+      return b.trusted.has(c.pub) || b.peers.get(c.machineId!)?.pub === c.pub
+    }
+
+    it.each([['here', false], ['here', true], ['elsewhere', false], ['elsewhere', true]])('made %s, whatever a member tells after it (of devices that were here: %s)', async (where, planted) => {
+      const { a, b, c, done } = await three()
+      if (where === 'here') b.syncer.remove(c.pub)
+      else b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+      flood(b, a, planted)
+      expect(b.syncer.tombstoned(c.pub)).toBe(where === 'here' || !planted)
+      if (!planted) expect(b.syncer.roster().floor).toBeUndefined()
+      expect(back(b, a, c)).toBe(false)
+      // The person's link is what brings it back.
+      b.trusted.set(c.pub, { kind: 'machine', machineId: c.machineId! })
+      b.syncer.linked({ pub: c.pub, kind: 'machine', label: 'c', machineId: c.machineId! })
+      expect(b.trusted.has(c.pub)).toBe(true)
+      expect(b.syncer.tombstoned(c.pub)).toBe(false)
+      done()
+    })
+
+    it.each([false, true])('told while the log cannot be read (of devices that were here: %s)', async (planted) => {
+      const { a, b, c, done } = await three()
+      const { named } = b.syncer['deps']
+      const unread = () => { throw new Sx.StateFileUnreadable('devlog.json', 'parse') }
+      Object.assign(b.syncer['deps'], { named: unread, suspended: unread })
+      flood(b, a)
+      b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+      flood(b, a, planted)
+      Object.assign(b.syncer['deps'], { named, suspended: undefined })
+      expect(back(b, a, c)).toBe(false)
+      done()
+    })
+
+    it('and leaves what the person unpaired here as it is, however many are told', async () => {
+      const { f, a, b, c, done } = await three()
+      const d = f.add('d')
+      b.syncer.handle(a.pub, { members: [{ ...old(d), at: 1_000_000 }], removed: [] })
+      b.syncer.unpaired(d.pub)
+      b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+      for (let round = 0; round < 3; round++) flood(b, a, true)
+      expect(back(b, a, c)).toBe(false)
+      expect(b.syncer['deps'].store.blocked()).toEqual(new Set([d.pub]))
+      expect(b.trusted.has(d.pub)).toBe(false)
+      expect(b.said.filter((line) => line.includes('more removals than are kept'))).toHaveLength(1)
+      done()
+    })
+
+    it('and against no later one: a link made elsewhere since comes in, and those linked here stay', async () => {
+      const { a, b, c, done } = await three()
+      b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+      flood(b, a, true)
+      expect(b.syncer.tombstoned(c.pub)).toBe(false)
+      expect(b.syncer.roster().members.map((m) => m.pub)).toContain(a.pub)
+      const { floor } = b.syncer.roster()
+      b.syncer.handle(a.pub, { members: [{ ...old(c), at: floor! }], removed: [] })
+      expect(b.trusted.has(c.pub)).toBe(false)
+      b.syncer.handle(a.pub, { members: [{ ...old(c), at: floor! + 1 }], removed: [] })
+      expect(b.trusted.has(c.pub)).toBe(true)
+      // One linked here already is told of again as it was.
+      b.syncer['deps'].store.leave(new Set([c.pub]))
+      b.syncer.adoptFromLog([{ ...old(c), addedAt: 2 }])
+      expect(b.syncer.isMember(c.pub)).toBe(true)
+      done()
+    })
+
+    it('and not against a computer the person linked while the daemon was off', async () => {
+      const { f, a, b, c, done } = await three()
+      const d = f.add('d')
+      b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+      flood(b, a, true)
+      expect(b.syncer.roster().floor).toBeGreaterThan(2_000)
+      b.peers.pin(d.machineId!, d.pub, 'd', 2_000)
+      b.syncer.start()
+      expect(b.syncer.isMember(d.pub)).toBe(true)
+      expect(b.trusted.has(d.pub)).toBe(true)
+      done()
+    })
+
+    it('told while the key is held off here', async () => {
+      const { a, b, c, done } = await three()
+      b.syncer.suspend([c.pub])
+      b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 1_800_000 }] })
+      flood(b, a)
+      expect(back(b, a, c)).toBe(false)
+      done()
+    })
+
+    it('and one a later link is past counts no more, told again or not', async () => {
+      const { a, b, c, done } = await three()
+      const gone = { pub: c.pub, at: 1_800_000 }
+      b.syncer.handle(a.pub, { members: [{ ...old(c), at: 1_900_000 }], removed: [gone] })
+      b.syncer['deps'].store.leave(new Set([c.pub]))
+      b.syncer.handle(a.pub, { members: [], removed: [gone] })
+      expect(b.syncer.roster().removed.find((t) => t.pub === c.pub)?.known).toBeUndefined()
+      expect(b.trusted.has(c.pub)).toBe(true)
+      done()
+    })
+
+    it.each([true, false])('made here with as many later ones made here (on the roster: %s)', async (listed) => {
+      const { a, b, c, done } = await three()
+      if (!listed) b.syncer['deps'].store.leave(new Set([c.pub]))
+      b.syncer['deps'].store.write({ ...b.syncer.roster(), removed: Array.from({ length: 256 }, () => ({ pub: pub(), at: 3_600_000 })) })
+      b.syncer.remove(c.pub)
+      expect(b.syncer.tombstoned(c.pub)).toBe(false)
+      expect(back(b, a, c)).toBe(false)
+      done()
+    })
+
+    it('made here while the group could not be written', async () => {
+      const { a, b, c, done } = await three()
+      const { store } = b.syncer['deps']
+      const read = vi.spyOn(store, 'merge').mockImplementation(() => { throw new Sx.StateFileUnreadable('group.json', 'parse') })
+      b.syncer.remove(c.pub)
+      read.mockRestore()
+      expect(back(b, a, c)).toBe(false)
+      b.trusted.set(c.pub, { kind: 'machine', machineId: c.machineId! })
+      b.syncer.linked({ pub: c.pub, kind: 'machine', label: 'c', machineId: c.machineId! })
+      expect(b.trusted.has(c.pub)).toBe(true)
+      done()
+    })
+  })
+
+  it('does not count once the key is linked again, its place on a full list lost or not, and the next one is not this computer’s', async () => {
+    const { a, b, c, done } = await three()
+    b.syncer.remove(c.pub)
+    b.syncer.linked({ pub: c.pub, kind: 'machine', label: 'c', machineId: c.machineId! })
+    expect(b.syncer.tombstoned(c.pub)).toBe(false)
+    b.syncer['deps'].store.leave(new Set([c.pub]))
+    expect(b.syncer.tombstoned(c.pub)).toBe(false)
+    b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 3_600_000 }] })
+    expect(b.peers.get(c.machineId!)).toBeNull()
+    expect(b.syncer.tombstoned(c.pub)).toBe(true)
+    expect(b.syncer.teller(c.pub)).toBe('')
     done()
   })
 
@@ -877,8 +1725,8 @@ describe('which device a removal came from', () => {
   it('is kept when the key is dropped again on the way to the log, its removal pushed out of the list meanwhile', async () => {
     const { a, b, c, done } = await three()
     const others = Array.from({ length: 256 }, () => ({ pub: C.b64e(C.newIdentity().pub), at: 3_600_000 }))
-    b.syncer.handle(a.pub, { members: [], removed: others })
     b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
+    b.syncer['deps'].store.write({ ...b.syncer.roster(), removed: others.map((t) => ({ ...t, teller: a.pub })) })
     expect(b.syncer.tombstoned(c.pub)).toBe(false)
     // The log's own drop: the clock is past the others by then.
     vi.spyOn(b.syncer as unknown as { now: () => number }, 'now').mockReturnValue(7_200_000)
@@ -894,5 +1742,47 @@ describe('which device a removal came from', () => {
     b.syncer.handle(a.pub, { members: [], removed: [{ pub: c.pub, at: 9_000 }] })
     expect(b.syncer.teller(c.pub)).toBeUndefined()
     done()
+  })
+})
+
+// The phone's machine_keys_test.dart is held to the same file.
+describe('shared vectors: the devices on the list', () => {
+  it('the phone’s copy is byte-identical to this one', () => {
+    // Named in full: CI's planner reads this path to run this spec when the copy changes (scripts/ci-plan.py PR_READS).
+    const here = readFileSync(fileURLToPath(new URL('./machineKeys.vectors.json', import.meta.url)))
+    const copy = readFileSync(fileURLToPath(new URL('../../../../mobile/test/viewer/machineKeys.vectors.json', import.meta.url)))
+    expect(copy.equals(here), 'copy cli/src/lib/e2ee/machineKeys.vectors.json there').toBe(true)
+  })
+
+  it.each(vectors.cases)('$name', (c) => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    const f = fleet()
+    const [a, b] = [f.add('e'), f.add('f')]
+    f.link(b, a)
+    const pub = (key: string): string => key === 'k0' ? b.pub : Buffer.alloc(32, Number(key.slice(1))).toString('base64')
+    const id = (short: string): string => short.repeat(32)
+    const entry = (key: string, short: string | null, at: number) =>
+      ({ pub: pub(key), kind: short ? 'machine' : 'viewer', label: 'x', at, ...(short ? { machineId: id(short) } : {}) })
+    for (const [short, key] of Object.entries(c.pinned)) a.peers.pin(id(short), pub(key), 'x')
+    for (const [short, was] of Object.entries(c.former)) a.peers.former.set(id(short), { pub: pub(was.key), letGo: was.letGo })
+    for (let i = 0; i < c.gone.held + c.gone.letGo; i++) a.peers.former.set(`gone${i}`, { pub: `gone${i}`, letGo: i >= c.gone.held })
+    const { key, id: said } = c.says
+    if (c.from === 'log') {
+      expect(a.peers.keys().takes(id(said!), pub(key), true)).toBe(c.taken)
+    } else {
+      const store = (a.syncer as unknown as { deps: { store: InstanceType<typeof G.TrustGroupStore> } }).deps.store
+      store.write({ members: Object.entries(c.roster).map(([k, short]) => entry(k, short, 1_000)) as import('./trustGroup.js').GroupMember[], removed: [] })
+      a.syncer.handle(b.pub, c.from === 'itself' ? { self: entry(key, said, 1) } : { members: [entry(key, said, 2_000)], removed: [] })
+      const now = a.syncer.roster().members.find((m) => m.pub === pub(key))
+      expect(!!now && (now.machineId ?? null) === (said && id(said))).toBe(c.taken)
+      if (said && c.taken) expect(a.peers.get(id(said))?.pub).toBe(pub(key))
+    }
+    for (const n of f.nodes) n.syncer.stop()
+  })
+
+  it.each(vectors.others)('another computer’s key: $name', (c) => {
+    const had = new MachineKeys(new Map(Object.entries(c.pinned)),
+      new Map(Object.entries(c.former).map(([id, was]) => [id, { pub: was.key, letGo: was.letGo }])))
+    expect(had.isOthers(c.key, c.id)).toBe(c.others)
   })
 })

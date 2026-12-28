@@ -1653,7 +1653,8 @@ describe('the dial\'s host, wired to the core', () => {
     await w.listModels!('a1')
     await w.forkAgent!('a1')
     expect(core.turns.send).toHaveBeenCalledWith('a1', 'hello')
-    expect(core.turns.stop).toHaveBeenCalledWith('a1')
+    // The USB dial's Stop, the person's own (#6252).
+    expect(core.turns.stop).toHaveBeenCalledWith('a1', 'device')
     expect(core.questions.answer).toHaveBeenCalledWith('a1', 'r1', { q: 'Coffee' })
     expect(core.questions.answerReviewed).toHaveBeenCalledWith({ agentId: 'a1' })
     expect(core.turns.recent).toHaveBeenCalledWith('a1', 3)
@@ -21293,6 +21294,67 @@ describe('Herdr\'s agents, through Herdr Core (docs/plans/2026-11-16-herdr-app-d
       await eventually(() => expect(logs).toContain('[herdr-app] status · failed'))
       expect(logs.filter((line) => /scroll|status/.test(line) && line.includes('t7'))).toEqual([])
     })
+  })
+})
+
+describe('an agent in CTerm (#6259)', () => {
+  const SESSION = '5A1B2C3D-0000-4000-8000-00000000000A'
+  const BUNDLE = 'net.doubletapsoftware.cterm'
+  const ID = observedAgentId('claude', 'sess-1')
+  const onMac = { ...orca, platform: 'darwin' as const }
+  const link: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE, `cterm://session/${SESSION}`], 10_000]
+  const forward: [string, string[], number] = ['/usr/bin/open', ['-b', BUNDLE], 10_000]
+  const host = () => seen.dial as unknown as DaemonCableHost
+  /** The devices with a dial on the cable and one hooked agent, in the terminal those hints name. */
+  const hooked = async (hostHints: Record<string, string>, apps: typeof onMac = onMac) => {
+    const { port } = start({ orca: apps, tty: async () => undefined, faults: ['fleet'] })
+    port.observed({ engine: 'claude', sessionId: 'sess-1', event: 'session-start', cwd: '/work/api', callerPid: 4242,
+      transcriptPath: '/t/sess-1.jsonl', hostHints })
+    seen.host.watching!(true)
+    port.swarms(null)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  /** What a tap or a rest opened, less the scan's reads of the processes. */
+  const opens = () => orcaRuns.filter(([file]) => file === '/usr/bin/open')
+  beforeEach(() => { vi.useFakeTimers() })
+
+  it("is on CTerm's page, and its tap is one open of its tab's link", async () => {
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    expect(host().hostOf(ID)).toBe('cterm')
+    expect(host().appOf(ID)).toBe('cterm')
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link])
+  })
+
+  it('a tap whose link fails brings CTerm forward', async () => {
+    const failing = { ...onMac, run: async (file: string, args: string[], timeoutMs: number) => {
+      orcaRuns.push([file, args, timeoutMs])
+      return { code: args.length === 3 ? 1 : 0, stdout: '' }
+    } }
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION }, failing)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link, forward])
+  })
+
+  it('a rest shows its tab with CTerm in front, and nothing with another app in front', async () => {
+    await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    host().front('cterm')
+    expect(host().swipeSwitches(ID)).toBe(true)
+    host().swipeEnded(ID, 'rest')
+    await eventually(() => expect(logs).toContain('[device] swipe · ok'))
+    expect(opens()).toEqual([link])
+    host().front('ghostty')
+    expect(host().swipeSwitches(ID)).toBe(false)
+  })
+
+  // An older CTerm, or a value that is no UUID: the agent keeps its page, and no link is ever made of it.
+  it.each([undefined, 'x', `${SESSION}/../x`, `${SESSION}?run=ls`])('with the session %j a tap only brings CTerm forward', async (session) => {
+    await hooked({ TERM_PROGRAM: 'CTerm', ...(session !== undefined && { CTERM_SESSION: session }) })
+    expect(host().appOf(ID)).toBe('cterm')
+    host().front('cterm')
+    expect(host().swipeSwitches(ID)).toBe(false)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([forward])
   })
 })
 

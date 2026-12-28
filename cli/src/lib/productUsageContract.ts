@@ -371,6 +371,9 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_ACCOUNT_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_STATUS_METRICS,
+  ...(['claude', 'codex'] as const).flatMap(engine => (['sent', 'refused', 'cancelled', 'unknown', 'in_prompt', 'left_in_box'] as const)
+    .map(end => `message_pictures_${engine}_${end}` as const)),
+  'paste_drops_refused_full', 'paste_drops_kept_png', 'paste_drops_kept_jpeg', 'paste_drops_kept_file', 'paste_drops_message_gone',
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',

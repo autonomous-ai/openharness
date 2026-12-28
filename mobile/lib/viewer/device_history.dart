@@ -21,6 +21,7 @@ class DeviceLogDeparted {
     required this.removedBy,
     required this.removedByLabel,
     required this.selfRemoved,
+    this.toldBy,
   });
 
   final String pub;
@@ -44,6 +45,9 @@ class DeviceLogDeparted {
   /// It removed itself (signed out).
   final bool selfRemoved;
 
+  /// The device that told the signer of the removal, when the entry names one.
+  final DevLogToldBy? toldBy;
+
   Map<String, Object?> toJson() => {
     'pub': pub,
     'label': label,
@@ -55,6 +59,7 @@ class DeviceLogDeparted {
     'removedBy': removedBy,
     'removedByLabel': removedByLabel,
     'selfRemoved': selfRemoved,
+    'toldBy': ?toldBy?.toJson(),
   };
 
   static DeviceLogDeparted? fromJson(Object? raw) {
@@ -93,6 +98,7 @@ class DeviceLogDeparted {
       removedBy: by,
       removedByLabel: byLabel,
       selfRemoved: self,
+      toldBy: DevLogToldBy.fromJson(raw['toldBy']),
     );
   }
 
@@ -112,6 +118,7 @@ class DeviceLogDeparted {
             label: removedByLabel,
             fingerprint: _fp(removedBy),
           ),
+    toldBy: toldBy,
     at: removedAt,
     thisDevice: false,
     afterJoin: true,
@@ -146,6 +153,82 @@ class DevLogHistoryBy {
   }
 }
 
+/// The device a `remove` was signed on the word of, as the entry's signed label names it.
+class DevLogToldBy extends DevLogHistoryBy {
+  const DevLogToldBy({
+    required super.pub,
+    required super.label,
+    required super.fingerprint,
+    required this.flagged,
+  });
+
+  /// New here, not a key the log held, or not readable (then all three are ''). It only ever adds a
+  /// warning to the signer's own.
+  final bool flagged;
+
+  Map<String, Object?> toJson() => {
+    'pub': pub,
+    'label': label,
+    // Without `this` it is the function of that name.
+    'fingerprint': this.fingerprint,
+    'flagged': flagged,
+  };
+
+  static DevLogToldBy? fromJson(Object? raw) =>
+      switch (DevLogHistoryBy.fromJson(raw)) {
+        final by? => DevLogToldBy(
+          pub: by.pub,
+          label: by.label,
+          fingerprint: by.fingerprint,
+          flagged: (raw as Map)['flagged'] == true,
+        ),
+        null => null,
+      };
+}
+
+const _told = 'told:';
+
+/// The device [e] was told by; null when it names none. [ownName] is the removed device's name in the log
+/// just before: a device may be named as such a label, and its ordinary removal carries that. Where that
+/// name is not known (null), or can have changed since ([frozen]), the label names nobody for certain.
+DevLogToldBy? toldByOf(
+  DevLogEntry e, {
+  required String? ownName,
+  required String? Function(String pub) nameOf,
+  required bool Function(String pub) isNew,
+  required bool frozen,
+}) {
+  if (e.op != 'remove' || !e.label.startsWith(_told) || e.label == ownName) {
+    return null;
+  }
+  final pub = e.label.substring(_told.length);
+  if (ownName == null || frozen || !_isKey(pub) || pub == e.signer) {
+    return const DevLogToldBy(
+      pub: '',
+      label: '',
+      fingerprint: '',
+      flagged: true,
+    );
+  }
+  final label = nameOf(pub);
+  return DevLogToldBy(
+    pub: pub,
+    label: label ?? '',
+    fingerprint: _fp(pub),
+    flagged: label == null || isNew(pub),
+  );
+}
+
+/// One 32-byte key in its one spelling.
+bool _isKey(String text) {
+  try {
+    final key = b64d(text);
+    return key.length == 32 && b64e(key) == text;
+  } catch (_) {
+    return false;
+  }
+}
+
 class DevLogHistoryRow {
   const DevLogHistoryRow({
     required this.seq,
@@ -157,6 +240,7 @@ class DevLogHistoryRow {
     this.previousLabel,
     required this.fingerprint,
     this.by,
+    this.toldBy,
     required this.at,
     required this.thisDevice,
     required this.afterJoin,
@@ -180,6 +264,9 @@ class DevLogHistoryRow {
 
   /// For `removed`: the key that signed the removal.
   final DevLogHistoryBy? by;
+
+  /// For `removed`: the device that told [by] of it, when it was not that one's own doing.
+  final DevLogToldBy? toldBy;
   final int at;
   final bool thisDevice;
 
@@ -219,6 +306,7 @@ class DevLogHistoryRow {
       previousLabel: previous is String ? previous : null,
       fingerprint: fp,
       by: DevLogHistoryBy.fromJson(raw['by']),
+      toldBy: DevLogToldBy.fromJson(raw['toldBy']),
       at: at,
       thisDevice: raw['thisDevice'] == true,
       afterJoin: raw['afterJoin'] == true,
@@ -332,6 +420,7 @@ List<DevLogHistoryRow> devLogHistory(
       String op, {
       String? previousLabel,
       DevLogHistoryBy? by,
+      DevLogToldBy? toldBy,
     }) => DevLogHistoryRow(
       seq: e.seq,
       op: op,
@@ -342,6 +431,7 @@ List<DevLogHistoryRow> devLogHistory(
       previousLabel: previousLabel,
       fingerprint: _fp(e.pub),
       by: by,
+      toldBy: toldBy,
       at: e.at,
       thisDevice: e.pub == selfPub,
       afterJoin: joinedSeq != null && e.seq > joinedSeq,
@@ -372,6 +462,19 @@ List<DevLogHistoryRow> devLogHistory(
             label: label,
             fingerprint: _fp(e.signer),
           ),
+          toldBy: toldByOf(
+            e,
+            ownName: prior?.label,
+            // Where the add of the one that told is outside what is known, the log must have held it by
+            // then.
+            nameOf: (pub) {
+              final member = active[pub];
+              return known[pub]?.label ??
+                  (member != null && member.seq < e.seq ? member.label : null);
+            },
+            isNew: pending.contains,
+            frozen: isLoose,
+          ),
         ),
       );
       known.remove(e.pub);
@@ -382,6 +485,12 @@ List<DevLogHistoryRow> devLogHistory(
 }
 
 String _name(String label) => label.trim().isEmpty ? 'A device' : label.trim();
+
+String _toldBy(DevLogToldBy? told) {
+  if (told == null) return '';
+  final name = told.label.trim().isEmpty ? told.fingerprint : told.label.trim();
+  return ', told by ${name.isEmpty ? 'an unknown device' : name}';
+}
 
 /// What the row says happened, in words: `iPad added`, `Old Mac renamed to Mac`, `iPad removed by Mac`.
 /// A signer with no known name is "another device".
@@ -396,7 +505,8 @@ String historySentence(DevLogHistoryRow row) {
     'removed' =>
       row.by == null
           ? '$name removed'
-          : '$name removed by ${signer.isEmpty ? 'another device' : signer}',
+          : '$name removed by ${signer.isEmpty ? 'another device' : signer}'
+                '${_toldBy(row.toldBy)}',
     'signedOut' => '$name signed out',
     _ => '$name added',
   };

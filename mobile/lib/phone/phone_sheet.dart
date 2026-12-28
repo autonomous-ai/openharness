@@ -68,6 +68,18 @@ class PhoneSheetAction {
   final bool chevron;
 }
 
+/// A line of a phone sheet's details: what something is, and its value. Nothing happens at a tap on it.
+class PhoneSheetDetail {
+  const PhoneSheetDetail({this.id, required this.label, this.value});
+
+  /// What tells it from its sheet's other lines while it is open; else the label does.
+  final Object? id;
+  final String label;
+
+  /// Empty while it isn't known.
+  final String? value;
+}
+
 /// A run of rows in a phone sheet, drawn as one card — under a caption, or with none.
 class PhoneSheetSection {
   PhoneSheetSection({this.caption, required this.actions, this.maxVisible});
@@ -127,6 +139,9 @@ typedef PhoneSheetRows = ({
 /// come in over it. Those it opened with stay where they are and take on their value, whether they can be tapped and
 /// what a tap does; one that comes later is there the next time. A tap on one that is gone, or can't be done by then and
 /// isn't drawn dimmed yet, says so. Null: nothing they act on is left.
+///
+/// [details]: lines over the actions, in a card of their own, that say and do nothing else (#6278). Read as [rows] are:
+/// those it opened with stand where they are, and only their values fill in or change.
 Future<void> showPhoneSheet(
   BuildContext context, {
   required String title,
@@ -137,18 +152,27 @@ Future<void> showPhoneSheet(
   void Function(Route<void> route)? onShown,
   Listenable? rebuildOn,
   PhoneSheetRows? Function()? rows,
+  List<PhoneSheetDetail> Function()? details,
 }) {
   final opened = rows?.call() ?? (actions: actions, sections: sections);
+  final openedDetails = details?.call() ?? const <PhoneSheetDetail>[];
   final messenger = ScaffoldMessenger.maybeOf(context);
   // The page can go from under it, with what the rows are read from.
   Map<Object, PhoneSheetAction> read() =>
       _byId(context.mounted ? rows?.call() : null);
   Widget menu(BuildContext sheetContext) {
     final now = read();
+    final said = details != null && context.mounted
+        ? {for (final each in details()) each.id ?? each.label: each}
+        : null;
     return _TmuxMenu(
       title: title,
       place: place,
       branch: titleBranch,
+      details: openedDetails,
+      // A line it opened with that is gone by now says nothing.
+      detailAsItIs: (detail) =>
+          said == null ? detail.value : said[detail.id ?? detail.label]?.value,
       actions: opened.actions,
       sections: opened.sections,
       asItIs: (action) => now[action.id ?? action.label] ?? action,
@@ -234,6 +258,8 @@ class _TmuxMenu extends StatefulWidget {
     required this.title,
     this.place,
     this.branch,
+    required this.details,
+    required this.detailAsItIs,
     required this.actions,
     required this.sections,
     required this.asItIs,
@@ -245,6 +271,10 @@ class _TmuxMenu extends StatefulWidget {
 
   /// Under the name, after where it runs, behind the branch icon — see [ttyBranchMark].
   final String? branch;
+  final List<PhoneSheetDetail> details;
+
+  /// A line's value by now, at the place it opened at.
+  final String? Function(PhoneSheetDetail detail) detailAsItIs;
   final List<PhoneSheetAction> actions;
   final List<PhoneSheetSection> sections;
 
@@ -261,6 +291,8 @@ class _TmuxMenuState extends State<_TmuxMenu> {
   Widget build(BuildContext context) {
     final tty = Tty.of(context);
     final groups = <List<Widget>>[
+      if (widget.details.isNotEmpty)
+        [for (final detail in widget.details) _detail(tty, detail)],
       if (widget.actions.isNotEmpty)
         [for (final action in widget.actions) _item(tty, action)],
       for (final section in widget.sections)
@@ -361,6 +393,37 @@ class _TmuxMenuState extends State<_TmuxMenu> {
           ),
         ),
       ],
+    );
+  }
+
+  /// A details line: an action row's label and value, quieter and with nothing to tap. Heard as one.
+  Widget _detail(Tty tty, PhoneSheetDetail detail) {
+    final value = widget.detailAsItIs(detail);
+    final style = tty.style(color: tty.faint, size: TtySize.meta);
+    return MergeSemantics(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 36),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Tty.origin),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            // Nothing at its end, not a dash or 0%, while it isn't known: the line keeps its place.
+            child: value == null
+                ? Text(
+                    detail.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style.copyWith(color: tty.text),
+                  )
+                : _LabelAndValue(
+                    label: detail.label,
+                    labelStyle: style.copyWith(color: tty.text),
+                    value: value,
+                    valueStyle: style,
+                  ),
+          ),
+        ),
+      ),
     );
   }
 

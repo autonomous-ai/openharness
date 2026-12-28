@@ -94,6 +94,10 @@ export interface PairedClient {
   /** With `shared`: the account (email) the machine is shared with. Its sessions are that account's guest
    *  (docs/plans/2026-10-19-guest-machine-sharing-plan.md). */
   sharedWith?: string
+  /** The person linked it with this machine: no other device brought it. */
+  byPerson?: true
+  /** The stamp of its newest entry in the trust group: its last link, wherever that was made. */
+  linkedAt?: number
 }
 
 /** What a password-linked peer is: another harness machine (which also serves, so it can be dialed back)
@@ -142,6 +146,11 @@ function passwordRecord(raw: Record<string, unknown> | null): RemotePasswordReco
     lockedUntil: typeof raw.lockedUntil === 'number' ? raw.lockedUntil : undefined,
     lockoutCount: typeof raw.lockoutCount === 'number' ? raw.lockoutCount : undefined,
   }
+}
+
+/** The keys of `paired` that the person linked, but for another account's. */
+export function linkedByPerson(paired: readonly PairedClient[]): string[] {
+  return paired.filter((p) => p.byPerson && !p.shared).map((p) => p.identityPub)
 }
 
 export class E2eeStore {
@@ -209,7 +218,7 @@ export class E2eeStore {
     return this.paired.get(identityPubB64) ?? null
   }
 
-  addPaired(identityPubB64: string, label: string, at: number, role: PairRole = 'web', peer?: { machineId?: string; kind?: PeerKind; shared?: boolean; sharedWith?: string }): void {
+  addPaired(identityPubB64: string, label: string, at: number, role: PairRole = 'web', peer?: { machineId?: string; kind?: PeerKind; shared?: boolean; sharedWith?: string; byPerson?: boolean; linkedAt?: number }): void {
     this.requirePaired()
     this.paired.set(identityPubB64, {
       identityPub: identityPubB64, label, pairedAt: at, role,
@@ -217,6 +226,8 @@ export class E2eeStore {
       ...(peer?.kind ? { kind: peer.kind } : {}),
       ...(peer?.shared ? { shared: true as const } : {}),
       ...(peer?.shared && peer.sharedWith ? { sharedWith: peer.sharedWith } : {}),
+      ...(peer?.byPerson ? { byPerson: true as const } : {}),
+      ...(peer?.linkedAt ? { linkedAt: peer.linkedAt } : {}),
     })
     writeTrustFile(PAIRED_FILE, [...this.paired.values()])
   }

@@ -111,7 +111,7 @@ describe('mergeRoster', () => {
     const b = { pub: pub(), machineId: MID_B, kind: 'machine' as const, label: 'b', at: 10 }
     const r = G.mergeRoster({ members: [b], removed: [] }, { members: [], removed: [{ pub: b.pub, at: 10 }] }, self)
     expect(r.roster.members).toEqual([])
-    expect(r.roster.removed).toEqual([{ pub: b.pub, at: 10 }])
+    expect(r.roster.removed).toEqual([{ pub: b.pub, at: 10, known: true }])
     expect(r.dropped).toEqual([b])
     // …and an incoming stale copy of the removed member stays out.
     const again = G.mergeRoster(r.roster, { members: [b], removed: [] }, self)
@@ -127,6 +127,41 @@ describe('mergeRoster', () => {
     const r = G.mergeRoster(removed, { members: [relinked], removed: [] }, self)
     expect(r.roster.members).toEqual([relinked])
     expect(r.upserted).toEqual([relinked])
+  })
+
+  it('full, keeps the ones there; one that stays takes the place of the oldest that does not', () => {
+    const viewer = (at: number) => ({ pub: pub(), kind: 'viewer' as const, label: 'v', at })
+    const there = Array.from({ length: G.MAX_MEMBERS }, (_, i) => viewer(i + 1))
+    const next = viewer(9_000)
+    const pubs = (r: { roster: { members: Array<{ pub: string }> } }) => new Set(r.roster.members.map((m) => m.pub))
+    const merge = (named: string[] = [], byPerson: string[] = []) =>
+      G.mergeRoster({ members: there, removed: [] }, { members: [next], removed: [] }, 'self', undefined, () => ({ named: new Set(named), byPerson: new Set(byPerson) }))
+
+    const more = merge()
+    expect(more.upserted).toEqual([])
+    expect(pubs(more)).toEqual(new Set(there.map((m) => m.pub)))
+
+    const named = merge([next.pub, there[0].pub])
+    expect(named.upserted).toEqual([next])
+    expect(named.dropped).toEqual([]) // its place only: nothing is removed
+    expect(pubs(named)).toEqual(new Set([next.pub, ...there.filter((_, i) => i !== 1).map((m) => m.pub)]))
+
+    const none = merge([next.pub, ...there.map((m) => m.pub)])
+    expect(none.upserted).toEqual([])
+    expect(pubs(none)).toEqual(new Set(there.map((m) => m.pub)))
+
+    // The person's link comes before the ones the log names, whose oldest goes; before another of the person's it does not.
+    const all = there.map((m) => m.pub)
+    expect(pubs(merge(all, [next.pub]))).toEqual(new Set([next.pub, ...all.slice(1)]))
+    expect(pubs(merge(all.slice(1), [next.pub, all[1]]))).toEqual(new Set([next.pub, ...all.slice(1)]))
+    expect(pubs(merge(all, [next.pub, all[0]]))).toEqual(new Set([next.pub, all[0], ...all.slice(2)]))
+    expect(merge(all, [next.pub, ...all]).upserted).toEqual([])
+
+    // Room for one: the newest of two takes it, and a renamed one there is still said.
+    const renamed = { ...there[5], label: 'w', at: 10_000 }
+    const one = G.mergeRoster({ members: there.slice(1), removed: [] }, { members: [viewer(8_000), next, renamed], removed: [] }, 'self')
+    expect(new Set(one.upserted)).toEqual(new Set([next, renamed]))
+    expect(one.roster.members).toHaveLength(G.MAX_MEMBERS)
   })
 
   it('two separate groups become one', () => {
@@ -152,14 +187,14 @@ describe('TrustGroupStore', () => {
     const self = pub()
     const store = new G.TrustGroupStore()
     const b = { pub: pub(), machineId: MID_B, kind: 'machine' as const, label: 'b', at: 5_000 }
-    store.add(b, self)
+    store.merge({ members: [b], removed: [] }, self)
     expect(new G.TrustGroupStore().read().members).toEqual([b])
     const file = join(process.env.ADAPTER_DATA_DIR as string, 'e2e', 'group.json')
     expect(statSync(file).mode & 0o777).toBe(0o600)
     // A clock behind the entry's stamp must still remove it.
     const r = store.remove(b.pub, self, 1_000)
     expect(r.dropped).toEqual([b])
-    expect(store.read().removed).toEqual([{ pub: b.pub, at: 5_001 }])
+    expect(store.read().removed).toEqual([{ pub: b.pub, at: 5_001, known: true }])
     expect(store.list()).toEqual([])
   })
 })
@@ -219,7 +254,6 @@ describe('TrustGroupStore: a file it cannot read', () => {
     expect(store.read()).toEqual(empty())
     expect(store.list()).toEqual([])
     expect(() => store.merge({ members: [b], removed: [] }, self)).toThrow(Sx.StateFileUnreadable)
-    expect(() => store.add(b, self)).toThrow(Sx.StateFileUnreadable)
     expect(() => store.remove(b.pub, self)).toThrow(Sx.StateFileUnreadable)
     expect(readFileSync(GROUP(), 'utf8')).toBe(text)
   })
@@ -240,10 +274,10 @@ describe('TrustGroupStore: a file it cannot read', () => {
   it('a roster write that fails part way leaves the old roster', () => {
     const self = pub()
     const store = new G.TrustGroupStore()
-    store.add(machine(MID_B), self)
+    store.merge({ members: [machine(MID_B)], removed: [] }, self)
     const before = readFileSync(GROUP(), 'utf8')
     fault.tear = true
-    expect(() => store.add(machine(MID_C), self)).toThrow(/ENOSPC/)
+    expect(() => store.merge({ members: [machine(MID_C)], removed: [] }, self)).toThrow(/ENOSPC/)
     expect(readFileSync(GROUP(), 'utf8')).toBe(before)
     expect(readdirSync(E2E())).toEqual(['group.json'])
   })
@@ -257,24 +291,55 @@ describe('group_sync on the wire', () => {
   })
 })
 
+describe('a link’s stamp', () => {
+  it('is now, in place of a removal the clock here was set back behind, which stands until then', () => {
+    const store = new G.TrustGroupStore()
+    const now = Date.now()
+    const [pub, self] = [C.b64e(C.newIdentity().pub), C.b64e(C.newIdentity().pub)]
+    const gone = { pub, at: now + 48 * 60 * 60 * 1000 }
+    store.write({ members: [], removed: [gone] })
+    expect(store.read().removed).toEqual([gone])
+    expect(store.merge({ members: [{ pub, kind: 'viewer', label: 'phone', at: now - 5 }], removed: [] }, self).roster.members).toEqual([])
+    expect(store.linkStamp(pub, now)).toBe(now)
+    expect(store.read().removed).toEqual([])
+  })
+
+  it('of an entry new here is past the removals a full list has lost, over a restart too', () => {
+    const [self, gone] = [pub(), pub()]
+    const store = new G.TrustGroupStore()
+    store.merge({ members: [], removed: Array.from({ length: 256 }, () => ({ pub: pub(), at: 500 })) }, self)
+    expect(store.read().floor).toBeUndefined()
+    store.merge({ members: [], removed: [{ pub: gone, at: 5, known: true }] }, self)
+    expect(new G.TrustGroupStore().read().floor).toBe(5)
+    expect(G.wireRoster(store.read())).not.toHaveProperty('floor')
+  })
+
+  it('is now, or just past a removal of the key stamped ahead of the clock here', () => {
+    const [self, gone, other] = [pub(), pub(), pub()]
+    const store = new G.TrustGroupStore()
+    store.merge({ members: [], removed: [{ pub: gone, at: 500 }] }, self)
+    expect([store.linkStamp(gone, 100), store.linkStamp(gone, 900), store.linkStamp(other, 100)]).toEqual([501, 900, 100])
+  })
+})
+
 describe('which device told a removal, kept beside it', () => {
   const file = (): string => join(process.env.ADAPTER_DATA_DIR as string, 'e2e', 'group.json')
 
-  it('holds over a restart, and is in nothing a peer is sent', () => {
+  it('holds over a restart, and a peer is sent only that there was one', () => {
     const [self, gone, teller] = [pub(), pub(), pub()]
     new G.TrustGroupStore().merge({ members: [], removed: [{ pub: gone, at: 5 }] }, self, teller)
     const read = new G.TrustGroupStore().read()
     expect(read.removed).toEqual([{ pub: gone, at: 5, teller }])
-    expect(G.wireRoster(read)).toEqual({ members: [], removed: [{ pub: gone, at: 5 }] })
+    expect(G.wireRoster(read)).toEqual({ members: [], removed: [{ pub: gone, at: 5, told: true }] })
     expect(G.rosterDigest(read)).toBe(G.rosterDigest(G.wireRoster(read)))
   })
 
-  it('is absent from a file written before it was kept, or one where it is not a key; the removal stands', () => {
+  it('is absent from a file written before it was kept, and not known from one where it is not a key; the removal stands', () => {
     const gone = pub()
     mkdirSync(join(process.env.ADAPTER_DATA_DIR as string, 'e2e'), { recursive: true })
     for (const removed of [{ pub: gone, at: 5 }, { pub: gone, at: 5, teller: 'x' }, { pub: gone, at: 5, teller: 7 }]) {
       writeFileSync(file(), JSON.stringify({ members: [], removed: [removed] }))
-      expect(new G.TrustGroupStore().read().removed).toEqual([{ pub: gone, at: 5 }])
+      expect(new G.TrustGroupStore().read().removed).toEqual([{ pub: gone, at: 5, ...('teller' in removed ? { teller: '' } : {}) }])
     }
   })
 
@@ -286,5 +351,17 @@ describe('which device told a removal, kept beside it', () => {
 
   it('is never read from a peer', () => {
     expect(G.parseRoster({ removed: [{ pub: pub(), at: 5, teller: pub() }] }).removed[0]).not.toHaveProperty('teller')
+  })
+
+  it('told to the one that tells it, is kept as told over a restart, and handed on so; anything but a plain no is a yes', () => {
+    const [self, gone, from] = [pub(), pub(), pub()]
+    const told = (value: unknown) => G.parseRoster(JSON.parse(JSON.stringify({ removed: [{ pub: gone, at: 5, told: value }] }))).removed[0].told
+    expect([told(true), told(false), told(undefined)]).toEqual([true, undefined, undefined])
+    for (const odd of ['false', 0, null, {}, [], pub()]) expect(told(odd)).toBe(true)
+    new G.TrustGroupStore().merge(G.parseRoster({ removed: [{ pub: gone, at: 5, told: true }] }), self, from)
+    const read = new G.TrustGroupStore().read()
+    expect(read.removed).toEqual([{ pub: gone, at: 5, teller: '' }])
+    expect(G.wireRoster(read).removed).toEqual([{ pub: gone, at: 5, told: true }])
+    expect(G.rosterDigest(read)).toBe(G.rosterDigest({ members: [], removed: [{ pub: gone, at: 5 }] }))
   })
 })

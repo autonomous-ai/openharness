@@ -3,6 +3,9 @@
  * other hears as the same call. The relay itself is a stand-in here (gateway/gateway.spec.ts and the socket's
  * specs hold its rules); what this holds is that nothing is lost or renamed on the way between the processes.
  */
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { clearAuthSession, writeAuthSession } from '../lib/authSession.js'
 import type { GatewayEvents, GatewayOps, GatewayPort, WindowRelay } from '../core/api.js'
@@ -13,6 +16,7 @@ import { TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBin
 import type { CoreConnection, ServiceProcessOptions } from '../services/process.js'
 import { b64e, newIdentity } from '../lib/e2ee/core.js'
 import { runGatewayService } from './gatewayProcess.js'
+import { PasteDrops } from './pasteDropFiles.js'
 import type { GatewayHost, StartedGateway } from './start.js'
 import { TabSessions } from './tabKey.js'
 
@@ -27,6 +31,8 @@ function stubGateway() {
     terminalBinary: vi.fn(() => true), observer: vi.fn(() => true), windowOpened: vi.fn(), localClients: vi.fn(), local: vi.fn(async () => {}),
     device: vi.fn(() => true), deviceClient: vi.fn(), stop: vi.fn(async () => {}),
   } satisfies GatewayPort
+  // The gateway's own, not the core's port: where a phone's kept files go (#6162).
+  const keeping = Object.assign(port, { keepFiles: vi.fn((_drops: PasteDrops) => {}) })
   const answer = { status: 200, body: { ok: true } }
   const ops = {
     accessToken: vi.fn(async () => 'never asked: the process answers the core from its own renewal'),
@@ -68,10 +74,10 @@ function stubGateway() {
     }),
   } satisfies WindowRelay
   const requests = { gateway_http: vi.fn(async (payload: Record<string, unknown>) => ({ status: 200, body: { devices: [], asked: payload.target } })) }
-  return { port, ops, windowRelay, requests, sessions, stop: vi.fn(async () => {}) }
+  return { port: keeping, ops, windowRelay, requests, sessions, stop: vi.fn(async () => {}) }
 }
 
-function wire() {
+function wire(dataDir = '/data') {
   let options!: ServiceProcessOptions
   const gateways: Array<ReturnType<typeof stubGateway>> = []
   const hosts: GatewayHost[] = []
@@ -79,7 +85,7 @@ function wire() {
   // The process's own renewal of the sign-in (lib/authRefresh.ts), which reaches no backend here.
   const tokens = { accessToken: vi.fn(async (_options?: { force?: boolean; failedToken?: string }) => 'token-a') }
   const service = runGatewayService({
-    dataDir: '/data', socketPath: '/data/daemon.sock', machineId: 'computer-1', token: 'token', tokens,
+    dataDir, socketPath: '/data/daemon.sock', machineId: 'computer-1', token: 'token', tokens,
     run: (given) => { options = given; return { stop: linkStop } },
     start: (host) => { hosts.push(host); const stub = stubGateway(); gateways.push(stub); return stub as unknown as StartedGateway },
   })
@@ -189,6 +195,30 @@ describe('the gateway\'s process, spoken to by the core', () => {
     const idle = wire()
     await idle.service.stop()
     expect(idle.linkStop).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a phone\'s files in one store for every start, swept as the process starts and closed as it goes', async () => {
+    const data = mkdtempSync(join(tmpdir(), 'gateway-process-'))
+    onTestFinished(() => rmSync(data, { recursive: true, force: true }))
+    const old = join(data, 'kept-files', 'file-12345678-old.txt')
+    mkdirSync(dirname(old), { recursive: true, mode: 0o700 })
+    writeFileSync(old, 'x', { mode: 0o600 })
+    const dayAgo = new Date(Date.now() - 25 * 60 * 60 * 1000)
+    utimesSync(old, dayAgo, dayAgo)
+    const w = wire(data)
+    await vi.waitFor(() => expect(existsSync(old)).toBe(false))
+    w.connect()
+    w.disconnect()
+    w.connect()
+    const [first, second] = w.gateways
+    const drops = first.port.keepFiles.mock.calls[0]?.[0]
+    expect(drops).toBeInstanceOf(PasteDrops)
+    expect(second.port.keepFiles).toHaveBeenCalledWith(drops)
+    const room = await drops!.reserve(1)
+    expect(room).not.toBeNull()
+    room!.release()
+    await w.service.stop()
+    expect(await drops!.reserve(1)).toBeNull()
   })
 
   it('starts once it knows the core took its link, though the core says start a frame before', () => {

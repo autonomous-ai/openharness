@@ -178,6 +178,151 @@ void main() {
     });
   });
 
+  group('a computer\'s key', () {
+    final one = List.filled(32, 1), two = List.filled(32, 2);
+
+    test(
+      'once known, another one is taken only by a link, over a restart too',
+      () async {
+        final storage = MemoryKeyValueStore();
+        var store = ViewerKeyStore(storage: storage);
+        expect(await store.adopt('a', one, label: 'A'), isTrue);
+        expect(await store.adopt('a', two), isFalse);
+        expect((await store.peer('a'))!.pub, one);
+        await store.unlink('a');
+        store = ViewerKeyStore(storage: storage);
+        expect(await store.adopt('a', two), isFalse);
+        expect(await store.adopt('a', two, fromLog: true), isFalse);
+        expect(await store.peer('a'), isNull);
+        expect(await store.adopt('a', one), isTrue);
+        await store.pin('a', two);
+        expect(await store.adopt('a', one), isFalse);
+        expect((await store.peer('a'))!.pub, two);
+      },
+    );
+
+    test('let go of, the log names the next one, once', () async {
+      final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+      await store.pin('a', one);
+      expect(
+        await store.unpin(await store.machineKeys(), {
+          'a': (pub: b64e(one), letGo: true),
+        }),
+        ['a'],
+      );
+      expect(await store.peer('a'), isNull);
+      expect(await store.adopt('a', two), isFalse);
+      expect(await store.adopt('a', two, fromLog: true), isTrue);
+      await store.unlink('a');
+      expect(
+        await store.adopt('a', List.filled(32, 3), fromLog: true),
+        isFalse,
+      );
+    });
+
+    test('linked since its key was looked at: the link stays', () async {
+      final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+      await store.pin('a', one);
+      final before = await store.machineKeys();
+      await store.pin('a', two);
+      final gone = await store.unpin(before, {
+        'a': (pub: b64e(one), letGo: true),
+      });
+      expect(gone, isEmpty);
+      expect((await store.peer('a'))!.pub, two);
+    });
+
+    test('256 keys are kept, the ones let go forgotten first', () async {
+      final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+      await store.pin('a', one);
+      await store.unlink('a');
+      await store.pin('b', one);
+      await store.unlink('b');
+      await store.unpin(await store.machineKeys(), {
+        for (var i = 0; i < 300; i++) 'x$i': (pub: 'k$i', letGo: true),
+      });
+      expect(await store.adopt('a', two, fromLog: true), isFalse);
+      expect(await store.adopt('b', two, fromLog: true), isFalse);
+      expect((await store.machineKeys()).former, hasLength(256));
+    });
+
+    test('a key not let go is kept, however many there are; no unknown computer is taken past 256', () async {
+      final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+      await store.pin('a', one);
+      await store.unlink('a');
+      expect(await store.adopt('b', List.filled(32, 4)), isTrue);
+      await store.unpin(await store.machineKeys(), {
+        for (var i = 0; i < 300; i++) 'x$i': (pub: 'k$i', letGo: false),
+      });
+      expect((await store.machineKeys()).former, hasLength(301));
+      expect(await store.adopt('a', two, fromLog: true), isFalse);
+      expect(await store.adopt('c', two), isFalse);
+      expect(await store.adopt('c', two, fromLog: true), isFalse);
+      // One linked stays so, and the person links any.
+      expect(await store.adopt('b', List.filled(32, 4)), isTrue);
+      await store.pin('c', two);
+      expect((await store.peer('c'))!.pub, two);
+      // One linked again still counts, as on the computer.
+      for (var i = 0; i < 46; i++) {
+        await store.pin('x$i', one);
+      }
+      expect(await store.adopt('d', List.filled(32, 3)), isFalse);
+    });
+
+    test(
+      'let go of, only the log or a link brings the same key back',
+      () async {
+        final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+        await store.pin('a', one);
+        await store.unpin(await store.machineKeys(), {
+          'a': (pub: b64e(one), letGo: true),
+        });
+        expect(await store.adopt('a', one), isFalse);
+        expect(await store.adopt('a', two, fromLog: true), isTrue);
+      },
+    );
+
+    test('a link made while another computer is taken in is kept', () async {
+      final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+      await Future.wait([
+        store.adopt('b', two),
+        store.pin('a', one),
+        store.adopt('a', two),
+      ]);
+      expect((await store.peer('a'))!.pub, one);
+      expect((await store.peer('b'))!.pub, two);
+    });
+
+    test('one the person linked is known as such over a restart and an account switch', () async {
+      final disk = MemoryKeyValueStore();
+      final store = ViewerKeyStore(storage: disk);
+      await store.pin('a', one);
+      await store.adopt('b', two);
+      await store.adopt('a', one);
+      Future<Map<String, bool>> marks() async => {
+        for (final p in await ViewerKeyStore(storage: disk).peers())
+          p.machineId: p.byPerson,
+      };
+      expect(await marks(), {'a': true, 'b': false});
+      final kept = await store.trustSnapshot();
+      await store.writeTrust(const {});
+      expect(await marks(), isEmpty);
+      await store.writeTrust(kept);
+      expect(await marks(), {'a': true, 'b': false});
+    });
+
+    test('goes with its account, and comes back with it', () async {
+      final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+      await store.pin('a', one);
+      await store.unlink('a');
+      final kept = await store.trustSnapshot();
+      await store.writeTrust(const {});
+      expect(await store.adopt('a', two), isTrue);
+      await store.writeTrust(kept);
+      expect(await store.adopt('a', two), isFalse);
+    });
+  });
+
   group('what one account trusts', () {
     test('a snapshot put back is the pins and the trust group it was taken of — never the held pins', () async {
       final storage = _FlakyStore();

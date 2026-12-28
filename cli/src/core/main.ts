@@ -154,6 +154,7 @@ import { backgroundCommands } from '../lib/backgroundCommands.js'
 import { createAgentEvents } from './agents/events.js'
 import { createSessionNormalizers } from './transcripts/normalizers.js'
 import { createCloudMessage, createInput, createKeyRequest } from './input.js'
+import type { StopSource } from '../lib/sessionInput.js'
 import { createQuestionResponse, createQuestions } from './questions.js'
 import { createCloudAgents, type CloudAgents } from './agents/cloud.js'
 import { createCloudLink } from './cloudLink.js'
@@ -942,7 +943,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     doors: wifiDoors({
       registry, machineId: machineIdNow, displayName: projectDisplayName, running: (sessionId) => turnStartedAt.has(sessionId),
       socket: () => backendRef ?? null, deviceInput: () => deviceInput, answer: (request) => cloudAgents?.answer(request) ?? questions.answer(request),
-      stop: (agentId) => cancelAgent(agentId, true), devices: () => ports.devices,
+      stop: (agentId) => cancelAgent(agentId, 'device', true), devices: () => ports.devices,
     }),
   })
   // The cloud agents' doors (core/agents/cloud.ts), handed to the core API now and built once the questions and
@@ -1102,7 +1103,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     },
     turns: {
       send: (agentId, text) => backendRef?.onMessage?.(agentId, text),
-      stop: (agentId) => backendRef?.onCancel?.(agentId) ?? Promise.resolve(false),
+      stop: (agentId, source) => backendRef?.onCancel?.(agentId, source) ?? Promise.resolve(false),
       recent: async (agentId, n) => cloudAgents?.recent(agentId) ?? mirror.recent(registry.resolve(agentId)?.sessionId || agentId, n),
       asks: async (agentId) => mirror.recentAsks(registry.resolve(agentId)?.sessionId || agentId),
       ...deliveries.turns,
@@ -1278,8 +1279,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.browserProvider = { open: browser.open, callback: browser.callback }
   // The script every pane's BROWSER names asks this daemon first; rewritten as it starts (the CLI may have moved).
   writeBrowserShim(daemonCommand())
-  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down.
+  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down;
+  // what an app puts in a box itself goes to the same input's record of marked puts (#6217).
   let personTyped: ((agentId: string) => void) | undefined
+  let appPut: ((agentId: string, client: string | null) => void) | undefined
+  let arrowPressed: ((agentId: string) => void) | undefined
+  let landed: ((agentId: string) => void) | undefined
   const terminalStreams = new TerminalStreamManager({
     terminals,
     resolveAgent: (agentId) => registry.resolve(agentId),
@@ -1296,6 +1301,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       if (!label || GENERIC_PAIR_LABELS.has(label)) return null
       return { kind: client.role === 'device' ? 'device' : 'web', name: label }
     },
+    // Whose an app's puts are (#6217): a phone that comes back on a new link is the same client.
+    clientKey: (connId) => backend.clientKey(connId),
     streamingAvailable: terminalBackends.some((backend) => !!backend.openStream),
     diagnostic: (event, fields) => console.log(`[terminal-stream] ${event}`, fields),
     typingTrace: env.TYPING_TRACE ? (line) => console.log(`[typing] ${line}`) : undefined,
@@ -1316,6 +1323,18 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
       if (typed) ports.agentCleanup?.typed(agentId)
     },
+    // An app's own put (#6217): never typed, but an agent an app is busy putting into is in use as one typed into is.
+    onPut: (agentId, { client }) => {
+      discoveryActivity()
+      hostQuiet.noteInput(agentId)
+      appPut?.(agentId, client)
+    },
+    // An upload with no mark (#6217): told to the input as a person's typing is, so an app's next message waits for it, and
+    // a late Stop or Ctrl-C of the app's no longer stands. Not typed elsewhere: it wakes no grid and answers no question, and
+    // makes no harness anyone's.
+    onUnmarkedPut: (agentId) => personTyped?.(agentId),
+    onArrow: (agentId) => arrowPressed?.(agentId),
+    onLanded: (agentId) => landed?.(agentId),
     onOutput: () => discoveryActivity(),
     moveGate,
   })
@@ -1513,16 +1532,18 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
   // (core/turns/cancel.ts), made further down.
-  let cancelLate: ((id: string, confirmed?: boolean, ended?: boolean) => Promise<boolean>) | undefined
+  let cancelLate: ((id: string, source: StopSource, confirmed?: boolean, ended?: boolean) => Promise<boolean>) | undefined
   const inputs = createInput({
-    restop: (sessionId, ended) => { void cancelLate?.(sessionId, false, ended) },
+    restop: (sessionId, source, ended) => { void cancelLate?.(sessionId, source, false, ended) },
     drain: (sessionId) => watcher.pollSession(sessionId),
     sessionTurnOpen,
+    computerName: () => backendRef?.machineName() ?? null,
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
     resolve: (id) => registry.resolve(id),
     byAgent: (agentId) => registry.byAgent(agentId),
+    writesUnderWay: (agentId) => terminalStreams.writesUnderWay(agentId),
     terminal: terminalControl,
     deliveries: {
       settled: (event) => deliveries.settled(event),
@@ -1565,6 +1586,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   const input = inputs.input
   personTyped = (agentId) => input.personTyped(agentId)
+  appPut = (agentId, client) => input.appPut(agentId, client)
+  arrowPressed = (agentId) => input.arrowPressed(agentId)
+  landed = (agentId) => input.landed(agentId)
   // A window that connects while a message waits for its engine reads it off the agent's frame, pushed or listed. A message is
   // sent by an agent's id, or by its session's.
   waitingForRef = (s) => input.waitingFor(s.agentId) ?? input.waitingFor(s.sessionId)
@@ -2942,8 +2966,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tell: turnBeats.tell,
   })
   cancelLate = cancelAgent
-  backend.onCancel = id => cancelAgent(id)
-  backend.cancelProvider = createCancelRequest((id) => cancelAgent(id))
+  // The core's own doors (core.turns.stop), each with whose Stop it is; the `cancel` frame says its own.
+  backend.onCancel = (id, source) => cancelAgent(id, source)
+  backend.cancelProvider = createCancelRequest((id, source) => cancelAgent(id, source))
 
   /**
    * Web requested a new agent (`agent_create`): spawn a fresh tmux session running the chosen engine in
@@ -3341,11 +3366,12 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     if (deliveryId) void sent.then((result) => deliveries.settled({ deliveryId, sessionId: id, state: result.ok ? 'delivered' : 'rejected', ...(result.ok ? {} : { reason: result.error }) }))
   }
   const cloudMessage = createCloudMessage({ owns: cloud.owns, deliver: cloud.deliver, take: (id, receipt) => input.take(id, receipt), told: inputs.told })
-  backend.messageProvider = (payload, receipt) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt) }
+  backend.messageProvider = (payload, receipt, client) => { if (!cloudMessage(payload)) inputs.messageRequest(payload, receipt, client) }
   backend.onCancelOrchestratorMessage = id => input.cancelDelivery(id)
   backend.inputAckProvider = deliveries.acknowledged
   backend.keysProvider = createKeyRequest({ resolve: (id) => registry.byAgent(id), held: (id) => input.controlHeld(id), moveGate,
-    key: (id, k) => terminalControl.keyTerminalAction(id, k), alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
+    key: (id, k) => terminalControl.keyTerminalAction(id, k), alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write),
+    typed: (id) => input.personTyped(id) })
   deliveries.ready() // The input is wired: what was delivered meanwhile (Agent Messages' queue resuming) is written now.
 
   // Keep the log file under its cap. This daemon writes it through an inherited stdout fd, so a size

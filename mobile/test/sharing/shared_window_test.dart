@@ -70,6 +70,22 @@ void main() {
 
   final keys = Uint8List.fromList([1, 2, 3]);
 
+  test('the computer carrying it is taken out: another one carries it', () {
+    fakeAsync((async) {
+      final shared = live(async);
+      shared.computerGone('m2');
+      async.flushMicrotasks();
+      expect(dial.dialled, ['m1']);
+      computers.remove('m1');
+      shared.computerGone('m1');
+      async.flushMicrotasks();
+      expect(dial.dialled, ['m1', 'm2']);
+      expect(shared.status, isNot(SharedWindowStatus.live));
+      unawaited(shared.close());
+      async.flushMicrotasks();
+    });
+  });
+
   test('opens the share through the first of the account\'s own computers', () {
     fakeAsync((async) {
       final shared = window(own: ['om', 'm1', 'm2']);

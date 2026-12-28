@@ -617,7 +617,7 @@ PR_READS = {
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/assets/connector-icons/",
             "mobile/lib/phone/connector_icons.dart", "mobile/test/viewer/deviceAck.vectors.json",
-            "mobile/test/viewer/deviceHistory.vectors.json",
+            "mobile/test/viewer/deviceHistory.vectors.json", "mobile/test/viewer/machineKeys.vectors.json",
             "pty/", "scripts/ci-plan.py", "store/", "tui/"),
     "companions": ("cli/", "docs/research/2026-09-30-memory-batch-extraction-cases.json",
                    "docs/research/2026-09-30-memory-extraction-cases.json"),

@@ -1,4 +1,4 @@
-import type { MessageReceipt } from './lib/sessionInput.js'
+import type { MessageReceipt, StopSource } from './lib/sessionInput.js'
 import { isLocalOnly, withoutUpdate } from './lib/cardUpdate.js'
 import { slimForRelay } from './lib/slimForRelay.js'
 import type { PurgeAgentService } from './lib/purgeAgentService.js'
@@ -163,10 +163,12 @@ export class BackendSocket {
   /** An app away from this desk (the phone, a browser) gained an E2EE session: it is told again what is still
    *  being asked (core/questions.ts), as a window on this computer is when it attaches (localWsServer.ts). */
   onRemoteAppJoined: ((connId: string) => void) | null = null
-  /** Cancels an agent's turn, for `turns.stop` (core/main.ts binds core/turns/cancel.ts); false when it failed. */
-  onCancel: ((sessionId: string) => Promise<boolean>) | null = null
-  /** Takes a `cancel` frame, the person's Stop (core/main.ts binds core/turns/cancel.ts). */
-  cancelProvider: ((payload: Record<string, unknown>, answer: (result: { ok: boolean }) => void) => void) | null = null
+  /** Cancels an agent's turn, for the core's own doors (`turns.stop`), with whose Stop it is (core/main.ts binds
+   *  core/turns/cancel.ts); false when it failed. */
+  onCancel: ((sessionId: string, source: Exclude<StopSource, 'app'>) => Promise<boolean>) | null = null
+  /** Takes a `cancel` frame, the person's Stop, and whether a tool on this computer sent it (core/main.ts binds
+   *  core/turns/cancel.ts). */
+  cancelProvider: ((payload: Record<string, unknown>, from: { tool: boolean }, answer: (result: { ok: boolean }) => void) => void) | null = null
   /** Answers `agent_delete`, Stop Harness: the validated engine process signalled and the session
    *  forgotten, its recap and name kept (cli.ts binds core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
   stopProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
@@ -311,7 +313,7 @@ export class BackendSocket {
   /** Takes a `message` frame: text a person typed for an agent, into its pane (cli.ts binds core/input.ts).
    *  Agent Messages and the orchestrator deliver through `onMessage` above. [receipt]: what became of it, for
    *  its request's measurement (core/usageOutcomes.ts). */
-  messageProvider: ((payload: Record<string, unknown>, receipt?: MessageReceipt) => void) | null = null
+  messageProvider: ((payload: Record<string, unknown>, receipt?: MessageReceipt, client?: string | null) => void) | null = null
   /** Answers `input_ack`: words typed into an agent, once its engine has taken them (core/deliveries.ts). */
   inputAckProvider: ((payload: Record<string, unknown>, answer: (result: Record<string, unknown>) => void) => void) | null = null
   /** Answers `agent_keys`: keys pressed in order in one agent's pane, for the owner (core/input.ts `createKeyRequest`). */
@@ -415,6 +417,22 @@ export class BackendSocket {
   /** A remote client the gateway holds a session with: its role and the label it was paired under. */
   remoteClient(connId: string): RemoteClient | null {
     return this.remoteClients.get(connId) ?? null
+  }
+
+  /**
+   * Whose puts and messages a connection's are, for a message that goes with its own app's puts (#6217): for a remote
+   * client the identity alone that its paired app proved, the same over a new link (not its role or guest, which
+   * `sameApp` compares too); `'local'` for a window here, this computer's Desktop; null for a tool here or a connection
+   * nobody holds, whose puts mark nothing.
+   */
+  clientKey(connId: string): string | null {
+    const local = this.localClients.has(connId)
+    return BackendSocket.keyOf({ local, tool: this.toolClients.has(connId), client: local ? null : this.remoteClient(connId) })
+  }
+
+  /** [clientKey] of a sender as the core knew it when its request came. */
+  private static keyOf({ local, tool, client }: Pick<Sender, 'local' | 'tool' | 'client'>): string | null {
+    return local ? (tool ? null : 'local') : client?.identity ?? null
   }
 
   /**
@@ -1457,7 +1475,9 @@ export class BackendSocket {
 
         // Text typed for an agent, into its pane (core/input.ts, bound by cli.ts).
         case 'message':
-          if (this.messageProvider) this.messageProvider(payload, measured?.receipt)
+          // Named by its sender as it came, not by whoever holds the connection by its turn. Pictures are paths the
+          // gateway checked and kept (#6162): a window on this computer names none.
+          if (this.messageProvider) this.messageProvider(local ? { ...payload, pictures: undefined } : payload, measured?.receipt, BackendSocket.keyOf(sender))
           else console.warn('[backend] message handler is not wired; terminal input was not dispatched')
           return
 
@@ -1478,7 +1498,7 @@ export class BackendSocket {
           return
 
         // A person interrupting an agent's turn (core/turns/cancel.ts, bound by cli.ts).
-        case 'cancel': this.cancelProvider?.(payload, answer); return
+        case 'cancel': this.cancelProvider?.(payload, { tool: sender.tool }, answer); return
 
         // A person's answer to an agent's question, keyed into its dialog (core/questions.ts, bound by cli.ts).
         case 'question_response':

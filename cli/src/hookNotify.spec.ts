@@ -3550,20 +3550,20 @@ describe('hook notify: a session outside a pane', () => {
   /** The environment names the hook may send as host hints, and nothing else (spec: The hook). */
   const HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
     'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
-    'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
+    'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
     'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']
   /** The hints a cut would turn into another value: left out whole over 64 characters. The Claude app's session id
    *  may be longer (claudeApp.ts CLAUDE_SESSION), and cut, it would still pass as another session's. */
   const WHOLE = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON', 'CLAUDE_CODE_HOST_SESSION_ID']
   /** The hints sent on macOS alone: the one platform the devices try Herdr's window on, though hc runs on Linux too
-   *  (spec Q5), the one cmux runs on, and the one the Rex app runs on (docs/specs/2026-11-25-dial-rex.md). */
-  const CMUX_IDS = ['CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID']
-  const MAC_ONLY = ['HC_TERMINAL_ID', 'REX_SESSION', ...CMUX_IDS]
+   *  (spec Q5), the one cmux and CTerm run on, and the one the Rex app runs on (docs/specs/2026-11-25-dial-rex.md). */
+  const TAB_IDS = ['CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID', 'CTERM_SESSION']
+  const MAC_ONLY = ['HC_TERMINAL_ID', 'REX_SESSION', ...TAB_IDS]
   /** HINTS as this platform's hook sends them. */
   const SENT = HINTS.filter((name) => !MAC_ONLY.includes(name) || process.platform === 'darwin')
   /** The names a session outside a pane can set, as many as the hook sends: runHook sets no TMUX_PANE without a pane, in
-   *  a herdr pane the hook sends no hc address and none of cmux's ids, and a run as on Windows sends no REX_SESSION. */
-  const panelessHints = SENT.filter((name) => !['TMUX_PANE', 'HC_TERMINAL_ID', 'REX_SESSION', ...CMUX_IDS].includes(name)).slice(0, MAX_HINTS)
+   *  a herdr pane the hook sends no hc address and none of cmux's and CTerm's ids, and a run as on Windows sends no REX_SESSION. */
+  const panelessHints = SENT.filter((name) => !['TMUX_PANE', 'HC_TERMINAL_ID', 'REX_SESSION', ...TAB_IDS].includes(name)).slice(0, MAX_HINTS)
   /** A cmux terminal's surface and workspace. */
   const SURFACE = '0f7c1e52-3a8b-4d2e-9c61-5b2a7e4d9f10'
   const WORKSPACE = '6d2b9a4e-1c7f-4e85-b3a0-8f1d2c6e7b54'
@@ -3687,7 +3687,7 @@ describe('hook notify: a session outside a pane', () => {
     expect(requests).toEqual([])
   })
 
-  // herdr's pane is the nearer host: the hc address and cmux's ids beside it are left out.
+  // herdr's pane is the nearer host: the hc address and cmux's and CTerm's ids beside it are left out.
   it('sends the first MAX_HINTS of the names set, in the list\'s order', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE').map((name, index) => [name, `hint-${index}`]))
@@ -3695,7 +3695,7 @@ describe('hook notify: a session outside a pane', () => {
     await received(requests)
     expect(HINTS.length).toBeGreaterThan(MAX_HINTS)
     expect(Object.keys(requests[0].body.hostHints as object))
-      .toEqual(SENT.filter((name) => !['HC_TERMINAL_ID', ...CMUX_IDS].includes(name)).slice(0, MAX_HINTS))
+      .toEqual(SENT.filter((name) => !['HC_TERMINAL_ID', ...TAB_IDS].includes(name)).slice(0, MAX_HINTS))
   })
 
   it('says how Claude Code was started, beside the app it runs in', async () => {
@@ -4072,7 +4072,7 @@ describe('hook notify: a session outside a pane', () => {
     await runHook({ port, ...own, env: set, input: typed })
     await received(requests)
     expect(Object.keys(requests[0].body.hostHints as object))
-      .toEqual(SENT.filter((name) => !['HC_TERMINAL_ID', ...CMUX_IDS, ...WHOLE].includes(name)).slice(0, MAX_HINTS))
+      .toEqual(SENT.filter((name) => !['HC_TERMINAL_ID', ...TAB_IDS, ...WHOLE].includes(name)).slice(0, MAX_HINTS))
   }, hookCase(11))
 
   // The core refuses the whole event for a path over its bound (core/observedHook.ts): the path goes, the event stays.
@@ -4130,14 +4130,14 @@ describe('hook notify: a session outside a pane', () => {
   }, hookCase(4))
 
   // Left out before the cap counts it: a pane id never sent would cost the farthest hint its place, and so would the hc
-  // address and cmux's ids beside it.
-  it('a named herdr session\'s pane id, and the hc address and cmux\'s ids beside it, take none of the MAX_HINTS', async () => {
+  // address and cmux's and CTerm's ids beside it.
+  it('a named herdr session\'s pane id, and the hc address and cmux\'s and CTerm\'s ids beside it, take none of the MAX_HINTS', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE').map((name, index) => [name, `hint-${index}`]))
     await runHook({ port, env: { ...set, HERDR_SESSION: 'side' }, input: { hook_event_name: 'Stop', session_id: 'sess-1' } })
     await received(requests)
     expect(Object.keys(requests[0].body.hostHints as object))
-      .toEqual(SENT.filter((name) => !['TMUX_PANE', 'HERDR_PANE_ID', 'HC_TERMINAL_ID', ...CMUX_IDS].includes(name)).slice(0, MAX_HINTS))
+      .toEqual(SENT.filter((name) => !['TMUX_PANE', 'HERDR_PANE_ID', 'HC_TERMINAL_ID', ...TAB_IDS].includes(name)).slice(0, MAX_HINTS))
   })
 
   // herdr started in an hc terminal keeps that terminal's HC_TERMINAL_ID, and is the nearer host. A named herdr session
@@ -4190,16 +4190,16 @@ describe('hook notify: a session outside a pane', () => {
 
   // Left out before the cap counts it: an address never sent would cost the farthest hint its place, and so would cmux's
   // ids beside it. No herdr pane in either: a herdr pane leaves the address out of its own.
-  it.runIf(process.platform === 'darwin')('a named hc session\'s address, and cmux\'s ids beside it, take none of the MAX_HINTS', async () => {
+  it.runIf(process.platform === 'darwin')('a named hc session\'s address, and cmux\'s and CTerm\'s ids beside it, take none of the MAX_HINTS', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE' && name !== 'HERDR_PANE_ID').map((name, index) => [name, `hint-${index}`]))
     await runHook({ port, env: { ...set, HC_SESSION: 'side' }, input: { hook_event_name: 'Stop', session_id: 'sess-1' } })
     await received(requests)
     expect(Object.keys(requests[0].body.hostHints as object))
-      .toEqual(SENT.filter((name) => !['TMUX_PANE', 'HERDR_PANE_ID', 'HC_TERMINAL_ID', ...CMUX_IDS].includes(name)).slice(0, MAX_HINTS))
+      .toEqual(SENT.filter((name) => !['TMUX_PANE', 'HERDR_PANE_ID', 'HC_TERMINAL_ID', ...TAB_IDS].includes(name)).slice(0, MAX_HINTS))
   })
 
-  it.runIf(process.platform !== 'darwin')('off macOS HC_TERMINAL_ID and cmux\'s ids are left out, and take none of the MAX_HINTS', async () => {
+  it.runIf(process.platform !== 'darwin')('off macOS HC_TERMINAL_ID and cmux\'s and CTerm\'s ids are left out, and take none of the MAX_HINTS', async () => {
     const { port, requests } = await collect()
     const set = Object.fromEntries(HINTS.filter((name) => name !== 'TMUX_PANE' && name !== 'HERDR_PANE_ID').map((name, index) => [name, `hint-${index}`]))
     await runHook({ port, env: set, input: { hook_event_name: 'Stop', session_id: 'sess-1' } })
@@ -4245,6 +4245,37 @@ describe('hook notify: a session outside a pane', () => {
       expect(requests[0].body.hostHints, JSON.stringify(host)).toEqual(sent)
     }
   }, hookCase(4))
+
+  // CTERM_SESSION is CTerm's id of the terminal (a UUID, no credential). Whatever else it sets stays in this process.
+  it.runIf(process.platform === 'darwin')('sends CTERM_SESSION from a CTerm terminal, and no other CTERM_ name (#6259)', async () => {
+    const { port, requests } = await collect()
+    await runHook({
+      port, env: { ...noHints, TERM_PROGRAM: 'CTerm', CTERM_SESSION: SURFACE, CTERM_TOKEN: 'secret', CTERM_SOCKET: '/x/cterm.sock' },
+      input: { hook_event_name: 'Stop', session_id: 'sess-1' },
+    })
+    await received(requests)
+    expect(requests[0].body.hostHints).toEqual({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SURFACE })
+    expect(JSON.stringify(requests[0].body)).not.toMatch(/TOKEN|SOCKET|sock|secret/)
+  })
+
+  // herdr or hc started in a CTerm terminal keeps its session, and is the nearer host: a named session of either sends no
+  // pane id or address, and the session alone would read as CTerm's own terminal (hostDetect.ts inCterm).
+  it.runIf(process.platform === 'darwin')('leaves out CTERM_SESSION under herdr or hc, its session named or not', async () => {
+    const nearer: Array<[Record<string, string>, Record<string, string>]> = [
+      [{ HERDR_PANE_ID: 'w1:p2' }, { TERM_PROGRAM: 'CTerm', HERDR_PANE_ID: 'w1:p2' }],
+      [{ HERDR_PANE_ID: 'w1:p2', HERDR_SESSION: 'side' }, { TERM_PROGRAM: 'CTerm' }],
+      [{ HC_TERMINAL_ID: 't1', HC_SESSION: 'side' }, { TERM_PROGRAM: 'CTerm' }],
+    ]
+    for (const [host, sent] of nearer) {
+      const { port, requests } = await collect()
+      await runHook({
+        port, env: { ...noHints, TERM_PROGRAM: 'CTerm', CTERM_SESSION: SURFACE, ...host },
+        input: { hook_event_name: 'Stop', session_id: 'sess-1' },
+      })
+      await received(requests)
+      expect(requests[0].body.hostHints, JSON.stringify(host)).toEqual(sent)
+    }
+  }, hookCase(3))
 
   // The core reads 4096 bytes of a body at most (hookServer.ts): the transcript's path goes first, then the folder.
   it('leaves out transcriptPath when the body is over 4096 bytes, and keeps cwd', async () => {

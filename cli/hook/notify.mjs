@@ -615,6 +615,9 @@ function postObserved(port, body) {
  * the one platform cmux runs on. cmux sets CMUX_SOCKET_PASSWORD and other CMUX_ names there too, and they must never
  * leave this process.
  *
+ * CTERM_SESSION is CTerm's id of the terminal (a UUID): an id, no credential, which `cterm://session/<uuid>` shows the tab
+ * of. Sent on macOS alone, the one platform CTerm runs on.
+ *
  * ZELLIJ_PANE_ID is Zellij's id of the pane (digits) and ZELLIJ_SESSION_NAME the name of the Zellij session holding it,
  * which `zellij --session <name> action …` targets: an id and a name, no credential. KITTY_LISTEN_ON is the address of
  * the socket kitty's remote control listens on (`unix:…`), which `kitten @ --to` needs from outside kitty: an address,
@@ -624,8 +627,8 @@ function postObserved(port, body) {
  * In order: the app's names first, then the hosts from the nearest, as detectHost reads them (cable/hosts/hostDetect.ts),
  * so a session with more than MAX_HINTS set loses the farthest. Zellij's names come before kitty's: a session in Zellij
  * inside kitty keeps Zellij's, the nearer host. HC_TERMINAL_ID comes after the multiplexers: one started
- * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids come after them: a multiplexer
- * started in a cmux terminal keeps cmux's ids, and is the nearer host. ORCA_TERMINAL_HANDLE comes before
+ * in an hc terminal keeps that terminal's address, and is the nearer host. cmux's ids and CTerm's come after them: a
+ * multiplexer started in a terminal of theirs keeps the ids, and is the nearer host. ORCA_TERMINAL_HANDLE comes before
  * ORCA_AGENT_SESSION_ID: a session id with no handle is an Orca chat's (cable/hosts/orcaChat.ts orcaChatId), so the cap
  * never makes an Orca terminal's agent look like a chat. CLAUDE_CODE_ENTRYPOINT is last, the first the
  * cap drops: without it a tap still brings the app forward.
@@ -665,7 +668,7 @@ function postObserved(port, body) {
  */
 const HOST_HINTS = ['TERM_PROGRAM', '__CFBundleIdentifier', 'HERDR_PANE_ID', 'REX_BLOCK', 'REX_SESSION', 'ZELLIJ',
   'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'TMUX_PANE', 'HC_TERMINAL_ID', 'CMUX_SURFACE_ID', 'CMUX_WORKSPACE_ID',
-  'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
+  'CTERM_SESSION', 'KITTY_WINDOW_ID', 'KITTY_LISTEN_ON', 'WEZTERM_PANE', 'ORCA_TERMINAL_HANDLE', 'ORCA_AGENT_SESSION_ID',
   'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT']
 /** The hints a cut would turn into another pane, session or socket (see HOST_HINTS): sent whole or not at all. */
 const WHOLE_HINTS = ['REX_SESSION', 'ZELLIJ_PANE_ID', 'ZELLIJ_SESSION_NAME', 'KITTY_LISTEN_ON',
@@ -709,8 +712,9 @@ function hostHints(appBundle) {
       || process.env.HERDR_SESSION || (process.env.HC_SESSION && process.env.HC_SESSION !== 'default'))) continue
     // cmux's ids off macOS (see HOST_HINTS), and under herdr or hc, the nearer host when started in a cmux terminal: a
     // named session of either sends no pane id or address above, and the ids alone would read as cmux's own terminal
-    // (hostDetect.ts inCmux), which the dial's words are pasted into. Skipped before the cap counts them too.
-    if ((name === 'CMUX_SURFACE_ID' || name === 'CMUX_WORKSPACE_ID') && (process.platform !== 'darwin'
+    // (hostDetect.ts inCmux), which the dial's words are pasted into. CTerm's session the same (inCterm). Skipped before
+    // the cap counts them too.
+    if ((name === 'CMUX_SURFACE_ID' || name === 'CMUX_WORKSPACE_ID' || name === 'CTERM_SESSION') && (process.platform !== 'darwin'
       || process.env.HERDR_PANE_ID || process.env.HERDR_SESSION || process.env.HC_TERMINAL_ID)) continue
     // Skipped before the cap counts it too.
     if (WHOLE_HINTS.includes(name) && process.env[name]?.length > 64) continue

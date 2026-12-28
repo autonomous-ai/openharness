@@ -70,10 +70,11 @@ describe('trust stores kept per account', () => {
     write(dir, 'group.json', { members: ['a'], removed: [] })
     write(dir, 'group-blocked.json', ['a-blocked'])
     write(dir, 'machinePeers.json', [{ machineId: 'ma', pub: 'a-box' }])
+    write(dir, 'machinePeers-former.json', [{ machineId: 'mc', pub: 'c-box', letGo: false }])
 
     switchAccountTrust(A, B, dir)
     expect(read(dir, 'paired.json')).toEqual([device])
-    for (const name of ['group.json', 'group-blocked.json', 'machinePeers.json']) expect(read(dir, name)).toBeUndefined()
+    for (const name of ['group.json', 'group-blocked.json', 'machinePeers.json', 'machinePeers-former.json']) expect(read(dir, name)).toBeUndefined()
     expect(read(join(dir, 'accounts', A), 'paired.json')).toEqual([web('a-web')])
     expect(read(join(dir, 'accounts', A), 'group.json')).toEqual({ members: ['a'], removed: [] })
 
@@ -85,6 +86,7 @@ describe('trust stores kept per account', () => {
     expect(read(dir, 'group.json')).toEqual({ members: ['a'], removed: [] })
     expect(read(dir, 'group-blocked.json')).toEqual(['a-blocked'])
     expect(read(dir, 'machinePeers.json')).toEqual([{ machineId: 'ma', pub: 'a-box' }])
+    expect(read(dir, 'machinePeers-former.json')).toEqual([{ machineId: 'mc', pub: 'c-box', letGo: false }])
     expect(read(join(dir, 'accounts', B), 'paired.json')).toEqual([web('b-web')])
     expect(read(join(dir, 'accounts', A), 'paired.json')).toBeUndefined()
     expect(read(dir, 'identity.json')).toEqual({ pub: 'me' })

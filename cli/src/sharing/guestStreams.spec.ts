@@ -505,6 +505,16 @@ describe("write guests' streams on the tool connection", () => {
     ])
   })
 
+  // #6217: `put: "app"` is the owner's own app's mark on its picture. A guest's upload goes up without it, whatever it says, so
+  // the core counts it as a person's in the box (lib/terminalStreamManager.ts `onUnmarkedPut`), never as the owner's app's.
+  it('a guest\'s upload is never the owner\'s app\'s put', async () => {
+    const t = setup()
+    await ready(t, A, dana, 'r1', S1)
+    t.link().sent.length = 0
+    await t.guests.frame(A, dana, 'terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'image', totalBytes: 1, put: 'app' }, false)
+    expect(t.link().sent).toEqual([['terminal_chunked_upload_begin', { streamId: S1, uploadKind: 'image', totalBytes: 1 }]])
+  })
+
   it("hands an upload's answers to the guest whose stream it is", async () => {
     const t = setup()
     await ready(t, A, dana, 'r1', S1)

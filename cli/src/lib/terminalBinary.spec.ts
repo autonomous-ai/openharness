@@ -217,6 +217,24 @@ describe('terminal binary protocol v3', () => {
     })).toBeNull()
   })
 
+  // What an app puts in an agent's box itself (#6217): paste's and input's bytes, ways and ceilings, under kinds of their
+  // own, so the computer can tell them from a person's.
+  it('encodes and decodes appPaste and appInput', () => {
+    expect([TerminalBinaryKind.appPaste, TerminalBinaryKind.appInput]).toEqual([9, 10])
+    for (const [kind, like] of [[TerminalBinaryKind.appPaste, TerminalBinaryKind.paste], [TerminalBinaryKind.appInput, TerminalBinaryKind.input]]) {
+      const frame = { kind, streamId, seq: 4, bytes: Buffer.from('/fixture/shot.png '), compressed: false, tabId: 'tab-a' }
+      const local = encodeTerminalLocal(frame)!
+      expect(local[5]).toBe(kind)
+      expect(decodeTerminalLocal(local)).toEqual({ ...frame, bytes: new Uint8Array(frame.bytes) })
+      expect(openTerminalBinary(key, sealTerminalBinary(key, 40, frame)!)?.frame).toEqual({ ...frame, bytes: new Uint8Array(frame.bytes) })
+      expect(encodeTerminalLocal({ ...frame, compressed: true })).toBeNull()
+      expect(maxCiphertextBytesFor(kind)).toBe(maxCiphertextBytesFor(like))
+    }
+    const big = new Uint8Array(TERMINAL_BINARY_MAX_CIPHERTEXT_BYTES + 1)
+    expect(sealTerminalBinary(key, 41, { kind: TerminalBinaryKind.appPaste, streamId, seq: 0, bytes: big, compressed: false })).not.toBeNull()
+    expect(sealTerminalBinary(key, 41, { kind: TerminalBinaryKind.appInput, streamId, seq: 0, bytes: big, compressed: false })).toBeNull()
+  })
+
   it('rejects tamper, truncation and unsupported flags', () => {
     const sealed = sealTerminalBinary(key, 1, {
       kind: TerminalBinaryKind.output,
