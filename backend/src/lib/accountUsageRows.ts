@@ -24,7 +24,7 @@ export async function ensureAccountUsageIndexes(db: PrismaClient): Promise<void>
   await ensureIndex(db, 'account_usage_days', { key: { dayUtc: 1, userId: 1, computer: 1 }, name: 'account_usage_days_dayUtc_userId_computer_key', unique: true })
   await ensureIndex(db, 'account_usage_days', { key: { userId: 1, dayUtc: 1 }, name: 'account_usage_days_userId_dayUtc_idx' })
   await ensureIndex(db, 'account_usage_dials', { key: { userId: 1, dial: 1 }, name: 'account_usage_dials_userId_dial_key', unique: true })
-  for (const collection of ['account_usage_days', 'account_usage_dials']) {
+  for (const collection of ['account_usage_days', 'account_usage_dials', 'account_usage_reads']) {
     await ensureIndex(db, collection, { key: { expiresAt: 1 }, name: 'account_usage_expiry', expireAfterSeconds: 0 })
   }
 }

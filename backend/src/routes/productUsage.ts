@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { env } from '../config/env.js'
 import { acceptAccountDays, accountUsageOf } from '../lib/accountUsage.js'
+import { readAccount, readAccountList } from '../lib/accountUsageReads.js'
 import { createRateLimiter } from '../lib/rateLimit.js'
 import { ingestProductUsage, ingestSetupUsage, productUsageChoice, setProductUsageChoice } from '../lib/productUsage.js'
 import { PRODUCT_FEEDBACK, PRODUCT_USAGE_MAX_COUNT, PRODUCT_USAGE_METRICS, PRODUCT_USAGE_SETUP_METRICS } from '../types/productUsage.js'
@@ -77,6 +78,17 @@ export const accountDaysSchema = z.strictObject({
   })).max(ACCOUNT_USAGE_DAYS).refine(days => new Set(days.map(({ day }) => day)).size === days.length),
 })
 
+export const accountReadLimiter = createRateLimiter('account-reads', 60_000, 30)
+const accountId = z.string().regex(/^[0-9a-f]{24}$/)
+/** Why a reader reads: a sentence on one line, with no email in it, as the log keeps it for 13 months. */
+const reason = z.string().trim().min(10).max(200).regex(/^[^@\p{Cc}]*$/u)
+/** One account or the list, never both. */
+export const accountReadSchema = z.union([
+  z.strictObject({ reason, account: accountId }),
+  z.strictObject({ reason, order: z.enum(['recent', 'stopped']),
+    after: z.string().refine(at => z.iso.date().safeParse(at.slice(0, 10)).success && at[10] === ':' && accountId.safeParse(at.slice(11)).success).optional() }),
+])
+
 /** A process-wide budget for untrusted signed-out counts, without collecting IPs or cookies.
  * Each route gets its own, so Hub traffic can never starve setup and sign-in measurement. */
 function writeBudget(perMinute: number, inFlight: number) {
@@ -128,6 +140,7 @@ function withoutUnknownCounters(body: unknown, allowed: Set<string>): { body: un
 export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
   // Exhaustion loses measurement only; it never shares a gate with sign-in or product traffic.
   const setupBudget = writeBudget(120, 4), hubBudget = writeBudget(240, 4), daysBudget = writeBudget(600, 8), ownDaysBudget = writeBudget(240, 4)
+  const accountReadBudget = writeBudget(60, 2)
   // What a computer asks before it counts or sends by account: `accountUsage` only while the backend's switch is on.
   const settings = <T extends object>(choice: T) => ({ ...choice, ...env.ACCOUNT_USAGE_ON ? { accountUsage: true } : {} })
   // Parser errors can contain a piece of malformed JSON. Keep this plugin's errors out of the
@@ -198,6 +211,18 @@ export async function productUsageRoutes(app: FastifyInstance): Promise<void> {
     if (!(await ownDaysLimiter.allows(req.user.sub))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
     const userId = req.user.sub, own = await ownDaysBudget(() => accountUsageOf(userId))
     return own === 'busy' ? sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY') : sendSuccess(reply, own)
+  })
+  // Other people's counts, by account id: for the accounts of ACCOUNT_USAGE_READERS alone. A role reads nothing here.
+  app.post('/api/product-usage/accounts', { bodyLimit: 1024 }, async (req, reply) => {
+    if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)
+    const reader = req.user.sub
+    if (!env.ACCOUNT_USAGE_READERS.has(reader)) return sendError(reply, 'This account may not read counts by account', 'NOT_A_READER', 403)
+    if (!(await accountReadLimiter.allows(reader))) return sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY')
+    const parsed = accountReadSchema.safeParse(req.body)
+    if (!parsed.success) return sendError(reply, 'Give a reason of 10 to 200 characters with no email, and one account id or the list', 'INVALID_ACCOUNT_READ', 400)
+    const ask = parsed.data
+    const read = await accountReadBudget<object>(() => 'account' in ask ? readAccount(reader, ask) : readAccountList(reader, ask))
+    return read === 'busy' ? sendBusy(reply, 'Try again in a moment', 'USAGE_BUSY') : sendSuccess(reply, read)
   })
   app.post('/api/product-usage/feedback', { bodyLimit: 256 }, async (req, reply) => {
     if (!req.user?.sub) return sendError(reply, 'Unauthorized', 'UNAUTHORIZED', 401)

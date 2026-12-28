@@ -247,6 +247,7 @@ The product usage collections have distinct purposes:
 | `product_usage_activity` | HMAC subject (`PRODUCT_USAGE_SUBJECT_KEY`), UTC day, surfaces, worked flag, sign-up day, staff flag, expiry | 10 days (TTL); deleted on opt-out and `/api/analytics/delete`; written only while sharing is on and the key is set |
 | `account_usage_days` | Account ID, the computer's record ID, UTC day, system, CLI release, turns as a range, how many agents of each engine in each app, and for each dial (under a made-up ID) its model, firmware and fixed counts | 70 to 71 days (TTL); deleted on opt-out, on `/api/analytics/delete` and with the account; written only while sharing and `ACCOUNT_USAGE_ON` are on |
 | `account_usage_dials` | Account ID, a dial's made-up ID, its model, the first and last UTC day it was connected, whether the computer had it before the account's first day | About 13 months after that last day (TTL); deleted with the rows above |
+| `account_usage_reads` | Who read the two above by account: the reader's account ID, when, the account read or the list, and why | 396 days (TTL); it stays when the account read is deleted |
 
 **Counts by account** (#6375) are off until `ACCOUNT_USAGE_ON=true`. A computer sends its days to
 `POST /api/product-usage/days`; `GET` answers a person their own rows. An account's first day is the whole UTC day after
@@ -306,6 +307,27 @@ their sum. A missing key or failed repair stops worker startup rather than claim
 The daily decision workflow and release note are in [the measurement guide](../docs/product-measurement.md).
 Mixed-version coverage remains explicit until clients update. The existing `usage:report` command
 below reads the bounded **historical** tables; its current-day counts cease when new history writes stop.
+
+### Reading counts by account
+
+Only the accounts in `ACCOUNT_USAGE_READERS` may read them: account IDs with commas between, set where the backend runs and
+never written in this repository. It is empty by default, so nobody can; being an admin is not enough. From `backend/`:
+
+```bash
+npm run -s usage:accounts -- --reason "Why do new dials stop after a week?"            # a line for each account, 200 at a time
+npm run -s usage:accounts -- --reason "Why do new dials stop after a week?" --stopped  # those who stopped first
+npm run -s usage:accounts -- --reason "Looking into a fault they reported" --account <account id>
+```
+
+The browser opens for the reader's own sign-in, which stays in memory and is ended after the reading. The backend saves who, when,
+what and why in `account_usage_reads` before it reads a row; if it can't, it answers nothing. It answers account IDs, never an
+email or a name, and nothing of an account with sharing off. The reading changes no row. In the list, `daysUsed` and what follows it
+are of the last 28 whole UTC days; `agentsByApp` counts an agent once a day; the voice language is the one set on the dial. An
+account whose dial was not connected since its counts began has no line. A copy a reader keeps is outside the switch and the
+expiry: delete it once the question is answered.
+
+`HARNESS_BACKEND_URL` names another backend, over https or on this computer. Anyone with access to the database itself can read
+these rows without this log.
 
 ### Client country (Cloudflare)
 

@@ -229,6 +229,9 @@ const envSchema = z.object({
   // Keeps a dial's use by account (lib/accountUsage.ts, #6375). Off: nothing is written, not even an account's start day, and
   // computers stop sending. Turned on only once the apps' new words are out.
   ACCOUNT_USAGE_ON: z.string().default('false').transform((v) => v === 'true'),
+  // Comma-separated account ids (never emails) that may read those counts by account (lib/accountUsageReads.ts). Empty: nobody, admins
+  // included.
+  ACCOUNT_USAGE_READERS: z.string().default('').transform((v): ReadonlySet<string> => new Set(v.split(',').map(id => id.trim()).filter(Boolean))),
 
   // Comma-separated emails granted role=admin on first creation.
   ADMIN_EMAILS: z.string().default(''),

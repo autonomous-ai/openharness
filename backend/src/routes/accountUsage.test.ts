@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const methods = vi.hoisted(() => ({ acceptAccountDays: vi.fn(), accountUsageOf: vi.fn() }))
 const settings = vi.hoisted(() => ({ ACCOUNT_USAGE_ON: true }))
 vi.mock('../lib/accountUsage.js', () => methods)
+vi.mock('../lib/accountUsageReads.js', () => ({}))
 vi.mock('../lib/productUsage.js', () => ({ productUsageChoice: async () => ({ enabled: true, revision: 3 }), setProductUsageChoice: async () => ({ enabled: false, revision: 4 }) }))
 vi.mock('../config/env.js', () => ({ env: settings }))
 import { VOICE_LANGS } from '../lib/deepgram.js'

@@ -646,6 +646,26 @@ model AccountUsageDial {
   @@map("account_usage_dials")
 }
 
+/// Who read the two collections above by account, when, what and why (lib/accountUsageReads.ts), written before the reading. Removed
+/// 396 days after it by a TTL index (account_usage_expiry), and by nothing else: it stays when the account read is deleted.
+model AccountUsageRead {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  /// The reader's account.
+  reader    String
+  at        DateTime
+  /// The account read; unset for the list.
+  account   String?
+  /// The list's order and the place it went on from.
+  order     String?
+  after     String?
+  reason    String
+  expiresAt DateTime
+
+  /// Expires these rows. Made with its expiry before the push (lib/accountUsageRows.ts).
+  @@index([expiresAt], map: "account_usage_expiry")
+  @@map("account_usage_reads")
+}
+
 /// Legacy individual counters. New ingestion is disabled; dayUtc TTL removes these after 35 days.
 model AnalyticsDailyBucket {
   id               String   @id @default(auto()) @map("_id") @db.ObjectId
