@@ -1871,10 +1871,10 @@ and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end i
 while a question is open in the agent's terminal (a menu, a permission, a dialog), `Switches to Work once you
 answer`, with the same two;
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
-that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
+that went through asks nothing, so the line goes, also after `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
 commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent is then told to go
-on, with the background commands that stopped named: `On Work · stopped its turn to switch`, with ` · 1 command didn't
-stop` where one outlived it. A switch that was not made says why, such as `Send or clear your
+on, with the background commands that stopped named, and only one that outlived it is said (#6380): `On Work · 1 command
+didn't stop` with `Dismiss`. It goes by itself at the next switch or once the agent's next turn ends. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
