@@ -5492,6 +5492,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const said = paneAsked(agentId, requestId, questions, !!queued, follows)
       // One that follows in place is held, never rung. The usage-limit menu's is counted as its row is made (paneAsked).
       const menu = said === 'menu' || said === 'menu rang'
+      // A dialog's words, read now: its row rang (#6222).
+      const worded = open?.dialog === true && open.requestId === requestId
+      const rungBefore = questionsRung.get(agentId) === questionRowId(requestId)
       if (!menu && !follows) questionRang(agentId, questionRowId(requestId), ringRemote(agentId) ? 'remote' : 'harness', said === 'rang')
       // The first was answered as the next took its row, its close never to come: its wait ends now, not at the turn's
       // start. The next never rang, so its wait is quiet, as a card the limits made quiet is.
@@ -5499,8 +5502,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         questionCloseRung(agentId, questionRowId(open!.requestId), questionRowId(requestId))
         questionAnswered(agentId, open!.requestId)
       }
-      // By account a ring is one a dial made: this question's own, or the dialog's it was first told as.
-      questionAsked(agentId, requestId, follows, menu ? said === 'menu rang' : questionsRung.get(agentId) === questionRowId(requestId))
+      // By account a ring is one a dial made: this telling's own, or the dialog's it was first told as. One marked before is
+      // no new ring: the core tells an open question again as a dial comes.
+      questionAsked(agentId, requestId, follows, menu ? said === 'menu rang'
+        : (worded || !rungBefore) && questionsRung.get(agentId) === questionRowId(requestId))
       cableHost.harness.noteCard(agentId, 'question')
       // Counted only when it rings a dial that says `needs`: the core says it again as a dial comes ('same'). The log
       // names what became of its row, never its words.
@@ -5515,8 +5520,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         return
       }
       tally('alert', 'rule:question', 'question', 0)
-      // A dialog's words, read now: its row rang (#6222).
-      const worded = open?.dialog === true && open.requestId === requestId
       inOrder(agentId, () => { void cable.question(agentId, requestId, questions, ...(worded ? [true] : [])) })
       return
     }
