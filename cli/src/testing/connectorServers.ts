@@ -34,7 +34,10 @@ export class FakeService {
   openHandshake = false
   registered: Record<string, unknown>[] = []
   seen: { auth?: string, session?: string, body: string }[] = []
-  private challenge = new Map<string, string>()
+  /** Each code given, one per `/authorize`: its challenge, and the client it was given to. */
+  private codes = new Map<string, { challenge: string, client: string }>()
+  /** The client the grant belongs to: a refresh token renews for nobody else (RFC 6749, section 6). */
+  private grantClient = ''
   readonly server = createServer((request, response) => { this.handle(request, response).catch(() => response.destroy()) })
 
   async start(): Promise<this> { this.base = `http://127.0.0.1:${await listen(this.server)}`; return this }
@@ -52,15 +55,16 @@ export class FakeService {
     if (request.method === 'GET' && url.pathname === '/authorize') {
       const query = Object.fromEntries(url.searchParams)
       if (query.code_challenge_method !== 'S256' || query.resource !== this.base + '/mcp') { send(response, 400, { error: 'bad' }); return }
-      this.challenge.set('code-1', query.code_challenge)
-      response.writeHead(302, { Location: `${query.redirect_uri}?${new URLSearchParams({ code: 'code-1', state: query.state })}` }).end()
+      const code = `code-${this.codes.size + 1}`
+      this.codes.set(code, { challenge: query.code_challenge, client: query.client_id })
+      response.writeHead(302, { Location: `${query.redirect_uri}?${new URLSearchParams({ code, state: query.state })}` }).end()
       return
     }
     const text = await body(request)
     if (url.pathname === '/register') {
       const data = JSON.parse(text)
       this.registered.push(data)
-      send(response, 201, { client_id: 'client-1', redirect_uris: data.redirect_uris }); return
+      send(response, 201, { client_id: `client-${this.registered.length}`, redirect_uris: data.redirect_uris }); return
     }
     if (url.pathname === '/token') {
       const form = Object.fromEntries(new URLSearchParams(text))
@@ -69,9 +73,10 @@ export class FakeService {
       if (refusal) { send(response, 400, { error: refusal }); return }
       if (form.grant_type === 'authorization_code') {
         const verifier = createHash('sha256').update(form.code_verifier ?? '').digest('base64url')
-        if (this.challenge.get(form.code) !== verifier || form.client_id !== 'client-1') { send(response, 400, { error: 'invalid_grant' }); return }
-        this.access = 'access-1'; this.refresh = 'refresh-1'
-      } else if (form.refresh_token !== this.refresh || this.revoked) { send(response, 400, { error: 'invalid_grant' }); return } else {
+        const given = this.codes.get(form.code)
+        if (given?.challenge !== verifier || form.client_id !== given.client) { send(response, 400, { error: 'invalid_grant' }); return }
+        this.access = 'access-1'; this.refresh = 'refresh-1'; this.grantClient = form.client_id
+      } else if (form.refresh_token !== this.refresh || form.client_id !== this.grantClient || this.revoked) { send(response, 400, { error: 'invalid_grant' }); return } else {
         const n = Number(this.access.split('-')[1]) + 1
         this.access = `access-${n}`; this.refresh = `refresh-${n}`
       }

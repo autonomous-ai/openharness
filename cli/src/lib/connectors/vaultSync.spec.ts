@@ -2,10 +2,14 @@
  * The account's connections kept the same on every computer (vaultSync.ts): the merge, and two computers
  * against one backend that keeps an envelope under a revision, as routes/connectorVault.ts does.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FakeService } from '../../testing/connectorServers.js'
+import { Flows } from './connect.js'
+import { LocalSignIn } from './oauth.js'
+import { refresh } from './renew.js'
 import { Store, type Client, type Token } from './store.js'
 import { merge, parseSnapshot, snapshotOf, VaultSync, vaultPortOf, type Snapshot, type VaultPort } from './vaultSync.js'
 
@@ -285,6 +289,79 @@ describe('two computers and the backend', () => {
     expect(Object.keys(JSON.parse(backend.envelope!.plaintext).connections)).toEqual(['exa'])
     await b.sync.run()
     expect(Object.keys(snapshotOf(b.vault).connections)).toEqual(['exa'])
+  })
+
+  describe('a new sign-in on one of them to a service that is connected (#6396)', () => {
+    /** The fake service at an https address, as a real one is: only such a client is taken from another computer. */
+    const SERVICE = 'https://mcp.service.example'
+    let fake: FakeService
+    beforeEach(async () => {
+      fake = await new FakeService().start()
+      const { base } = fake, real = fetch
+      fake.base = SERVICE
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => real(url.replace(SERVICE, base), init))
+    })
+    afterEach(() => { vi.unstubAllGlobals(); fake.close() })
+
+    /** Connect pressed on a computer, then finished in the browser or left; the client it signed in as. */
+    async function signIn(vault: Store, then: 'finished' | 'left'): Promise<string> {
+      const flows = new Flows(vault, env()), local = new LocalSignIn(vault, SERVICE + '/mcp')
+      const { flow, authorize_url } = await flows.start('linear', local)
+      const { client_id, redirect_uri } = Object.fromEntries(new URL(authorize_url!).searchParams)
+      if (then === 'left') onTestFinished(() => local.deliver(`${redirect_uri}?error=access_denied`))
+      else {
+        void fetch(authorize_url!).then(answer => answer.text()).catch(() => undefined)
+        await vi.waitFor(() => expect(flows.get(flow).state).toBe('connected'), { timeout: 5_000 })
+      }
+      return client_id
+    }
+
+    /** What [vault] holds is one pair, and renews. */
+    async function renewsAs(vault: Store, client_id: string) {
+      expect(vault.client(SERVICE)?.client_id).toBe(client_id)
+      expect(await refresh(vault, 'linear', true)).toMatchObject({ access_token: 'access-2' })
+      expect(fake.tokenForms.at(-1)).toMatchObject({ grant_type: 'refresh_token', client_id })
+    }
+
+    it.each(['the connection', 'nothing'])('left: the other, which had %s before, holds the token with its own client', async (before) => {
+      const backend = new FakeBackend()
+      const a = computer('A', backend), b = computer('B', backend)
+      const client_id = await signIn(a.vault, 'finished')
+      if (before === 'the connection') { await a.sync.run(); await b.sync.run() }
+      // The first holds its address, so the second registers anew.
+      await signIn(a.vault, 'left'); await signIn(a.vault, 'left')
+      await a.sync.run(); await b.sync.run()
+      expect(b.vault.token('linear')).toEqual(a.vault.token('linear'))
+      await renewsAs(b.vault, client_id)
+    })
+
+    it('finished: the other holds the new token with its own client', async () => {
+      const backend = new FakeBackend()
+      const a = computer('A', backend), b = computer('B', backend)
+      const old = await signIn(a.vault, 'finished')
+      // A minute ago: which token is newer is told in whole seconds.
+      const token = a.vault.token('linear')!
+      a.vault.save('linear', { ...token, obtained_at: token.obtained_at! - 60 })
+      await a.sync.run(); await b.sync.run()
+      await signIn(a.vault, 'left')
+      const client_id = await signIn(a.vault, 'finished')
+      expect(client_id).not.toBe(old)
+      await a.sync.run(); await b.sync.run()
+      expect(b.vault.token('linear')).toEqual(a.vault.token('linear'))
+      await renewsAs(b.vault, client_id)
+    })
+
+    it('is saved and sent in the shape an older CLI reads', async () => {
+      const backend = new FakeBackend()
+      const a = computer('A', backend)
+      await signIn(a.vault, 'finished'); await signIn(a.vault, 'left'); await signIn(a.vault, 'finished')
+      await a.sync.run()
+      const token = a.vault.file('tokens.json').linear as Token, client = a.vault.file('clients.json')[SERVICE] as Client
+      expect(Object.keys(a.vault.file('clients.json'))).toEqual([SERVICE])
+      expect(Object.keys(token).sort()).toEqual(['access_token', 'expires_at', 'issuer', 'mcp_entry', 'obtained_at', 'refresh', 'refresh_token', 'scope', 'source', 'token_type'])
+      expect(Object.keys(client).sort()).toEqual(['authorization_endpoint', 'client_id', 'client_secret', 'redirect_uri', 'registered_at', 'token_endpoint', 'token_endpoint_auth_method'])
+      expect(JSON.parse(backend.envelope!.plaintext)).toEqual({ v: 1, connections: { linear: { token, client } }, removed: {} })
+    })
   })
 
   it('reads a backend it cannot reach as nothing to do', async () => {

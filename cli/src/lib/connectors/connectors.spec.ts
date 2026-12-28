@@ -141,6 +141,85 @@ describe('signing in from this computer (MCP OAuth)', () => {
   })
 })
 
+describe('a new sign-in to a service that is connected (#6396)', () => {
+  let fake: FakeService
+  beforeEach(async () => { fake = await service() })
+
+  const browse = (url: string) => { void fetch(url).then(answer => answer.text()).catch(() => undefined) }
+
+  /** Connect pressed, left at the service's page until the test opens [url]. Flows of its own: another program's press. */
+  async function press(flows = new Flows(vault, env)) {
+    const signIn = new LocalSignIn(vault, fake.base + '/mcp')
+    const { flow, authorize_url } = await flows.start('linear', signIn)
+    const { client_id, redirect_uri, state } = Object.fromEntries(new URL(authorize_url!).searchParams)
+    closers.push(() => signIn.deliver(`${redirect_uri}?error=access_denied`))
+    const ends = (as: { state: string, error?: string }) => vi.waitFor(() => expect(flows.get(flow)).toMatchObject(as), { timeout: 5_000 })
+    return { url: authorize_url!, client_id, redirect_uri, state, ends }
+  }
+
+  async function connect() {
+    const pressed = await press()
+    browse(pressed.url)
+    await pressed.ends({ state: 'connected' })
+    return pressed
+  }
+
+  /** Another program on the address a sign-in used, so the next one registers anew. */
+  async function hold({ redirect_uri }: { redirect_uri: string }) {
+    const other = createServer()
+    closers.push(() => other.close())
+    // An error is a program that has it already: held all the same.
+    await new Promise<void>(resolve => { other.once('error', () => resolve()).listen(Number(new URL(redirect_uri).port), '127.0.0.1', () => resolve()) })
+  }
+
+  /** The saved connection renews, as the client its grant belongs to. */
+  async function renewsAs(client_id: string) {
+    expect(await refresh(vault, 'linear', true)).toMatchObject({ access_token: 'access-2' })
+    expect(fake.tokenForms.at(-1)).toMatchObject({ grant_type: 'refresh_token', client_id })
+  }
+
+  it.each([1, 2])('pressed %i time(s) and left: the connection still renews', async (presses) => {
+    const { client_id } = await connect()
+    const flows = new Flows(vault, env)
+    for (let n = 0; n < presses; n++) await press(flows)
+    // The first press holds its address, so the second registered anew.
+    expect(fake.registered.length).toBeGreaterThanOrEqual(presses)
+    await renewsAs(client_id)
+  })
+
+  it('pressed once and left while another program holds the first address: the connection still renews', async () => {
+    const connected = await connect()
+    await hold(connected)
+    expect((await press()).client_id).not.toBe(connected.client_id)
+    await renewsAs(connected.client_id)
+  })
+
+  it.each(['sign_in_cancelled', 'sign_in_failed'] as const)('registered anew and refused (%s): the connection still renews', async (kind) => {
+    const connected = await connect()
+    await hold(connected)
+    const { url, redirect_uri, state, ends } = await press()
+    if (kind === 'sign_in_failed') fake.refusals = ['invalid_grant']
+    browse(kind === 'sign_in_failed' ? url : `${redirect_uri}?${new URLSearchParams({ error: 'access_denied', state })}`)
+    await ends({ state: 'failed', error: CONNECTOR_LINES[kind] })
+    await renewsAs(connected.client_id)
+  })
+
+  it('registered anew and finished: the new connection replaces the old and renews with its own client', async () => {
+    const old = await connect()
+    await hold(old)
+    const { client_id } = await connect()
+    expect(client_id).not.toBe(old.client_id)
+    await renewsAs(client_id)
+  })
+
+  it.each([['second', [0, 1]], ['first', [1, 0]]])('two at once, the one pressed %s finishing last: that one stands and renews', async (_, order) => {
+    const pressed = [await press(), await press()]
+    expect(fake.registered).toHaveLength(2)
+    for (const n of order) { browse(pressed[n].url); await pressed[n].ends({ state: 'connected' }) }
+    await renewsAs(pressed[order[1]].client_id)
+  })
+})
+
 describe('a sign-in whose save throws (#5402)', () => {
   /** A sign-in the service has already finished: its token is ready at once. */
   const finished = (): SignIn => ({ prepare: async () => 'https://service.example/authorize', wait: async () => ({ access_token: 'tok-5402' }) })
