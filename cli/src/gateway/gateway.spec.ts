@@ -817,6 +817,16 @@ describe('a client\'s terminal bytes, on their way to the core', () => {
     await socket.stop()
   })
 
+  it('a new session on the connection takes with it what its link would send again', async () => {
+    const socket = relaySocket(MACHINE)
+    await pairedClient(socket, 'phone-1')
+    const p2p = (gatewayOf(socket) as unknown as { terminalP2p: { forgetSent(connId: string): void } }).terminalP2p
+    const forget = vi.spyOn(p2p, 'forgetSent')
+    await pairedClient(socket, 'phone-1')
+    expect(forget.mock.calls).toEqual([['phone-1']])
+    await socket.stop()
+  })
+
   it('reach the core while the client\'s requests wait at the gate, and are opened under the session they were sealed for', async () => {
     // A hello that replaces the session, still waiting in line, must not leave the bytes sealed under the
     // old one unopenable.

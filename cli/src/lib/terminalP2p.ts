@@ -4,6 +4,7 @@ import type { RTCPeerConnection, RTCDataChannel, RTCIceCandidateInit } from 'wer
 import { env } from '../config/env.js'
 import { pickTurnUrl, selectStunUrls, turnIpv4, type StunSelector, type TurnIpv4 } from './stunSelect.js'
 import { armTurnTls } from './turnTlsGuard.js'
+import { SentFrames, unconfirmedMessages } from './sentFrames.js'
 import { LinkProbe, type LinkProbeTimes } from './linkProbe.js'
 import { AGENT_BROWSER_DOWN_TYPES, AGENT_BROWSER_UP_TYPES } from './e2ee/applicationFrames.js'
 
@@ -314,6 +315,13 @@ export async function waitForBufferedAmountLow(channel: RTCDataChannel, timeoutM
   return channel.readyState === 'open' && channel.bufferedAmount < TERMINAL_P2P_MAX_BUFFERED_BYTES
 }
 
+/** Sends a moved link's unconfirmed frames on the new one. Stops at the first it refuses, so the order holds. */
+function sendAgain(taken: { frames: TerminalP2pData[]; leftOut: number }, send: (data: TerminalP2pData) => boolean): { again: number; leftOut: number } {
+  let again = 0
+  while (again < taken.frames.length && send(taken.frames[again]!)) again++
+  return { again, leftOut: taken.leftOut + taken.frames.length - again }
+}
+
 /** Source side: owns the offerer for one pooled remote-machine relay connection. */
 export class TerminalP2pInitiator {
   readonly sessionId = randomUUID()
@@ -331,6 +339,9 @@ export class TerminalP2pInitiator {
   private sawAnswer = false
   private peerProbes = false
   private watched = false
+  private readonly sent = new SentFrames('words')
+  /** The link this one was moved onto: what is still handed to this one goes there. */
+  private movedTo: TerminalP2pInitiator | null = null
   private readonly probe: LinkProbe
 
   constructor(private readonly deps: TerminalP2pInitiatorDeps) {
@@ -338,7 +349,11 @@ export class TerminalP2pInitiator {
     this.selectStunUrls = deps.selectStunUrls ?? selectStunUrls
     this.startedAt = this.now()
     this.probe = new LinkProbe({
-      send: () => { if (channelCanSend(this.channel)) try { this.channel.send(TERMINAL_P2P_PROBE) } catch { /* the channel's own failure says so */ } },
+      send: () => {
+        if (!channelCanSend(this.channel)) return
+        try { this.channel.send(TERMINAL_P2P_PROBE) } catch { return /* the channel's own failure says so */ }
+        this.noteSent(TERMINAL_P2P_PROBE, false)
+      },
       onProbe: () => this.deps.onProbe?.(),
       onQuiet: (probedAt) => this.deps.onQuiet?.(probedAt),
       times: deps.probeTimes,
@@ -495,11 +510,19 @@ export class TerminalP2pInitiator {
     return true
   }
 
-  send(data: TerminalP2pData): boolean {
+  private noteSent(data: TerminalP2pData, again: boolean): void {
+    this.sent.add(data, again, unconfirmedMessages(this.pc, this.channel?.id))
+  }
+
+  /** [again]: whether a move of the link sends it once more if it is not confirmed by then. Not an agent browser's: its
+   *  stream ends with the link it opened on. */
+  send(data: TerminalP2pData, again = true): boolean {
+    if (this.movedTo) return this.movedTo.send(data, again)
     const channel = this.channel
     if (!this.isReady || !channelCanSend(channel)) return false
     try {
       channel.send(data)
+      this.noteSent(data, again)
       return true
     } catch {
       // Let the caller put the already-encrypted frame on WebSocket first. Failing synchronously
@@ -507,6 +530,13 @@ export class TerminalP2pInitiator {
       queueMicrotask(() => this.fail('send_failed'))
       return false
     }
+  }
+
+  /** This link's traffic goes to [next] from here on: first what this one has not had confirmed, sealed as it was and
+   *  in its order (sentFrames.ts). Says how many went again and how many could not. */
+  moveTo(next: TerminalP2pInitiator): { again: number; leftOut: number } {
+    this.movedTo = next
+    return sendAgain(this.sent.take(unconfirmedMessages(this.pc, this.channel?.id)), (data) => next.send(data))
   }
 
   /**
@@ -518,12 +548,12 @@ export class TerminalP2pInitiator {
    * rather than trusting `this.isReady` is what tells the two apart, since a queued `fail()` from a
    * hard send error hasn't necessarily flipped `this.ready` by the time this runs.
    */
-  async sendWithBackpressureRetry(data: TerminalP2pData, drainTimeoutMs = 5_000): Promise<boolean> {
-    if (this.send(data)) return true
+  async sendWithBackpressureRetry(data: TerminalP2pData, again = true, drainTimeoutMs = 5_000): Promise<boolean> {
+    if (this.send(data, again)) return true
     const channel = this.channel
     if (!channel || channel.readyState !== 'open') return false
-    if (!(await waitForBufferedAmountLow(channel, drainTimeoutMs))) return false
-    return this.send(data)
+    if (!(await waitForBufferedAmountLow(channel, drainTimeoutMs)) && !this.movedTo) return false
+    return this.send(data, again)
   }
 
   waitUntilReady(timeoutMs: number): Promise<boolean> {
@@ -636,6 +666,7 @@ interface ResponderEntry {
   sessionId: string
   pc: RTCPeerConnection
   channel: RTCDataChannel | null
+  sent: SentFrames
   ready: boolean
   timeout: ReturnType<typeof setTimeout>
   disconnectGraceTimer: ReturnType<typeof setTimeout> | null
@@ -715,17 +746,24 @@ export class TerminalP2pResponderPool {
     return null
   }
 
-  send(connId: string, data: TerminalP2pData): boolean {
+  /** [again]: as the initiator's `send`. */
+  send(connId: string, data: TerminalP2pData, again = true): boolean {
     const entry = this.entries.get(connId)
     const channel = entry?.channel ?? null
     if (!entry?.ready || !channelCanSend(channel)) return false
     try {
       channel.send(data)
+      entry.sent.add(data, again, unconfirmedMessages(entry.pc, channel.id))
       return true
     } catch {
       void this.closeConnection(connId, 'send_failed')
       return false
     }
+  }
+
+  /** The connection's session ended, and its keys with it: nothing sealed with them is sent again. */
+  forgetSent(connId: string): void {
+    this.entries.get(connId)?.sent.clear()
   }
 
   /** Shared teardown body for both the primary map and the shadow map — takes the entry directly
@@ -853,6 +891,7 @@ export class TerminalP2pResponderPool {
       sessionId: payload.sessionId,
       pc,
       channel: null,
+      sent: new SentFrames('binary'),
       ready: false,
       closing: false,
       disconnectGraceTimer: null,
@@ -923,7 +962,9 @@ export class TerminalP2pResponderPool {
       channel.onMessage.subscribe((data) => {
         // The offerer asking whether the link is there: sent straight back, and no data of anyone's.
         if (data === TERMINAL_P2P_PROBE) {
-          if (!entry.closing) try { channel.send(data) } catch { /* the channel's own failure says so */ }
+          if (entry.closing) return
+          try { channel.send(data) } catch { return /* the channel's own failure says so */ }
+          entry.sent.add(data, false, unconfirmedMessages(entry.pc, channel.id))
           return
         }
         // True for the trial's own channel too — never actually reached before promote() moves this
@@ -982,6 +1023,11 @@ export class TerminalP2pResponderPool {
     this.shadowOfferSeq.delete(connId)
     const old = this.entries.get(connId)
     this.entries.set(connId, shadow)
+    // The old link closes now: what it has not had confirmed goes first on the new one.
+    if (old && !old.closing) {
+      const { again, leftOut } = sendAgain(old.sent.take(unconfirmedMessages(old.pc, old.channel?.id)), (data) => this.send(connId, data))
+      if (again || leftOut) console.log(`[terminal-p2p] conn=${connId.slice(0, 8)} moved, sent again ${again}, left out ${leftOut}`)
+    }
     // notifyPeer:false — the initiator closes its own old side once OUR ack reaches it, so an abort
     // frame from here would only race that and risk landing after the initiator already moved on.
     if (old && !old.closing) void this.teardown(connId, old, 'upgraded', false)

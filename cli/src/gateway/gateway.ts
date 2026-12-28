@@ -274,6 +274,7 @@ export class RelayGateway implements GatewayPort {
         // A new hello on the connection drops its session first (manager.ts `answerHello`), and so does its leaving
         // (`__client_disconnected`): its share window goes with the session it was opened under.
         this.remoteWindows?.drop(connId)
+        this.terminalP2p.forgetSent(connId)
         this.forgetRoutes(connId)
         this.forgetBrowserStreams(connId)
         this.keptUploads.gone(connId)
@@ -1274,7 +1275,7 @@ export class RelayGateway implements GatewayPort {
       if (type === 'agent_browser_close' && streams?.delete(streamId) && streams.size === 0) this.browserStreams.delete(connId)
     }
     const direct = route === 'direct' || route === 'turn'
-    if (direct && this.terminalP2p.send(connId, JSON.stringify(frame))) return true
+    if (direct && this.terminalP2p.send(connId, JSON.stringify(frame), false)) return true
     const sent = this.link.sendBestEffort({ t: 'up', targetConnId: connId, webEligible: true, commanderEligible: false, frame })
     if (direct) this.demoteP2pConnection(connId, 'send_failed')
     return sent
@@ -1289,7 +1290,7 @@ export class RelayGateway implements GatewayPort {
     const route = this.browserStreams.get(connId)?.get(clear.streamId)
     const sealed = route ? this.e2ee.wrapTerminalBinary(connId, clear) : null
     if (sealed && route !== 'relay') {
-      if (this.terminalP2p.send(connId, Buffer.from(sealed))) return true
+      if (this.terminalP2p.send(connId, Buffer.from(sealed), false)) return true
       // The demotion ends this stream with every other one on the link.
       this.demoteP2pConnection(connId, 'send_failed')
       return false

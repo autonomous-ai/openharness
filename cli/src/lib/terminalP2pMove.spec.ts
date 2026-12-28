@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { FakeTurn } from '../testing/fakeTurn.js'
+import { deriveTerminalBinaryKey, openTerminalBinary, sealTerminalBinary } from './e2ee/terminalSeal.js'
 import { ReplayWindow } from './e2ee/replayWindow.js'
 import { RemoteRelayPool } from './remoteRelay.js'
+import { SENT_FRAMES_MAX, SentFrames, unconfirmedMessages } from './sentFrames.js'
+import { TerminalBinaryKind } from './terminalBinary.js'
 import { TerminalP2pInitiator, TerminalP2pResponderPool } from './terminalP2p.js'
 
 // #6191: a terminal's frame 106 went out on the old link as it closed and was on neither link after. Real peers, a
@@ -25,15 +28,22 @@ describe('a live link moved onto a second one', () => {
     vi.restoreAllMocks()
   })
 
-  /** Each side's frames as its seal lets them through: a number is opened once (ReplayWindow), whichever link it came on. */
+  // Sealed and opened as the app does it, with one key and one count for the session: neither knows of the links.
+  const KEY = deriveTerminalBinaryKey(new Uint8Array(32).fill(7))
+  const STREAM = '5f0c3c1e-0000-4000-8000-000000000001'
+  const sealed = (number: number, key = KEY) => Buffer.from(sealTerminalBinary(key, number,
+    { kind: TerminalBinaryKind.input, streamId: STREAM, seq: number, compressed: false, bytes: Buffer.from(String(number)) })!)
+  /** A receiver of the session: a number is opened once (ReplayWindow), whichever link it came on. */
   function opened() {
     const window = new ReplayWindow()
     const numbers: number[] = []
-    return { numbers, take: (data: string | Buffer) => {
-      const number = Number(data.toString())
-      if (!window.allows(number)) return
-      window.commit(number)
-      numbers.push(number)
+    const seen = { came: 0 }
+    return { numbers, seen, take: (data: string | Buffer) => {
+      seen.came++
+      const got = openTerminalBinary(KEY, data as Buffer)
+      if (!got || !window.allows(got.counter)) return
+      window.commit(got.counter)
+      numbers.push(Number(Buffer.from(got.frame.bytes)))
     } }
   }
 
@@ -83,39 +93,106 @@ describe('a live link moved onto a second one', () => {
 
   it('what the machine printed on the old link as it closed is on the new one, in order and once', async () => {
     const { responder, viewer, old, move } = await twoLinks()
-    for (const number of [104, 105]) expect(responder.send('viewer', String(number))).toBe(true)
+    for (const number of [104, 105]) expect(responder.send('viewer', sealed(number))).toBe(true)
     await soon(() => expect(viewer.numbers).toEqual([104, 105]))
     turn.hold(old.credential.username)
-    expect(responder.send('viewer', '106')).toBe(true)
+    expect(responder.send('viewer', sealed(106))).toBe(true)
+    // Read from the link library's own queue: this fails if an update of it moves the queue.
+    const machineSide = responder as unknown as { entries: Map<string, { pc: unknown; channel: { id: number } }> }
+    const { pc, channel } = machineSide.entries.get('viewer')!
+    expect(unconfirmedMessages(pc, channel.id)).toBe(1)
     await move()
-    expect(responder.send('viewer', '107')).toBe(true)
+    expect(responder.send('viewer', sealed(107))).toBe(true)
     await soon(() => expect(viewer.numbers).toContain(107))
     expect(viewer.numbers).toEqual([104, 105, 106, 107])
   }, 30_000)
 
   it('what was typed on the old link as it closed is on the new one, in order and once', async () => {
     const { machine, old, next, move } = await twoLinks()
-    for (const number of [1, 2]) expect(old.link.send(String(number))).toBe(true)
+    for (const number of [1, 2]) expect(old.link.send(sealed(number))).toBe(true)
     await soon(() => expect(machine.numbers).toEqual([1, 2]))
     turn.hold(old.credential.username)
-    expect(old.link.send('3')).toBe(true)
+    expect(old.link.send(sealed(3))).toBe(true)
     await move()
-    expect(next.link.send('4')).toBe(true)
+    expect(next.link.send(sealed(4))).toBe(true)
     await soon(() => expect(machine.numbers).toContain(4))
     expect(machine.numbers).toEqual([1, 2, 3, 4])
   }, 30_000)
 
   it('a link that carries everything: sent as it moves, each frame arrives in order and once', async () => {
     const { responder, viewer, machine, old, next, move } = await twoLinks()
-    for (let number = 0; number < 40; number++) { responder.send('viewer', String(number)); old.link.send(String(number)) }
+    for (let number = 0; number < 40; number++) { responder.send('viewer', sealed(number)); old.link.send(sealed(number)) }
     const moved = move()
-    for (let number = 40; number < 80; number++) { responder.send('viewer', String(number)); next.link.send(String(number)) }
+    for (let number = 40; number < 80; number++) { responder.send('viewer', sealed(number)); next.link.send(sealed(number)) }
     await moved
-    responder.send('viewer', '80')
-    next.link.send('80')
+    responder.send('viewer', sealed(80))
+    next.link.send(sealed(80))
     const all = Array.from({ length: 81 }, (_, number) => number)
     await soon(() => { expect(viewer.numbers).toContain(80); expect(machine.numbers).toContain(80) })
     expect(viewer.numbers).toEqual(all)
     expect(machine.numbers).toEqual(all)
   }, 30_000)
+
+  it('what had arrived but was not confirmed is not typed twice, and what waited behind it is not lost', async () => {
+    const { responder, machine, old, next, move } = await twoLinks()
+    // The machine gets everything and its confirmations never come back.
+    const machineSide = responder as unknown as { entries: Map<string, { pc: { sctpTransport: { sctp: { sendSack: () => Promise<void> } } } }> }
+    machineSide.entries.get('viewer')!.pc.sctpTransport.sctp.sendSack = async () => {}
+    for (let number = 0; number < 600; number++) old.link.send(sealed(number))
+    await soon(() => expect(machine.numbers.length).toBeGreaterThan(0))
+    const arrived = machine.seen.came
+    await move()
+    next.link.send(sealed(600))
+    await soon(() => expect(machine.numbers).toContain(600))
+    expect(machine.seen.came).toBeGreaterThan(601) // some came twice
+    expect(arrived).toBeLessThan(600) // and some had not come yet
+    expect(machine.numbers).toEqual(Array.from({ length: 601 }, (_, number) => number))
+  }, 30_000)
+
+  it('typed on, still in the hand of the old link when it is moved: goes on the new one', async () => {
+    const { machine, old, move } = await twoLinks()
+    await move()
+    expect(await old.link.sendWithBackpressureRetry(sealed(1))).toBe(true)
+    await soon(() => expect(machine.numbers).toEqual([1]))
+  }, 30_000)
+
+  it('an agent browser\'s bytes are not sent again: its stream ended with the old link', async () => {
+    const { responder, viewer, machine, old, next, move } = await twoLinks()
+    turn.hold(old.credential.username)
+    responder.send('viewer', sealed(1), false)
+    old.link.send(sealed(1), false)
+    await move()
+    responder.send('viewer', sealed(2))
+    next.link.send(sealed(2))
+    await soon(() => expect([viewer.numbers, machine.numbers]).toEqual([[2], [2]]))
+  }, 30_000)
+
+  it('a session that ended takes its frames with it: a new one\'s keys open none of them', async () => {
+    const { responder, viewer, old, move } = await twoLinks()
+    turn.hold(old.credential.username)
+    responder.send('viewer', sealed(1))
+    responder.forgetSent('viewer')
+    await move()
+    responder.send('viewer', sealed(2))
+    await soon(() => expect(viewer.numbers).toEqual([2]))
+    expect(viewer.seen.came).toBe(1)
+  }, 30_000)
+
+  it('past the replay window\'s edge: never typed twice, whatever arrives late', () => {
+    const count = 5_000 // more than the window (4,096) and than a link holds
+    const sent = new SentFrames('words')
+    for (let number = 1; number <= count; number++) sent.add(sealed(number), true, number)
+    const { frames, leftOut } = sent.take(count)
+    expect([frames.length, leftOut]).toEqual([SENT_FRAMES_MAX, count - SENT_FRAMES_MAX])
+    const all = opened()
+    for (let number = 1; number <= count; number++) all.take(sealed(number))
+    for (const frame of frames) all.take(frame)
+    expect(all.numbers).toEqual(Array.from({ length: count }, (_, at) => at + 1))
+    // The old link's own copies come after the new link's: those it had not held come once or never, none twice.
+    const late = opened()
+    for (const frame of frames) late.take(frame)
+    for (let number = 1; number <= count; number++) late.take(sealed(number))
+    expect(new Set(late.numbers).size).toBe(late.numbers.length)
+    expect(late.numbers).not.toContain(1)
+  })
 })
