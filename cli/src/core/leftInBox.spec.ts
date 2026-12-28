@@ -925,6 +925,15 @@ it('keeps the last Stop of so many agents, the ones stopped longest ago going fi
   expect([first(), again(), left.going('a1')()]).toEqual([false, false, true])
 })
 
+it('an engine whose box is not read is not looked at for the same words: they are typed (#6394)', async () => {
+  const r = agent('claude'), captures = vi.fn(async () => null)
+  Object.assign(r.t.session, { engine: 'gemini' })
+  r.deps.terminal.captureSized = captures
+  const asked = r.left.enterSame(r.t.session, 'the words', { held: async () => null, pressing: () => {}, enters: () => true })
+  expect(await asked).toBeNull()
+  expect(captures).not.toHaveBeenCalled()
+})
+
 it('keeps nothing for an engine whose box is not read', () => {
   const left = new LeftInBox({ submission: inlineSubmission, resolve: () => undefined } as never)
   left.typed({ agentId: 'a1', engine: 'gemini' } as never, 'words')
@@ -1613,6 +1622,27 @@ describe.each(['claude', 'codex', 'agy'] as const)('%s: words an earlier daemon 
     await written(gone.write('a1', WORDS))
     expect(gone.t.keys).toEqual([])
     expect(gone.t.session.wordsInBox).toBeUndefined()
+  })
+  it('the same words sent once more before the box is drawn without them: typed, with no second Enter on what is still seen there', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    r.t.deaf = true
+    await written(r.write('a1', WORDS))
+    expect(r.t.keys).toEqual(['Enter'])
+    await written(r.write('a1', WORDS))
+    expect(r.t.keys).toEqual(['Enter'])
+    expect(r.t.box).toBe(WORDS + WORDS)
+  })
+  it('its words never seen to leave, the next message typed: the row says nothing of them any more', async () => {
+    const r = agent(engine)
+    r.t.box = WORDS
+    r.t.deaf = true
+    await written(r.write('a1', WORDS))
+    await pass(10_000)
+    expect(r.t.session.wordsInBox).toMatchObject({ entered: true })
+    await written(r.write('a1', 'another message'))
+    expect(r.t.box).toBe(`${WORDS}another message`)
+    expect(r.t.session.wordsInBox).toBeUndefined()
   })
   it('the pane fails as it is looked at after the key: the message went, and the row keeps its mark', async () => {
     const r = agent(engine), { keyTerminalAction } = r.deps.terminal, warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
