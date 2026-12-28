@@ -4,7 +4,7 @@
  * (`board: 'pro'`, `appCards: 'v1'` and the rest), and the daemon's fake `open`.
  * - The welcome names `apps.switch`, `question.tier` and `resync`; every `apps` row carries `working`, a turn counting
  *   1 then 0, and every `apps` frame carries the `seq` after the frame before it.
- * - A Pro that says `clock` is sent the computer's time after its welcome: Pets' holiday look reads it.
+ * - A Pro that says `clock` is sent the computer's time after its welcome: its rest screen shows it.
  * - `app.pick` turns the ring to that app and brings it.
  * - With a window open, the Pro on an app's ring is still sent the window's `swarms`; a round dial beside it gets none.
  * - On tmux's page, two agents whose tmux clients are in two apps: the Pro's swipes, each an `agent.open`, stay on that

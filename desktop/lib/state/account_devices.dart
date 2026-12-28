@@ -163,6 +163,27 @@ String deviceConflictSentence(DeviceConflict conflict) {
             'joins on its own once it is gone.';
 }
 
+/// Why a machine asks for its link, as this computer's daemon says it in the reason of the close that asks.
+enum LinkAsk {
+  removed('MACHINE_REMOVED'),
+  setUpAgain('MACHINE_SET_UP_AGAIN'),
+  tooMany('TOO_MANY');
+
+  const LinkAsk(this.reason);
+  final String reason;
+
+  /// Null for a reason that says no more than that it asks, as an older daemon's does.
+  static LinkAsk? of(String reason) =>
+      values.where((ask) => ask.reason == reason).firstOrNull;
+
+  String sentence(String name) => switch (this) {
+    removed => '$name was removed from your account.',
+    setUpAgain => '$name was set up again. Link it again to open it.',
+    tooMany =>
+      'Your account has too many devices. Remove ones you no longer use.',
+  };
+}
+
 /// What the Devices list says when the backend refused this device a place on the account ([code]).
 String registerRefusalSentence(String code) => code == 'TOO_MANY'
     ? 'This device couldn’t join: your account has too many devices. Remove ones you no longer use.'

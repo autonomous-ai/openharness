@@ -2593,7 +2593,13 @@ async function devicesCommand(sub: string | undefined, arg: string | undefined, 
     // daemon sent is shown (#5366).
     const detail = out.error === 'REFUSED' ? knownCode(DEVLOG_REFUSALS, out.detail, 'REFUSED')
       : typeof out.detail === 'string' && Object.hasOwn(DEVLOG_LINES, out.detail) ? lineOf(DEVLOG_LINES, out.detail as DevLogLineKind) : ''
-    if (status !== 200) { console.error(`\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}\n`); process.exit(1) }
+    // No answer in time, to the gateway or to the core: it may be done, so it is never told as failed.
+    const unanswered = out.error === 'UNCONFIRMED' || out.error === 'GATEWAY_UNAVAILABLE'
+    if (status !== 200) {
+      console.error(unanswered ? `\n  ⚠ Asked to remove ${target.label}, not confirmed yet. Check the list: harness devices list\n`
+        : `\n  ✗ Could not remove ${target.label}: ${String(out.error ?? status)}${out.detail && detail ? ` (${detail})` : ''}\n`)
+      process.exit(1)
+    }
     console.log(`\n  ✓ Removed ${target.label}. Every device stops trusting it; it is signed out.\n`)
     process.exit(0)
   }

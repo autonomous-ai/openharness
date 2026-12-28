@@ -5,6 +5,9 @@ export interface ProcessImageBundleOptions {
   cliRoot?: string
 }
 
+/** processImageBundle.mjs: builds the artifact of both helpers at `output`, a new path, on a Mac; throws what is missing. */
+export function buildProcessImages(output: string): void
+
 /** processImageBundle.mjs: the process-image helper's checked bundle as JSON; undefined with no path. */
 export function readProcessImageBundle(options?: ProcessImageBundleOptions): string | undefined
 

@@ -1106,7 +1106,7 @@ export class CableSession {
    *  the count is how it notices). Per session: each welcome restarts it at 0. A round dial's frames stay as they were. */
   private seqOn = false
   private seq = 0
-  /** `hello.clock` is `v1` (a Pro, or a round dial since #5142): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
+  /** `hello.clock` is `v1` (a Pro, a Max, or a round dial from before #6330): it is sent the computer's time at the greeting, every CLOCK_EVERY_MS, and when the
    *  offset changes. When it was last sent, by Date.now(), and the offset it carried. */
   private clockOn = false
   private clockAt = -Infinity

@@ -160,6 +160,33 @@ export function unpairedHandler(
   }
 }
 
+/** The device key log's `switchAccount`: the trust files of the account left are put away, and the next one's come. */
+export function accountTrustSwitcher(
+  { e2ee, syncer, relayPool }: {
+    e2ee: Pick<RelayGateway['e2ee'], 'finishUnpairing' | 'reloadPaired'>
+    syncer: Pick<GroupSyncer, 'settleBlocks' | 'reset'>
+    relayPool: Pick<RemoteRelayPool, 'close'>
+  },
+  move: typeof switchAccountTrust = switchAccountTrust,
+): (from: string, to: string) => void {
+  return (from, to) => {
+    // What waits for the disk is the account's being left: into its files, before they are put away.
+    e2ee.finishUnpairing()
+    syncer.settleBlocks()
+    // Run once, whatever it throws: the log goes on to the new account either way, and its devices
+    // come back from that log. Run again, a half-done switch would put away what it already restored.
+    try {
+      move(from, to)
+    } catch (err) {
+      console.log(`[devlog] could not swap the trust stores to the new account: ${errorKind(err)}`)
+    }
+    e2ee.reloadPaired()
+    // Sessions to the old account's machines, and who the group last synced with, are that account's.
+    relayPool.close()
+    syncer.reset()
+  }
+}
+
 /**
  * The device key log's `postAck`: the backend keeps "It's mine". A refusal names the backend's code; anything else
  * there is the backend's own text, logged by its length.
@@ -359,19 +386,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
     // Which sign-in by hand this machine is under (minted by `harness login`, never a backend answer —
     // the machine id is one): the device log can start over only when THIS changes.
     signIn: () => account.signIn,
-    switchAccount: (from, to) => {
-      // Run once, whatever it throws: the log goes on to the new account either way, and its devices
-      // come back from that log. Run again, a half-done switch would put away what it already restored.
-      try {
-        switchAccountTrust(from, to)
-      } catch (err) {
-        console.log(`[devlog] could not swap the trust stores to the new account: ${errorKind(err)}`)
-      }
-      gateway.e2ee.reloadPaired()
-      // Sessions to the old account's machines, and who the group last synced with, are that account's.
-      relayPool.close()
-      syncer.reset()
-    },
+    switchAccount: accountTrustSwitcher({ e2ee: gateway.e2ee, syncer, relayPool }),
     fetch: async (since) => {
       // `self`: this read counts as this machine's key being used (a backend from before it ignores it).
       const self = encodeURIComponent(b64e(relayIdentityStore.getIdentity().pub))
@@ -565,7 +580,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
       syncer.remove(pub)
       const r = await devlog.remove(pub)
       if (r.ok) return { status: 200, body: { ok: true } }
-      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : 409
+      const status = r.error === 'NOT_IN_LOG' ? 404 : r.error === 'UNAVAILABLE' ? 503 : r.error === 'UNCONFIRMED' ? 504 : 409
       return { status, body: { error: r.error, ...(r.detail ? { detail: r.detail } : {}) } }
     },
     devicesHistory: async () => ({ status: 200, body: { ...(await devlog.history()) } }),

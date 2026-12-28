@@ -94,6 +94,7 @@ import * as engineHomes from '../lib/engineHomes.js'
 import { claudeProjectsRoots, codexHomeRoots } from '../lib/engineHomes.js'
 import { CLAUDE_TRUST_PROMPT, CODEX_TRUST_PROMPT } from '../lib/__fixtures__/takeoverScreens.js'
 import { externalReadFailed } from '../lib/sessionSearch/evidence.js'
+import { SYSTEM_BOOT_SOURCES } from '../lib/bootId.js'
 import { OpenSessions } from '../lib/sessionSearch/external.js'
 import type { ExternalProvider, ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
 import type { TierInput } from '../lib/notifyTier.js'
@@ -21313,6 +21314,7 @@ describe('an agent in CTerm (#6259)', () => {
     seen.host.watching!(true)
     port.swarms(null)
     await vi.advanceTimersByTimeAsync(0)
+    return { port }
   }
   /** What a tap or a rest opened, less the scan's reads of the processes. */
   const opens = () => orcaRuns.filter(([file]) => file === '/usr/bin/open')
@@ -21355,6 +21357,41 @@ describe('an agent in CTerm (#6259)', () => {
     expect(host().swipeSwitches(ID)).toBe(false)
     expect(await host().openAgent(ID)).toBeUndefined()
     expect(opens()).toEqual([forward])
+  })
+
+  it('a process list that fails leaves the hook\'s tab open to a tap, and keeps no place', async () => {
+    readers.listProcesses.mockRejectedValue(new Error('EAGAIN'))
+    readers.lists = 100
+    onTestFinished(() => { readers.lists = 0 })
+    const { port } = await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(await host().openAgent(ID)).toBeUndefined()
+    expect(opens()).toEqual([link])
+    await port.stop()
+    expect(existsSync(join(dataDir, 'dial-places.json'))).toBe(false)
+  })
+
+  // Its process's start counts from the boot on Linux, so the boot is read too: another boot's process is not this one.
+  it.each([
+    ['its tab, in the same boot', () => 'boot-1\n', [link]],
+    ['no tab, with no boot to read', () => { throw new Error('ENOENT') }, []],
+  ])('after a restart and before its next hook, a tap opens %s (#6332)', async (_what, boot, opened) => {
+    vi.spyOn(SYSTEM_BOOT_SOURCES, 'linuxBootId').mockImplementation(boot)
+    readers.listProcesses.mockResolvedValue([{ pid: 4242, ppid: 4000, executable: 'claude', args: 'claude', generation: 'linux:77' }])
+    readers.lists = 100
+    onTestFinished(() => { readers.lists = 0 })
+    const { port } = await hooked({ TERM_PROGRAM: 'CTerm', CTERM_SESSION: SESSION })
+    await vi.advanceTimersByTimeAsync(61_000)
+    await port.stop()
+    recorded('idle')
+    readers.rows.set('sess-1', { cwd: '/work/api', transcriptPath: '/t/sess-1.jsonl' })
+    const next = start({ orca: onMac, tty: async () => undefined, faults: ['fleet'] })
+    seen.host.watching!(true)
+    next.port.swarms(null)
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await host().listAgentSnapshot()).agents.map(({ id }) => id)).toContain(ID)
+    await host().openAgent(ID)
+    expect(opens()).toEqual(opened)
   })
 })
 

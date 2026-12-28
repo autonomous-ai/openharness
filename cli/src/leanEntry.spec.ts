@@ -6,6 +6,7 @@
  * one of them, 8 to 19 MiB each, measured 2026-10-05).
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -40,13 +41,27 @@ describe('the lean bundle a release carries', () => {
   beforeAll(() => {
     scratch = mkdtempSync(join(tmpdir(), 'lean-entry-'))
     execFileSync(process.execPath, ['build-bundle.mjs'], {
-      cwd: CLI_ROOT, env: { ...process.env, BUNDLE_OUT_DIR: join(scratch, 'build') }, stdio: 'pipe', timeout: BUILD_MS,
+      cwd: CLI_ROOT, stdio: 'pipe', timeout: BUILD_MS,
+      // With no helper named, as a build from source has it.
+      env: { ...process.env, HARNESS_PROCESS_IMAGES_ARTIFACT: undefined, HARNESS_REQUIRE_PROCESS_IMAGES: undefined, BUNDLE_OUT_DIR: join(scratch, 'build') },
     })
     const lean = readLeanBundle(readFileSync(join(scratch, 'build', 'cli.js')))!
     files = new Map([...lean.files].map(([name, code]) => [name, code.toString('utf8')]))
     entry = writeLeanBundle(join(scratch, 'lean'), lean)
   }, BUILD_MS)
   afterAll(() => { rmSync(scratch, { recursive: true, force: true }) })
+
+  it.runIf(process.platform === 'darwin')('carries both of a Mac\'s native helpers whole, built from source with none named', () => {
+    const cli = readFileSync(join(scratch, 'build', 'cli.js'), 'utf8')
+    // As scripts/lib/processImageBundle.mjs writes them: the process helper's size comes first, the /dev watch's hash.
+    for (const first of ['size', 'sha256']) {
+      const text = new RegExp(`\\{\\\\?"schema\\\\?":1,\\\\?"${first}\\\\?":[^}]*\\}`).exec(cli)?.[0].replaceAll('\\', '')
+      expect(text, `the helper whose ${first} comes first`).toBeDefined()
+      const helper = JSON.parse(text!) as { size: number, sha256: string, base64: string }
+      const bytes = Buffer.from(helper.base64, 'base64')
+      expect([bytes.length, createHash('sha256').update(bytes).digest('hex')]).toEqual([helper.size, helper.sha256])
+    }
+  })
 
   /** The files a process loads: the entry, its runner's file, and what they import, but not what they
    *  import only when asked (another role's runner). */

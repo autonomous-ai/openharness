@@ -278,6 +278,34 @@ void main() {
     expect(find.byType(DeviceDetailPage), findsNothing);
   });
 
+  for (final proven in [true, false]) {
+    testWidgets(
+      'a removal not confirmed yet, and the device off the list: ${proven ? 'closes' : 'stays while that is not proven'}',
+      (tester) async {
+        final notifier = DevicesApp();
+        addTearDown(notifier.dispose);
+        final r = app();
+        notifier
+          ..rows = [r]
+          ..removeError = 'UNCONFIRMED';
+        await pump(tester, notifier, r);
+        await tester.tap(find.byKey(const Key('device-detail-remove')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+        await tester.pumpAndSettle();
+        const asked = 'Asked to remove iPad. Not confirmed yet.';
+        expect(find.text(asked), findsOneWidget);
+        notifier
+          ..rows = []
+          ..off = {if (proven) r.member.pub}
+          ..devicesRevision += 1
+          ..poke();
+        await tester.pumpAndSettle();
+        expect(find.text(asked), proven ? findsNothing : findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('a Remove that fails stays open and says so', (tester) async {
     final notifier = DevicesApp()..removeError = 'UNAVAILABLE';
     addTearDown(notifier.dispose);

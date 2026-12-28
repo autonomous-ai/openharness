@@ -212,6 +212,18 @@ class CliUploadTests(ConcurrentWriterCase, FakeStore, unittest.TestCase):
     FILES = ("harness/cli/1.2.3/cli.js", "harness/cli/1.2.3/notify.mjs", "harness/cli/1.2.3/inbox.mjs")
     MANIFEST = "harness/cli/metadata.json"
 
+    # On a Mac a bundle with no artifact named makes its own native helpers (build-bundle.mjs); a release never does (#6319).
+    def test_its_bundle_step_requires_the_releases_own_native_helpers(self):
+        self.tool("npm", "import os, sys\n"
+                         "print('required:', os.environ.get('HARNESS_REQUIRE_PROCESS_IMAGES'), file=sys.stderr)\nsys.exit(1)\n")
+        for given in ({}, {"HARNESS_REQUIRE_PROCESS_IMAGES": "0"}):
+            with self.subTest(given=given):
+                result = subprocess.run(["bash", str(self.tree / "cli/scripts/upload-cli.sh"), "1.2.3"],
+                                        env=dict(self.env, **given), capture_output=True, text=True, timeout=60)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("required: 1\n", result.stderr)
+                self.assertFalse(any(self.stored(path).exists() for path in (*self.FILES, self.MANIFEST)))
+
     def test_nothing_there_uploads_each_file_and_writes_the_manifest_beside_the_other_keys(self):
         self.stored(self.MANIFEST).parent.mkdir(parents=True)
         self.stored(self.MANIFEST).write_text('{"desktop-macos": {"version": "1.4.80"}}')

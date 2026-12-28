@@ -66,7 +66,7 @@ beforeEach(() => {
   m.resolve.mockResolvedValue({ machine: { machineId: 'routed-mac', userId: 'owner', name: 'Mac', billingStatus: 'not_required', sessionKind: null }, created: false })
   m.publishUp.mockResolvedValue(1)
   m.recordTurn.mockResolvedValue(undefined)
-  m.nodeRole.mockResolvedValue({ touch: vi.fn(), detach: vi.fn(async () => {}) })
+  m.nodeRole.mockResolvedValue({ touch: vi.fn(), release: vi.fn(), detach: vi.fn(async () => true) })
 })
 
 describe('a machine socket and its viewers\' frames', () => {

@@ -3517,6 +3517,21 @@ describe('a delivery never typed into a person\'s draft', () => {
       t.controller.forget('s1')
     })
 
+    // The lease's wait is for the lease: a long wait for the box used it up, and one refusal then ended the message.
+    it('waited for the box longer than for a lease, then one lease refused: tried again, and typed', async () => {
+      const log: string[] = []
+      const t = setup('claude', (run) => { if (run.sleeps.length === 30) run.draft = false })
+      const write = t.inject.getMockImplementation()!
+      let refused = 0
+      t.inject.mockImplementation(async (...args) => t.run.draft || refused++ ? write(...args)
+        : { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'from the app', undefined, told(log, 'm1'), marked)
+      await vi.waitFor(() => expect(t.order.length + log.length).toBeGreaterThan(1))
+      expect({ order: t.order, log }).toEqual({ order: ['write from the app'], log: [`m1 waits: ${waiting}`] })
+      t.controller.forget('s1')
+    })
+
     it('names the computer the person knows', async () => {
       const log: string[] = []
       const t = setup('claude', (run) => { run.draft = run.sleeps.length < 2 }, { computerName: () => 'Studio' })
@@ -7989,6 +8004,155 @@ describe('a message the app gave an id', () => {
         t.controller.onTurnStarted('s1', 'fix the login page')
         await pass(0)
         expect(last).toEqual([['prompt_mismatch']])
+        t.controller.forget('s1')
+      })
+    })
+
+    // A key of theirs may have emptied the box before the Enter: without a turn of its own, no message is told sent.
+    describe('a key of the person\'s while it is typed', () => {
+      const unsure = [['unknown', NOT_CONFIRMED], ['taken']]
+      const typedOver = async (drive: (t: Run) => unknown = () => {}, { pane = claudeBox(''), at = 'within', engine = 'claude', text = 'last', nth = 1 }: { pane?: string; at?: 'before' | 'read' | 'within' | 'after'; engine?: 'claude' | 'codex'; text?: string; nth?: number } = {}) => {
+        let write = 0
+        const t = setup(engine, { capture: async () => pane, inject: async (_id, _text, _holds, _typing, box) => {
+          write++
+          const key = (when: typeof at) => { if (write === nth && at === when) t.controller.personTyped('h1') }
+          key('read')
+          box?.emptied()
+          key('within')
+          return true
+        } })
+        t.controller.setTurnOpen('s1', false)
+        if (at === 'before') t.controller.personTyped('h1')
+        await drive(t)
+        const { said, receipt } = message('last')
+        t.controller.submit('s1', text, undefined, receipt, { client: 'local' })
+        await pass(0)
+        if (at === 'after') t.controller.personTyped('h1')
+        return { t, said }
+      }
+
+      it.each<[string, string?]>([['the box empty'], ['a permission open', permission]])('no turn seen, %s: it is not told sent', async (_how, pane) => {
+        const { t, said } = await typedOver(undefined, { pane })
+        await pass(19_000)
+        expect(said).toEqual(unsure)
+        t.controller.forget('s1')
+      })
+
+      it('nor once the next message is typed', async () => {
+        const { t, said } = await typedOver()
+        await sendAll(t, ['and this'])
+        expect(said).toEqual(unsure)
+        t.controller.forget('s1')
+      })
+
+      it('nor in a running turn, as that ends', async () => {
+        const { t, said } = await typedOver((run) => run.controller.onTurnStarted('s1', 'at work'))
+        expect(said).toEqual([])
+        t.controller.onTurnEnded('s1')
+        expect(said).toEqual(unsure)
+        t.controller.forget('s1')
+      })
+
+      it('nor by a turn of other words', async () => {
+        const { t, said } = await typedOver()
+        t.controller.onTurnStarted('s1', 'their own words')
+        await pass(0)
+        expect(said).toEqual([['prompt_mismatch']])
+        t.controller.forget('s1')
+      })
+
+      // The engine begins a queued message's turn right after the one it was typed into.
+      it.each([['that one\'s end told', [...unsure, ['sent']]], ['no end told', [['sent'], ['started']]]])('typed into a running turn, its own begins, %s: told sent then', async (how, told) => {
+        const { t, said } = await typedOver((run) => run.controller.onTurnStarted('s1', 'at work'))
+        if (how !== 'no end told') t.controller.onTurnEnded('s1')
+        t.controller.onTurnStarted('s1', pasted('last'))
+        await pass(0)
+        expect(said).toEqual(told)
+        t.controller.forget('s1')
+      })
+
+      it.each<[string, string, unknown[][]]>([
+        ['of the next one alone: not told sent', pasted('and this'), unsure],
+        ['of both, joined: told sent', 'last\nand this', [...unsure, ['sent']]],
+      ])('typed into a running turn, the next typed behind it, a turn begins %s', async (_how, prompt, told) => {
+        const { t, said } = await typedOver((run) => run.controller.onTurnStarted('s1', 'at work'))
+        const [next] = await sendAll(t, ['and this'])
+        t.controller.onTurnEnded('s1')
+        t.controller.onTurnStarted('s1', prompt)
+        await pass(0)
+        expect(said).toEqual(told)
+        expect(next).toEqual([['sent'], ['taken']])
+        t.controller.forget('s1')
+      })
+
+      it('its paste only may have gone in, and the next one\'s turn begins: not told sent', async () => {
+        const t = setup('claude', { inject: async (_id, words) => words === 'last' ? { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' } : true })
+        t.controller.onTurnStarted('s1', 'at work')
+        const [said] = await sendAll(t, ['last', 'and this'])
+        t.controller.onTurnEnded('s1')
+        t.controller.onTurnStarted('s1', 'and this')
+        await pass(0)
+        expect(said).toEqual(unsure)
+        t.controller.forget('s1')
+      })
+
+      it('behind one ahead whose turn begins: not known', async () => {
+        const { t, said } = await typedOver((run) => sendAll(run, ['one']), { nth: 2 })
+        t.controller.onTurnStarted('s1', 'one')
+        await pass(0)
+        expect(said).toEqual([['prompt_mismatch']])
+        t.controller.forget('s1')
+      })
+
+      it('Codex, the running turn stopped by an answer and its box empty: not told sent', async () => {
+        const idle = readFileSync(new URL('../engines/codex/__fixtures__/codex-0.175.0-idle-100x30.txt', import.meta.url), 'utf8')
+        const { t, said } = await typedOver((run) => run.controller.onTurnStarted('s1', 'at work'), { pane: idle, engine: 'codex' })
+        t.controller.onTurnEnded('s1', false, true)
+        await pass(30_000)
+        expect(said).toEqual(unsure)
+        t.controller.forget('s1')
+      })
+
+      // It starts no turn to say so later, and what it opened, or did not, is on the screen.
+      it('a slash command: taken, as ever', async () => {
+        const { t, said } = await typedOver(undefined, { text: '/cost' })
+        await pass(19_000)
+        expect(said).toEqual([['taken']])
+        t.controller.forget('s1')
+      })
+
+      // Its Enter waited for a permission: a key from before the look that read the box to hold exactly its words took nothing out.
+      it.each<[string, 'before' | 'within', unknown[][]]>([
+        ['answered the permission its Enter waited for: taken, as ever', 'before', [['taken']]],
+        ['came as Harness looked, and pressed that Enter: not told sent', 'within', unsure],
+      ])('the key %s', async (_what, at, told) => {
+        let looks = 0
+        const t: Run = setup('claude', { capture: async () => claudeBox(''),
+          inject: async (_id, _text, _holds, _typing, box) => { box?.emptied(); return terminalEnterWithheld('permission_open') },
+          left: { ...nothingLeft(), has: () => looks < 2, look: async () => {
+            looks++
+            if (looks === (at === 'before' ? 1 : 2)) t.controller.personTyped('h1')
+            return looks < 2 ? { end: 'waits', reason: LEFT_IN_BOX } : { end: 'sent', result: { state: 'succeeded', dispatch: 'executed' } }
+          } } })
+        const { said, receipt } = message('last')
+        t.controller.submit('s1', 'last', undefined, receipt, { client: 'local' })
+        await pass(25_000)
+        expect(said.filter(([what]) => what !== 'waits')).toEqual(told)
+        t.controller.forget('s1')
+      })
+
+      it('its own turn begins: started', async () => {
+        const { t, said } = await typedOver()
+        t.controller.onTurnStarted('s1', 'last')
+        await pass(19_000)
+        expect(said).toEqual([['started']])
+        t.controller.forget('s1')
+      })
+
+      it.each(['before', 'read', 'after'] as const)('one %s it, the box read empty after or typed by then: taken, as ever', async (at) => {
+        const { t, said } = await typedOver(undefined, { at })
+        await pass(19_000)
+        expect(said).toEqual([['taken']])
         t.controller.forget('s1')
       })
     })

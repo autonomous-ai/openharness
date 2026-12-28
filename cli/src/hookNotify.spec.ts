@@ -16,6 +16,7 @@ import { createHomeAdopter } from './engines/kit/homeAdoption.js'
 import { ENGINES } from './engines/types.js'
 import { CLAUDE_STOP_FAILURE_KINDS } from './hookServer.js'
 import { SUBAGENT_ID, SUBAGENTS_MAX } from './engines/kit/runningSubagents.js'
+import { ENGINE_EXIT_PANE_OPTION } from './lib/engineExitOption.js'
 import { HARNESS_OWNER_OPTION, HARNESS_SESSION_PREFIX, harnessPaneOwner, ownerCommand, paneOwnerFormat } from './lib/harnessSessionLabel.js'
 import { engineName } from './lib/agentNames.js'
 import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
@@ -110,6 +111,8 @@ interface RunHookOpts {
   /** The tmux session the pane is in, and the daemon tag on it (`@harness_daemon`). */
   paneSession?: string
   paneOwner?: string
+  /** The exit status an engine's launch script left on the pane (`@harness_engine_exit`). */
+  paneEngineExit?: string
   /** How long the fake tmux takes to answer each call, in seconds: a hook that spent its budget early. */
   tmuxDelaySeconds?: number
   /** Override the fixture's ps `comm` and full argv to exercise install-root-independent matching. */
@@ -319,7 +322,7 @@ function runHook(opts: RunHookOpts): Promise<string> {
     if (opts.processEngine || opts.paneOwner !== undefined || opts.paneSession !== undefined) {
       // The pane as tmux describes it: its root process, and the session and tag that say whose agent it
       // is (a Harness session, untagged, unless the test says otherwise).
-      env.HOOK_TEST_TMUX_REPLY = `7000|${opts.paneSession ?? 'harness-claude-1790000000000'}|${opts.paneOwner ?? ''}`
+      env.HOOK_TEST_TMUX_REPLY = `7000:${opts.paneEngineExit ?? ''}|${opts.paneSession ?? 'harness-claude-1790000000000'}|${opts.paneOwner ?? ''}`
       if (opts.tmuxDelaySeconds) env.HOOK_TEST_TMUX_DELAY = String(opts.tmuxDelaySeconds)
       env.PATH = `${dirname(shim('tmux'))}:${env.PATH ?? ''}`
     }
@@ -1987,6 +1990,7 @@ syncBuiltinESMExports();\n`)
   it('names a daemon\'s panes as the daemon does', () => {
     const source = readFileSync(HOOK, 'utf8')
     expect(/const HARNESS_OWNER_OPTION = '([^']+)'/.exec(source)?.[1]).toBe(HARNESS_OWNER_OPTION)
+    expect(source).toContain(`#{pane_pid}:#{${ENGINE_EXIT_PANE_OPTION}}|#{session_name}|`)
     expect(/const HARNESS_SESSION_PREFIX = '([^']+)'/.exec(source)?.[1]).toBe(HARNESS_SESSION_PREFIX)
     // The tag in a pane's start command, before tmux 3.0, read with the format the daemon reads it with.
     const prefix = /const OWNER_COMMAND_PREFIX = '([^']+)'/.exec(source)?.[1]
@@ -2130,6 +2134,146 @@ syncBuiltinESMExports();\n`)
       expect(rows[0].touchedAt).toBeGreaterThan(1)
     }
   }, hookCase(2))
+
+  /** The agents the daemon has once it loads the file a hook wrote, each with its conversation: a file it refuses leaves none. */
+  const loaded = async (dataDir: string) => {
+    vi.stubEnv('ADAPTER_DATA_DIR', dataDir)
+    vi.stubEnv('CLAUDE_PROJECTS_DIR', join(dirname(dataDir), 'claude-projects'))
+    vi.resetModules()
+    onTestFinished(() => { vi.unstubAllEnvs(); vi.resetModules() })
+    const { registry } = await import('./lib/registry.js')
+    registry.load()
+    return registry.list().map((one) => [one.agentId, one.sessionId]).sort()
+  }
+
+  // A conversation an agent took over from outside Harness (`externalResume`), resumed in another pane with the daemon down.
+  it.each([
+    ['runs', { active: true, launch: { state: 'ready' } }, true],
+    ['stopped', { active: false, launch: { state: 'ready' } }, false],
+    ['is held', { active: false, launch: { state: 'held', service: 'native', detail: 'Starting again.' } }, false],
+  ] as const)('the conversation of an agent that took it over and %s, resumed offline in another pane, is the other\'s alone', async (_what, fields, stays) => {
+    const { dataDir, registry, hook, had } = await taken({ sessionId: 'session-1', resumeOnly: true, ...fields }, { sessionId: 'session-1' })
+    await hook()
+    const rows = JSON.parse(readFileSync(registry, 'utf8')) as Array<Record<string, unknown>>
+    const here = rows.find((one) => one.tmuxPane === '%7')!
+    expect(here).toMatchObject({ sessionId: 'session-1', processIdentity: { pid: 7001 } })
+    expect(await loaded(dataDir)).toEqual([[here.agentId, 'session-1'], ...(stays ? [[had, '']] : [])].sort())
+    expect(rows.filter((one) => one !== here)).toEqual(stays ? [expect.objectContaining({ agentId: had, sessionId: '', transcriptPath: null })] : [])
+    for (const field of ['externalResume', 'resumeOnly']) for (const row of rows) expect(row).not.toHaveProperty(field)
+  }, hookCase(1))
+
+  it('a conversation an agent took over under another of its ids, resumed offline in another pane, writes nothing', async () => {
+    const { registry, hook } = await taken({ sessionId: 'session-0' }, { sessionId: 'session-0', aliases: ['session-1'] })
+    const text = readFileSync(registry, 'utf8')
+    await hook()
+    expect(readFileSync(registry, 'utf8')).toBe(text)
+  }, hookCase(1))
+
+  /** An agent in %8 that took a conversation over ([session]), and an engine that comes up offline in %7 on `session-1`. */
+  async function taken(fields: Record<string, unknown>, session: { sessionId: string; aliases?: string[] }) {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-taken-'))
+    tmpDirs.push(dir)
+    const claudeProjectsDir = join(dir, 'claude-projects'), dataDir = join(dir, 'data'), registry = join(dataDir, 'registry.json')
+    const transcriptPath = join(claudeProjectsDir, 'demo', 'session-1.jsonl'), had = 'agent-had'
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    mkdirSync(dataDir, { mode: 0o700 })
+    writeFileSync(transcriptPath, '{}\n')
+    const row = {
+      schemaVersion: 2, active: true, agentId: had, boundAt: 1, engine: 'claude', gateway: null, grid: null, codexHome: null, transcriptPath,
+      projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%8' }], primaryRuntimeKey: 'tmux\u0000%8', tmuxPane: '%8',
+      source: null, title: null, model: null, cliVersion: null, processIdentity: null, registeredAt: 1, touchedAt: 1, lastHookAt: 1, lastTranscriptAt: 1,
+      externalResume: { token: '11111111-2222-4333-8444-555555555555', request: { engine: 'claude', sessionId: session.sessionId }, takeOver: null, phase: 'admitted',
+        session: { engine: 'claude', cwd: '/tmp/demo', origin: 'terminal', title: '', mtime: 1, transcriptPath, ...session } },
+      ...fields,
+    }
+    writeLegacyStateFile(registry, JSON.stringify([row]))
+    expect((await loaded(dataDir)).map(([agentId]) => agentId)).toEqual([had])
+    writeLegacyStateFile(registry, JSON.stringify([row]))
+    return { dataDir, registry, had, hook: () => runHook({
+      port: 9, tmuxPane: '%7', processEngine: 'claude', dataDir, claudeProjectsDir,
+      input: { hook_event_name: 'SessionStart', source: 'resume', session_id: 'session-1', transcript_path: transcriptPath, cwd: '/tmp/demo' },
+    }) }
+  }
+
+  // The daemon stopped as the pane's engine was still coming up: its row names no process, and it is that agent's engine all the same.
+  it.each<[string, Record<string, unknown>, boolean, string?]>([
+    ['an agent still starting is that agent\'s', { creationId: 'creation-1', launch: { state: 'starting', nativeToken: '11111111-2222-4333-8444-555555555555' } }, true],
+    ['an agent restarting in its home is that agent\'s', { launch: { state: 'ready' }, awaitsEngine: '4242:1766000000' }, true],
+    ['one of another engine still starting is a new agent\'s', { engine: 'codex', launch: { state: 'starting' } }, false],
+    // The engine it waited for has ended: this one is the person's, in the shell that is left, and the conversation isn't.
+    ['one restarting whose engine came up and ended is a new agent\'s', { sessionId: 'session-0', launch: { state: 'ready' }, awaitsEngine: true }, false, '0'],
+    ['one opened again whose engine came up and ended is a new agent\'s', { sessionId: 'session-0', launch: { state: 'starting' } }, false, '1'],
+    ['one restarting on its own conversation, an exit on its pane, is that agent\'s', { sessionId: 'session-1', launch: { state: 'ready' }, awaitsEngine: true }, true, '0'],
+    ['a first start whose engine came up and ended is that agent\'s', { launch: { state: 'starting' } }, true, '1'],
+    ['one whose start was given up on is that agent\'s', { active: false, launch: { state: 'failed', error: 'START_TIMEOUT' } }, true],
+    ['one whose start is held is that agent\'s', { active: false, launch: { state: 'held', service: 'search', detail: 'not here yet' } }, true],
+    ['one that stopped is a new agent\'s', { active: false, sessionId: 'session-0', launch: { state: 'ready' }, processIdentity: { pid: 6001, executable: 'claude', startMarker: 'Mon Aug 10 09:00:01 2026' } }, false],
+    ['one that waits for no engine is a new agent\'s', { launch: { state: 'ready' } }, false],
+    ['one still starting whose own process is gone is a new agent\'s', { launch: { state: 'starting' }, processIdentity: { pid: 6001, executable: 'claude', startMarker: 'Mon Aug 10 09:00:01 2026' } }, false],
+  ])('an engine that comes up offline in the pane of %s', async (_what, fields, kept, paneEngineExit) => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-starting-'))
+    tmpDirs.push(dir)
+    const claudeProjectsDir = join(dir, 'claude-projects'), dataDir = join(dir, 'data'), registry = join(dataDir, 'registry.json')
+    const transcriptPath = join(claudeProjectsDir, 'demo', 'session-1.jsonl')
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    mkdirSync(dataDir, { mode: 0o700 })
+    writeFileSync(transcriptPath, '{}\n')
+    const chosen = { defaultName: 'release notes', permissionMode: 'plan', dsh: 'acme/reviewer', dshRuntime: 'harness-runtime-1', firstTask: 'the first task' }
+    const row = (agentId: string, paneId: string, over: Record<string, unknown>) => ({
+      schemaVersion: 2, active: true, agentId, sessionId: '', boundAt: null, engine: 'claude', gateway: null, grid: null, codexHome: null,
+      transcriptPath: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId }], primaryRuntimeKey: `tmux\u0000${paneId}`,
+      tmuxPane: paneId, source: null, title: null, model: null, cliVersion: null, processIdentity: null,
+      registeredAt: 1, touchedAt: 1, lastHookAt: 1, lastTranscriptAt: 1, ...chosen, ...over,
+    })
+    // Beside one in the next pane whose start failed, as the daemon leaves such a row: no longer active, its pane still named.
+    const other = row('agent-other', '%8', { active: false, launch: { state: 'failed', error: 'START_TIMEOUT' } })
+    const here = row('agent-here', '%7', fields)
+    const { strictPersistedRow } = await import('./lib/registry.js')
+    expect([other, here].map((one) => strictPersistedRow(one)?.agentId)).toEqual(['agent-other', 'agent-here'])
+    writeLegacyStateFile(registry, JSON.stringify([other, here]))
+    await runHook({
+      port: 9, tmuxPane: '%7', processEngine: 'claude', paneEngineExit, dataDir, claudeProjectsDir,
+      input: { hook_event_name: 'SessionStart', source: 'startup', session_id: 'session-1', transcript_path: transcriptPath, cwd: '/tmp/demo' },
+    })
+    const rows = JSON.parse(readFileSync(registry, 'utf8')) as Array<Record<string, unknown>>
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toEqual(other)
+    expect(rows[1]).toMatchObject({ engine: 'claude', sessionId: 'session-1', tmuxPane: '%7', processIdentity: { pid: 7001 }, ...(kept ? { agentId: 'agent-here', ...chosen } : {}) })
+    if (!kept) {
+      expect(rows[1].agentId).not.toBe('agent-here')
+      for (const field of Object.keys(chosen)) expect(rows[1]).not.toHaveProperty(field)
+    }
+    expect(rows[1]).not.toHaveProperty('launch')
+    expect(rows[1]).not.toHaveProperty('creationId')
+    expect(await loaded(dataDir)).toEqual([[rows[1].agentId, 'session-1'], ['agent-other', '']].sort())
+  }, hookCase(1))
+
+  // Another's conversation is on its way into the pane, and nothing binds it until the daemon lets it in (`externalResumePending`).
+  it('an engine that comes up offline in the pane of an agent still to take over a conversation writes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-taking-'))
+    tmpDirs.push(dir)
+    const claudeProjectsDir = join(dir, 'claude-projects'), dataDir = join(dir, 'data'), registry = join(dataDir, 'registry.json')
+    const transcriptPath = join(claudeProjectsDir, 'demo', 'session-1.jsonl')
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    mkdirSync(dataDir, { mode: 0o700 })
+    writeFileSync(transcriptPath, '{}\n')
+    const row = {
+      schemaVersion: 2, active: false, agentId: 'agent-taking', sessionId: '', boundAt: null, engine: 'claude', gateway: null, grid: null, codexHome: null,
+      transcriptPath: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%7' }], primaryRuntimeKey: 'tmux\u0000%7',
+      tmuxPane: '%7', source: null, title: null, model: null, cliVersion: null, processIdentity: null, launch: { state: 'held', service: 'search', detail: 'not here yet' },
+      externalResume: { token: '11111111-2222-4333-8444-555555555555', request: { engine: 'claude', sessionId: '019f8dae-e5f4-7c11-90d1-600854063b2c' }, takeOver: null, phase: 'waiting' },
+      registeredAt: 1, touchedAt: 1, lastHookAt: 1, lastTranscriptAt: 1,
+    }
+    const { strictPersistedRow } = await import('./lib/registry.js')
+    expect(strictPersistedRow(row)?.agentId).toBe('agent-taking')
+    const text = JSON.stringify([row])
+    writeLegacyStateFile(registry, text)
+    await runHook({
+      port: 9, tmuxPane: '%7', processEngine: 'claude', dataDir, claudeProjectsDir,
+      input: { hook_event_name: 'SessionStart', source: 'startup', session_id: 'session-1', transcript_path: transcriptPath, cwd: '/tmp/demo' },
+    })
+    expect(readFileSync(registry, 'utf8')).toBe(text)
+  }, hookCase(1))
 
   it('an offline re-register of the session a row already holds keeps the row\'s folder', async () => {
     // Claude's UserPromptSubmit carries the tracked shell directory — wherever the agent last
@@ -2404,6 +2548,16 @@ describe('hook notify, a row with a home pending', () => {
     await w.hook(next, now)
     expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', claudeHome: next, transcriptPath: now })
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(1))
+
+  // An engine typed into the shell another left runs with that one's exit still on the pane.
+  it.each([['claude', 'its own'], ['claude', 'a new'], ['codex', 'its own'], ['codex', 'a new']] as const)('%s on %s conversation, an exit on its pane: the same agent', async (engine, on) => {
+    const w = world(engine), next = w.home('b'), id = on === 'its own' ? ID : '019f8dae-e5f4-7c11-90d1-600854063b2e'
+    const was = w.transcript(w.home('default')), now = w.transcript(next), said = w.transcript(w.home('default'), id)
+    w.save({ transcriptPath: was, launch: launch(next, now) })
+    await w.hook(null, said, { session_id: id, source: 'clear' }, { paneEngineExit: '0' })
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', sessionId: id, transcriptPath: said, processIdentity: { pid: 7001 } })
   }, hookCase(1))
 
   it('a pending home no core wrote is a new agent as before', async () => {

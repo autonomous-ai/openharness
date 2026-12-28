@@ -187,7 +187,8 @@ export interface DeviceLogHistory {
 /** What `trustFromLog` made of a key: trusted, or why not. */
 export type DeviceLogTrustOutcome = 'trusted' | 'self' | 'absent' | 'suspended' | 'blocked' | 'tombstoned' | 'otherKey' | 'noRoom' | 'frozen' | 'unavailable'
 
-export type DeviceLogRemoveResult = { ok: true } | { ok: false; error: 'NOT_ACTIVE' | 'NOT_IN_LOG' | 'UNAVAILABLE' | 'REFUSED'; detail?: string }
+/** `UNCONFIRMED`: the backend was asked and did not answer, and the list read since does not say it is done. It may be yet. */
+export type DeviceLogRemoveResult = { ok: true } | { ok: false; error: 'NOT_ACTIVE' | 'NOT_IN_LOG' | 'UNAVAILABLE' | 'UNCONFIRMED' | 'REFUSED'; detail?: string }
 
 /** `rebaseline(confirm, head)` refused: the backend's list is no longer the one that was previewed
  *  (`LOG_CHANGED`), or it is another account's while the log this machine keeps is the one of the
@@ -201,6 +202,9 @@ export interface DeviceLogRebaseline {
 }
 
 const APPEND_ATTEMPTS = 5
+/** How long a removal nobody answered for waits for the list: with the 15 s its answer had (gateway.ts), inside the 30 s
+ *  the core waits for a route of the keys (core/api.ts). */
+const CONFIRM_MS = 5_000
 const PAGES = 20
 /** The page cap of a first read of a log (and of a review): 100,000 entries. At PAGES a log past 10,000
  *  entries ended its join part-way, and every key after the cut was announced as a new device. */
@@ -346,6 +350,14 @@ export class DeviceLogSyncer {
     return this.refreshing
   }
 
+  /** Read the log as it is from now on: a read already on its way may have fetched before, so it is waited for, then the
+   *  log is read again. Never throws. */
+  private async readAnew(): Promise<void> {
+    const earlier = this.refreshing
+    await this.refresh()
+    if (earlier) await this.refresh()
+  }
+
   /**
    * Read the log now and trust `pub` if it is on it: a hello from a key not paired here may be a device
    * that joined the account after this machine last read the log (a browser signed in before this machine
@@ -353,10 +365,7 @@ export class DeviceLogSyncer {
    */
   async trustFromLog(pub: string): Promise<DeviceLogTrustOutcome> {
     try {
-      // A read already on its way may have fetched before this key was added: wait for it, then read again.
-      const earlier = this.refreshing
-      await this.refresh()
-      if (earlier) await this.refresh()
+      await this.readAnew()
       const file = this.deps.store.read()
       if (file.frozen) return 'frozen'
       const state = file.state
@@ -890,19 +899,21 @@ export class DeviceLogSyncer {
 
   /** Read `entries` one after another for what they make of each machine's key here (machineKeys.ts). A removal lets a
    *  key go when the machine made it itself, or one known here did and, where it was told, one known here told it. So does
-   *  any of a key that a first read brought in itself: this machine never knew that one. */
+   *  any of a key that a first read brought in itself: this machine never knew that one. A suspended machine waits for the
+   *  review, by its own word too. */
   private settleKeys(entries: readonly DevLogEntry[], file: DevLogFile, read: 'first' | 'next' | 'frozen'): void {
     if (!entries.some((e) => e.kind === 'machine')) return
     const knownHere = this.knownHere(file, read === 'first')
     const keys = this.deps.machineKeys()
     const gone = keys.gone(keys.walk(entries, (e) => {
-      if (e.signer === e.pub) return true
+      const itself = !file.suspended?.includes(e.pub)
+      if (itself && e.signer === e.pub) return true
       if (read === 'first' && !file.preLog?.includes(e.pub) && keys.former.get(e.machineId)?.pub !== e.pub
         && !keys.byPerson.has(e.pub)) return true
       if (!knownHere(e.signer)) return false
       // Its name does not matter here: only whether the entry names a device, and which (none can be named while frozen).
       const told = toldByOf(e, read === 'frozen' ? undefined : '', () => '', () => false)
-      return !told || told.pub === e.pub || (!!told.pub && knownHere(told.pub))
+      return !told || (itself && told.pub === e.pub) || (!!told.pub && knownHere(told.pub))
     }))
     if (gone.size) this.deps.letGo(gone)
   }
@@ -968,7 +979,7 @@ export class DeviceLogSyncer {
       asked.add(pub)
       const r = await this.remove(pub, undefined, 'asItWas')
       // Nobody to ask, or not now: the next check goes on. One the backend refuses holds up no other.
-      if (!r.ok && (r.error === 'UNAVAILABLE' || r.detail === 'RATE_LIMITED')) return
+      if (!r.ok && (r.error === 'UNAVAILABLE' || r.error === 'UNCONFIRMED' || r.detail === 'RATE_LIMITED')) return
     }
   }
 
@@ -1073,7 +1084,8 @@ export class DeviceLogSyncer {
       if (!state || state.acct !== acct) return { ok: false, error: 'UNAVAILABLE' }
       if (kept && !this.stillKept(file, pub)) return { ok: false, error: 'UNAVAILABLE' }
       const target = state.active[pub]
-      if (!target) return { ok: false, error: 'NOT_IN_LOG' }
+      // Off the list already: done, whichever device's entry did it.
+      if (!target) return !state.removed.includes(pub) ? { ok: false, error: 'NOT_IN_LOG' } : this.provesOff(file, pub) ? { ok: true } : { ok: false, error: 'UNCONFIRMED' }
       if (!state.active[selfPub]) return { ok: false, error: 'NOT_ACTIVE' }
       // Take effect here at once, whatever the backend does with it.
       // A kept one may have become another device's word meanwhile.
@@ -1083,7 +1095,7 @@ export class DeviceLogSyncer {
         op: 'remove', pub, kind: target.kind, machineId: target.machineId, label: word === undefined ? target.label : removalLabel(word), signer: selfPub,
       }, this.now()), priv)
       const answer = await this.deps.append(entry)
-      if (!answer) return { ok: false, error: 'UNAVAILABLE' }
+      if (!answer) return await this.isOff(pub, state.acct) ? { ok: true } : { ok: false, error: 'UNCONFIRMED' }
       if (!('error' in answer)) { await this.refresh(); return { ok: true } }
       if (answer.error !== 'STALE_HEAD') {
         // detail reaches the Desktop and `harness devices remove`: only a code the device log lists, else none (#5366).
@@ -1095,6 +1107,19 @@ export class DeviceLogSyncer {
       await this.sleep(200 + Math.floor(Math.random() * 800) * (attempt + 1))
     }
     return { ok: false, error: 'UNAVAILABLE' }
+  }
+
+  /** Whether `file` proves that `pub` is off the list: this sign-in's, and verified. A removal taken while it was frozen has
+   *  its signature alone (`looseRemovals`), and proves nothing after the freeze either. */
+  private provesOff(file: DevLogFile, pub: string): boolean {
+    return this.ownsFile(file) && !file.frozen && !!file.state && !file.state.active[pub] && !file.looseRemoved?.some((e) => e.pub === pub)
+  }
+
+  /** Whether `pub` is off the list of `acct`, as read now. False when no read came in time. */
+  private async isOff(pub: string, acct: string): Promise<boolean> {
+    await Promise.race([this.readAnew(), this.sleep(CONFIRM_MS)])
+    const file = this.deps.store.read()
+    return file.state?.acct === acct && this.provesOff(file, pub)
   }
 
   /**
@@ -1144,9 +1169,9 @@ export class DeviceLogSyncer {
         .slice(0, SWEEP_MAX)
       for (const [i, m] of stale.entries()) {
         if (i) await this.sleep(SWEEP_GAP_MS)
-        const r = await this.remove(m.pub)
         // Already out of the log (another machine's sweep, a person's own removal): nothing to do.
-        if (!r.ok && r.error === 'NOT_IN_LOG') continue
+        if (!this.deps.store.read().state?.active[m.pub]) continue
+        const r = await this.remove(m.pub)
         if (!r.ok) { this.deps.log?.(`[devlog] could not remove unused device ${fp(m.pub)}: ${codeOrLength(r.error)}`); return }
         const t = usedAt(m)
         const when = t !== null ? `last used ${day(t)}` : `not used since ${day(got.since!)}`

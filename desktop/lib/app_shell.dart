@@ -608,7 +608,13 @@ class _RootShellState extends ConsumerState<RootShell>
         if (signInStep) screen = SignInStepScreen(app: app);
         // Preserve the fragment pin while dialogs navigate; an OAuth callback can restore it later.
         if (kIsWeb) _sharedLocation ??= SharedAgentLocation.parse(Uri.base);
-        final shared = _sharedLocation;
+        // A browser build opens shared links only: anywhere else it says the link is incomplete, once a
+        // sign-in under way has put its link back.
+        final shared =
+            _sharedLocation ??
+            (app.sharesOnly && app.status != AppStatus.bootstrapping
+                ? const SharedAgentLocation('', null, 'prod')
+                : null);
         if (shared != null) {
           screen = SharedAgentPage(app: app, location: shared);
         }

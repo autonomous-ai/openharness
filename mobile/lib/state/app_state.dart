@@ -600,6 +600,10 @@ const kAgentsListPayload = {'includeStopped': true};
 /// push: all automatic.
 enum AttachIntent { person, automatic, takeControl }
 
+/// A removal nobody answered for: it may be done yet, so it is never told as failed.
+String removalAskedLine(String name) =>
+    'Asked to remove $name. Not confirmed yet.';
+
 class AppNotifier extends ChangeNotifier {
   final AuthSession session;
   AppConfig config;
@@ -2927,6 +2931,8 @@ class AppNotifier extends ChangeNotifier {
   void _clearDeviceNotices() {
     _pendingSyncGen++;
     newDevices.clear();
+    _removalsAsked.clear();
+    _closedHere.clear();
     _deviceListFrozen = false;
     _deviceListTooMany = false;
   }
@@ -4626,7 +4632,7 @@ class AppNotifier extends ChangeNotifier {
       [for (final m in next) m.pub],
       [for (final m in newDevices) m.pub],
     );
-    if (same && !frozenChanged) return;
+    if (!_settleAsked(listing) && same && !frozenChanged) return;
     newDevices
       ..clear()
       ..addAll(next);
@@ -4704,17 +4710,57 @@ class AppNotifier extends ChangeNotifier {
       await _deviceLog?.history() ??
       const DeviceLogHistory(rows: [], complete: false);
 
-  /// Take [pub] out of the account on every device. Null when done, else why not.
-  Future<String?> removeDevice(String pub) async {
+  /// The removals asked for here that nobody answered for, by key, each with its computer's id ('' for
+  /// an app), until the list settles them ([_settleAsked]).
+  final Map<String, String> _removalsAsked = {};
+
+  /// Whether [machineId]'s removal was asked for and is not confirmed yet.
+  bool machineRemovalAsked(String machineId) =>
+      _removalsAsked.containsValue(machineId);
+
+  /// What the list as read now says of [_removalsAsked]: off it, the device was removed; still on it
+  /// and no longer waiting, it was refused or can't be taken any more.
+  bool _settleAsked(DeviceLogListing listing) {
+    if (_removalsAsked.isEmpty) return false;
+    final rows = {for (final r in listing.members) r.member.pub: r};
+    var settled = false;
+    for (final pub in [..._removalsAsked.keys]) {
+      final row = rows[pub];
+      if (row == null ? !listing.off.contains(pub) : row.unconfirmed) continue;
+      _removalsAsked.remove(pub);
+      _sayClosedHere(pub, removed: row == null);
+      settled = true;
+    }
+    return settled;
+  }
+
+  /// Take [pub] out of the account on every device. Null when done, else why not: `UNCONFIRMED` when it
+  /// was asked for and may be done yet ([removalAskedLine]).
+  /// [machineId]: the computer it is the key of; '' for an app.
+  Future<String?> removeDevice(String pub, {String machineId = ''}) async {
     final log = _deviceLog;
+    final revision = _authRevision;
     final error = log == null ? 'UNAVAILABLE' : await log.remove(pub);
-    // Gone already: another device took it out first.
-    _sayClosedHere(pub, removed: error == null || error == 'NOT_IN_LOG');
+    // Signed out meanwhile: nothing of it is the next account's.
+    if (revision != _authRevision) return error;
+    if (error == 'UNCONFIRMED') {
+      await _removalAsked(pub, machineId);
+    } else {
+      _removalsAsked.remove(pub);
+      _sayClosedHere(pub, removed: error == null);
+    }
     // One that was new did not leave before anyone looked: the person took it out.
     if (error == null) await dismissDeparted(pub);
     devicesRevision++;
     notifyListeners();
     return error;
+  }
+
+  Future<void> _removalAsked(String pub, String machineId) async {
+    _removalsAsked[pub] = machineId;
+    try {
+      _settleAsked(await deviceListing());
+    } catch (_) {}
   }
 
   /// A code scanned from a desktop app's "Add phone" QR, held across sign-in: once its machine shows
@@ -8723,8 +8769,8 @@ class AppNotifier extends ChangeNotifier {
   /// device log: the computer's key stayed in Your devices, and every other device of the account
   /// went on trusting it. The confirmation that leads here says both.
   ///
-  /// A sign-out that fails stops before the record is touched, so the next press does the whole of
-  /// it again. A record that fails after the sign-out worked says so, and the next press finds no
+  /// A sign-out that fails, or is not confirmed yet, stops before the record is touched, so the next
+  /// press does the whole of it again. A record that fails after the sign-out worked says so, and the next press finds no
   /// key left to sign out and deletes only the record. A computer the log has no key for — an
   /// account or a computer from before the log, one already signed out, a log this phone could not
   /// read — loses its record alone, as before the log existed: removing it is never held up for good.
@@ -8750,22 +8796,25 @@ class AppNotifier extends ChangeNotifier {
     final revision = _authRevision;
     final name =
         machineStates[machineId]?.machine.displayName ?? 'This computer';
-    final device = await _machineDeviceKey(machineId);
+    // Asked for already, and off a list that does not prove it: asked again, never taken for done.
+    final asked = _removalsAsked.entries
+        .where((e) => e.value == machineId)
+        .firstOrNull
+        ?.key;
+    final pub = (await _machineDeviceKey(machineId))?.pub ?? asked;
     // Signed out, or into another account, while the log was read: nothing here is theirs.
     if (!_authWorkCurrent(revision)) return null;
-    if (device != null) {
+    if (pub != null) {
       String? failure;
       try {
-        failure = await removeDevice(device.pub);
+        failure = await removeDevice(pub, machineId: machineId);
       } catch (_) {
         failure = 'UNREACHABLE';
       }
       // Signed out meanwhile: a DELETE now would go out under whoever is signed in next, and a
       // failure is no longer anyone's to read.
       if (!_authWorkCurrent(revision)) return null;
-      // Gone from the log already — another device signed it out after this phone read the log:
-      // what this step was for is done.
-      if (failure == 'NOT_IN_LOG') failure = null;
+      if (failure == 'UNCONFIRMED') return removalAskedLine(name);
       if (failure != null) {
         return 'Couldn’t sign $name out ($failure). Try again.';
       }
@@ -8776,7 +8825,7 @@ class AppNotifier extends ChangeNotifier {
       await api.deleteMachine(machineId: machineId);
     } catch (error) {
       final reason = describeApiError(error);
-      return device == null
+      return pub == null
           ? 'Could not remove it: $reason'
           : '$name is signed out, but its machine record could not be deleted: $reason';
     }

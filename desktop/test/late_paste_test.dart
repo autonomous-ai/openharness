@@ -17,6 +17,7 @@ import 'package:harness/widgets/terminal_composer.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import 'keymap_host_test.dart' show key;
+import 'support/input_platform.dart';
 import 'support/late_field_read.dart';
 import 'swarm_state_test.dart' show createApp;
 import 'terminal_clipboard_test.dart' show mount;
@@ -215,6 +216,47 @@ void main() {
     reads.last.completeError(PlatformException(code: NativeClipboard.timedOut));
     await wait(tester);
   }
+
+  group('keys held for a letter on its way (#6292)', () {
+    Future<InputPlatform> letterOnItsWay(WidgetTester tester) async {
+      await tester.tap(find.byType(TerminalView));
+      // Past the tap's wait for a second one.
+      await tester.pump(const Duration(milliseconds: 400));
+      final platform = InputPlatform(tester);
+      expect(
+        await tester.sendKeyEvent(
+          LogicalKeyboardKey.keyA,
+          character: 'a',
+          platform: 'macos',
+        ),
+        isFalse,
+        reason: 'the input method types it',
+      );
+      return platform;
+    }
+
+    pane('a Return held for it goes before a paste pressed after it', (
+      tester,
+    ) async {
+      final platform = await letterOnItsWay(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter, platform: 'macos');
+      expect(sent, isEmpty, reason: 'held for the letter');
+      await paste(tester);
+      expect(sent, ['keys \r'], reason: 'a paste waits for nothing typed');
+      await platform.key('a');
+      await answer(tester, 'late');
+      expect(sent, ['keys \r', 'paste late', 'keys a']);
+    });
+
+    pane('⌘⌫ goes after it', (tester) async {
+      final platform = await letterOnItsWay(tester);
+      await key(tester, LogicalKeyboardKey.backspace, cmd: true);
+      expect(sent, isEmpty, reason: 'held for the letter');
+      await platform.key('a');
+      await wait(tester);
+      expect(sent, ['keys a\x15']);
+    });
+  });
 
   pane('a word and Enter go after a paste that is answered at 1 s', (
     tester,

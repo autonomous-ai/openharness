@@ -656,6 +656,25 @@ is the cause nothing is said about the others.
   then the words have gone. Nothing waiting, nothing said; the upload's own
   Cancel is the person's choice and says nothing either.
 
+## A computer that asks for its link
+
+- Its tile says why when this computer's daemon does, as a band over the last
+  screen, which stays, or in the middle of an empty tile:
+  `<computer> was removed from your account.` or
+  `<computer> was set up again. Link it again to open it.`, with **Link…**.
+  No tile closes by itself. A removed computer soon leaves the list: its tiles
+  keep the sentence, without **Link…**, until it is back.
+- The same sentence stands in Machines, on that computer's page, in the link
+  window, over the password, and beside every other password field for it. It
+  goes when the link lands.
+- With no room on the account no link can land, so nothing asks for a
+  password: the band is `Too many devices` · `Remove ones you no longer use.`;
+  an empty tile, the link window and Machines' own form say `Your account has
+  too many devices. Remove ones you no longer use.` Each has **Machines**
+  as its main button. The password comes back by itself once there is room.
+- With no reason given, or by an older daemon, it reads as before:
+  `<computer> is not linked to this computer yet.`
+
 ## Phone
 
 The phone app speaks the same language at a thumb's scale. It uses the same
@@ -1017,12 +1036,14 @@ whose action is gone by then closes the sheet and says `Rename isn't available n
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
 value the account's name and what is used of its week (`Work · 37% used`; a
-plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, on a computer
-with two or more accounts of that engine. It stands right under `Show chat` / `Show terminal`, the first row, and is
-there from the start or not at all: its computer's list is read ahead as the agent's page opens and kept in memory
-(#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer, and is empty until it
-comes; with no answer, or one that names no account, it stays empty, with no spinner, and a tap opens Settings ▸
-Accounts. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
+plan with no week `Work · Session 9% used`; while its account is Limited `Work · Limited`, one line with no reset), with a chevron. Only for the person's own Claude Code and Codex agents, never a shared agent's, one on a local
+model or another engine's. It stands right under `Show chat` / `Show terminal`, the first row, from the first opening on
+(#6347): with one account, before its computer's list is read, or with the computer out of reach. Only a computer
+already known to run a Harness without accounts goes without it; one found so while the menu is open keeps the row
+until the next opening (#6277). Its value is asked once as the menu opens (`accounts_list {agentId}`), never on a timer,
+and is empty until it comes, with one account too (`System default · 37% used`); with no answer, or one that names no
+account, it stays empty, with no spinner, and a tap opens Settings ▸ Accounts, which says what is so. With one account a
+tap opens Settings ▸ Accounts too, and a Codex agent's where its computer's list doesn't say its
 Codex agents switch (#5982). Else it opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
 #5897): a sheet titled `Account`, `Claude Code · Mac Studio` (or `Codex · Mac Studio`) under it, one row
 per account of the engine there with its usage line, the one it runs on saying
@@ -1438,6 +1459,11 @@ History `Removed by a new device` in red with Review and Got it, and `Left
 before you looked` with Got it; a list that froze, or another key in this
 computer's place, as a line in Machines. What could not be read or saved is one
 line there too, and what was on the page stays.
+A Remove nobody answered for is not told as failed: `Asked to remove Studio. Not
+confirmed yet.` in amber on the page it was pressed on, which stays with its
+Remove, and `Removal not confirmed yet` in the device's row, both until the list
+settles it. Remove of the unused apps stops at the first one and names it. A
+refusal still says why. The phone says the same, in its Computers too.
 `test/device_pages_test.dart` clicks through each.
 
 **Harness still open** (`update/legacy_app_wait.dart`) — while a Harness.app

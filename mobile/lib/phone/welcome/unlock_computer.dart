@@ -306,11 +306,15 @@ class _UnlockComputerState extends State<UnlockComputer> {
       const SizedBox(height: 4),
       Align(
         alignment: Alignment.centerRight,
-        child: TtyTextButton(
-          label: _busy
-              ? (_stage == null ? 'Unlocking…' : _say(_stage!))
-              : 'Unlock',
-          onPressed: _busy || _pairing ? null : _unlock,
+        // On one line at the largest text too.
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: TtyTextButton(
+            label: _busy
+                ? (_stage == null ? 'Unlocking…' : _say(_stage!))
+                : 'Unlock',
+            onPressed: _busy || _pairing ? null : _unlock,
+          ),
         ),
       ),
       const SizedBox(height: 32),
@@ -434,10 +438,17 @@ class _PasswordField extends StatelessWidget {
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
-                hintText: 'Phone password',
-                hintStyle: tty.style(
-                  size: TtySize.title,
-                  color: tty.placeholder,
+                // Smaller rather than cut, at the largest text on a 320 wide phone.
+                hint: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'Phone password',
+                    style: tty.style(
+                      size: TtySize.title,
+                      color: tty.placeholder,
+                    ),
+                  ),
                 ),
               ),
             ),

@@ -8,6 +8,7 @@ import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/models/api_connections_controller.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/account_devices.dart' show LinkAsk;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/api_picker_form.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
@@ -413,6 +414,62 @@ void main() {
       await tester.pump();
       expect(line, findsOneWidget);
       expect(find.byKey(const Key('device-list-review')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a machine that says why it asks for its password: beside the field',
+    (tester) async {
+      final app = _App();
+      addTearDown(app.dispose);
+      await _mount(
+        tester,
+        MachinePickerForm(
+          app: app,
+          kind: MachinePickerFormKind.connect,
+          machineId: 'm',
+          onClose: (_) {},
+          onFocusChanged: (_) {},
+        ),
+      );
+      final machines = find.byKey(const ValueKey('machine-form:Machines'));
+      for (final ask in LinkAsk.values) {
+        app
+          ..stateOf('m')!.linkAsk = ask
+          ..deviceListTooManyForTest = false;
+        await tester.pump();
+        expect(
+          find.text(ask.sentence(app.stateOf('m')!.machine.displayName)),
+          findsOneWidget,
+        );
+        final full = ask == LinkAsk.tooMany;
+        expect(
+          find.byKey(const ValueKey('remote-password-connect-field')),
+          full ? findsNothing : findsOneWidget,
+        );
+        expect(machines, full ? findsOneWidget : findsNothing);
+        expect(
+          find.byKey(const ValueKey('machine-form:Connect')),
+          full ? findsNothing : findsOneWidget,
+        );
+      }
+      // The keys follow: Machines has them now, and the field again once there is room.
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(app.machinesRequest, (phones: false));
+      app
+        ..stateOf('m')!.linkAsk = null
+        ..deviceListTooManyForTest = false;
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('remote-password-connect-field')),
+            )
+            .focusNode!
+            .hasFocus,
+        isTrue,
+      );
       expect(tester.takeException(), isNull);
     },
   );

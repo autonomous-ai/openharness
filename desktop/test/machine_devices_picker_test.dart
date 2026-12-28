@@ -19,6 +19,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/machine_devices.dart';
 import 'package:harness/state/swarm_search.dart' show MachineSearchSection;
 import 'package:harness/viewer/device_history.dart';
+import 'package:harness/widgets/machine_picker_form.dart';
 import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/add_phone_dialog.dart' show AddPhoneDialog;
 import 'package:harness/widgets/machine_picker_extras.dart';
@@ -269,6 +270,48 @@ void main() {
       isFalse,
     );
   });
+
+  testWidgets(
+    'a computer that says why it asks for its link: so does its page, off too',
+    (tester) async {
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      await tester.pumpAndSettle();
+      const line = 'Build box was removed from your account.';
+      expect(find.text(line), findsNothing);
+      final machine = app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.removed;
+      for (final online in [true, false]) {
+        machine.nodeOnline = online;
+        app.notifyListeners();
+        await tester.pumpAndSettle();
+        expect(find.text(line), findsOneWidget);
+      }
+    },
+  );
+
+  testWidgets(
+    'no room for a computer: Machines in its form goes back to the list',
+    (tester) async {
+      await mount(tester);
+      await openPicker(tester);
+      await selectResource(tester, 'machine:$_remoteId');
+      app.stateOf(_remoteId)!
+        ..needsLink = true
+        ..linkAsk = LinkAsk.tooMany;
+      app.notifyListeners();
+      await tester.pumpAndSettle();
+      await tester.tap(pill('Connect'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MachinePickerForm), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('machine-form:Machines')));
+      await tester.pumpAndSettle();
+      expect(find.byType(MachinePickerForm), findsNothing);
+      expect(resourceScope('@'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'Remove on a computer signs it out AND deletes its machine record, and says so first',

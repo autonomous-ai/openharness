@@ -2671,7 +2671,7 @@ static const char *settings_screen(const cJSON *frame)
     return cJSON_IsString(v) ? v->valuestring : NULL;
 }
 
-// The hello offers the clock (Pets' holiday look reads it) and no `recents`: the Pro has no Recents to fill.
+// The hello offers the clock (the rest screen shows it) and no `recents`: the Pro has no Recents to fill.
 static void hello_says_clock_not_recents(void)
 {
     cJSON *hello = a_hello();

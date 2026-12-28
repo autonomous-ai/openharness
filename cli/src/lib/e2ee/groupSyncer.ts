@@ -127,7 +127,10 @@ export class GroupSyncer {
     if (this.fanOutTimer) clearTimeout(this.fanOutTimer)
     this.periodic = null
     this.fanOutTimer = null
+    this.settleBlocks()
   }
+
+  settleBlocks(): void { this.deps.store.settleBlocks() }
 
   roster(): Roster { return this.deps.store.read() }
 

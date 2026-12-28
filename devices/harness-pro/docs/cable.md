@@ -40,7 +40,7 @@ Full key list, in the order the Pro sends it:
 | `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
 | `needsAge` | `"v1"` | capability, beside `needs`: a row's `ageS` may pass a day (below); the Pro shows how long ago each row asked (#5735, section 2); the Max takes the longer ages and shows none |
 | `needsRows` | `"v1"` | capability, beside `needs`: the dial keeps 20 rows and takes a list in several frames (#5826, section 2). A dial without it is sent 8, in one frame |
-| `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
+| `clock` | `"v1"` | capability: the Pro, for its rest screen (#5465); the Max takes it and ignores it; a round dial says it only on firmware from before #6330 |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
 
@@ -317,16 +317,15 @@ On the Pro (`app/pod_glue.c`, `pod_ui_asks_on`):
 The Max takes the feature and sends no `ask`: it draws no pet to hold.
 
 **`clock: "v1"`: the computer's wall clock** (#4962). The daemon sends it to a device whose hello says `clock`: at
-session up, every 600 s, and when the offset changes. The Pro's Pets read the date for their holiday look (#5141,
-`pod_xmas_on`): none before the first frame. The round dial reads the date alone (#5142). The Max takes it and
-ignores it.
+session up, every 600 s, and when the offset changes. The Pro's rest screen shows it (#5465): no time or date before
+the first frame. The Max takes it and ignores it. A round dial from before #6330 asks for it too and is still sent it.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
 | `t` | `"clock"` | | |
 | `epochS` | int | 0..4294967295 | UTC seconds |
 | `offsetMin` | int | -720..840 | minutes east of UTC, `-new Date().getTimezoneOffset()`; local time is `epochS + offsetMin × 60` |
-| `h24` | bool | | the computer shows 24-hour time; the Pro checks it and keeps none, as no Pro shows the time |
+| `h24` | bool | | the computer shows 24-hour time; the Pro checks it and keeps none, as its rest screen always shows 24-hour time |
 
 The Pro takes the frame whole or not at all: a field missing, of another type, not whole or out of its range drops it,
 and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
