@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import 'approval_sign_in_panel.dart';
 import 'or_divider.dart';
 import 'quiet_link.dart';
+import 'reveal_on_show.dart';
 import 'setup_tour.dart';
 import 'sign_in_provider_button.dart';
 import 'window_chrome.dart';
@@ -328,13 +329,18 @@ class SignInStep extends StatelessWidget {
             ],
           ],
           if ((signOutError ?? error) case final error?)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                error,
-                key: const Key('sign-in-step-error'),
-                style: grid.AppType.label(
-                  color: Theme.of(context).colorScheme.error,
+            // Each new reason is brought into view: the smallest window ends
+            // above it.
+            RevealOnShow(
+              key: ValueKey(error),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  error,
+                  key: const Key('sign-in-step-error'),
+                  style: grid.AppType.label(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
                 ),
               ),
             ),
