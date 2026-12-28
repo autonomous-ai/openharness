@@ -7,11 +7,11 @@
 #   <folder> holds Tim-windows-x64.zip, Tim-windows-arm64.zip and Tim-install.exe.
 # Environment, from release-desktop.yml's version job: ARTIFACT_PREFIX (harness/desktop/<version>, a candidate's
 # prefix, or the disposable promotion check's), SCRATCH_PREFIX (harness/desktop/.ci/<run>-<attempt>),
-# CDN_ASSET_BASE_URL and GCS_BUCKET. WINDOWS_SIGNING, the repository variable, and FILES_SHA256: the upload takes only
+# CDN_ASSET_BASE_URL and GCS_BUCKET. SIGN_RESULT, the sign-windows job's result, and FILES_SHA256: the upload takes only
 # the files the signing job recorded, `<name>=<sha-256>` for the three in the order above with one space between, a
 # kept Tim-install.exe's from the windows-installer job (#6363). A dot follows each character of a sum: GitHub may drop
-# an output that contains a masked value. The line may be empty only while signing is not `required`.
-# INSTALLER_BUILT, when Tim-install.exe is the last release's (#6348): the release that built it.
+# an output that contains a masked value. The line may be empty only when sign-windows was `skipped`.
+# INSTALLER_KEPT, `true` when Tim-install.exe is the last release's (#6348), and then INSTALLER_BUILT, who built it.
 set -euo pipefail
 set +x
 
@@ -26,6 +26,8 @@ GCS_BUCKET="${GCS_BUCKET:-s3-autonomous-upgrade-3}"
 CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 ARTIFACT_PREFIX="${ARTIFACT_PREFIX:-harness/desktop/$VERSION}"
 SCRATCH_PREFIX="${SCRATCH_PREFIX:-}"
+SIGN_RESULT="${SIGN_RESULT:-}"
+INSTALLER_KEPT="${INSTALLER_KEPT:-}"
 INSTALLER_BUILT="${INSTALLER_BUILT:-}"
 FILES_SHA256="${FILES_SHA256:-}"
 if [[ ! "$GCS_BUCKET" =~ ^[a-z0-9][a-z0-9._-]*[a-z0-9]$ ]]; then
@@ -41,12 +43,18 @@ if [[ ! "$SCRATCH_PREFIX" =~ ^harness/desktop/\.ci/[1-9][0-9]*-[1-9][0-9]*$ ]]; 
   echo "error: SCRATCH_PREFIX '$SCRATCH_PREFIX' is not harness/desktop/.ci/<run>-<attempt>; nothing was uploaded." >&2
   exit 2
 fi
+if [[ ! "$SIGN_RESULT" =~ ^(success|skipped)$ ]]; then
+  echo "error: SIGN_RESULT '$SIGN_RESULT' is not success or skipped; nothing was uploaded." >&2
+  exit 2
+fi
 # The signing job cannot run again: it signed its own input, and cleanup has taken the other platforms' parts away.
-if [ "${WINDOWS_SIGNING:-}" = required ]; then
+if [ "$SIGN_RESULT" = success ] || [ "$INSTALLER_KEPT" = true ]; then
   for name in Tim-windows-x64.zip Tim-windows-arm64.zip Tim-install.exe; do
-    if [[ " $FILES_SHA256" != *" $name="* ]]; then
-      echo "error: sign-windows handed on no sha256 of $name: release again as the next version;" \
-        "nothing was uploaded." >&2
+    if [[ " $FILES_SHA256" != *" $name="[!\ ]* ]]; then
+      job=sign-windows
+      [ "$name $INSTALLER_KEPT" != "Tim-install.exe true" ] || job=windows-installer
+      echo "error: $job handed on no sha256 of $name; nothing was uploaded: start a new run;" \
+        "a release goes out as the next version." >&2
       exit 2
     fi
   done
@@ -58,8 +66,10 @@ if [ -n "$FILES_SHA256" ] &&
     "in this order, once each, as <name>=<64 lower-case hex, a dot after each>; nothing was uploaded." >&2
   exit 2
 fi
-if [ -n "$INSTALLER_BUILT" ] && { [[ ! "$INSTALLER_BUILT" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ -z "$FILES_SHA256" ]; }; then
-  echo "error: a kept Tim-install.exe needs INSTALLER_BUILT (X.Y.Z) and its sha256 in FILES_SHA256; nothing was uploaded." >&2
+BUILT='^$'
+[ "$INSTALLER_KEPT" != true ] || BUILT='^[0-9]+\.[0-9]+\.[0-9]+$'
+if [[ ! "$INSTALLER_BUILT" =~ $BUILT ]]; then
+  echo "error: INSTALLER_BUILT '$INSTALLER_BUILT' must be X.Y.Z for a kept Tim-install.exe and empty for a new one; nothing was uploaded." >&2
   exit 2
 fi
 for tool in gcloud python3; do

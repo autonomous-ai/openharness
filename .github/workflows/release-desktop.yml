@@ -820,11 +820,12 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
       - uses: ./.github/actions/setup-gcloud
       # The upload takes only the files the signing job recorded, and a kept Tim-install.exe only as the file
-      # windows-installer checked. INSTALLER_BUILT is empty for a new one, FILES_SHA256 only while signing is off.
+      # windows-installer checked. INSTALLER_BUILT is empty for a new one, FILES_SHA256 only when sign-windows was skipped.
       - name: Upload the Windows files and write their parts
         env:
-          WINDOWS_SIGNING: ${{ vars.WINDOWS_SIGNING }}
+          SIGN_RESULT: ${{ needs.sign-windows.result }}
           FILES_SHA256: ${{ needs.sign-windows.outputs.signed }}${{ needs.windows-installer.outputs.keep == 'true' && format(' Tim-install.exe={0}', needs.windows-installer.outputs.sha256) || '' }}
+          INSTALLER_KEPT: ${{ needs.windows-installer.outputs.keep }}
           INSTALLER_BUILT: ${{ needs.windows-installer.outputs.built }}
         run: bash desktop/scripts/upload-desktop-windows.sh "$VERSION" windows-release
 

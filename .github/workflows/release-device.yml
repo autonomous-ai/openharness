@@ -355,7 +355,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$TAURI_CLI_SHA256" ]]; then
-            echo "::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows, then sign-windows"
+            echo "::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows; the jobs after it follow"
             exit 1
           fi
           # Only the hash: Git Bash's sha256sum marks its input binary, "<hash> *-".
@@ -592,7 +592,7 @@ jobs:
             # A job that ran the build's code could have replaced sign-windows's artifact: its sums must be the ones
             # that job's output names.
             if [[ "$part" == windows && -z "$WINDOWS_SUMS" ]]; then
-              echo "::error::sign-windows handed on no sha256 of its sums: rerun the job sign-windows, then publish"
+              echo "::error::sign-windows handed on no sha256 of its sums: rerun the job sign-windows; the jobs after it follow"
               exit 1
             fi
             if [[ "$part" == windows && ( ! "$WINDOWS_SUMS" =~ ^([0-9a-f]\.){64}$ ||
