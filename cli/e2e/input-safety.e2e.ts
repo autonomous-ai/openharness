@@ -10,6 +10,39 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
+import { KEY_TOKENS, wholeKeys } from './harness/fakeEngineKeys.mjs'
+
+describe('the fake engine takes a paste cut across two reads as one paste', () => {
+  const paste = '\x1b[200~3 many words\x1b[201~\r'
+  const keys = (text: string) => text.match(KEY_TOKENS) ?? []
+  const start = paste.indexOf('\x1b[200~')
+  const end = paste.indexOf('\x1b[201~')
+  const cuts = [1, 2, 3, 4, 5].flatMap((byte) => [start + byte, end + byte])
+
+  it.each(cuts)('cut at byte %i: one paste, then one Enter', (cut) => {
+    const whole = wholeKeys()
+    const got = [whole(paste.slice(0, cut)), whole(paste.slice(cut))].flatMap(keys)
+    // Cut right after the start marker's first byte, that byte has counted as an Esc already (fakeEngineKeys.mjs says why).
+    expect(got).toEqual(cut === start + 1 ? ['\x1b', ...keys(paste)] : keys(paste))
+  })
+
+  // Any key a terminal sends as an escape sequence can be cut the same way: an arrow in a picker, the Shift+Left of
+  // Codex's queued question, Insert.
+  const sequences = ['\x1b[B', '\x1b[1;2D', '\x1b[2~']
+  const sequenceCuts = sequences.flatMap((key) => Array.from({ length: key.length - 1 }, (_, at): [number, string, string] => [at + 1, JSON.stringify(key), key]))
+  it.each(sequenceCuts)('cut at byte %i of %s: one key', (cut, _name, key) => {
+    const whole = wholeKeys()
+    const got = [whole(key.slice(0, cut)), whole(key.slice(cut))].flatMap(keys)
+    // Cut right after its first byte, that byte has counted as an Esc already, as a paste's does.
+    expect(got).toEqual(cut === 1 ? ['\x1b', key] : [key])
+  })
+
+  it('a lone Esc counts at once', () => {
+    const whole = wholeKeys()
+    expect(whole('\x1b')).toBe('\x1b')
+    expect(whole('x')).toBe('x')
+  })
+})
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']

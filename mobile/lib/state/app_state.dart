@@ -600,6 +600,14 @@ const kAgentsListPayload = {'includeStopped': true};
 /// push: all automatic.
 enum AttachIntent { person, automatic, takeControl }
 
+/// A computer the person linked, while the list has another key for it.
+String otherKeyLine(String name) =>
+    'Another key holds $name’s place on your account.';
+
+/// A computer that waits for its link.
+String setUpAgainLine(String name) =>
+    '$name was set up again. Link it again to open it.';
+
 /// A removal nobody answered for: it may be done yet, so it is never told as failed.
 String removalAskedLine(String name) =>
     'Asked to remove $name. Not confirmed yet.';
@@ -4350,22 +4358,23 @@ class AppNotifier extends ChangeNotifier {
 
   /// Computers this phone was waiting for when they joined the account — the onboarding's "On your
   /// computer, go to" — and so already named on its screen ("MacBook Pro is ready."). One of them being
-  /// new is what the person just did: confirmed as theirs ([welcomeMachine]). Cleared with the session.
+  /// new is what the person just did: seen on this phone ([welcomeMachine]), and only here, as nobody said
+  /// "It's mine". Cleared with the session.
   final Set<String> welcomedMachines = {};
 
   /// [machineId] joined while this phone waited for it: see [welcomedMachines]. One the log already
-  /// announced is confirmed too, which its own list says.
+  /// announced is seen too, which its own list says.
   void welcomeMachine(String machineId) {
-    if (welcomedMachines.add(machineId)) unawaited(_confirmWelcomed(machineId));
+    if (welcomedMachines.add(machineId)) unawaited(_seeWelcomed(machineId));
   }
 
-  Future<void> _confirmWelcomed(String machineId) async {
+  Future<void> _seeWelcomed(String machineId) async {
     for (final r in (await deviceListing()).members) {
       if (r.pending &&
           r.member.kind == 'machine' &&
           r.member.machineId == machineId &&
           welcomedMachines.contains(machineId)) {
-        dismissNewDevice(r.member.pub);
+        unawaited(_dismissInLog(pubs: [r.member.pub]));
       }
     }
   }
@@ -4444,7 +4453,7 @@ class AppNotifier extends ChangeNotifier {
         if (!back &&
             m.kind == 'machine' &&
             welcomedMachines.contains(m.machineId)) {
-          dismissNewDevice(m.pub);
+          unawaited(_dismissInLog(pubs: [m.pub]));
         }
       },
       onSignedOut: () async {

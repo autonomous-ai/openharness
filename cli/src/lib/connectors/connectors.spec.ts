@@ -81,7 +81,9 @@ describe('signing in from this computer (MCP OAuth)', () => {
     expect(String((fake.registered[0].redirect_uris as string[])[0])).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/)
     for (const name of ['tokens.json', 'clients.json']) expect(statSync(join(vault.root, name)).mode & 0o777).toBe(0o600)
     await signIn(fake)
-    expect(fake.registered).toHaveLength(1)
+    // Once for each callback address: its ports are shared by the whole computer, so another program can hold the first one's by now.
+    const addresses = new Set(fake.registered.map(({ redirect_uris }) => String(redirect_uris)))
+    expect(fake.registered).toHaveLength(addresses.size)
   })
 
   it('a code the service refuses for invalid_grant while signing in says the sign-in did not finish, not Reconnect (#5378)', async () => {
