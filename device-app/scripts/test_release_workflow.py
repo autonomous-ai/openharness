@@ -41,6 +41,21 @@ def steps(job):
     return re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])[1:]
 
 
+def leg_outputs(job, step):
+    """What each leg of job's matrix gives as x64 and arm64, whatever its step set: here both names."""
+    given = dict(re.findall(r"(?m)^      (x64|arm64): \$\{\{ (.+) \}\}$", header(job)))
+    legs = {}
+    for leg in ("x64", "arm64"):
+        values = {"matrix.arch": leg, **{f"steps.{step}.outputs.{arch}": f"{arch}'s sum" for arch in ("x64", "arm64")}}
+        legs[leg] = {name: eval(re.sub(r"\b(?:matrix|steps)(?:\.\w+)+", lambda key: repr(values.get(key[0])), text)
+                                .replace("&&", "and").replace("||", "or")) for name, text in given.items()}
+    return legs
+
+
+# Each leg gives its own name only: an empty output is not set, so the legs never write over each other's.
+OWN_NAMES = {"x64": {"x64": "x64's sum", "arm64": ""}, "arm64": {"x64": "", "arm64": "arm64's sum"}}
+
+
 def dotted(sum):
     """A sum as a job output carries it: a dot after each character."""
     return "".join(f"{character}." for character in sum)
@@ -130,8 +145,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 with self.subTest(arch=arch, change=index):
                     done, path, left = self.take_for_signing(**change)
                     self.assertEqual((done.returncode, path, left), (1, "", {}), done.stdout + done.stderr)
-                    self.assertIn(f"::error::The {arch} artifact is not the exe build-windows recorded; nothing was signed\n",
-                                  done.stdout)
+                    self.assertIn(f"::error::The {arch} artifact is not the exe build-windows recorded; nothing was signed: "
+                                  "Re-run all jobs\n", done.stdout)
             with self.subTest(arch=arch, missing=True):
                 done, path, left = self.take_for_signing(**{name: ""})
                 self.assertEqual((done.returncode, path, left), (1, "", {}), done.stdout + done.stderr)
@@ -140,9 +155,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
 
     def test_build_windows_records_each_exe_under_its_architectures_name(self):
         job = self.job("build-windows")
-        # The legs of a matrix share the job's outputs, so each has a name of its own.
-        self.assertIn("    outputs:\n      x64: ${{ steps.take.outputs.x64 }}\n      arm64: ${{ steps.take.outputs.arm64 }}\n",
-                      header(job))
+        self.assertEqual(leg_outputs(job, "take"), OWN_NAMES)
         take = steps(job)[self.step(job, "id: take\n")]
         order = [take.index(text) for text in ("Copy-Item ", "Get-FileHash -Algorithm SHA256 -LiteralPath unsigned/",
                                                'Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "${{ matrix.arch }}=$sum"')]
@@ -168,7 +181,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(sum=sum):
                 done, path = take(sum)
                 self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
-                self.assertIn("::error::The tauri-cli-windows artifact is not the Tauri CLI that job made\n", done.stdout)
+                self.assertIn("::error::The tauri-cli-windows artifact is not the Tauri CLI that job made: Re-run all jobs\n",
+                              done.stdout)
         done, path = take("")
         self.assertEqual((done.returncode, path), (1, ""), done.stdout + done.stderr)
         self.assertIn("::error::tauri-cli-windows handed on no sha256 of the Tauri CLI: rerun the job tauri-cli-windows; "
@@ -204,7 +218,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 with self.subTest(part=part, sum=sum):
                     done = check(**{name: sum})
                     self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-                    self.assertIn(f"::error::The {part} artifact's sums are not the ones {job} recorded\n", done.stdout)
+                    self.assertIn(f"::error::The {part} artifact's sums are not the ones {job} recorded: Re-run all jobs\n",
+                                  done.stdout)
             with self.subTest(missing=part):
                 done = check(**{name: ""})
                 self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
@@ -367,8 +382,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("id: sums\n", sums)
         self.assertLess(sums.index("device-manifest.py sums"), sums.index('sha256sum <out/sums.json'))
         self.assertIn("    outputs:\n      sums: ${{ steps.sums.outputs.sha256 }}\n", header(self.job("build")))
-        self.assertIn("    outputs:\n      x64: ${{ steps.sums.outputs.x64 }}\n      arm64: ${{ steps.sums.outputs.arm64 }}\n",
-                      header(self.job("build-linux")))
+        self.assertEqual(leg_outputs(self.job("build-linux"), "sums"), OWN_NAMES)
         publish = self.job("publish")
         for name, output in (("MACOS", "build.outputs.sums"), ("WINDOWS", "sign-windows.outputs.sums"),
                              ("LINUX_X64", "build-linux.outputs.x64"), ("LINUX_ARM64", "build-linux.outputs.arm64")):

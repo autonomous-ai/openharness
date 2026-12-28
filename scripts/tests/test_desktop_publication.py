@@ -209,10 +209,12 @@ class DesktopPublicationTests(unittest.TestCase):
         self.assertEqual(state["objects"][URI]["generation"], 8)
 
     # The manifest names only files a job recorded (#6365).
+    AGAIN = "nothing was published: start a new run; a release goes out as the next version"
+
     def assert_not_published(self, recorded, *says):
         result, state = self.run_publisher(env={"FILES_SHA256": recorded})
         self.assertEqual(result.returncode, 1, result.stdout)
-        for text in says:
+        for text in (*says, self.AGAIN):
             self.assertIn(text, result.stderr)
         # Before the live manifest is even read.
         self.assertEqual(state.get("calls", []), [])
@@ -235,8 +237,7 @@ class DesktopPublicationTests(unittest.TestCase):
             job = "build-macos" if "macos" in name else "sign-linux" if "linux" in name else windows
             for sum in (None, ""):
                 with self.subTest(name=name, sum=sum):
-                    self.assert_not_published(self.recorded(**{name: sum}), f"{job} handed on no sha256 of {name}",
-                                              "nothing was published: start a new run; a release goes out as the next version")
+                    self.assert_not_published(self.recorded(**{name: sum}), f"{job} handed on no sha256 of {name}")
         self.installer(built="1.2.1")
         self.assert_not_published(self.recorded(**{"Tim-install.exe": None}),
                                   "windows-installer handed on no sha256 of Tim-install.exe")

@@ -45,11 +45,24 @@ def expression(text, values):
     """A workflow expression's value, as GitHub works it out: values holds each context name, a missing one is null."""
     parts = re.split(r"('[^']*')", text)
     for index in range(0, len(parts), 2):
-        part = re.sub(r"\b(?:github|inputs|needs|vars)(?:\.[\w-]+)+", lambda name: f"values.get({name[0]!r})", parts[index])
+        part = re.sub(r"\b(?:github|inputs|matrix|needs|steps|vars)(?:\.[\w-]+)+",
+                      lambda name: f"values.get({name[0]!r})", parts[index])
         parts[index] = re.sub(r"!(?!=)", " not ", part).replace("&&", " and ").replace("||", " or ")
     return eval("".join(parts).strip(), {"values": values, "always": lambda: True, "cancelled": lambda: False,
                                          "startsWith": lambda text, start: (text or "").startswith(start),
                                          "format": lambda text, *args: text.format(*args)})
+
+
+def leg_outputs(job, step):
+    """What each leg of job's matrix gives as x64 and arm64, whatever its step set: here both names."""
+    given = re.findall(r"(?m)^      (x64|arm64): \$\{\{(.+)\}\}$", header(job))
+    values = {f"steps.{step}.outputs.{arch}": f"{arch}'s sum" for arch in ("x64", "arm64")}
+    return {leg: {name: expression(text, {**values, "matrix.arch": leg}) for name, text in given}
+            for leg in ("x64", "arm64")}
+
+
+# Each leg gives its own name only: an empty output is not set, so the legs never write over each other's.
+OWN_NAMES = {"x64": {"x64": "x64's sum", "arm64": ""}, "arm64": {"x64": "", "arm64": "arm64's sum"}}
 
 
 def needed(job):
@@ -175,6 +188,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertRegex(job, READ_ONLY)
         # The signer's script and installer, the check, and the key the check trusts: nothing a build reads.
         self.assertIn("          sparse-checkout: |\n"
+                      "            /desktop/scripts/check-linux-recorded.sh\n"
                       "            /desktop/scripts/sign-desktop-linux.sh\n"
                       "            /scripts/verify-desktop-release.py\n"
                       "            /device-app/scripts/release-setup.sh\n"
@@ -314,9 +328,7 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
 
     def test_build_linux_records_its_appimage_under_its_architectures_name(self):
         job = self.job("build-linux")
-        # The legs of a matrix share the job's outputs, so each has a name of its own.
-        self.assertIn("    outputs:\n      x64: ${{ steps.record.outputs.x64 }}\n"
-                      "      arm64: ${{ steps.record.outputs.arm64 }}\n", header(job))
+        self.assertEqual(leg_outputs(job, "record"), OWN_NAMES)
         record = self.step(job, "id: record\n")
         self.assertEqual(record, self.step(job, "scripts/package-desktop-linux.sh") + 1)
         self.assertLess(record, self.step(job, "actions/upload-artifact@"))
@@ -338,42 +350,58 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertLess(compare, self.step(job, 'sign-desktop-linux.sh "$VERSION"'))
         step = steps(job)[compare]
         self.assertIn("RECORDED: ${{ needs.build-linux.outputs.x64 }} ${{ needs.build-linux.outputs.arm64 }}\n", step)
+        # What it hands on is what it compared.
+        self.compares_the_appimages(step, "build-linux", "signed", lambda right: f"signed={right}\n")
+
+    def test_upload_linux_uploads_only_the_appimages_sign_linux_handed_on(self):
+        job = self.job("upload-linux")
+        compare = self.step(job, "name: Check the AppImages are the ones sign-linux recorded\n")
+        self.assertLess(self.step(job, "actions/download-artifact@"), compare)
+        self.assertLess(compare, self.step(job, "uses: google-github-actions/auth@"))
+        self.assertLess(compare, self.step(job, 'upload-desktop-linux.sh "$VERSION"'))
+        self.assertIn("/desktop/scripts/check-linux-recorded.sh\n", job)
+        step = steps(job)[compare]
+        self.assertIn("RECORDED: ${{ needs.sign-linux.outputs.signed }}\n", step)
+        self.compares_the_appimages(step, "sign-linux", "uploaded", lambda right: "")
+
+    def compares_the_appimages(self, step, maker, done_to, handed_on):
+        """step passes only the two AppImages maker recorded, and says of any other what to do."""
         x64, arm64 = (f"{name}={dotted(hashlib.sha256(name.encode()).hexdigest())}" for name in self.LINUX)
         right = f"{x64} {arm64}"
 
         def compared(recorded, other=None):
             with tempfile.TemporaryDirectory() as folder:
                 Path(folder, "linux-release").mkdir()
+                Path(folder, "desktop").symlink_to(ROOT / "desktop")
                 for name in self.LINUX:
                     Path(folder, "linux-release", name).write_text("another file" if name == other else name)
                 return run_step(step, folder, RECORDED=recorded)
 
         done, output = compared(right)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        # What it hands on is what it compared.
-        self.assertEqual(output, f"signed={right}\n")
+        self.assertEqual(output, handed_on(right))
         refused = [(right, name) for name in self.LINUX] + [(recorded, None) for recorded in (
             # Plain sums, as sha256sum prints them.
             " ".join(f"{name}={hashlib.sha256(name.encode()).hexdigest()}" for name in self.LINUX),
-            right.upper(), f"{right} {x64}", f"{arm64} {x64}", f"{right}\n")]
+            " ".join(f"{name}={dotted(hashlib.sha256(name.encode()).hexdigest().upper())}" for name in self.LINUX),
+            f"{right} {x64}", f"{arm64} {x64}", f"{right}\n")]
         for recorded, other in refused:
             with self.subTest(recorded=recorded, other=other):
                 done, output = compared(recorded, other)
                 self.assertEqual((done.returncode, output), (1, ""), done.stdout + done.stderr)
-        self.assertIn("::error::The AppImages are not the ones build-linux recorded; nothing was signed\n",
-                      compared(right, self.LINUX[1])[0].stdout)
+                self.assertIn(f"::error::The AppImages are not the ones {maker} recorded; nothing was {done_to}: "
+                              f"{self.AGAIN}\n", done.stdout)
         for recorded, name in ((f" {arm64}", self.LINUX[0]), (f"{x64} ", self.LINUX[1]), (" ", self.LINUX[0]),
                                (f"{self.LINUX[0]}= {arm64}", self.LINUX[0])):
             with self.subTest(missing=recorded):
                 done, output = compared(recorded)
                 self.assertEqual((done.returncode, output), (1, ""), done.stdout + done.stderr)
-                self.assertIn(f"::error::build-linux handed on no sha256 of {name}; nothing was signed: {self.AGAIN}\n",
+                self.assertIn(f"::error::{maker} handed on no sha256 of {name}; nothing was {done_to}: {self.AGAIN}\n",
                               done.stdout)
 
     def test_build_windows_records_its_files_under_its_architectures_name(self):
         job = self.job("build-windows")
-        self.assertIn("    outputs:\n      x64: ${{ steps.record.outputs.x64 }}\n"
-                      "      arm64: ${{ steps.record.outputs.arm64 }}\n", header(job))
+        self.assertEqual(leg_outputs(job, "record"), OWN_NAMES)
         record = self.step(job, "id: record\n")
         self.assertLess(self.step(job, "name: Build harness-install.exe\n"), record)
         self.assertEqual(record + 1, self.step(job, "actions/upload-artifact@"))
@@ -400,7 +428,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
             # A missing sum, named; then every file of the artifacts, and nothing beside them, against the whole line.
             f'throw "build-windows handed on no sha256 of $name; nothing was signed: {self.AGAIN}"', "Get-FileHash ",
             "Get-ChildItem -LiteralPath windows-release -Recurse -File -Force", ".Count -ne $files.Count",
-            "($taken -join ' ') -cne $env:RECORDED", "throw 'The artifacts are not the files build-windows recorded; nothing was signed'")]
+            "($taken -join ' ') -cne $env:RECORDED",
+            f"throw 'The artifacts are not the files build-windows recorded; nothing was signed: {self.AGAIN}'")]
         self.assertEqual(order, sorted(order))
         self.assertIn(".Hash.ToLowerInvariant() -replace '.', '$0.'\n", step)
 
