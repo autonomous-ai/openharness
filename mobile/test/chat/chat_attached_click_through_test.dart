@@ -18,6 +18,7 @@ import 'package:harness_mobile/phone/media_preview_page.dart';
 import 'package:harness_mobile/phone/terminal_file_send.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
+import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
@@ -36,6 +37,7 @@ import 'chat_fixture.dart'
 
 const _words = 'Fix the button';
 const _refused = 'Claude Code is asking for permission. Answer it first.';
+const _answerFirst = 'The agent is asking you something. Answer it first.';
 const _fileNotSent = 'a.md. Not sent, try again';
 
 typedef _Step = Future<void> Function(AttachPhone phone);
@@ -1282,6 +1284,43 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('tty-back')));
         await frames(tester);
         await frames(tester);
+        await phone.close();
+      });
+
+      testWidgets('$what, and the agent asks: nothing goes into its question, '
+          'and all stays in the box until it is answered', (tester) async {
+        final phone = await open(tester);
+        await phone.putThere();
+        await tester.pump(const Duration(seconds: 1));
+        await phone.type(_words);
+        await act(phone);
+        final blocked = phone.app.stateOf('m')!.blockedAgents;
+        blocked['a'] = PendingQuestion(
+          machineId: 'm',
+          agentId: 'a',
+          requestId: 'q',
+          answerKey: 'q',
+          prompt: 'Proceed?',
+          options: const [],
+          multi: false,
+          since: DateTime.now(),
+        );
+        await phone.tapSend();
+        await phone.beginsNoMoreThan(1);
+        expect(phone.messages, isEmpty);
+        expect(phone.boxText, _words);
+        expect(phone.shown, [there]);
+        expect(find.text(_answerFirst), findsOneWidget);
+
+        blocked.remove('a');
+        await tester.pump(const Duration(seconds: 3));
+        await phone.tapSend();
+        await phone.begins(2);
+        await phone.accepts();
+        await phone.pastes();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.sentTexts, [_words]);
         await phone.close();
       });
 
