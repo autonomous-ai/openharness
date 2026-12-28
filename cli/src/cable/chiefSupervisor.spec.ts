@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from 'node:fs'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ChiefSupervisor } from './chiefSupervisor.js'
 import { ChiefPolicy } from './chiefPolicy.js'
 import { NeedsDial, type NeedRow } from './needs.js'
@@ -16,13 +16,15 @@ function rig() {
   let agents = [first, second]
   let base: NeedRow[] = []
   const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'check-chief-')), 'one.json'))
-  const ask = vi.fn(async () => '{"issues":[]}')
-  const send = vi.fn(async () => ({ ok: true } as const))
+  const lookup = vi.fn(async (): Promise<string | undefined> => undefined)
+  const ask = vi.fn(async (_system:string, _input:string) => '{"issues":[]}')
+  const send = vi.fn(async (_worker: {id:string}, _words:string) => ({ ok: true } as const))
+  const verify = vi.fn(async (_agent: {id:string})=>true)
   const log = vi.fn()
   const changed = vi.fn()
   const roster = vi.fn(async () => agents)
   const supervisor = new ChiefSupervisor({
-    policy, ask, changed, log, send,
+    policy, ask, changed, log, send, verify, request:lookup,
     current: () => active,
     roster,
     related: () => ['p1'],
@@ -35,8 +37,8 @@ function rig() {
     id: String(++i), kind: 'progress' as const, text: 'I am blocked on which display to ship.', at: Date.now(), ...extra,
   })
   const feed = (...e: ChiefSignal[]) => supervisor.receive(first.machineId, e)
-  const enable = () => policy.edit({ op: 'mode', category: 'followups', mode: 'act', revision: policy.view().revision })
-  return { log, roster, policy, enable, supervisor, ask, send, changed, event, feed,
+  const enable = () => policy.edit({ op: 'mode', category: 'testHelp', mode: 'act', revision: policy.view().revision })
+  return { log, agents, lookup, verify, roster, policy, enable, supervisor, ask, send, changed, event, feed,
     disable: () => { active = false }, remove: () => { agents = [second] }, waiting: (r: NeedRow[]) => { base = r } }
 }
 
@@ -198,14 +200,18 @@ it('records only a real second run, skips successful heartbeats and keeps a mode
 })
 
 it('sends only the new portion of the changing worker and keeps unrelated quiet sessions out of the next batch', async () => {
-  const { supervisor, feed, ask, event } = rig()
+  const { supervisor, feed, ask, event, log } = rig()
   feed(event({ kind:'request', text:'Please build the display.' }), event({text:'Running display checks.'}))
   supervisor.receive('m2', [event({text:'Designing a new microphone.'}, second)])
   await vi.advanceTimersByTimeAsync(30001)
   expect(ask).toHaveBeenCalledOnce()
   feed(event({text:'Display checks passed.'}), event({kind:'end',text:''}))
   await vi.advanceTimersByTimeAsync(1)
-  const calls = ask.mock.calls as unknown as [string, string][]
+  expect(log).toHaveBeenCalledTimes(2)
+  expect(log.mock.calls[0][0]).toMatch(/^chief review sessions=2 .* changes=3 context=0$/)
+  expect(log.mock.calls[1][0]).toMatch(/^chief review sessions=1 .* changes=1 context=0$/)
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/microphone|display|source-a1/)
+  const calls = ask.mock.calls
   const { rows } = JSON.parse(calls[1][1])
   expect(rows).toHaveLength(1)
   expect(rows[0].history.map((e: ChiefSignal) => e.kind)).toEqual(['progress'])
@@ -222,7 +228,7 @@ it('does not resend the in-flight part of a turn, even when the newer change inv
   feed(event({text:'Unblocked. All checks passed.'}), event({kind:'end',text:''}))
   release('{"issues":[]}')
   await vi.advanceTimersByTimeAsync(3)
-  const calls = ask.mock.calls as unknown as [string, string][]
+  const calls = ask.mock.calls
   expect(calls).toHaveLength(2)
   expect(JSON.parse(calls[1][1]).rows[0].history).toHaveLength(1)
   expect(calls[1][1]).not.toContain('blocked')
@@ -341,4 +347,238 @@ it('blocks a fresh tap while a correction is being reviewed, including during a 
   await vi.advanceTimersByTimeAsync(1)
   expect(supervisor.rows()).toEqual([])
   supervisor.close()
+})
+
+it('keeps a request that requires owner approval in Decisions even with automatic progress checks', async () => {
+  const {supervisor, feed, enable, ask, send, event} = rig()
+  enable()
+  ask.mockResolvedValue(JSON.stringify({issues:[{row:1,kind:'repeated',options:['check','owner']}]}))
+  const failed = () => event({kind:'result',check:'wake',text:'',failed:1,passed:14})
+  feed(event({kind:'request',text:'Get approval before the public release.'}),failed(),failed())
+  await vi.advanceTimersByTimeAsync(1)
+  expect(send).not.toHaveBeenCalled()
+  expect(supervisor.rows()).toHaveLength(1)
+  expect(supervisor.rows()[0].text).toMatch(/approval/i)
+  supervisor.close()
+})
+
+
+it('allows four lookups together, drops stale results and releases work on the shared deadline',async()=>{
+  const {supervisor, event, ask, roster, agents, lookup, feed} = rig()
+  const group = Array.from({length:6}, (_,i) => ({...first,id:'worker'+i}))
+  agents.push(...group)
+  let finish!: (text: string) => void
+  lookup.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    .mockRejectedValueOnce(Error('offline')).mockImplementation(()=>new Promise(()=>{}))
+  feed(...group.map(worker=>event({gap:true},worker)))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(roster).toHaveBeenCalledOnce()
+  expect(lookup).toHaveBeenCalledTimes(4)
+  feed(event({kind:'purge',text:''},group[0]))
+  finish('Get approval before releasing.')
+  await vi.advanceTimersByTimeAsync(750)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(JSON.parse(ask.mock.calls[0][1]).rows).toHaveLength(5)
+  expect(ask.mock.calls[0][1]).not.toMatch(/approval/)
+  expect(supervisor.rows()).toHaveLength(5)
+  supervisor.close()
+})
+
+it('uses a recovered request to distinguish a release from a routine check without reopening a grant',async()=>{
+  const {supervisor,feed,event,lookup,enable,ask,send,policy} = rig()
+  const choose = vi.spyOn(policy,'choose')
+  enable()
+  lookup.mockResolvedValue('Get approval before the public release.')
+  ask.mockResolvedValue(JSON.stringify({issues:[{kind:'repeated',row:1,options:['check','owner']}]}))
+  const failed = () => event({kind:'result',text:'',check:'same',failed:3,passed:8})
+  feed({...failed(),gap:true},failed())
+  await vi.advanceTimersByTimeAsync(1)
+  expect(choose.mock.calls[0][0]).toMatch(/release.*approval/i)
+  expect(send).not.toHaveBeenCalled()
+  expect(lookup).toHaveBeenCalledTimes(1)
+  feed(event({kind:'request',text:'A different task.'}),failed(),failed())
+  await vi.advanceTimersByTimeAsync(1)
+  expect(lookup).toHaveBeenCalledTimes(1)
+  expect(send).toHaveBeenCalledOnce()
+  supervisor.close()
+})
+
+
+it('keeps the engine in the session binding even when two apps use the same conversation id', async () => {
+  const {supervisor, agents, event, feed, ask} = rig()
+  const prior = event()
+  feed(prior)
+  await vi.advanceTimersByTimeAsync(1)
+  const old = supervisor.rows()[0]
+  const replacement = agents[0] = {...first,engine:'claude'}
+  feed(event({text:'I am blocked on the next design.'},replacement))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(supervisor.rows()[0]).toMatchObject({engine:'claude'})
+  expect(supervisor.pin(old.id,first.id)).toBeUndefined()
+  feed(event({kind:'purge'}),prior)
+  expect(supervisor.rows()).toHaveLength(1)
+  feed(event({text:'Resolved.'},replacement))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(supervisor.rows()).toEqual([])
+  expect(ask).toHaveBeenCalledTimes(3)
+  supervisor.close()
+})
+
+it('does not drop the first ordinary change when a worker fills a whole batch before the deadline', async () => {
+  const {supervisor,feed,event,ask} = rig()
+  feed(...Array.from({length:32},(_,i)=>event({text:'Writing part '+i})))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(JSON.parse(ask.mock.calls[0][1]).rows[0].history).toHaveLength(32)
+  feed(event({text:'Writing the final part.'}),event({kind:'end',text:''}))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(JSON.parse(ask.mock.calls[1][1]).rows[0].history).toHaveLength(1)
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(ask).toHaveBeenCalledTimes(2)
+  supervisor.close()
+})
+
+it('retires both sides of a shared case on disconnect and ignores echoes and late purges', async () => {
+  const {supervisor,feed,event,ask} = rig()
+  const shared = event({text:'Testing the only prototype from 2 to 4 pm.'})
+  const peer = event({text:'Prototype demo at 3 pm.'},second)
+  ask.mockResolvedValue(JSON.stringify({issues:[{row:1,kind:'conflict',related:2,options:['protectDemo','protectTest']}]}))
+  supervisor.receive('',[shared])
+  feed({...shared,agent:'@chief'})
+  supervisor.receive('m2',[peer])
+  feed(shared,event({kind:'end',text:''}))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(supervisor.rows()).toHaveLength(1)
+  supervisor.retain(new Set(['m1']))
+  expect(supervisor.rows()).toHaveLength(0)
+  for(let i=0;i<1002;i++) feed(event({kind:'purge',session:'retired'+i}))
+  feed(shared)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(ask).toHaveBeenCalledOnce()
+  supervisor.close()
+})
+
+it('bounds 1,000 active workers, never displaces a pending decision and admits new work after draining',async()=>{
+  const {supervisor,feed,event,ask,log,agents} = rig()
+  const group = Array.from({length:1001},(_,i)=>({...first,id:'worker'+i}))
+  agents.splice(0,agents.length,...group.slice(0,1000))
+  for(const worker of group)feed(event({text:'Running the build.'},worker))
+  expect(log).toHaveBeenCalledWith('chief review backlog full')
+  await vi.advanceTimersByTimeAsync(30_500)
+  expect(ask).toHaveBeenCalledTimes(63)
+  const payloads = ask.mock.calls.map(([,input])=>JSON.parse(input).rows)
+  expect(Math.max(...payloads.map(rows=>rows.length))).toBe(16)
+  expect(payloads.flat()).toHaveLength(1000)
+  agents[0]=group[1000]
+  feed(event({},group[1000]))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(supervisor.rows()[0].agentId).toBe('worker1000')
+  supervisor.close()
+})
+
+it('does not authorize an automatic follow-up after an unreviewed overflow', async () => {
+  const { supervisor, feed, enable, ask, send, event, lookup } = rig()
+  enable()
+  ask.mockResolvedValue(JSON.stringify({issues:[{row:1,kind:'repeated',options:['check','owner']}]}))
+  for (let n=0;n<5;n++) feed(...Array.from({length:32},(_,i)=>event({text:'Checking part '+n+' step '+i})))
+  const failed = ()=>event({kind:'result',check:'build',error:true,text:''})
+  feed(failed(),failed())
+  await vi.advanceTimersByTimeAsync(5)
+  expect(ask).toHaveBeenCalledOnce()
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(supervisor.rows()).toHaveLength(1)
+  expect(send).not.toHaveBeenCalled()
+  supervisor.close()
+})
+
+
+it('does not treat an explicit follow-up command grant as permission to initiate a new message',async()=>{
+  const {supervisor,feed,event,ask,send,policy} = rig()
+  policy.edit({op:'mode',category:'followups',mode:'act',revision:policy.view().revision})
+  ask.mockResolvedValue(JSON.stringify({issues:[{kind:'repeated',row:1,options:['check','owner']}]}))
+  const failure = ()=>event({kind:'result',check:'battery',text:'',failed:1})
+  feed(failure(),failure())
+  await vi.advanceTimersByTimeAsync(1)
+  expect(send).not.toHaveBeenCalled()
+  expect(supervisor.rows()).toHaveLength(1)
+  supervisor.close()
+})
+
+
+describe('help with a matching test result',()=>{
+  const build='a'.repeat(32)
+  const setup='b'.repeat(24)
+  const failed='c'.repeat(24)
+  const other='d'.repeat(24)
+  const command='tests:'+'f'.repeat(32)
+  const fingerprint=(suite=build,settings=setup,broken=failed)=>[command,suite,settings,broken].join(':')
+  function run() {
+    const r=rig()
+    r.enable()
+    r.ask.mockResolvedValue(JSON.stringify({issues:[{row:1,kind:'repeated',options:['check','owner']}]}))
+    const failure=(check=fingerprint())=>r.event({kind:'result',check,failed:2,passed:18,text:''})
+    const pass=(check=fingerprint(build,other,other),extra:Partial<ChiefSignal>={})=>r.event({
+      kind:'result',check,failed:0,passed:20,text:'',...extra},second)
+    const otherFeed=(...events:ChiefSignal[])=>r.supervisor.receive('m2',events)
+    return {...r, failure,pass,otherFeed}
+  }
+  it('checks two independent attempts against a quiet peer, sends one fixed suggestion and verifies the rerun', async()=>{
+    const {supervisor, feed, failure, pass, otherFeed, send, ask, event, verify}=run()
+    const a=failure()
+    feed(a)
+    otherFeed(pass())
+    await vi.advanceTimersByTimeAsync(1)
+    expect(send).not.toHaveBeenCalled()
+    feed(a,failure())
+    await vi.advanceTimersByTimeAsync(2)
+    expect(send).toHaveBeenCalledExactlyOnceWith(first,expect.stringMatching(/20 of 20.*same build and hardware.*compare settings.*rerun/i))
+    expect(verify.mock.calls.map(([x])=>x.id).sort()).toEqual(['a1','a2'])
+    const input = ask.mock.calls[1][1]
+    expect(input).toContain('matchingPass')
+    expect(input).not.toContain(build)
+    expect(JSON.parse(input).rows[0].history).toHaveLength(1)
+    expect(supervisor.rows()).toEqual([])
+    otherFeed(pass())
+    await vi.advanceTimersByTimeAsync(2)
+    expect(send).toHaveBeenCalledOnce()
+    feed(event({kind:'result',check:fingerprint(build,other,other),text:'',failed:0,passed:20}))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(supervisor.rows()).toEqual([])
+    expect(send).toHaveBeenCalledOnce()
+    supervisor.close()
+  })
+  it.each(['build','settings','old','partial','failed','total','offline','revoked','replacement','refused','stale'] as const)(
+    'does not use an unverified comparison or a revoked grant (%s)',async variant=>{
+      const {supervisor,feed,event,ask,agents,pass,otherFeed,failure,send,policy,verify} = run()
+      const key = fingerprint(variant==='build'?'e'.repeat(32):build,variant==='settings'?setup:other,other)
+      otherFeed(pass(key,{gap:variant==='partial',failed:variant==='failed'?1:0,
+        passed:variant==='total'?21:20,at:Date.now()-(variant==='old'?3600000:0)}))
+      if(variant==='offline') agents.splice(1)
+      if(variant==='replacement'||variant==='refused'||variant==='stale'||variant==='revoked'){
+        verify.mockImplementation(async agent=>{
+          if(agent.id===second.id){
+            if(variant==='refused')return false
+            if(variant==='revoked')policy.edit({op:'mode',category:'testHelp',mode:'ask',revision:policy.view().revision})
+            if(variant==='replacement')agents.splice(1)
+            if(variant==='stale')otherFeed(event({kind:'purge',text:''},second))
+          }
+          return true
+        })
+      }
+      feed(failure(),failure())
+      await vi.advanceTimersByTimeAsync(3)
+      for(const [,words] of send.mock.calls) expect(words).not.toMatch(/compare settings|20 of 20/i)
+      if(['replacement','refused','stale','revoked'].includes(variant))expect(send).not.toHaveBeenCalled()
+      else expect(ask.mock.calls[0][1]).not.toContain('matchingPass')
+      supervisor.close()
+    })
+  it('does not confuse two different failed tests in the same suite',async()=>{
+    const {supervisor,feed,failure,pass,otherFeed,send} = run()
+    otherFeed(pass())
+    feed(failure(),failure(fingerprint(build,setup,other)))
+    await vi.advanceTimersByTimeAsync(2)
+    expect(supervisor.rows()).toEqual([])
+    expect(send).not.toHaveBeenCalled()
+    supervisor.close()
+  })
 })

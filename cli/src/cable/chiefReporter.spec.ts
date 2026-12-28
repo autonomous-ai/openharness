@@ -39,6 +39,49 @@ describe('Chief observations from one computer', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers(); vi.resetAllMocks() })
 
+  it('carries comparison fingerprints only for complete test reports, without their metadata or test names',async()=>{
+    const { live, received }=setup()
+    const print = (settings:string, failed:string, board='prototype-board') => [
+      'Build: '+'a'.repeat(40),'Hardware: '+board,'Settings: '+settings.repeat(64),
+      'tests/test_wake.py::power_private '+(failed==='power'?'FAILED':'PASSED'),
+      'tests/test_wake.py::speaker_private '+(failed==='speaker'?'FAILED':'PASSED'),
+      failed?'1 failed, 1 passed in 0.12s':'2 passed in 0.13s',
+    ].join('\n')
+    const first = print('b','power')
+    const reports=[first,first,print('b','speaker'),print('c',''),print('b','power','different-board'),
+      first.replace('Build:', 'Missing:'),first.replace('1 passed','2 passed'),first.replace('speaker_private','power_private'),
+      first+'\nHardware: duplicate',first.replace('Settings:','Unknown:'),first.replace('Hardware:','Unknown:')]
+    for (const [i,s] of reports.entries()) {live([start('report'+i),end('report'+i,s)]);await tick()}
+    const out = received.filter(r=>r.kind==='result')
+    expect(out).toHaveLength(reports.length)
+    const keys=out.map(r=>r.check!)
+    expect(keys[0]).toMatch(/^tests:[a-f0-9]{32}:[a-f0-9]{32}:[a-f0-9]{24}:[a-f0-9]{24}$/)
+    expect(keys[0]).toBe(keys[1])
+    expect(new Set(keys.slice(1,5)).size).toBe(4)
+    expect(keys.slice(5)).toEqual(Array(reports.length-5).fill(keys[0].split(':').slice(0,2).join(':')))
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/_private|prototype-board|different-board|a{40}|b{64}|c{64}|test_wake/)
+  })
+
+  it('recognizes verbose reports through the bounded shell output and tail used by Claude and Codex', async()=>{
+    const {live,received}=setup()
+    const report = [
+      'Build: '+'a'.repeat(40),'Hardware: sample-board','Settings: '+'b'.repeat(64),
+      ...Array.from({length:20},(_,i)=>('test_wake.py::test_tap['+i+'] '+(i<2?'FAILED':'PASSED')).padEnd(72)+' [  5%]'),
+      '2 failed, 18 passed in 0.12s',
+    ].join('\n')
+    const clipped=(n:number,padding:string,missing=false):LiveEvent=>{
+      const body=padding+'\n'+report
+      const head=body.length>2000? body.slice(0,2000)+'\n…[truncated]' : body
+      const tail=missing?body.slice(-600).replace('test_tap','different'):body.slice(-600)
+      return {type:'tool_end',payload:{tool:'Bash',id:'run'+n,output:head,outputTail:tail,isError:true,summary:''}}
+    }
+    const cases=[clipped(0,''),clipped(1,'a'.repeat(460)),clipped(2,'a'.repeat(1400)),clipped(3,'a'.repeat(460),true)]
+    for(const [i,reply] of cases.entries()){live([start('run'+i),reply]);await tick()}
+    const runs=received.filter(e=>e.kind==='result').map(e=>e.check!)
+    expect(runs.map(k=>k.length)).toEqual([121,121,38,38])
+    expect(runs[0]).toEqual(runs[1])
+  })
+
   it('reports the same test failing twice and passing, once for each invocation, before turn end', async () => {
     const { live, received } = setup()
     const failure = 'private output\nTests: 2 failed, 18 passed'

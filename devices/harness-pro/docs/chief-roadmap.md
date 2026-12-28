@@ -40,7 +40,7 @@ Agents on Mac 1, Mac 2 and other computers
         Back to the same Chief
 ```
 
-- **Manage.** Every connected computer streams changes through Harness. Mac 1 adds only changed information to the same running Codex session. Ordinary updates go together at turn end or after 30 seconds, whichever comes first. If nothing changes, nothing is sent. Qwen4 identifies who needs help, why and which actions could unblock them. It sees ordinary progress as well as failures, questions and usage limits.
+- **Manage.** Updated computers stream changes through Harness. Older versions may send progress and summaries only. Mac 1 batches new work by session for the same running Codex thread. A turn ending, a full buffer or an urgent change starts the review sooner than the 30-second limit. If nothing changes, nothing is sent. Qwen4 identifies who needs help, why and which actions could unblock them. It sees ordinary progress as well as failures, questions and usage limits.
 - **Decide.** Your policy chooses among those actions. Harness checks the current recipient, evidence and permissions. Your corrections teach the policy. Only you can grant more authority.
 - **Follow through.** While you sleep, decisions wait quietly. A new event can resolve one before you wake. Chief checks the outcome of any action and removes obsolete cards.
 - **Remember.** Codex keeps the Chief conversation. Harness already keeps each agent's history. Chief can look up missing context when it joins late or detects a gap. There is no separate Chief memory database.
@@ -62,7 +62,7 @@ Leave Talk closed. A worker gets stuck during a turn. Chief must detect it from 
 
 **Example.** One worker plans to use the only prototype from 2 to 4. Another schedules a demo with it at 3. Both report that they are on track. Chief sends both updates with the inventory record. Qwen4 identifies the conflict and proposes moving the test, moving the demo or asking for a choice. An owner who protects demos may choose to move the test. Another may prioritize qualification. Chief sends a change only with the appropriate authorization, then checks both workers accepted the schedule.
 
-**How the trigger works in this branch.** One useful change starts a 30-second deadline for that worker. Later fragments do not extend it. A turn ending with pending work, an explicit blocker, a question, a failure or a change of instruction brings the review forward. A heartbeat, replay, empty turn or already-reviewed update cannot start a model call. A second actual attempt has its own identity. The window only limits how long ordinary work waits before it can be reviewed. It does not bound inference time.
+**How the trigger works in this branch.** One useful change starts a 30-second deadline for that worker. Later fragments do not extend it. A turn ending with pending work, a full buffer of 32 changes, an explicit blocker, a question, a failure or a change of instruction brings the review forward. A heartbeat, replay, empty turn or already-reviewed update cannot start a model call. A second actual attempt has its own identity. The window only limits how long ordinary work waits before it can be reviewed. It does not bound inference time.
 
 ## What you can ask Chief to do
 
@@ -133,7 +133,7 @@ A proposed record for a fictional failed check follows. The source computer assi
 
 ### 3. Group the work and send it to Qwen4
 
-**Owner clarification, 29 December 2026.** Workers often go longer than five seconds without meaningful progress. Do not send on a fixed schedule. The first useful change starts a single 30-second wait. End it earlier when the worker finishes or an urgent event arrives. No new work means no batch. This wait is separate from the short, local step that joins text fragments.
+**Owner clarification, 29 December 2026.** Workers often go longer than five seconds without meaningful progress. Do not send on a fixed schedule. The first useful change starts a single 30-second wait. End it earlier when the worker finishes or an urgent event arrives. At 32 fresh events from one session, start the review before that session would lose an event. Other pending sessions can join the same request, up to 16 in all. No new work means no batch. This wait is separate from the short, local step that joins text fragments.
 
 For example, ten workers produce 100 updates. Harness discards duplicate deliveries, joins fragments, then places each worker's new information under its own session in one batch if it fits. The batch can contain unrelated work. Codex and Qwen4 can see links across the sections. If there is more than fits, preserve the rest for the next turn. While Qwen4 is busy, keep new changes for the following turn. A second real test attempt has its own ID even when its result is identical.
 
@@ -146,7 +146,7 @@ For example, ten workers produce 100 updates. Harness discards duplicate deliver
 | Trigger | Proposed response |
 | --- | --- |
 | Question, explicit blocker, failure, changed instruction or conflicting result | Save the event and queue review immediately. Let the existing open-question path work even if inference is down. |
-| Ordinary progress, including apparent successes | Send once at turn end or 30 seconds after the first new update. Do not restart the clock on each fragment. No worker needs to ask for help or fail first. |
+| Ordinary progress, including apparent successes | Start a review at turn end, after 32 new events or 30 seconds after the first change. Join an earlier review if one opens. Do not restart the clock on each fragment. No worker needs to ask for help or fail first. |
 | A quiet session | No model call just for silence. Check an explicit commitment when due. Wait for a change otherwise. |
 | Promised check time or deadline | Harness checks the source. New evidence or a newly overdue promise is meaningful. Suppress an unchanged repeat. Check follow-up permission and the last receipt. |
 | Heartbeat, duplicate event, replay of old history | Update liveness or rebuild the local record. Do not send a new message, alert or model request solely for that event. |
@@ -198,7 +198,7 @@ Two sessions on different computers are working on the same audio build. The Pro
 
 ### Limits of today’s display path
 
-The [local activity handler](../../../cli/src/services/devices.ts#L2475) groups reply text for up to 750 ms. [Chief’s progress handler](../../../cli/src/cable/chief.ts#L859) keeps up to 200 characters per update for 256 workers. [History refresh](../../../cli/src/cable/chiefThreads.ts#L194) can skip activity reads for 90 seconds. [Remote cards](../../../cli/src/device/deviceFleet.ts#L443) carry selected updates. The [watch API](../../../cli/src/core/toolWatches.ts#L1) carries state changes and omits conversation text. [Test counts](../../../cli/src/cable/turnStats.ts#L68) currently retain the latest result for a turn. Capturing each distinct attempt on its own computer and sending it to Chief before the turn ends is new work. The 750 ms figure measures text grouping only.
+The [local activity handler](../../../cli/src/services/devices.ts#L2475) groups reply text for up to 750 ms. [Chief’s progress handler](../../../cli/src/cable/chief.ts#L859) keeps up to 200 characters per update for 256 workers. [History refresh](../../../cli/src/cable/chiefThreads.ts#L194) can skip activity reads for 90 seconds. [Remote cards](../../../cli/src/device/deviceFleet.ts#L443) carry selected updates. The [watch API](../../../cli/src/core/toolWatches.ts#L1) carries state changes and omits conversation text. [Test counts](../../../cli/src/cable/turnStats.ts#L68) currently retain the latest result for a turn. The recaps component now forwards individual, identified attempts to the local devices service during the turn. The 750 ms figure measures text grouping only.
 
 The detailed agreement follows. The first demonstration above takes priority over every secondary feature.
 
@@ -206,13 +206,29 @@ The detailed agreement follows. The first demonstration above takes priority ove
 
 | What you should be able to do | Evidence so far | Still to prove |
 | --- | --- | --- |
-| Talk to Chief | A single isolated Codex process and thread handles management and questions until closed. The previous installed host was `0.7.99-dev.chief27`. | Codex requires ephemeral mode for isolated tools. Resuming the exact thread after a process restart is still open. |
-| Watch my agents | Local recaps and linked computers can supply new events. An unanswered choice can appear in Decisions without Talk. | Each computer needs the updated service. Some outside apps offer status or history only. A roster entry alone proves neither live supervision nor complete coverage. |
-| Understand a project | Read opening requests and recent turns through Harness. Compare up to four named projects, including shared workers. | Recheck gaps in the live stream and verify more cross-project dependencies. |
-| Delegate an outcome | Pin a reply to its recipient, ask for progress under an explicit grant and check GitHub against the exact commit of a local worker. | Continuous verification, deadlines and follow-through across restarts. |
+| Talk to Chief | A single isolated Codex process and thread handles management and questions until closed. The host serves both spoken and typed questions. | Codex requires ephemeral mode for isolated tools. Resuming the exact thread after a process restart is still open. |
+| Watch my agents | A blocked worker produced one quiet card during a live turn and withdrew it on recovery in both local and two-computer tests. Ask “Are you watching all my sessions?” for the current count of live feeds, summary feeds and offline computers. | Each computer needs the updated service. Some outside apps offer status or history only. A roster entry alone proves neither live supervision nor complete coverage. |
+| Understand a project | Read opening requests and recent turns through Harness. Compare up to four named projects, including shared workers. | After a gap, a bounded original-session lookup can recover a missing instruction. It cannot reconstruct a missing tool result. Some app histories remain unavailable. |
+| Delegate an outcome | Pin a reply, verify the remote commit of a local worker and offer test help under a separate grant. A manual Follow-ups grant never authorizes spontaneous messages. | Continuous verification, deadlines and follow-through across restarts. |
 | Learn my judgment | Freeze predictions before feedback. The isolated role-play profile trained on a GPU and beat its baseline on held-out comparisons. | The real owner needs their own corrections. No role-play answer, skip or silence trains that profile. |
 
-A passing fixture proves that particular case. A Git commit, a push, a deployed build and a result on a real device are four separate claims. The first demonstration above has not passed.
+### What has been measured
+
+| Check | Observed result | Scope |
+| --- | --- | --- |
+| Changed work only | Across 1,000 simulated workers, 360,000 duplicate or empty events at five-second intervals over ten minutes triggered zero additional model calls. One new resolution withdrew the card. | The first ordinary group waited 30.005 seconds. An urgent blocker reached the model stub in 4 ms. These are dispatch times. Inference adds latency. |
+| Two jobs | A real Codex and Qwen session managed nine batches. The test policy selected a progress check on a routine failure and asked the owner on a release. A correction changed the next choice. | Fictional workers. A gap blocked automatic delivery. One granted check reached the intended simulated worker. No real agent was messaged. |
+| Personal policy | An isolated profile learned from 96 distinct corrections to actual Chief cards. GPU training used 76 examples and reserved 20. Held-out accuracy rose from 50% to 100%. The promoted model chose correctly on 32 more synthetic cases in both option orders. | One test preference, two action choices. Median warm scoring was 48 ms. These numbers do not measure how well it predicts any real owner. |
+| Questions | In one run all 18 questions passed as text and as simulated speech. Earlier attempts missed a second release blocker. | Invented projects with the real model. No microphone or speaker. Real workspace retrieval, firmware checks and answer quality are separate tests. |
+| Matching a passing peer | Real pytest runs on a simulated 20-case wake test produced two matching 18/20 failures and a 20/20 peer pass. The live manager and isolated GPU policy showed the suggestion in Ask. In Act they verified both workers, sent one simulated suggestion and cleared the issue on a new 20/20 result. | Two simulated sessions with the real reporter, signal validator and supervisor. The full demonstration on two physical computers still needs matching hardware reports and an independent hardware rerun. |
+
+### How to inspect a review
+
+Each review logs counts and timing only. `sessions` counts changed workers, `changes` counts their fresh observations and `context` counts extra references. An unchanged peer may supply a matching result or a dependency. It does not start a review. Duplicate delivery, account changes and a late model response cannot authorize a new message.
+
+**Test help** defaults to Ask. Recommend offers a next step for review. With Act, two failures of the same check can trigger one fixed progress request. A verified passing comparison can replace that request. Chief checks for a current matching peer before suggesting that the worker compare settings and repeat the test. It never changes the settings. A second failed rerun goes back to the owner. An explicit approval, a gap, a stale session or a missing model recommendation blocks automatic help. This grant is independent of manual Follow-ups and Replies.
+
+The current comparison accepts a complete verbose pytest result of at most 16 KiB and 128 tests. The report must identify a build by full revision, the hardware and a settings digest. The producing machine fingerprints the invocation, build, hardware, suite, settings and specific failures. Raw output stays there. Count-only reports can support a status check. They cannot prove which tests failed or that another worker has the right fix. Require two independently identified failures, a matching recent pass from another worker on the same project and different settings. Only observations from the last 30 minutes qualify. The passing result is a reason to compare settings, never evidence that changing one will fix the problem.
 
 ## What runs where
 
@@ -361,7 +377,7 @@ No points screen. Explicit agreement is stronger than passive acceptance. A reje
 - **Before promotion** — reserve newer examples for evaluation. Compare against the current model or baseline on the same unseen cases. Promote only an improvement. Skip unchanged or insufficient data. Keep the previous good model on failure. A forgotten example invalidates the affected model immediately and queues a purge.
 - **While running** — use GPU scores within the existing notification window. Fall back to local rules on timeout. We decided to leave ONNX out of v1. Simulate difficult management situations separately from a person’s real choices. Fictional feedback never trains their live policy.
 
-The current worker has passed a synthetic training, scoring and deletion cycle. Its live scoring path ranks when to interrupt. Broader decisions about assignments, product choices and interventions still require their own training and evaluation.
+The current worker has passed a synthetic training, scoring and deletion cycle. It ranks alert timing and selects among bounded action choices. Broader decisions about assignments, product choices and interventions still require their own training and evaluation.
 
 ### Measure four abilities independently
 

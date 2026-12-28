@@ -108,3 +108,77 @@ it('does not ask the model about a quiet peer alone, or attach unrelated history
   await manage([{...work(item('Earlier work.')),changed:0}],ask,new AbortController().signal)
   expect(ask).not.toHaveBeenCalled()
 })
+
+it.each(['question', 'blocked', 'limit'] as const)('keeps an active %s ahead of repeated failures', async kind => {
+  const signal = kind === 'question' ? item('', {kind}) : item(kind === 'limit' ? 'I hit the rate limit.' : 'I am blocked on the draft.')
+  const failure = () => item('', {kind:'result', check:'same', failed:1})
+  const {result,input} = await decide([work(failure(), failure(), signal)], [
+    {row:1, kind:'repeated', options:['check','owner']},
+  ])
+  expect(JSON.parse(input).rows[0].state).toBe(kind)
+  expect(result.proposed.size).toBe(0)
+  expect(result.issues).toEqual([{row:1, kind, options:['owner','check']}])
+})
+
+it('identifies a repeat without replaying the earlier attempt to the model', async () => {
+  const failure = () => item('', {kind:'result', check:'same', failed:1})
+  const {input} = await decide([{...work(failure(), failure()), changed:1}])
+  const row = JSON.parse(input).rows[0]
+  expect(row.history).toHaveLength(1)
+  expect(row.state).toBe('repeated')
+})
+
+
+it('only pairs an active wait with matching work, including a quiet worker in the same project', async () => {
+  const waiting = work(item('Waiting for the saffron adapter.'))
+  const quiet = (text: string, group = 'confidential') => ({...work(item(text)), groups:[group], changed:0})
+  const assistant = quiet('Making a saffron adapter.')
+  const other = quiet('Writing a description.')
+  const outside = quiet('Making a saffron adapter.', 'elsewhere')
+  const issue = {row:1, kind:'dependency', related:2, options:['check','owner']}
+  const {result,input} = await decide([waiting,assistant,other,outside],[issue])
+  expect(result.issues).toEqual([issue])
+  expect(result.stats).toEqual({sessions:1, changes:1, context:1})
+  const rows = JSON.parse(input).rows
+  expect(rows.map((r:{row:number})=>r.row)).toEqual([1,2])
+  expect(rows[1].history).toBeUndefined()
+  expect(rows[1].topics.length).toBeGreaterThan(0)
+  expect(input).not.toMatch(/saffron|elsewhere/)
+  for (const next of [work(item('Writing a description.')), work(item('Waiting for the topaz connector.'))]) {
+    const check = await decide([next,assistant],[issue])
+    expect(check.result.issues).toEqual([])
+    expect(JSON.parse(check.input).rows).toHaveLength(1)
+  }
+  const options = ['protectDemo','protectTest']
+  for (const invalid of [{...issue, options},{...issue, related:undefined},{...issue,related:1},{...issue,row:2, related:1}]) {
+    expect((await decide([waiting,assistant],[invalid])).result.issues).toEqual([])
+  }
+  const peer = {...waiting, changed:0}
+  expect((await decide([peer,work(item('Building the saffron adapter.'))],[issue])).result.issues).toEqual([issue])
+})
+
+it('uses the local booking evidence on outage and rejects different days, cancelled or invalid times', async () => {
+  const failing = vi.fn(async ():Promise<string> => {throw Error('offline')})
+  const first = work(item('Testing the only device between 10:00 and 11:00 am.'))
+  const compare = async (text:string) => (await manage([first,work(item(text))],failing,new AbortController().signal)).issues
+  expect(await compare('Demo at 10:30 on the device.')).toMatchObject([{kind:'conflict',row:1,related:2}])
+  for (const text of [
+    'Device demo tomorrow at 10:30.', 'Demo on the device at 11:00.', 'Demo on the device at 27:00.',
+    'Device demo from 10:30 am to 9 am.', 'Device demo at 0 am.', 'Demo on the device at 14 pm.',
+    'Demo cancelled.', 'Booking a device for the demo.', 'Device demo at 10:30 pm.',
+  ]) expect(await compare(text)).toEqual([])
+  const bad = {row:1,kind:'conflict',related:2,options:['check','owner']}
+  const a = work(item('Testing the device from 10 am until 11.'))
+  const b = work(item('Demo on the device at 10:30 am.'))
+  const plain = await decide([a,b],[{...bad,options:['protectTest','protectDemo']}])
+  expect(plain.result.issues).toEqual([])
+  expect((await decide([first,b],[bad])).result.issues).toEqual([])
+})
+
+it('keeps a successful rerun separate from an unresolved error and a deadline', async () => {
+  const fail = () => item('',{kind:'result',error:true,check:'wake'})
+  const clear = item('',{kind:'result',check:'wake',passed:12})
+  const {input,result} = await decide([work(fail(),fail(),clear,item('The earlier check failed. Deadline tonight.'))])
+  expect(result.issues).toHaveLength(0)
+  expect(JSON.parse(input).rows[0].history.at(-1).tags).toEqual(expect.arrayContaining(['deadline','failure']))
+})

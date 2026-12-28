@@ -151,6 +151,59 @@ Future<void> _ask(WidgetTester tester, String question) async {
 }
 
 void main() {
+  testWidgets('Test help requires its own grant on the selected computer', (
+    tester,
+  ) async {
+    final host = _Host('m');
+    host.settings['modes']['testHelp'] = 'ask';
+    await _open(tester, {'m': host});
+    await tester.ensureVisible(find.text('Test help'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Show repeated test failures'), findsOneWidget);
+    await tester.tap(find.text('Ask').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('compare settings'), findsOneWidget);
+    host.settings['revision'] = 8;
+    host.settings['modes']['testHelp'] = 'act';
+    await tester.tap(find.text('Act').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(
+      host.requests.last,
+      _request({
+        'op': 'mode',
+        'category': 'testHelp',
+        'mode': 'act',
+        'revision': 7,
+      }),
+    );
+    expect(find.text('Follow-ups'), findsOneWidget);
+    expect(find.textContaining('compare settings'), findsOneWidget);
+    await tester.tap(find.text('Act').last);
+    await tester.pumpAndSettle();
+    host.settings['revision'] = 9;
+    host.settings['modes']['testHelp'] = 'ask';
+    await tester.tap(find.text('Ask').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(
+      host.requests.last,
+      _request({
+        'op': 'mode',
+        'category': 'testHelp',
+        'mode': 'ask',
+        'revision': 8,
+      }),
+    );
+    expect(find.textContaining('Show repeated test failures'), findsOneWidget);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('an older computer keeps the explicit Follow-ups control alone', (
+    tester,
+  ) async {
+    await _open(tester, {'m': _Host('m')});
+    expect(find.text('Test help'), findsNothing);
+    expect(find.text('Follow-ups'), findsOneWidget);
+  });
+
   testWidgets(
     'Ask Chief reads one project answer on the chosen computer without a Pro',
     (tester) async {

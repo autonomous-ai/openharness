@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { stripVTControlCharacters } from 'node:util'
 import { tellDevices } from '../devices/listenerClient.js'
 import type { LiveEvent } from '../engines/kit/events.js'
+import { identifyRun, reportText } from './chiefTestRuns.js'
 import { chiefPassage } from './chiefPassage.js'
 import { redactSecretsInText } from '../lib/redactSecrets.js'
 import { maskSecrets } from '../lib/secretMask.js'
@@ -180,10 +181,14 @@ export class ChiefReporter {
         if (check == null) return
         this.remember(w, call, null)
         const { outputTail, output, isError } = e.payload
-        const counts = check && parseTestSummary(stripVTControlCharacters((outputTail ?? output).slice(-600)))
+        const tail = outputTail ?? output
+        const counts = check && parseTestSummary(stripVTControlCharacters(tail.slice(-600)))
         const valid = counts && Number.isSafeInteger(counts.passed) && Number.isSafeInteger(counts.failed)
         if (counts && !valid) w.gap = true
-        this.emit(w, { kind: 'result', ...(check && { check }), ...(valid && counts), ...(isError && { error: true }) }, call)
+        const report = valid && reportText(output, outputTail)
+        const run = report && counts && report.length <= 16384 && /(?:^|\n)build:/i.test(report)
+          ? identifyRun(check, stripVTControlCharacters(report), counts) : check
+        this.emit(w, { kind: 'result', ...(run && { check:run }), ...(valid && counts), ...(isError && { error: true }) }, call)
         return
       }
       case 'subagent_finished': {

@@ -297,6 +297,7 @@ class ChiefControls extends StatelessWidget {
       label: 'Ask',
       detail: switch (category) {
         ChiefCategory.alerts => 'Keep the usual local order.',
+        ChiefCategory.testHelp => 'Show repeated test failures in Decisions.',
         ChiefCategory.followups ||
         ChiefCategory.replies => 'You choose the wording.',
       },
@@ -306,6 +307,7 @@ class ChiefControls extends StatelessWidget {
       label: 'Recommend',
       detail: switch (category) {
         ChiefCategory.alerts => 'Rank waiting decisions.',
+        ChiefCategory.testHelp => 'Suggest a next step for review.',
         ChiefCategory.followups => 'Draft a status check. You press Send.',
         ChiefCategory.replies => 'Offer a draft when you open a question.',
       },
@@ -315,6 +317,8 @@ class ChiefControls extends StatelessWidget {
       label: 'Act',
       detail: switch (category) {
         ChiefCategory.alerts => 'Rank decisions and quietly group routine results. Questions stay visible.',
+        ChiefCategory.testHelp =>
+          'After two matching failures, send one status check or ask the worker to compare settings with a matching pass and rerun.',
         ChiefCategory.followups =>
           'Send one session a fixed status check only on your exact request.',
         ChiefCategory.replies =>
@@ -357,6 +361,7 @@ class ChiefControls extends StatelessWidget {
       ChiefCategory.alerts => 'Alerts',
       ChiefCategory.followups => 'Follow-ups',
       ChiefCategory.replies => 'Replies',
+      ChiefCategory.testHelp => 'Test help',
     };
     final options = _options(category);
     final current = options.firstWhere(
@@ -392,7 +397,7 @@ class ChiefControls extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final category in ChiefCategory.values) ...[
+        for (final category in settings.modes.keys) ...[
           _mode(category),
           const SizedBox(height: 8),
         ],

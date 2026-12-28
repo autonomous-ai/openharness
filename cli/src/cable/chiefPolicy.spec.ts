@@ -354,3 +354,18 @@ describe('the prediction before an owner answers', () => {
     expect(new ChiefPolicy(file).view()).toEqual(policy.view())
   })
 })
+
+it('does not inherit a manual follow-up grant for proactive test help', async () => {
+  const {file} = setup()
+  writeFileSync(file, JSON.stringify({ version:1, revision:4, modes:{alerts:'ask',followups:'act',replies:'ask'},
+    preferences:[],history:[] }),{mode:0o600})
+  const restored = new ChiefPolicy(file)
+  expect(restored.mode('followups')).toBe('act')
+  expect(restored.mode('testHelp')).toBe('ask')
+  const allow = { op:'mode', category:'testHelp', mode:'act', revision:4 } as const
+  expect(await policyRequest(async()=>restored,allow)).toMatchObject({ok:true,chief:{modes:{testHelp:'act'}}})
+  const after = new ChiefPolicy(file)
+  expect(after.mode('testHelp')).toBe('act')
+  expect(after.edit({...allow,mode:'ask',revision:5})).toMatchObject({ok:true,chief:{modes:{testHelp:'ask',followups:'act'}}})
+  expect(await policyRequest(async()=>after,allow)).toEqual({error:'CHIEF_CHANGED'})
+})

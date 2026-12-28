@@ -2114,11 +2114,15 @@ computer or an `AppSelectField` for several, with Refresh alongside. A single pr
 and **Ask Chief** sit under the computer. Enter also asks. Show one plain, wrapping answer or a short
 error below the field. The field and button wait together while the computer answers.
 
-The three `SettingRow` controls explain their current choice. Each menu spells out the effect of each
+The `SettingRow` controls explain their current choice. Each menu spells out the effect of each
 mode before selection. Use `AppSelectField.wrapDetails` here so the conditions for sending stay visible
 at large text sizes. Alerts can order decisions and group routine results quietly. Questions stay
 visible. Follow-ups can send one fixed status check on an explicit request. Replies can send only
 the person's exact “Reply, …” dictation to the selected question. Drafts always wait for Send.
+**Test help** is separate. Show this row only if the host offers it. Ask keeps repeated failures
+in Decisions. Recommend suggests a next step for review. Act permits one fixed status check after
+two matching failures or a request to compare settings with a matching pass and rerun. It never
+authorizes changing a setting. Older grants cannot turn on this behavior.
 Agent permissions always stay with the person. The two lists use plain, wrapping text, newest first.
 Leave out empty groups. Each preference and decision has one Forget action with a confirmation.
 Gallery section `chief` uses invented data.
@@ -2133,6 +2137,7 @@ Read-only. Chief won’t message agents here.
 Alerts                                          [Ask v]
 Follow-ups                                [Recommend v]
 Replies                                         [Act v]
+Test help                                       [Ask v]
 
 Personal preferences
 Keep summaries short.                             Forget

@@ -243,15 +243,14 @@ export class ChiefPeers {
     const end = event.kind !== 'processing'
     const text = chiefPassage((end ? event.recap || event.text : event.update ?? '').slice(0, 2048))
     const agent = event.agentId
-    const before = cards.seen.get(agent)
+    // A lookup can fail while a peer restarts. Coalesce its pending work,
+    // but only a verified handoff can suppress a later retry.
+    const before = cards.queue.findLast(s => s.agent === agent) ?? cards.seen.get(agent)
     if (!text || (before?.text === text && before.end === end)) return
     const engine = engineOf()
     if (!engine || !/^[\w.:-]{1,128}$/.test(agent)) return
     if (cards.queue.length >= 64) { this.log('chief summary backlog full'); return }
-    if (cards.seen.size >= 256) cards.seen.delete(cards.seen.keys().next().value!)
-    const item = { agent, engine, text, end, at:Date.now() }
-    cards.seen.set(agent,item)
-    cards.queue.push(item)
+    cards.queue.push({ agent, engine, text, end, at:Date.now() })
     if (!cards.busy) void this.summaries(peer, cards)
   }
 
@@ -272,12 +271,16 @@ export class ChiefPeers {
         const source = reply.sessions[0]
         if ((source?.engine !== undefined && source.engine !== engine) ||
             (source?.agentId !== undefined && source.agentId !== agent) || source?.active === false) continue
-        for (const {at,text,end} of batch) {
+        for (const item of batch) {
+          const {at,text,end} = item
           const row = chiefSignal.safeParse({agent,engine,session:source?.id,text,at,kind:'progress',id:randomUUID(),gap:true})
           if (!row.success || cards !== peer.cards) continue
           const events = [row.data]
           if (end) events.push({...row.data,id:randomUUID(),kind:'end',text:''})
           this.receive(peer.machine,events)
+          cards.seen.delete(agent)
+          if (cards.seen.size >= 256) cards.seen.delete(cards.seen.keys().next().value!)
+          cards.seen.set(agent,item)
         }
       }
     } catch { if (cards === peer.cards) this.log('chief summary unavailable') }

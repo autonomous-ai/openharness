@@ -1887,6 +1887,7 @@ class _Gallery extends StatelessWidget {
                       ChiefCategory.alerts: ChiefMode.ask,
                       ChiefCategory.followups: ChiefMode.recommend,
                       ChiefCategory.replies: ChiefMode.act,
+                      ChiefCategory.testHelp: ChiefMode.ask,
                     },
                     preferences: [
                       (id: 'summary', text: 'Keep summaries short.'),

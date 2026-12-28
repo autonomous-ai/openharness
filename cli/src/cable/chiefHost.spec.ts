@@ -708,3 +708,77 @@ it('uses shared project names, explicit cross-project handoffs and no special PM
   expect(JSON.parse(payload).rows[4].projects).toEqual([])
   host.closeChief()
 })
+
+it.each(['visible','replaced','other','inactive','private','timeout','error','moved','closed'] as const)(
+  'checks a missing instruction once after a gap and trusts only the original binding (%s)', async state => {
+    vi.useFakeTimers()
+    provision()
+    const { host } = setup()
+    const close = vi.fn()
+    let reads = 0
+    const request = vi.fn(async (type: string) => {
+      if (state === 'error') throw Error('private')
+      if (state === 'timeout') return new Promise(() => {})
+      if (type === 'sessions_list') {
+        const id = (++reads > 1 && state === 'replaced') || state === 'other' ? 'other' : 'session-worker'
+        return { sessions:[{ id, active: state !== 'inactive' }] }
+      }
+      if (type === 'session_search') return {catalog:true, hits:[{sessionId:'session-worker',agentId:'worker',engine:'codex'}]}
+      if (type === 'session_tail') return {sessionId:'session-worker', rows:[
+        {turn:0,ask:'Get approval before releasing the saffron project.',hidden:state==='private'},
+      ]}
+      throw Error('unexpected read')
+    })
+    vi.mocked(openProject).mockResolvedValue({
+      machineId:state === 'moved' ? 'other' : 'first', request, close,
+    } as unknown as Awaited<ReturnType<typeof openProject>>)
+    vi.mocked(askCodex).mockResolvedValue('{"issues":[]}')
+    host.chiefMachines([])
+    const event = {agent:'worker',session:'session-worker',engine:'codex',kind:'progress' as const, gap:true,
+      text:'I am blocked on a part.',id:'gap',at:Date.now()}
+    host.chiefEvents([event])
+    if (state === 'closed') {
+      request.mockImplementationOnce(() => new Promise(() => {}))
+      await vi.advanceTimersByTimeAsync(1)
+      host.closeChief()
+    }
+    await vi.advanceTimersByTimeAsync(751)
+    expect(openProject).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    if (state === 'other' || state === 'inactive') expect(request).toHaveBeenCalledTimes(1)
+    if (state === 'closed') expect(askCodex).not.toHaveBeenCalled()
+    else {
+      const first = vi.mocked(askCodex).mock.calls[0][2]
+      expect(first).not.toMatch(/saffron|session-worker/)
+      expect(first.includes('approval')).toBe(state === 'visible')
+      host.chiefEvents([{...event,id:'next',text:'I am still blocked on the second part.'}])
+      await vi.advanceTimersByTimeAsync(751)
+      expect(askCodex).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(askCodex).mock.calls[1][2]).not.toContain('approval')
+      expect(openProject).toHaveBeenCalledTimes(1)
+    }
+    host.closeChief()
+    vi.mocked(openProject).mockClear()
+  },
+)
+
+
+it('grounds a named project question in its own workers, excluding unrelated work from the first request', async () => {
+  provision()
+  const { host } = setup({
+    sessions: () => [session('north'),session('south'),{...session('west'),title:'Unrelated worker'}],
+    recent: id => [{text:id === 'north' ? 'Only 11 of 16 sockets passed.' : id === 'south' ? 'Firmware is waiting for approval.' : 'Private side project.'}],
+  })
+  host.setSwarms({active:'a',tiles:[],swarms:[
+    {id:'a',name:'Palette',agentIds:['north','south'],panes:1},{id:'b',name:'Garden',agentIds:['west'],panes:1},
+  ]})
+  vi.mocked(askCodex).mockResolvedValueOnce(ready)
+  expect(await host.askChief('What issues remain before Palette can ship?')).toBe('Ready.')
+  const input = vi.mocked(askCodex).mock.calls[0][2]
+  vi.mocked(openProject).mockClear()
+  host.closeChief()
+  expect(JSON.parse(input).project?.total).toBe(2)
+  expect(input).toContain('11 of 16')
+  expect(input).toContain('approval')
+  expect(input).not.toMatch(/side project|Garden|Unrelated/)
+})

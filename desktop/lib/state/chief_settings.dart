@@ -1,4 +1,4 @@
-enum ChiefCategory { alerts, followups, replies }
+enum ChiefCategory { alerts, followups, replies, testHelp }
 
 enum ChiefMode { ask, recommend, act }
 
@@ -65,9 +65,11 @@ class ChiefSettings {
         revision: revision,
         modes: {
           for (final category in ChiefCategory.values)
-            category:
-                ChiefMode.values.asNameMap()[modes[category.name]] ??
-                (throw ChiefFailure.invalid),
+            if (category != ChiefCategory.testHelp ||
+                modes.containsKey(category.name))
+              category:
+                  ChiefMode.values.asNameMap()[modes[category.name]] ??
+                  (throw ChiefFailure.invalid),
         },
         preferences: _entries(preferences, 32, ids),
         history: _entries(history, 20, ids),

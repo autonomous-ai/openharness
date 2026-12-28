@@ -1,9 +1,11 @@
 import { z } from 'zod'
+import { matchingPass, suiteOf } from './chiefTestRuns.js'
 import { factFields } from './chiefFacts.js'
 import type { ChiefSignal } from './chiefSignal.js'
 
 export interface Work {
   groups: string[]
+  gap?: boolean
   events: ChiefSignal[]
   /** Earlier events only support local evidence checks. Never present them as new work. */
   changed?: number
@@ -25,13 +27,15 @@ export type Issue = z.infer<typeof issue>
 type Ask = (system: string, input: string, signal: AbortSignal) => Promise<string>
 
 const instructions = [
-  'Review related agents for a human manager. Return only {"issues":[{"row":1,"kind":"blocked","options":["owner","check"]}]} or {"issues":[]}.',
-  'Each row is a worker. History and memory describe only new changes, oldest first. Rows without history are linked context. Report only active issues. Do not flag ordinary work.',
-  'An open question is question, a current usage stop limit, explicit inability to proceed blocked, two failures on the same check repeated.',
-  'If a worker is waiting on work in another row with the same topic and project, report dependency and include related, its row number.',
-  'For these issues propose owner and check in recommended order. Owner means ask the person, check asks the worker for a progress check.',
-  'Compare resource windows. Within one project an exclusive resource cannot be used by two workers at once. If windows overlap report conflict once on the smaller row, with the other row in related. Options are protectDemo and protectTest in recommended order.',
-  'Example overlap response: {"issues":[{"row":1,"kind":"conflict","related":2,"options":["protectDemo","protectTest"]}]}. Never generate free text or extra keys. Use only rows from the current batch.',
+  'Review the current batch of workers. Return a JSON object with one key "issues", an array with at most one issue per affected row. Return {"issues":[]} for ordinary progress.',
+  'Each issue must contain row (current row number), kind, and options (exactly two actions in recommended order). Include related (another row number) only for a dependency or conflict.',
+  'History and memory are new changes, oldest first. Rows without history are linked context. Ignore old batches. Project and topic numbers apply only within this batch.',
+  'An active state is the exact issue kind. Copy question, limit, blocked or repeated from state. A repeated check failure is repeated. A successful check has no such state.',
+  'If a worker is waiting for work in another row with the same topic and project, report dependency with that other row in related.',
+  'For these issues the two options are owner (ask the person) and check (request a progress check).',
+  'On a repeated failure, matchingPass means another worker passed the same tests on the same build and hardware with different settings. Here check proposes comparing settings and rerunning. No related field is needed.',
+  'Compare resource windows. If an exclusive test and demo need the same resource at overlapping times in the same project, report conflict once on the smaller row with the other row in related. Use options protectDemo and protectTest.',
+  'No other keys, prose or code fences.',
 ].join('\n')
 
 const plan = /\b(?:demo|presentation|test(?:ing)?|book(?:ed|ing)?|reserv(?:ed|ing)|using)\b/i
@@ -79,9 +83,9 @@ function describe(batch: Work[]) {
     .filter(t => !/^(?:waiting|check|blocked|working|trying|progress|build|fixing|testing|about|their|using|going|before|after|still|needs|until|should|these|report|failed|errors|tests)$/.test(t))
     .slice(0, 6).map(t => index('topic:' + t))
   return batch.map(({ groups, memory, events, changed = events.length }, i) => {
-    let state: 'blocked' | 'limit' | 'question' | undefined
+    let state: 'blocked' | 'limit' | 'question' | 'repeated' | undefined
     let window: ReturnType<typeof windowOf>
-    const failures = new Map<number, number>()
+    const failures = new Map<number, { check:string; repeated:boolean }>()
     const seen = new Set<string>()
     const history = []
     const fresh = new Set(events.slice(events.length - changed))
@@ -92,7 +96,7 @@ function describe(batch: Work[]) {
       seen.add(event.id)
       const { kind, text } = event
       const tags = hints(text)
-      const check = event.check ? index('check:' + event.check) : undefined
+      const check = event.check ? index('check:' + suiteOf(event.check)) : undefined
       if (kind === 'question') question = true
       if (kind === 'answered' || kind === 'request' || kind === 'cancel') {
         state = undefined
@@ -106,16 +110,19 @@ function describe(batch: Work[]) {
         if (tags.includes('limit')) state = 'limit'
         if (plan.test(text) || /\bcancell?ed\b/i.test(text)) window = windowOf(text)
       }
-      if (kind === 'result' && check) {
-        if (event.error || event.failed) failures.set(check, (failures.get(check) ?? 0) + 1)
+      if (kind === 'result' && check && event.check) {
+        if (event.error || event.failed) failures.set(check, {
+          check:event.check, repeated:failures.get(check)?.check === event.check,
+        })
         else if (event.failed === 0 || event.passed) failures.delete(check)
       }
       if (kind === 'end' && !event.error) continue
       history.push({ fresh: fresh.has(event), kind, tags, topics: topics(text), check, failed: event.failed, passed: event.passed, error: event.error })
     }
-    const repeated = [...failures.values()].some(n => n >= 2)
+    if (question) state = 'question'
+    else if (!state && [...failures.values()].some(f => f.repeated)) state = 'repeated'
     return { row: i + 1, projects: groups.slice(0, 8).map(g => index('group:' + g)),
-      history, state: question ? 'question' as const : state, repeated, window, waiting,
+      history, state, window, waiting,
       memory: memory.slice(-8).map(f => ({ kind: f.kind, tags: hints(f.text), topics: topics(f.text) })) }
   })
 }
@@ -138,19 +145,23 @@ function supported(proposal: Issue, rows: ReturnType<typeof describe>) {
     const other = new Set(peer.history.flatMap(h => h.topics))
     return current.history.findLast(h => h.tags.includes('waiting'))?.topics.some(t => other.has(t))
   }
-  return !peer && (kind === 'repeated' ? current.repeated : current.state === kind)
+  return !peer && current.state === kind
 }
 
-export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Promise<{ model: boolean; issues: Issue[]; proposed: Set<number> }> {
-  const rows = describe(batch.slice(0, 16))
+export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Promise<{ model: boolean; issues: Issue[]; proposed: Set<number>; stats: { sessions: number; changes: number; context: number } }> {
+  const work = batch.slice(0, 16)
+  const rows = describe(work)
+  const passes = rows.map((row,i) => row.state === 'repeated' && row.history.some(h=>h.fresh)
+    ? matchingPass(work[i], work, Date.now()) : undefined)
   const results = new Map<number, Issue>()
   const proposed = new Set<number>()
   let model = false
-  if (rows.some(r => r.history.some(h => h.fresh)) && !signal.aborted) {
+  const changes = rows.filter(r => r.history.some(h => h.fresh))
+  const stats = { sessions: changes.length, changes: 0, context: 0 }
+  if (changes.length && !signal.aborted) {
     try {
       // Compare new changes with the local evidence, but never play the old stream back.
       // Only attach a quiet peer when it can explain a current stop or resource collision.
-      const changes = rows.filter(r => r.history.some(h => h.fresh))
       const show = rows.flatMap<{row: number}>(r => {
         const history = r.history.filter(h => h.fresh).map(({ fresh, ...event }) => event)
         if (!history.length) {
@@ -162,10 +173,14 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
             return r.history.some(h => h.topics.some(t => topics.has(t)))
           })
           if (!linked) return []
+          stats.context++
           return [{ row: r.row, projects: r.projects, window: r.window, waiting: r.waiting,
             topics: [...new Set(r.history.flatMap(h => h.topics))].slice(-12) }]
         }
-        return [{ ...r, history }]
+        stats.changes += history.length
+        const match = passes[r.row - 1]
+        if (match) stats.context++
+        return [{ ...r, history, matchingPass: match?.passed }]
       })
       const raw = await ask(instructions, JSON.stringify({ rows: show }), signal)
       const { issues } = answer.parse(JSON.parse(raw))
@@ -180,9 +195,9 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
       model = true
     } catch { /* An explicit stop still goes to Decisions during provider loss. */ }
   }
-  if (signal.aborted) return { model: false, issues: [], proposed: new Set() }
+  if (signal.aborted) return { model: false, issues: [], proposed: new Set(), stats }
   for (const row of rows) {
-    const kind = row.state ?? (row.repeated ? 'repeated' : undefined)
+    const kind = row.state
     if (kind && !results.has(row.row)) results.set(row.row, { row: row.row, kind, options: ['owner', 'check'] })
   }
   if (!model) for (const row of rows) {
@@ -205,5 +220,9 @@ export async function manage(batch: Work[], ask: Ask, signal: AbortSignal): Prom
       if (supported(proposal, rows)) { results.set(row.row, proposal); break }
     }
   }
-  return { model, proposed, issues: [...results.values()] }
+  for (const issue of results.values()) {
+    const pass = passes[issue.row - 1]
+    if (issue.kind === 'repeated' && pass) issue.related = pass.row
+  }
+  return { model, proposed, issues: [...results.values()], stats }
 }

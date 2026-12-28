@@ -38,7 +38,7 @@ function prompt(row: Row): Passage | undefined {
 // The caller opens this line on the agent's machine. A saved cursor is only a
 // position in a conversation, never evidence that the agent still owns it.
 export async function readPages(client: Pick<Daemon, 'request'>, agent: PlayerSession, signal: AbortSignal,
-  clean: (s: string, n: number) => string, previous?: Cursor, appSession?: string): Promise<Pages | undefined> {
+  clean: (s: string, n: number) => string, target?: Cursor | { active: string }, appSession?: string): Promise<Pages | undefined> {
   const { id, machineId, engine } = agent
   if (signal.aborted || !readableSession(agent) || !engine || ('machineId' in client && client.machineId !== machineId)) return
   const app = appSession !== undefined
@@ -62,6 +62,7 @@ export async function readPages(client: Pick<Daemon, 'request'>, agent: PlayerSe
     const reply = await get('sessions_list', { agentId: id })
     if (!reply || !matches(reply) || !Array.isArray(reply.sessions) || reply.sessions.length !== 1) return
     const entry = reply.sessions[0]
+    if (target && 'active' in target && (entry?.active === false || entry?.id !== target.active)) return
     if (typeof entry?.id === 'string' && matches(entry)) return entry.id
   }
 
@@ -85,6 +86,7 @@ export async function readPages(client: Pick<Daemon, 'request'>, agent: PlayerSe
     const rows: Row[] = []
     let last: Row | undefined
     let first: Row | undefined
+    const previous = target && 'turn' in target ? target : undefined
     let overlap = previous?.session === session && validTurn(previous.turn) ? previous.turn : undefined
     let beforeTurn: number | undefined
     for (let i = 0; i < PAGE_LIMIT; i++) {

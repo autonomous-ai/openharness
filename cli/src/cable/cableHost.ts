@@ -39,6 +39,8 @@ import { ChiefPeers, type ProgressCard } from './chiefFeed.js'
 import type { ChiefSignal } from './chiefSignal.js'
 import { chiefCard, ChiefSupervisor } from './chiefSupervisor.js'
 import { openProject } from './chiefThreads.js'
+import { readPages } from './chiefPages.js'
+import { chiefPassage } from './chiefPassage.js'
 import { askChiefQuestion, chiefProvision } from './chief.js'
 import { factFields } from './chiefFacts.js'
 import { groups, projectEvidence } from './chiefProjects.js'
@@ -423,6 +425,13 @@ export class DaemonCableHost implements CableHost {
       bound: (a, session) => a.machineId === owner
         ? this.wiring.sessions().some(s => s.active && s.agentId === a.id && s.sessionId === session && s.engine === a.engine)
         : this.machineOf(a.id) === a.machineId,
+      request: async (a, session, signal) => {
+        const client = await openProject(a.machineId, signal)
+        try {
+          const pages = await readPages(client, a, signal, chiefPassage, { active:session })
+          return pages?.passages.findLast(p => p.role === 'request')?.text
+        } finally { client.close() }
+      },
       verify: async (a, session, signal) => {
         if (a.machineId === owner) return true
         const client = await openProject(a.machineId, AbortSignal.any([signal,AbortSignal.timeout(4000)]))

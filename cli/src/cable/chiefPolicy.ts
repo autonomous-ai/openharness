@@ -6,7 +6,7 @@ import { atomicWriteJson, requireState } from '../lib/secureState.js'
 import { maskSecrets } from '../lib/secretMask.js'
 
 const mode = z.enum(['ask', 'recommend', 'act'])
-const category = z.enum(['alerts', 'followups', 'replies'])
+const category = z.enum(['alerts', 'followups', 'replies', 'testHelp'])
 const revision = z.number().int().nonnegative().safe()
 const line = z.string().min(1).max(240)
 const item = z.object({ id: z.string().uuid(), text: line }).strict()
@@ -22,7 +22,7 @@ const saved = z.object({
     attempted: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     erase: z.boolean().optional(),
   }).strict().optional(),
-  modes: z.object({ alerts: mode, followups: mode, replies: mode }).strict(),
+  modes: z.object({ alerts: mode, followups: mode, replies: mode, testHelp: mode.default('ask') }).strict(),
   preferences: item.array().max(32),
   pending: prediction.array().max(32).optional(),
   history: item.extend({ pair: comparison.optional(), prediction: prediction.optional() }).array().max(128),
@@ -34,7 +34,7 @@ const request = z.discriminatedUnion('op', [
 ])
 type State = z.infer<typeof saved>
 type Entry = State['history'][number]
-const defaults: State['modes'] = { alerts: 'recommend', followups: 'ask', replies: 'ask' }
+const defaults: State['modes'] = { alerts: 'recommend', followups: 'ask', replies: 'ask', testHelp: 'ask' }
 export type Comparison = z.infer<typeof comparison>
 export const chiefFile = (root: string, owner: string) =>
   join(root, 'chief-' + createHash('sha256').update(owner).digest('hex').slice(0, 32) + '.json')
