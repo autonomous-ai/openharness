@@ -25,7 +25,7 @@ const waiting = (days: AccountUsageDay[], machineId = 'mine', startDay = '2026-1
   accounts: { [machineId]: { startDay, secret: SECRET, days: Object.fromEntries(days.map(day => [day.day, day])) } } }))
 const start = (over: Partial<AccountUsageDeps> = {}) => createAccountUsage({ dataDir: dir, machineId: 'mine', system: 'macos', now: () => now, random: () => random,
   request: async (_method, _path, body) => { bodies.push(structuredClone(body) as typeof bodies[number]); return answer(body as { days: AccountUsageDay[] }) },
-  failed: () => { failed++ }, choiceStale: () => { reread++ }, log: line => log.push(line), ...over })
+  saysTheWords: async () => true, failed: () => { failed++ }, choiceStale: () => { reread++ }, log: line => log.push(line), ...over })
 /** The start day is known, and the next send is due. */
 const going = async (days: AccountUsageDay[], startDay = '2026-12-01') => {
   answer = accepted(startDay)
@@ -58,6 +58,44 @@ it('asks for the start day within ten minutes at random, with no days, and lets 
   expect(json(choiceFile())).toMatchObject({ version: 1, machineId: 'mine', startDay: '2026-12-21' })
   await sender.tick()
   expect(bodies).toHaveLength(1)
+})
+
+it('beside an old Tim it asks for no start day, looks again every ten minutes, and asks once Tim has the new words', async () => {
+  let tim: () => Promise<boolean> = async () => false, looks = 0
+  sender.stop(); sender = start({ saysTheWords: () => { looks++; return tim() } })
+  sender.choice(ON); now += 10 * 60_000; await sender.tick(); await sender.tick()
+  expect(looks).toBe(1)
+  // One that cannot be looked at is an old one.
+  tim = async () => { throw new Error('unreadable') }
+  now += 10 * 60_000; await sender.tick()
+  expect(looks).toBe(2)
+  expect(bodies).toEqual([])
+  expect(existsSync(choiceFile())).toBe(false)
+  expect([failed, log]).toEqual([0, []])
+  tim = async () => true
+  now += 10 * 60_000; await sender.tick()
+  expect(bodies).toEqual([{ schemaVersion: 1, revision: 3, machineId: 'mine', days: [] }])
+  expect(json(choiceFile())).toMatchObject({ startDay: '2026-12-21' })
+  // Known, it is not looked at again.
+  now += DAY; await sender.tick()
+  expect(looks).toBe(3)
+})
+
+it('an account that signs in here beside an old Tim sends nothing and asks nothing', async () => {
+  writeFileSync(choiceFile(), JSON.stringify({ version: 1, machineId: 'theirs', startDay: '2026-12-01' })); waiting([aDay('2026-12-19')])
+  sender.stop(); sender = start({ saysTheWords: async () => false })
+  sender.choice(ON); now += DAY; await sender.tick()
+  expect(bodies).toEqual([])
+})
+
+it('sharing turned off while it looks at Tim asks nothing', async () => {
+  let seen!: (value: boolean) => void
+  sender.stop(); sender = start({ saysTheWords: () => new Promise(resolve => { seen = resolve }) })
+  sender.choice(ON); now += 10 * 60_000
+  const tick = sender.tick()
+  sender.choice({ ...ON, enabled: false }); seen(true); await tick
+  expect(bodies).toEqual([])
+  expect(existsSync(choiceFile())).toBe(false)
 })
 
 it('asks at once for an account that signed in here after another, whose days stay for its return', async () => {
@@ -229,7 +267,7 @@ it('an answer that comes after sharing went off, or after the stop, writes nothi
     let land!: () => void
     sender.stop(); sender = start({ request: async () => { await new Promise<void>(resolve => { land = resolve }); return accepted('2026-12-21')({ days: [] }) } })
     sender.choice(ON); now += 10 * 60_000
-    const sending = sender.tick(); end(); land(); await sending
+    const sending = sender.tick(); await vi.waitFor(() => expect(land).toBeTypeOf('function')); end(); land(); await sending
     expect(existsSync(choiceFile())).toBe(false)
   }
 })

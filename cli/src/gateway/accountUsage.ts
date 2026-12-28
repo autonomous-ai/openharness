@@ -17,6 +17,8 @@ const SEND_EVERY_MS = 6 * 3_600_000
 /** The backend is switched on for everybody at once: the first question for the start day waits up to this long, at random. */
 const ASK_WITHIN_MS = 10 * 60_000
 const RETRY_WITHIN_MS = 30 * 60_000
+/** Tim updates by itself: how long until one with the old words is looked at again. */
+const LOOK_AGAIN_MS = 10 * 60_000
 /** The devices write every few seconds while they count: a file this old has no writer. */
 const UNWRITTEN_MS = 86_400_000
 /** Under the route's 32 KB. */
@@ -28,6 +30,8 @@ export interface AccountUsageDeps {
   machineId: string
   system: AccountUsageDay['system']
   request(method: string, path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown>; retryAfterMs?: number }>
+  /** Whether what a person reads on this computer already says that these days are kept with the account (gateway/timWords.ts). */
+  saysTheWords(): Promise<boolean>
   /** A send failed: one count in the totals. */
   failed(): void
   /** The backend has another choice than the one read last. */
@@ -116,6 +120,9 @@ export function createAccountUsage(deps: AccountUsageDeps) {
     const asked = revision!, from = going
     const waiting = from ? due(from) : { days: [], hashes: {}, more: false }
     if (!waiting) return
+    // Before the first question alone: it is what starts the account's days, and a Tim never goes back to older words.
+    if (!from && !await deps.saysTheWords().catch(() => false)) { askAt = now() + LOOK_AGAIN_MS; return }
+    if (stopped || revision !== asked) return
     const sending = { revision: asked, at: waiting.more ? now() : now() + SEND_EVERY_MS, sent: waiting.hashes }
     // A start day still to come is asked for again: a wrong one would hold everything back.
     if (from && !waiting.days.length && from.startDay <= dayOf(now())) return save({ ...from, sending })
