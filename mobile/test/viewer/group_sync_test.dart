@@ -587,6 +587,37 @@ void main() {
     );
 
     test(
+      'while its record of keys cannot be read, the phone swaps nothing',
+      () async {
+        final keys = ViewerKeyStore(storage: MemoryKeyValueStore());
+        final machine = await E2eeIdentity.generate();
+        await keys.pin(ms.machineId, machine.pub);
+        await keys.writeGroupRoster(
+          GroupRoster([_machine(await _pub(), _b, 1)], const []).toJson(),
+        );
+        final before = await keys.groupRoster();
+        await keys.writeTrust({...await keys.trustSnapshot(), 'former': '{'});
+        final asked = <Object>[];
+        final outcome = await syncTrustGroup(
+          machineId: ms.machineId,
+          keys: keys,
+          accessToken: 't',
+          wsBaseUrl: 'wss://relay.test',
+          autonomousEnv: 'prod',
+          label: 'p',
+          socket: rosterSwapSocket(
+            machine,
+            (_) => {'members': [], 'removed': []},
+            onRequest: asked.add,
+          ).factory,
+        );
+        expect(outcome.pinned, isEmpty);
+        expect(asked, isEmpty);
+        expect(await keys.groupRoster(), before);
+      },
+    );
+
+    test(
       'a removal that is only told is not taken: the pin and the roster stay',
       () async {
         final keys = ViewerKeyStore(storage: MemoryKeyValueStore());

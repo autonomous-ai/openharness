@@ -585,6 +585,27 @@ describe('harness login --json', () => {
     expect(calls).toContainEqual({ url: '/api/auth/qr/cancel', body: { pollToken: 'hnp_poll' } })
   }, 30_000)
 
+  it.each([['removed', false], ['on the list', true]])('a new sign-in with a key %s already shows no code: another may take its place', async (_name, active) => {
+    const root = tempRoot()
+    const { pub } = seedIdentity(root)
+    seedDevLog(root, active ? [pub] : [], active ? [] : [pub])
+    const { base } = await fakeBackend({
+      routes: {
+        '/api/auth/qr/start': () => ({ code: 'hnq_x', pollToken: 'hnp_poll', expiresIn: 120 }),
+        '/api/auth/qr/poll': () => ({ status: 'approved', email: 'dee@example.com' }),
+        '/api/auth/qr/claim': () => ({ token: 'tok_qr', refreshToken: 'r', expiresIn: 3600, email: 'dee@example.com' }),
+        '/api/auth/me': () => ({ user: { id: 'acct_qr' } }),
+      },
+      resolveComputer: () => ({ machine: { machineId: 'm_qr' } }),
+    })
+    const login = jsonChild(root, base, ['login', '--force', '--qr', '--json'])
+    expect(await login.next()).toMatchObject({ type: 'qr' })
+    expect(await login.next()).toMatchObject({ type: 'confirm' })
+    login.child.stdin.write('yes\n')
+    expect(await login.next()).toEqual({ type: 'result', status: 'success', email: 'dee@example.com' })
+    expect(await login.exit).toBe(0)
+  })
+
   it('a QR sign-in the person said yes to finishes though its app goes away right after', async () => {
     // Once the person has said yes the sign-in is theirs: the session write is quick, and taking the
     // code back then would race its claim and leave them signed out for no reason.

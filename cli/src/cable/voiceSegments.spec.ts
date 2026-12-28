@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { spoken, unspoken } from './__fixtures__/voiceClips.js'
 import { DeviceLine } from './deviceLine.js'
 import { VoiceLevel } from './voiceLevel.js'
 import { realTimer, type SegmentTimer, type SegmentTranscriber, type Transcription, VoiceSegments } from './voiceSegments.js'
@@ -219,7 +220,7 @@ describe('VoiceSegments', () => {
     expect(empty.sent()).toEqual([])
   })
 
-  it('a recording under a second the gate heard no speech in is sent to no transcriber, and has no words', async () => {
+  it('a recording under a second with no speech in it is sent to no transcriber, and has no words', async () => {
     // Every 10 ms block's mean at the gate's 600, not over it.
     const quiet = setup({ transcribe: answering('thank you') })
     quiet.segments.push(tone(0.99, 16_000, 600))
@@ -237,6 +238,25 @@ describe('VoiceSegments', () => {
     second.segments.push(tone(1, 16_000, 0))
     await expect(second.segments.finish()).resolves.toBe('')
     expect(second.sent()).toEqual([SECOND])
+  })
+
+  // #6372: the gate wants 320 ms unbroken, which a short word is not.
+  it('a quiet word under a second, which the gate does not hear, is sent; a room and taps alone are not', async () => {
+    const word = setup({ transcribe: answering('yes') })
+    const pcm = spoken('one syllable', { rms: 1500, room: 110 })
+    expect(pcm.length).toBeLessThan(SECOND)
+    word.segments.push(pcm)
+    await expect(word.segments.finish()).resolves.toBe('yes')
+    expect(word.sent()).toEqual([pcm.length])
+    expect(word.segments.level()).toMatchObject({ heard: false, speech: true })
+
+    for (const nothing of [unspoken(800, 110, 'sharp'), unspoken(800, 110, 'ringing'), unspoken(800, 110), Buffer.alloc(25_600)]) {
+      const press = setup({ transcribe: answering('thank you') })
+      press.segments.push(nothing)
+      await expect(press.segments.finish()).resolves.toBe('')
+      expect(press.sent()).toEqual([])
+      expect(press.segments.level()).toMatchObject({ heard: false, speech: false })
+    }
   })
 
   // #5666: the rest of a stream that failed follows words already heard, and the last of them may be in it.
@@ -435,7 +455,7 @@ describe('VoiceSegments', () => {
     expect(sent).toHaveLength(low.length)
     // A peak of 200 is an RMS of 141, about -47 dBFS: raised by the most there is, 18 dB, eight times.
     expect(sent!.readInt16LE(8_020 * 2)).toBe(1600)
-    expect(quiet.segments.level()).toEqual({ peak: 200, rms: 100, clip: 0, heard: false, voice: 150, floor: 0, gain: 18 })
+    expect(quiet.segments.level()).toEqual({ peak: 200, rms: 100, clip: 0, heard: false, speech: false, voice: 150, floor: 0, gain: 18 })
 
     const loud = setup({ transcribe: answering('hello') })
     const high = hum(2, 6000)

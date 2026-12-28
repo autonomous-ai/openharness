@@ -6,12 +6,13 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { ed25519 } from '@noble/curves/ed25519'
 import {
-  applyDevLogEntries, DevLogError, emptyDevLogState, nextDevLogEntry, signDevLogEntry,
+  applyDevLogEntries, DEVLOG_MAX_ACTIVE, DevLogError, emptyDevLogState, nextDevLogEntry, signDevLogEntry,
   type DevLogEntry, type DevLogState,
 } from './deviceLog.js'
 import { DeviceLogStore } from './deviceLogStore.js'
 import { checkDevAck, signDevAck, type DevAck } from './deviceAck.js'
-import { DeviceLogSyncer, devLogDivergence, type DeviceKeysSeen, type DeviceLogAppendAnswer, type DeviceLogFetched, type DeviceLogRebaseline } from './deviceLogSyncer.js'
+import { DEVLOG_RESET_WINDOW_MS, DeviceLogSyncer, devLogDivergence, type DeviceKeysSeen, type DeviceLogAppendAnswer, type DeviceLogFetched, type DeviceLogRebaseline } from './deviceLogSyncer.js'
+import { OwnKeysStore } from './ownKeys.js'
 import { ADOPTED_SIGN_IN } from '../authSession.js'
 import { StateFileUnreadable } from '../secureState.js'
 import { b64d, fingerprint } from './core.js'
@@ -45,9 +46,9 @@ class FakeBackend {
     return e
   }
 
-  removeBy(target: string, by: { priv: Uint8Array; pub: string }): DevLogEntry {
+  removeBy(target: string, by: { priv: Uint8Array; pub: string }, at = 2_000): DevLogEntry {
     const t = this.state.active[target]
-    const e = signDevLogEntry(nextDevLogEntry(this.state, { op: 'remove', pub: t.pub, kind: t.kind, machineId: t.machineId, label: t.label, signer: by.pub }, 2_000), by.priv)
+    const e = signDevLogEntry(nextDevLogEntry(this.state, { op: 'remove', pub: t.pub, kind: t.kind, machineId: t.machineId, label: t.label, signer: by.pub }, at), by.priv)
     this.push(e)
     return e
   }
@@ -101,6 +102,8 @@ function setup(opts: {
   pins?: Map<string, string>
   /** The rest of the group, asked what it knows; and a wait. */
   askGroup?: () => Promise<void>; sleep?: (ms: number) => Promise<void>
+  /** This machine's key and id, for a test that changes them; what it keeps of its keys; and whether a new key can be taken. */
+  self?: { key: { priv: Uint8Array; pub: string }; machineId: string }; ownKeys?: OwnKeysStore; replaces?: boolean
   /** Wire the backend's acknowledgements ("It's mine" shared): read and posted. */
   acks?: boolean
 } = {}) {
@@ -109,7 +112,9 @@ function setup(opts: {
   const calls = {
     adopt: vi.fn(), drop: vi.fn(), announce: vi.fn(), signedOut: vi.fn(), changed: vi.fn(),
     removed: vi.fn(), conflict: vi.fn(), suspend: vi.fn(), resume: vi.fn(),
+    replaceKey: vi.fn((_pub: string) => opts.replaces !== false),
   }
+  const ownKeys = opts.ownKeys ?? new OwnKeysStore(join(mkdtempSync(join(tmpdir(), 'own-keys-')), 'own-keys.json'))
   /** What this machine trusts "now": tests push into it to play a roster that outran the log. */
   const trusted: string[] = [...(opts.known ?? [])]
   const tombstoned = new Set(opts.tombstoned ?? [])
@@ -122,14 +127,15 @@ function setup(opts: {
   const letGo = (gone: ReadonlyMap<string, FormerKey>): void => { for (const [id, was] of gone) { former.set(id, was); pins.delete(id) } }
   const syncer = new DeviceLogSyncer({
     store,
-    identity: () => me,
+    identity: () => opts.self?.key ?? me,
+    ownKeys, replaceKey: calls.replaceKey,
     signIn: () => {
       const epoch = opts.signIn?.() ?? null
       const acct = opts.signInAcct?.() ?? null
       return epoch ? { epoch, adopted: epoch.startsWith(ADOPTED_SIGN_IN), at: opts.signInAt === undefined ? 5_000 : opts.signInAt, ...(acct ? { acct } : {}) } : null
     },
     ...(opts.switchAccount ? { switchAccount: opts.switchAccount } : {}),
-    self: () => ({ machineId: opts.signedOut ? null : MID_ME, label: 'my-mac' }),
+    self: () => ({ machineId: opts.signedOut ? null : opts.self?.machineId ?? MID_ME, label: 'my-mac' }),
     fetch: backend.fetch,
     append: backend.append,
     ...(opts.acks ? { fetchAcks: backend.fetchAcks, postAck: backend.postAck } : {}),
@@ -161,7 +167,7 @@ function setup(opts: {
     now: opts.now ?? (() => 5_000),
     sleep: opts.sleep ?? (async () => {}),
   })
-  return { backend, store, syncer, calls, trusted, tombstoned, blocked, pins, former, byPerson }
+  return { backend, store, ownKeys, syncer, calls, trusted, tombstoned, blocked, pins, former, byPerson }
 }
 
 describe('DeviceLogSyncer', () => {
@@ -2872,7 +2878,7 @@ describe('DeviceLogSyncer — "It\'s mine", once for the account', () => {
         identity: () => box2, signIn: () => null, self: () => ({ machineId: MID2, label: 'box2' }),
         fetch: backend.fetch, append: backend.append, fetchAcks: backend.fetchAcks, postAck: backend.postAck,
         adopt: () => {}, drop: () => {}, trustedNow: () => [], tombstoned: () => false, machineKeys: () => new MachineKeys(new Map(), new Map()), letGo: () => {}, askGroup: async () => {}, teller: () => undefined, blocked: () => false,
-        announce: () => {}, signedOut: () => {}, now: () => 6_000, sleep: async () => {},
+        announce: () => {}, signedOut: () => {}, ownKeys: new OwnKeysStore(join(mkdtempSync(join(tmpdir(), 'own-keys-')), 'own-keys.json')), replaceKey: () => false, now: () => 6_000, sleep: async () => {},
       })
       // box2 read the log before phone joined: phone is new there too.
       const real = backend.fetch.getMockImplementation()!
@@ -3694,6 +3700,330 @@ describe('DeviceLogSyncer: a machine set up again', () => {
     await t.syncer.rebaseline(true)
     expect(t.pins.get(MID2)).toBe(taken ? next.pub : undefined)
   })
+
+  describe('while it waits for its link', () => {
+    /** box2 came back with a new key, which waits. */
+    const waiting = async (opts: Parameters<typeof setup>[0] = {}) => {
+      const t = await known(opts)
+      removal(t, box2, evil)
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(t.pins.has(MID2)).toBe(false)
+      return t
+    }
+    const row = (t: T, pub = next.pub) => t.syncer.list().members.find((m) => m.pub === pub)
+    /** Marked as seen by a version from before. */
+    const seenBefore = (t: T): void => { t.store.update((f) => ({ ...f, pending: (f.pending ?? []).filter((k) => k !== next.pub) })) }
+    const link = (t: T): void => { t.pins.set(MID2, next.pub) }
+
+    it('is new and says that it waits; one that is in, and any other device, does not', async () => {
+      const t = await waiting()
+      expect(row(t)).toMatchObject({ pending: true, waits: true })
+      for (const pub of [me.pub, phone.pub, evil.pub]) expect(row(t, pub)).toMatchObject({ waits: false })
+      link(t)
+      expect(row(t)).toMatchObject({ pending: true, waits: false })
+    })
+
+    // The one not known here of the two a removal names; none when neither is, or it cannot be told.
+    it.each<[string, (t: T) => unknown, string | undefined]>([
+      ['a new device', (t) => removal(t, box2, evil), 'evil'],
+      ['a known device, told by a new one', (t) => removal(t, box2, phone, told(evil)), 'evil'],
+      ['a known device, told by one the list does not hold', (t) => removal(t, box2, phone, told(key(7))), undefined],
+      ['a known device, told by it cannot say whom', (t) => removal(t, box2, phone, 'told:x'), undefined],
+    ])('says who took it out: %s', async (_name, takeOut, by) => {
+      const t = await known()
+      await takeOut(t)
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ waits: true })
+      expect(row(t)!.heldBy).toBe(by)
+      expect(row(t, evil.pub)!.heldBy).toBeUndefined()
+      link(t)
+      expect(row(t)!.heldBy).toBeUndefined()
+    })
+
+    it('a device known here is not said to have taken it out, once it is gone itself', async () => {
+      const t = await known()
+      await removal(t, box2, phone, told(evil))
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(row(t)!.heldBy).toBe('evil')
+      removal(t, phone, phone)
+      await t.syncer.refresh()
+      expect(row(t)!.heldBy).toBe('evil')
+      removal(t, evil, evil)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ waits: true, heldBy: 'evil' })
+    })
+
+    it('a name one of the devices known here has as well says nothing', async () => {
+      const t = await known()
+      const twin = key(8)
+      t.backend.add(twin, 'viewer', '', 'Phone ')
+      await t.syncer.refresh()
+      removal(t, box2, twin)
+      t.backend.add(next, 'machine', MID2, 'box2')
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ waits: true })
+      expect(row(t)!.heldBy).toBeUndefined()
+    })
+
+    it.each<[string, Parameters<DeviceLogSyncer['dismiss']>[0]]>([
+      ['named', { pub: next.pub, confirm: true }], ['named by a window', { pubs: [next.pub], confirm: true }],
+      ['on a list that was looked at', { pubs: [next.pub, evil.pub] }], ['with every one', {}],
+    ])('marked as seen %s, stays new, and nothing is shared', async (_name, opts) => {
+      const t = await waiting({ acks: true })
+      expect(await t.syncer.dismiss(opts)).toBe(false)
+      expect(row(t)).toMatchObject({ pending: true, waits: true })
+      expect(t.backend.acks).toEqual([])
+      expect(t.syncer.waits(next.pub)).toBe(true)
+    })
+
+    it('leaves the others that were looked at seen', async () => {
+      const t = await waiting()
+      await t.syncer.dismiss({})
+      expect(t.syncer.list().pending).toEqual([next.pub])
+    })
+
+    it('comes in as new, and is seen by the person’s word then', async () => {
+      const t = await waiting({ acks: true })
+      await t.syncer.dismiss({ pub: next.pub, confirm: true })
+      link(t)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true, waits: false })
+      expect(await t.syncer.dismiss({ pub: next.pub, confirm: true })).toBe(true)
+      expect(row(t)).toMatchObject({ pending: false, waits: false })
+      expect(t.syncer.waits(next.pub)).toBe(false)
+    })
+
+    it('is new again when it was marked as seen before, and stays so as it comes in', async () => {
+      const t = await waiting()
+      seenBefore(t)
+      t.calls.changed.mockClear()
+      await t.syncer.refresh()
+      expect(t.calls.changed).toHaveBeenCalledOnce()
+      expect(t.calls.announce).toHaveBeenCalledTimes(2) // evil and it, once each
+      link(t)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true, waits: false })
+      expect(t.calls.changed).toHaveBeenCalledOnce()
+    })
+
+    it('is not seen by another device’s word until it is in', async () => {
+      const t = await waiting({ acks: true })
+      t.backend.acks.push(t.backend.ack(phone, next.pub))
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: true })
+      expect(row(t)?.confirmed).toBeUndefined()
+      link(t)
+      await t.syncer.refresh()
+      expect(row(t)).toMatchObject({ pending: false, confirmed: { by: phone.pub } })
+    })
+
+    it('its word on other devices waits with it', async () => {
+      const t = await waiting({ acks: true })
+      seenBefore(t)
+      const MID3 = '3'.repeat(32)
+      t.backend.add(third, 'machine', MID3, 'box3')
+      t.backend.acks.push(t.backend.ack(next, evil.pub))
+      await t.syncer.refresh()
+      expect(row(t, evil.pub)).toMatchObject({ pending: true })
+      removal(t, third, next)
+      await t.syncer.refresh()
+      expect(t.former.get(MID3)).toMatchObject({ letGo: false })
+    })
+
+    it.each(['the machines’ keys cannot be read', 'its mark is not made yet'])('its word on other devices waits with it, also while %s', async (why) => {
+      const t = await waiting({ acks: true })
+      seenBefore(t)
+      if (why.startsWith('the')) t.syncer['deps'].machineKeys = () => { throw new StateFileUnreadable('machinePeers-former.json', 'parse') }
+      t.backend.acks.push(t.backend.ack(next, evil.pub))
+      await t.syncer['applyAcks']()
+      expect(t.store.read().pending).toEqual([evil.pub])
+      t.backend.acks.push(t.backend.ack(phone, evil.pub))
+      await t.syncer['applyAcks']()
+      expect(t.store.read().pending).toEqual([])
+    })
+
+    it('suspended as well, is suspended first: the person’s word lifts that, and it waits as new', async () => {
+      const t = await waiting({ acks: true })
+      t.store.update((f) => ({ ...f, suspended: [next.pub] }))
+      expect(row(t)).toMatchObject({ suspended: true, waits: false })
+      expect(t.syncer.waits(next.pub)).toBe(false)
+      expect(await t.syncer.dismiss({ pub: next.pub, confirm: true })).toBe(false)
+      expect(row(t)).toMatchObject({ suspended: false, pending: true, waits: true })
+      expect(t.backend.acks).toEqual([])
+    })
+
+    it('is one to seal for once the person says it is theirs', async () => {
+      const t = await waiting()
+      const MID3 = '3'.repeat(32)
+      t.backend.add(third, 'machine', MID3, 'box3')
+      await t.syncer.refresh()
+      await t.syncer.dismiss({})
+      expect(t.syncer.sealsFor().sort()).toEqual([me.pub, third.pub].sort())
+      seenBefore(t)
+      expect(t.syncer.sealsFor()).not.toContain(next.pub)
+      link(t)
+      expect(t.syncer.sealsFor()).not.toContain(next.pub)
+      await t.syncer.dismiss({ pub: next.pub, confirm: true })
+      expect(t.syncer.sealsFor()).toContain(next.pub)
+      t.store.update((f) => ({ ...f, suspended: [next.pub] }))
+      expect(t.syncer.sealsFor()).not.toContain(next.pub)
+    })
+
+    describe('read to its end', () => {
+      const phone = key(41)
+      const three = async () => {
+        const t = setup()
+        t.backend.add(box2, 'machine', MID2, 'box2')
+        await t.syncer.register()
+        t.backend.add(phone, 'viewer', '', 'phone')
+        t.backend.fetch.mockClear()
+        t.calls.changed.mockClear()
+        return t
+      }
+
+      it('it says so, with what is on it now', async () => {
+        const t = await three()
+        expect(await t.syncer.readToHead()).toBe(true)
+        expect(t.syncer.list().members.map((m) => m.pub)).toContain(phone.pub)
+        expect(await t.syncer.readToHead()).toBe(true)
+      })
+
+      it('a read on its way may have come before: the list is read again', async () => {
+        const t = await three()
+        void t.syncer.refresh()
+        expect(await t.syncer.readToHead()).toBe(true)
+        expect(t.backend.fetch).toHaveBeenCalledTimes(2)
+      })
+
+      it('not without an answer; the next read that has one tells, once', async () => {
+        const t = await three()
+        await t.syncer.refresh()
+        t.calls.changed.mockClear()
+        t.backend.fetch.mockResolvedValueOnce(null)
+        expect(await t.syncer.readToHead()).toBe(false)
+        expect(t.calls.changed).not.toHaveBeenCalled()
+        await t.syncer.refresh()
+        await t.syncer.refresh()
+        expect(t.calls.changed).toHaveBeenCalledOnce()
+      })
+
+      it('nor with its first page alone', async () => {
+        const t = await three()
+        t.backend.add(key(42), 'viewer', '', 'other')
+        onePerPage(t.backend)
+        const paged = t.backend.fetch.getMockImplementation()!
+        t.backend.fetch.mockImplementationOnce(paged).mockResolvedValueOnce(null)
+        expect(await t.syncer.readToHead()).toBe(false)
+        expect(t.syncer.hasList()).toBe(true)
+        expect(await t.syncer.readToHead()).toBe(true)
+      })
+
+      it('a sign-in made while an answer was on its way: that answer is not for it, and it asks again', async () => {
+        const signedIn = { epoch: 'e1' }
+        const t = setup({ signIn: () => signedIn.epoch })
+        t.backend.add(box2, 'machine', MID2, 'box2')
+        await t.syncer.register()
+        const two = FakeBackend.of('acct-two')
+        two.add(phone, 'viewer', '', 'phone')
+        const one = t.backend.fetch.getMockImplementation()!
+        t.backend.fetch.mockImplementationOnce(async (since) => {
+          const got = await one(since)
+          signedIn.epoch = 'e2'
+          t.backend.fetch.mockImplementation(two.fetch)
+          return got
+        })
+        await t.syncer.refresh()
+        expect(t.syncer.list()).toMatchObject({ frozen: null, members: [{ pub: phone.pub }] })
+        expect(t.syncer.hasList()).toBe(true)
+      })
+
+      it('a list that waits for its review is gone by after a restart too, and is not one that was read', async () => {
+        const t = await three()
+        t.backend.lie = t.backend.entries.slice(0, 1)
+        await t.syncer.refresh()
+        expect(t.syncer.list().frozen).not.toBeNull()
+        const next = setup({ store: t.store, backend: t.backend, pins: t.pins })
+        expect(next.syncer.sealsFor()).toContain(box2.pub)
+        expect(await next.syncer.readToHead()).toBe(false)
+      })
+
+      it('nor with one that is refused', async () => {
+        const t = await three()
+        t.backend.lie = t.backend.entries.slice(0, 1)
+        expect(await t.syncer.readToHead()).toBe(false)
+      })
+    })
+
+    it('the list is there once this run read it under this sign-in; before that nothing is sealed for the others', async () => {
+      const signedIn = { epoch: 'e1' }
+      const t = setup({ signIn: () => signedIn.epoch })
+      t.backend.add(box2, 'machine', MID2, 'box2')
+      expect(t.syncer.hasList()).toBe(false)
+      expect(t.syncer.sealsFor()).toEqual([])
+      await t.syncer.register()
+      expect(t.syncer.hasList()).toBe(true)
+      expect(t.syncer.sealsFor().sort()).toEqual([me.pub, box2.pub].sort())
+      // A restart, with the list as it was left.
+      const next = setup({ store: t.store, backend: t.backend, pins: t.pins, signIn: () => signedIn.epoch })
+      expect(next.syncer.hasList()).toBe(false)
+      expect(next.syncer.sealsFor()).toEqual([])
+      await next.syncer.refresh()
+      expect(next.syncer.sealsFor().sort()).toEqual([me.pub, box2.pub].sort())
+      // Signed in again to the same account: the same list, read again, and told to who asked.
+      signedIn.epoch = 'e2'
+      expect(next.syncer.hasList()).toBe(false)
+      expect(next.syncer.sealsFor()).toEqual([])
+      expect(await next.syncer.readToHead()).toBe(true)
+      expect(next.syncer.hasList()).toBe(true)
+    })
+
+    it('one that the person linked with another key than the list’s waits too, and says so', async () => {
+      const t = await known({ acks: true })
+      t.pins.set(MID2, next.pub)
+      expect(row(t, box2.pub)).toMatchObject({ pending: true, waits: true, otherKey: true })
+      expect(await t.syncer.dismiss({ pub: box2.pub, confirm: true })).toBe(false)
+      expect(row(t, box2.pub)).toMatchObject({ pending: true })
+      expect(t.syncer.sealsFor()).toEqual([me.pub])
+      expect(row(await waiting())).not.toHaveProperty('otherKey')
+    })
+
+    it('one removed or unpaired here is not one to seal for', async () => {
+      const t = await known()
+      const MID3 = '3'.repeat(32)
+      t.backend.add(third, 'machine', MID3, 'box3')
+      await t.syncer.refresh()
+      await t.syncer.dismiss({})
+      expect(t.syncer.sealsFor().sort()).toEqual([me.pub, box2.pub, third.pub].sort())
+      t.tombstoned.add(box2.pub)
+      t.blocked.push(third.pub)
+      expect(t.syncer.sealsFor()).toEqual([me.pub])
+    })
+
+    it('while the machines’ keys cannot be read, another device’s word on a computer is read later', async () => {
+      const t = await known({ acks: true })
+      t.backend.add(third, 'machine', '3'.repeat(32), 'box3')
+      await t.syncer.refresh()
+      t.syncer['deps'].machineKeys = () => { throw new StateFileUnreadable('machinePeers-former.json', 'parse') }
+      t.backend.acks.push(t.backend.ack(phone, third.pub), t.backend.ack(phone, evil.pub))
+      await t.syncer['applyAcks']()
+      expect(t.store.read().pending).toEqual([third.pub])
+    })
+
+    it('while the machines’ keys cannot be read, nothing is sealed or marked as seen, and none is said to wait', async () => {
+      const t = await waiting()
+      const deps = t.syncer['deps']
+      const keys = deps.machineKeys
+      deps.machineKeys = () => { throw new StateFileUnreadable('machinePeers-former.json', 'parse') }
+      expect(() => t.syncer.sealsFor()).toThrow(StateFileUnreadable)
+      expect(() => t.syncer.dismiss({})).toThrow(StateFileUnreadable)
+      expect(row(t)).not.toHaveProperty('waits')
+      deps.machineKeys = keys
+      expect(t.syncer.list().pending).toEqual([evil.pub, next.pub])
+    })
+  })
 })
 
 // The phone's machine_keys_test.dart is held to the same file.
@@ -3712,5 +4042,373 @@ describe('shared vectors: which removals let a computer’s key go', () => {
       state: { active: Object.fromEntries(c.list.map((k) => [pub(k), {}])) } }
     ;(t.syncer as unknown as { settleKeys(e: DevLogEntry[], f: unknown, read: string): void }).settleKeys([entry], file, c.read)
     expect(t.former.get(id('a'))).toMatchObject({ pub: pub('k1'), letGo: c.letGo })
+  })
+})
+
+describe('this machine\'s own key after a new sign-in by hand', () => {
+  const NEW_MID = 'f'.repeat(32)
+  const newKey = key(4)
+  /** A machine settled under the sign-in `one`, then as each test has it: the same files, whatever process reads them. */
+  async function settled() {
+    const dir = mkdtempSync(join(tmpdir(), 'own-key-'))
+    const self = { key: me, machineId: MID_ME }
+    const at = { epoch: 'one' }
+    const start = (over: Parameters<typeof setup>[0] = {}) => setup({
+      self, backend, store: new DeviceLogStore(join(dir, 'devlog.json')), ownKeys: new OwnKeysStore(join(dir, 'own-keys.json')), signIn: () => at.epoch, ...over,
+    })
+    const backend = new FakeBackend()
+    const t = start()
+    backend.add(phone, 'viewer', '', 'phone')
+    await t.syncer.register()
+    expect(t.ownKeys.signIn()).toBe('one')
+    return { t, self, at, backend, start, file: () => new OwnKeysStore(join(dir, 'own-keys.json')) }
+  }
+
+  it('listed under the id it had before: another is taken, joins under the new id and takes it off, told by none', async () => {
+    const { t, self, at, backend, start, file } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    // The others are not told of this key under the new id, not even before the list is read.
+    expect(t.syncer.current()).toBe(false)
+    await t.syncer.register()
+    expect(t.calls.replaceKey).toHaveBeenCalledExactlyOnceWith(me.pub)
+    expect(t.syncer.current()).toBe(false)
+    expect(file().former()).toEqual([{ pub: me.pub, acct: ACCT }])
+    expect(backend.state.active[me.pub]).toBeDefined()
+    // Nothing more with the key it holds still.
+    await t.syncer.register()
+    expect(t.calls.replaceKey).toHaveBeenCalledOnce()
+
+    self.key = newKey
+    const next = start({ isTrusted: () => false })
+    await next.syncer.register()
+    expect(backend.state.active[newKey.pub]).toMatchObject({ machineId: NEW_MID })
+    expect(backend.state.removed).toEqual([me.pub])
+    expect(backend.entries.at(-1)).toMatchObject({ op: 'remove', pub: me.pub, signer: newKey.pub, label: 'told:' })
+    expect(next.calls.drop).toHaveBeenCalledWith(me.pub, '')
+    expect(next.calls.adopt.mock.calls.flat(2).map((m: { pub: string }) => m.pub)).not.toContain(me.pub)
+    expect(next.calls.announce).not.toHaveBeenCalled()
+    expect(file().former()).toEqual([])
+    expect(next.syncer.current()).toBe(true)
+    await next.syncer.register()
+    expect(next.calls.replaceKey).not.toHaveBeenCalled()
+  })
+
+  it('its removal not taken yet: kept over a restart, never trusted meanwhile, and asked again', async () => {
+    const { t, self, at, backend, start, file } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    await t.syncer.register()
+    self.key = newKey
+    const append = backend.append.getMockImplementation()!
+    backend.append.mockImplementation(async (e) => e.op === 'remove' ? { error: 'RATE_LIMITED' } : append(e))
+    const next = start({ isTrusted: () => false })
+    await next.syncer.register()
+    expect(backend.state.active[newKey.pub]).toBeDefined()
+    expect(file().former()).toEqual([{ pub: me.pub, acct: ACCT }])
+    backend.append.mockImplementation(append)
+    const later = start({ isTrusted: () => false })
+    await later.syncer.refresh()
+    expect(await later.syncer.trustFromLog(me.pub)).toBe('blocked')
+    expect(later.calls.adopt.mock.calls.flat(2).map((m: { pub: string }) => m.pub)).not.toContain(me.pub)
+    await later.syncer.register()
+    expect(backend.entries.at(-1)).toMatchObject({ op: 'remove', pub: me.pub, label: 'told:' })
+    expect(file().former()).toEqual([])
+  })
+
+  it('cut off before the key itself went: finished at the next start', async () => {
+    const { t, self, at, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    t.calls.replaceKey.mockReturnValue(false)
+    await t.syncer.register()
+    const next = start()
+    expect(next.syncer.current()).toBe(false)
+    await next.syncer.register()
+    expect(next.calls.replaceKey).toHaveBeenCalledExactlyOnceWith(me.pub)
+    expect(next.ownKeys.former()).toHaveLength(1)
+  })
+
+  it.each([['the same sign-in', 'one'], ['one nobody made by hand', `${ADOPTED_SIGN_IN}two`]])('another id under %s changes nothing', async (_name, epoch) => {
+    const { t, self, at, backend } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = epoch
+    await t.syncer.register()
+    expect(t.calls.replaceKey).not.toHaveBeenCalled()
+    expect(t.calls.signedOut).not.toHaveBeenCalled()
+    expect(backend.state.active[me.pub]).toMatchObject({ machineId: MID_ME })
+  })
+
+  it('once for each sign-in, whatever ids come after', async () => {
+    const { t, self, at, backend, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    await t.syncer.register()
+    self.key = newKey
+    const next = start()
+    await next.syncer.register()
+    self.machineId = 'e'.repeat(32)
+    await next.syncer.register()
+    await start().syncer.register()
+    expect(next.calls.replaceKey).not.toHaveBeenCalled()
+    expect(backend.state.active[newKey.pub]).toMatchObject({ machineId: NEW_MID })
+  })
+
+  it('removed meanwhile: replaced after a new sign-in, and signed out under the same one', async () => {
+    const { t, self, at, backend, start } = await settled()
+    backend.removeBy(me.pub, phone)
+    await t.syncer.register()
+    expect(t.calls.signedOut).toHaveBeenCalled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    const next = start()
+    await next.syncer.register()
+    expect(next.calls.replaceKey).toHaveBeenCalledExactlyOnceWith(me.pub)
+    expect(next.calls.signedOut).not.toHaveBeenCalled()
+    self.key = newKey
+    const last = start()
+    await last.syncer.register()
+    expect(backend.state.active[newKey.pub]).toMatchObject({ machineId: NEW_MID })
+    expect(last.ownKeys.former()).toEqual([])
+    // Removed again under this sign-in, it is signed out like any.
+    backend.removeBy(newKey.pub, phone)
+    await last.syncer.register()
+    expect(last.calls.signedOut).toHaveBeenCalled()
+  })
+
+  it('waits for the list of the new sign-in: one it could not read decides nothing', async () => {
+    const { t, self, at, backend } = await settled()
+    backend.removeBy(me.pub, phone)
+    await t.syncer.refresh()
+    t.calls.signedOut.mockClear()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    backend.offline = true
+    await t.syncer.register()
+    expect(t.calls.replaceKey).not.toHaveBeenCalled()
+    expect(t.calls.signedOut).not.toHaveBeenCalled()
+  })
+
+  it.each([['just made', 5_000, true], ['made long ago', 5_000 - DEVLOG_RESET_WINDOW_MS - 1, false]])('nothing noted yet, under a sign-in %s', async (_name, signInAt, replaced) => {
+    const t = setup({ signIn: () => 'two', signInAt })
+    t.backend.add(me, 'machine', MID2, 'my-mac')
+    await t.syncer.register()
+    expect(t.calls.replaceKey).toHaveBeenCalledTimes(replaced ? 1 : 0)
+  })
+
+  // A removal made after the sign-in is a word on that sign-in: it ends it, whenever it is read.
+  it.each([['read late', false, 6_000], ['read while the list is frozen, and reviewed', true, 6_000], ['at the same moment', false, 5_000]])('removed after the new sign-in, %s: signed out, no key taken', async (_name, frozen, removedAt) => {
+    const { t, self, at, backend, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    backend.offline = true
+    await t.syncer.register()
+    if (frozen) t.store.update((f) => ({ ...f, frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    backend.removeBy(me.pub, phone, removedAt)
+    backend.offline = false
+    const next = start({ now: () => 5_000 + 30 * 86_400_000 })
+    await next.syncer.register()
+    if (frozen) await next.syncer.rebaseline(true)
+    await next.syncer.register()
+    expect(next.calls.replaceKey).not.toHaveBeenCalled()
+    expect(next.calls.signedOut).toHaveBeenCalled()
+  })
+
+  it('a removal from the list of another account, read while this one is frozen, says nothing of this sign-in', async () => {
+    const { t, self, at, backend, start } = await settled()
+    const other = FakeBackend.of('acct-2')
+    other.add(me, 'machine', MID_ME, 'my-mac')
+    other.add(phone, 'viewer', '', 'phone')
+    const removal = other.removeBy(me.pub, phone, 6_000)
+    t.store.update((f) => ({ ...f, owner: 'two', frozen: { reason: 'fork', at: 1, lastGoodHead: f.state!.head } }))
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    const next = start()
+    backend.fetch.mockImplementationOnce(async () => ({ acct: ACCT, head: { seq: backend.state.head.seq + 1, hash: backend.state.head.hash }, entries: [removal] }))
+    await next.syncer.refresh()
+    expect(next.store.read().state!.active[me.pub]).toBeDefined()
+    expect(next.ownKeys.signIn()).toBe('one')
+  })
+
+  it('its old key removed by hand while it is being replaced: goes on, and is not signed out', async () => {
+    const { t, self, at, backend, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    t.calls.replaceKey.mockReturnValue(false)
+    await t.syncer.register()
+    backend.removeBy(me.pub, phone, 6_000)
+    const next = start()
+    await next.syncer.register()
+    expect(next.calls.signedOut).not.toHaveBeenCalled()
+    expect(next.calls.replaceKey).toHaveBeenCalledWith(me.pub)
+  })
+
+  // The swap begun and not finished, or the one it was built for still reading: whatever the list gains, it is no sign-out.
+  it.each([['its key could not go yet', false], ['its key gone, a read still on its way', true]])('another device joins while it is being replaced: %s', async (_name, gone) => {
+    const { t, self, at, backend } = await settled()
+    backend.removeBy(me.pub, phone)
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    t.calls.replaceKey.mockReturnValue(gone)
+    await t.syncer.register()
+    backend.add(evil, 'viewer', '', 'another')
+    await t.syncer.refresh()
+    await t.syncer.register()
+    expect(t.calls.signedOut).not.toHaveBeenCalled()
+    expect(t.calls.replaceKey).toHaveBeenCalledTimes(gone ? 1 : t.calls.replaceKey.mock.calls.length)
+    expect(t.calls.replaceKey.mock.calls.length).toBeGreaterThan(gone ? 0 : 1)
+  })
+
+  it('given the id its key is listed under again before that key went: the key stays, and is nobody\'s former', async () => {
+    const { t, self, at, backend, file } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    t.calls.replaceKey.mockReturnValue(false)
+    await t.syncer.register()
+    self.machineId = MID_ME
+    at.epoch = 'three'
+    await t.syncer.register()
+    expect(backend.state.active[me.pub]).toMatchObject({ machineId: MID_ME })
+    expect(backend.state.removed).toEqual([])
+    expect(file().former()).toEqual([])
+    expect(t.syncer.current()).toBe(true)
+  })
+
+  it('given that id again, and nothing can be noted: its own key is still not taken off', async () => {
+    const { t, self, at, backend } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    t.calls.replaceKey.mockReturnValue(false)
+    await t.syncer.register()
+    self.machineId = MID_ME
+    at.epoch = 'three'
+    vi.spyOn(t.ownKeys as unknown as { write(): void }, 'write').mockImplementation(() => { throw new Error('full disk') })
+    await t.syncer.register()
+    expect(backend.state.active[me.pub]).toMatchObject({ machineId: MID_ME })
+  })
+
+  it('settled long before this was kept: noted at the next register, so its next sign-in counts', async () => {
+    const t = setup({ signIn: () => 'one', signInAt: 5_000 - DEVLOG_RESET_WINDOW_MS - 1 })
+    t.backend.add(me, 'machine', MID_ME, 'my-mac')
+    await t.syncer.register()
+    expect(t.ownKeys.signIn()).toBe('one')
+  })
+
+  it('kept while the list of another account here has it still: that one would shut this computer out', async () => {
+    const { t, self, at, start } = await settled()
+    t.store.archive({ ...t.store.read(), state: { ...t.store.read().state!, acct: 'acct-2' } })
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    const next = start()
+    await next.syncer.register()
+    expect(next.calls.replaceKey).not.toHaveBeenCalled()
+  })
+
+  it('its own list kept twice, by a switch cut off halfway, is no other account\'s', async () => {
+    const { t, self, at, start } = await settled()
+    t.store.archive(t.store.read())
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    const next = start()
+    await next.syncer.register()
+    expect(next.calls.replaceKey).toHaveBeenCalledOnce()
+  })
+
+  it('removed after the new sign-in, which cannot be noted: read all the same, and signed out', async () => {
+    const { t, self, at, backend, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    backend.offline = true
+    await t.syncer.register()
+    backend.removeBy(me.pub, phone, 6_000)
+    backend.offline = false
+    const next = start()
+    vi.spyOn(next.ownKeys as unknown as { write(): void }, 'write').mockImplementation(() => { throw new Error('full disk') })
+    await next.syncer.register()
+    expect(next.store.read().state!.removed).toContain(me.pub)
+    expect(next.calls.signedOut).toHaveBeenCalled()
+    expect(next.calls.replaceKey).not.toHaveBeenCalled()
+  })
+
+  it('removed here, and on the list of another account still: never trusted there as another computer', async () => {
+    const { t, self, at, backend, start } = await settled()
+    t.store.archive({ ...t.store.read(), state: { ...t.store.read().state!, acct: 'acct-2' } })
+    backend.removeBy(me.pub, phone)
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    const next = start()
+    await next.syncer.register()
+    expect(next.calls.replaceKey).toHaveBeenCalledOnce()
+    self.key = newKey
+    const last = start()
+    await last.syncer.register()
+    expect(last.ownKeys.former()).toEqual([{ pub: me.pub, acct: 'acct-2' }])
+  })
+
+  it.each([['its new id is another key\'s', 1], ['the list is full', DEVLOG_MAX_ACTIVE]])('keeps its key while no other could come in: %s', async (_name, others) => {
+    const { t, self, at, backend } = await settled()
+    for (let n = Object.keys(backend.state.active).length; n < others; n++) {
+      const priv = new Uint8Array(32).fill(7); priv[0] = n % 256
+      backend.add({ priv, pub: b64(ed25519.getPublicKey(priv)) }, 'viewer', '', `v${n}`)
+    }
+    if (others === 1) backend.add(box2, 'machine', NEW_MID, 'box2')
+    await t.syncer.refresh()
+    t.calls.changed.mockClear()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    await t.syncer.register()
+    expect(t.calls.replaceKey).not.toHaveBeenCalled()
+    expect(t.syncer.current()).toBe(false)
+    if (others === 1) {
+      // Said once, and shown for as long as it stands, whatever else the list gains.
+      backend.add(evil, 'viewer', '', 'evil')
+      await t.syncer.refresh()
+      await t.syncer.register()
+      expect(t.calls.conflict).toHaveBeenCalledOnce()
+      expect(t.syncer.list().conflict).toMatchObject({ pub: box2.pub })
+    } else {
+      // Said once, and the open windows read the list again for it.
+      expect(t.syncer.list().registerError).toBe('TOO_MANY')
+      await t.syncer.register()
+      expect(t.calls.changed).toHaveBeenCalledOnce()
+    }
+  })
+
+  it('the id it had stays held here too', async () => {
+    const { t, self, at, backend, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    await t.syncer.register()
+    self.key = newKey
+    const next = start()
+    await next.syncer.register()
+    backend.add(evil, 'machine', MID_ME, 'my-mac')
+    await next.syncer.refresh()
+    expect(next.pins.get(MID_ME)).toBeUndefined()
+  })
+
+  it('no list read yet after the new sign-in: nothing is handed to the group', async () => {
+    const { self, at, start } = await settled()
+    self.machineId = NEW_MID
+    at.epoch = 'two'
+    expect(start({ store: new DeviceLogStore(join(mkdtempSync(join(tmpdir(), 'devlog-')), 'devlog.json')) }).syncer.current()).toBe(false)
+  })
+
+  it('what is kept of its keys cannot be read: no key is replaced, and the file stays', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'own-keys-')), 'own-keys.json')
+    writeFileSync(path, '{not json')
+    const t = setup({ signIn: () => 'two', ownKeys: new OwnKeysStore(path) })
+    t.backend.add(me, 'machine', MID2, 'my-mac')
+    await t.syncer.register()
+    expect(t.calls.replaceKey).not.toHaveBeenCalled()
+    expect(t.syncer.current()).toBe(false)
+    expect(readFileSync(path, 'utf8')).toBe('{not json')
+    // Nor is any computer new here trusted meanwhile: it may be this one, under the key it had.
+    t.backend.add(box2, 'machine', 'c'.repeat(32), 'box2')
+    await t.syncer.refresh()
+    expect(t.pins.size).toBe(0)
+    writeFileSync(path, '{"former":[]}')
+    await t.syncer.register()
+    expect(t.calls.replaceKey).toHaveBeenCalledOnce()
   })
 })
