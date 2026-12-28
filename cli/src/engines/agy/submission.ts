@@ -108,10 +108,10 @@ function boxHolds({ text, tall }: AgyBox, message: string): SubmissionReading['b
 }
 
 /** Whether [rows], those of agy's box, are [message] to the letter, each line of it wrapped as agy wraps one in a pane of
- *  [columns]; not known, on one row each. Never of words that are what a box draws for others, a picture's mark too. */
+ *  [columns]; not known, on one row each. */
 function exactly(rows: string[] | null, message: string, columns = Infinity): boolean {
   const ours = message.split('\n').map((line) => wrapped(line, columns - 3))
-  return !!rows && !DRAWN_LABEL.test(message) && !/\[image/i.test(message) && !ours.includes(null) && ours.flat().map((row) => row!.trimEnd()).join('\n') === rows.join('\n')
+  return !!rows && !ours.includes(null) && ours.flat().map((row) => row!.trimEnd()).join('\n') === rows.join('\n')
 }
 
 const NATIVE_DRAFT = { own: 'pending', maybe: 'unreadable', empty: 'clear', other: 'clear', unreadable: 'unreadable' } as const
@@ -121,9 +121,13 @@ export function agySubmission({ platform = process.platform }: { platform?: Node
     policy: AGY_SUBMISSION,
     read(capture, prompt, columns) {
       const shown = agyBox(capture)
-      const box = shown ? boxHolds(shown, submitContent(prompt)) : 'unreadable'
+      const message = submitContent(prompt), box = shown ? boxHolds(shown, message) : 'unreadable'
+      const rows = typedRows(capture), holds = box === 'own' || box === 'maybe'
+      // Its own box, none of it out of sight, and no typed row: all of it is a hint. A picture's mark is a label too: agy names none.
+      const unsure = !holds ? {} : !rows && !shown!.tall ? { unsure: 'hint' as const }
+        : DRAWN_LABEL.test(message) || /\[image/i.test(message) ? { unsure: 'label' as const } : {}
       return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box,
-        ...(box === 'own' && exactly(typedRows(capture), submitContent(prompt), columns) ? { exact: true as const } : {}) }
+        ...(box === 'own' && exactly(rows, message, columns) ? { exact: true as const } : {}), ...unsure }
     },
     /** agy records the message as it was typed. */
     echo: (recorded) => ({ start: 0, end: recorded.length }),

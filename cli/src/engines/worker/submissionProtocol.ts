@@ -37,9 +37,10 @@ function boxPictures(value: unknown): value is BoxPictures {
 }
 export function submissionReading(value: unknown): value is SubmissionReading {
   // [exact] is there only when true (#6252): a worker from before it never says it, and its readings stay as they were.
-  return record(value) && Object.keys(value).length === ('exact' in value ? 6 : 5) && typeof value.draft === 'boolean'
+  return record(value) && Object.keys(value).length === 5 + Number('exact' in value) + Number('unsure' in value) && typeof value.draft === 'boolean'
     && typeof value.composer === 'boolean' && DRAFTS.includes(value.nativeDraft as string)
     && BOXES.includes(value.box as string) && (!('exact' in value) || value.exact === true)
+    && (!('unsure' in value) || value.unsure === 'hint' || value.unsure === 'label')
     && (value.pictures === null || boxPictures(value.pictures))
 }
 

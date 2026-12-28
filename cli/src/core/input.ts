@@ -38,7 +38,7 @@ import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import { TMUX_KEYS } from '../lib/terminalKeys.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
-import { LeftInBox, type LeftInBoxDeps } from './leftInBox.js'
+import { LeftInBox, mayHold, type LeftInBoxDeps } from './leftInBox.js'
 import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
 
 type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Record<string, unknown> }
@@ -194,7 +194,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (reason) return terminalActionNotStarted(reason)
     if (same === 'waits') return terminalActionNotStarted(LEFT_UNKNOWN)
     // Not seen then: a draft, and what the engine's code reads as this message though no prompt row shows one, a box cut above it say.
-    if (same && (screen.pane.draft || /^(?:own|maybe)$/.test((await submission.read(session, capture!, text).catch(() => null))?.box ?? ''))) {
+    if (same && (screen.pane.draft || mayHold(await submission.read(session, capture!, text).catch(() => null)))) {
       return terminalActionNotStarted('screen_unreadable')
     }
     promptTyped?.(session, capture, screen)
@@ -529,8 +529,8 @@ export function sessionInputDeps(
     },
     beforeTeamWrite: async (session) => {
       const { hold } = await readTeamHold(deps, session)
-      // Its write reads the box itself: words a Stop left there go first, and its own, typed before a restart, get their Enter.
-      return hold === 'team_waiting_draft' ? null : hold
+      // A teammate's own words, left there by a Stop or before a restart, are no draft: its write sends them, or reads the draft they became.
+      return hold === 'team_waiting_draft' && left.opensToTeam(session.agentId) ? null : hold
     },
     validateRuntime: validateTerminal,
     terminalGone: terminal.terminalGone,

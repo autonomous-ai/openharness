@@ -187,10 +187,10 @@ function exactly(drawn: string[], prompt: string, wrapsAt?: number): boolean {
 }
 
 /** Whether any of a box's [count] rows, from its marker's down, is drawn as a hint, which reads like words typed there: a suggestion
- *  over two rows is no draft either, nor is an ending offered behind words that are. */
-function hinted(capture: string, count: number): boolean {
+ *  over two rows is no draft either, nor is an ending offered behind words that are. Null with no marker in sight. */
+function hinted(capture: string, count: number): boolean | null {
   const { lines, raw } = screenLines(capture), first = lines.findLastIndex((line) => /^[❯›»>](?:\s|$)/.test(line))
-  return first < 0 || raw.slice(first, first + count).some(hasPlaceholderSgr)
+  return first < 0 ? null : raw.slice(first, first + count).some(hasPlaceholderSgr)
 }
 
 /** Where in [held], every space out, the marks of [prompt] with its words, or Codex's label for them, end: behind its marks, or a
@@ -242,16 +242,18 @@ export function nativeSubmission(engine: AgentEngine, composerRows: (capture: st
     if (!found) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box, pictures: null }
     const shown = heldIn(engine, found.rows, prompt), typed = bare(prompt), held = heldIn(engine, [...found.rows, ...found.under], prompt)
     const pictures = boxPictures(engine, box, found)
-    // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint, or whose words are what a box draws for others.
-    const exact = pictures && !DRAWN_LABEL.test(prompt) && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
-      && !hinted(capture, found.rows.length) ? { exact: true as const } : {}
-    if (box === 'own' && pictures) return { draft: true, composer, nativeDraft: 'pending', box, pictures, ...exact }
+    const hint = hinted(capture, found.rows.length)
+    const unsure = box !== 'own' && box !== 'maybe' ? {} : hint ? { unsure: 'hint' as const } : DRAWN_LABEL.test(prompt) ? { unsure: 'label' as const } : {}
+    // Nor is one exact of which rows may be hidden, or drawn under it, or as a hint.
+    const exact = pictures && found.whole !== false && exactly(found.rows, prompt, found.wrapsAt ?? (columns && columns > CODEX_FREE ? columns - CODEX_FREE : undefined))
+      && hint === false ? { exact: true as const } : {}
+    if (box === 'own' && pictures) return { draft: true, composer, nativeDraft: 'pending', box, pictures, ...exact, ...unsure }
     const there = box === 'empty' ? null : holdsPrompt(engine, held, prompt), holds = there === 'held'
     // Of a message with pictures, the end of its words behind the marks in sight, or before a command's; marks alone are its end
     // only where the box is cut.
     const command = box === 'maybe' ? beforeMarks(prompt, shown) : null
     const last = command ? command.held : box === 'maybe' && ofPictures(engine, shown, prompt).marks.length ? marksFirst(shown, found.cut).behind : shown
     const end = box === 'maybe' && (last ? (command ? bare(command.words) : typed).endsWith(last) : !!found.cut)
-    return { draft: holds, composer, nativeDraft: holds ? 'pending' : there || end ? 'unreadable' : 'clear', box, pictures }
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : there || end ? 'unreadable' : 'clear', box, pictures, ...unsure }
   }
 }

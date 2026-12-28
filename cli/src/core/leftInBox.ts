@@ -77,6 +77,9 @@ export const MAX_STOPS = 500
 const TAKEN_LOOK_MS = 100
 const TAKEN_LOOKS = 20
 
+/** Whether the box [reading] was taken of may hold the message it was read against, whole or in part. */
+export const mayHold = (reading: SubmissionReading | null): boolean => (reading?.box === 'own' || reading?.box === 'maybe') && reading.unsure !== 'hint'
+
 export class LeftInBox {
   private readonly left = new Map<string, Left>()
   /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). Of the last MAX_STOPS
@@ -105,7 +108,7 @@ export class LeftInBox {
   private mark(agentId: string, entry: Left): void {
     const now = this.deps.resolve(agentId)
     const process = now && launchBound(entry.session, now).processIdentity
-    if (process) this.deps.mark(agentId, { process, at: entry.typedAt, ...(entry.entered && { entered: true }) })
+    if (process) this.deps.mark(agentId, { process, at: entry.typedAt, ...((entry.entered || this.sentAgain.has(agentId)) && { entered: true }) })
   }
 
   /** What is kept for [agentId]: in memory, or made from its row's mark, which a daemon before this one left there. */
@@ -229,6 +232,13 @@ export class LeftInBox {
   /** Whether words of Harness's may be in [agentId]'s box. */
   has(agentId: string): boolean { return this.entry(agentId) !== undefined }
 
+  /** Whether a teammate's message may come to its write past them: its own a Stop left there, a draft to no one, as that write sends
+   *  them first; or what a daemon before this one may have left, where that write looks ([enterSame]). Never past a person's. */
+  opensToTeam(agentId: string): boolean {
+    const entry = this.entry(agentId)
+    return entry ? entry.back || entry.text === null : !this.touched.has(agentId)
+  }
+
   /** Whether [text] is the very message given up in [agentId]'s box: sent again, the one Enter sends it. */
   again(agentId: string, text: string): boolean {
     const entry = this.left.get(agentId)
@@ -329,11 +339,12 @@ export class LeftInBox {
     if (!screen || screen.messageHold) return 'unseen'
     const reading = await this.deps.submission.read(session, shown.text, submitContent(text), shown.pane?.cols).catch(() => null)
     if (reading?.box === 'other') return null
-    if (reading?.box !== 'own' && reading?.box !== 'maybe') return 'unseen'
-    if (!reading.exact || reading.pictures?.marks.length) return 'waits'
+    if (!mayHold(reading)) return reading?.unsure === 'hint' && !screen.pane.draft ? null : 'unseen'
+    if (!reading!.exact || reading!.unsure || reading!.pictures?.marks.length) return 'waits'
     const why = await held(screen, shown.text)
     // Refused but for what the box holds, which is this very message; where that hides the wait for a limit's reset, for that.
-    if (why && (screen.limitWait || (why !== BOX_NOT_EMPTY && why !== 'team_waiting_draft'))) return { result: terminalActionNotStarted(why) }
+    const limited = screen.limitWait || screen.teamHold === 'team_waiting_limit'
+    if (why && (limited || (why !== BOX_NOT_EMPTY && why !== 'team_waiting_draft'))) return { result: terminalActionNotStarted(why) }
     if (!sure()) return 'unseen'
     this.sentAgain.add(agentId)
     this.deps.mark(agentId, { process, at: Date.now(), entered: true })

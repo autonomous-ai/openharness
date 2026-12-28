@@ -99,8 +99,11 @@ export interface SubmissionReading {
   box: 'empty' | 'own' | 'maybe' | 'other' | 'unreadable'
   /** The box's rows are the prompt to the letter, every space and line break where it was typed: what a box is cleared on
    *  (#6252), and words left there are sent again on (#6394). [box] leaves spaces out, as rows wrap anywhere; a wrap is read so where
-   *  the box's width is known. Never of a prompt that holds a label an engine draws for what it folds. Absent: not read so. */
+   *  the box's width is known. Absent: not read so. */
   exact?: true
+  /** Why rows that read as the prompt, whole or in part, may not hold it: `hint`, drawn as a suggestion in a box nothing was typed
+   *  into; `label`, the prompt has the letters an engine draws for what it folds (#6394). */
+  unsure?: 'hint' | 'label'
   /** The pictures in it. Null with no box, with one that shows only part of what it holds, and for an engine that takes none. */
   pictures?: BoxPictures | null
 }
