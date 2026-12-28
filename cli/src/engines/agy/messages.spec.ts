@@ -54,6 +54,7 @@ function agy(screen: string, ...next: string[]) {
     resolve, byAgent: resolve, markWordsInBox: () => {},
     terminal: {
       captureTerminal: async () => t.screen,
+      captureSized: async () => (t.screen === null ? null : { text: t.screen }),
       validateTerminal: async () => t.running,
       submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
         t.pane.push(text)

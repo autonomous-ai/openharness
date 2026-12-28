@@ -35,6 +35,8 @@ import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/measurement/product_measurement.dart';
+import 'package:harness/measurement/setup_usage_choice.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
@@ -107,6 +109,7 @@ import 'package:harness/widgets/pane_header_text_button.dart';
 import 'support/device_app.dart';
 import 'support/devices_app.dart';
 import 'support/fake_browser_view.dart';
+import 'support/memory_key_value_store.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -629,10 +632,19 @@ Future<Future<void> Function()> _show(
     folder: '/work',
   )..useDesktopChoices(true);
   addTearDown(accountPicker.dispose);
+  // This computer's usage sharing, on, before sign-in.
+  final usage = ProductMeasurement(
+    surface: 'desktop',
+    automatic: false,
+    setupStorage: MemoryKeyValueStore(),
+    sendSetup: (_) async => {},
+  );
+  addTearDown(usage.dispose);
+  await usage.setupChoiceReady;
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 21600);
+  tester.view.physicalSize = const Size(760, 23200);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -660,6 +672,7 @@ Future<Future<void> Function()> _show(
           accountsApp: accountsApp,
           signIns: signIns,
           accountPicker: accountPicker,
+          usage: usage,
         ),
       ),
     ),
@@ -677,6 +690,14 @@ Future<Future<void> Function()> _show(
   // A click opens the Account list.
   await tester.tap(find.byKey(const ValueKey('new-harness-field-profile')));
   await tester.pump();
+  await tester.pump();
+  // The second usage row's fields, opened.
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(const ValueKey('gallery-usage-open')),
+      matching: find.text('See what’s shared'),
+    ),
+  );
   await tester.pump();
   // The link takes the composer's message as Enter is pressed, then falls; a
   // key typed in the pane meanwhile is not sent.
@@ -1040,6 +1061,7 @@ class _Gallery extends StatelessWidget {
     required this.accountsApp,
     required this.signIns,
     required this.accountPicker,
+    required this.usage,
   });
 
   /// Where Browser settings reads Faye's.
@@ -1095,6 +1117,9 @@ class _Gallery extends StatelessWidget {
 
   /// New Harness with its Codex Account list open.
   final NewHarnessController accountPicker;
+
+  /// Whether this computer shares usage, before sign-in.
+  final ProductMeasurement usage;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -1948,6 +1973,18 @@ class _Gallery extends StatelessWidget {
                 (_leftInPrompt, 320.0),
               ])
                 SizedBox(width: width, child: SentMessageLine(line)),
+            ],
+          ),
+          section(
+            'usage-sharing',
+            'Share product usage data: closed, then with what is shared open',
+            [
+              for (final state in const ['closed', 'open'])
+                Padding(
+                  key: ValueKey('gallery-usage-$state'),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SetupUsageChoice(measurement: usage),
+                ),
             ],
           ),
         ],

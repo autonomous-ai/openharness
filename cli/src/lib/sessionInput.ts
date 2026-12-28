@@ -163,8 +163,8 @@ export const BOX_NOT_EMPTY = 'box_not_empty'
  * until they are sent or gone. [LEFT_UNSURE]: they cannot be proved Harness's own, or the person stopped the agent since, so
  * only the person can send or clear them. [LEFT_UNREAD]: the box cannot be read now; after PANE_WAIT_MAX_MS of that the
  * message is refused instead ([LEFT_UNREADABLE]), since nothing may ever come to say the words are gone. [LEFT_PART]: part of a
- * message with pictures (#6162), never sent. [LEFT_UNKNOWN]: words a daemon before this one left there, whose text nobody has.
- * Neither is sent by Harness, and the message behind them is never told to press Enter on them.
+ * message with pictures (#6162), never sent. [LEFT_UNKNOWN]: words a daemon before this one left there, whose text nobody has;
+ * sent by Harness only as the message that waits, where the box shows it whole. Neither is sent for another, and the message behind them is never told to press Enter on them.
  */
 export const LEFT_IN_BOX = 'left_in_box'
 export const LEFT_UNSURE = 'left_in_box_unsure'
@@ -625,8 +625,10 @@ export interface SessionInputDeps {
    *  Enter was held back is the person's to send. */
   left?: {
     look: (agentId: string, enters?: () => boolean) => Promise<LeftEnd>
+    /** Something of the computer's goes into the box (core/leftInBox.ts `touch`). */
+    touch: (agentId: string) => void
     has: (agentId: string) => boolean
-    keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null) => void
+    keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null, entered?: boolean) => void
     stop: (agentId: string) => void
     back: (session: RegisteredSession, texts: readonly string[], unsent?: string) => void
     holds: (agentId: string, texts: readonly string[]) => Promise<readonly string[] | null>
@@ -2248,6 +2250,7 @@ export class SessionInputController {
   /** The person typed into [agentId]'s terminal: what they do from now is theirs, which no Stop of the app's ends. Typing
    *  from outside Harness's windows is not seen. */
   personTyped(agentId: string): void {
+    this.deps.left?.touch(agentId)
     // On every typed chunk: its agent's states by key, never a pass over all of them.
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
@@ -2264,6 +2267,7 @@ export class SessionInputController {
    * key, as [personTyped].
    */
   appPut(agentId: string, client: string | null): void {
+    this.deps.left?.touch(agentId)
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
       const state = this.states.get(id)
@@ -2279,6 +2283,7 @@ export class SessionInputController {
   /** An arrow in [agentId]'s terminal, which may have brought words into the box. It is no typed key: it ends no late Stop, nor
    *  the guard against a second Ctrl-C. */
   arrowPressed(agentId: string): void {
+    this.deps.left?.touch(agentId)
     for (const state of this.agentStates(agentId)) this.wordsMayBeBack(state)
     this.lookSoon(agentId)
   }
@@ -3072,7 +3077,7 @@ export class SessionInputController {
         const stopped = !going() || state.attempt?.stopped === true
         if (result === null) this.deps.left?.stop(session.agentId)
         // Cut short with its words in the box, nobody has kept them yet: whatever its sender is told.
-        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, underWay.typedInto)
+        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, underWay.typedInto, false)
         if (result !== null && wasTyped(result) && stopped && !team) {
           this.delivery(sessionId, deliveryId, 'unknown', 'cancelled_after_paste')
           receipt?.('cancelled')

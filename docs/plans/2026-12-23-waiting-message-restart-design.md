@@ -110,13 +110,13 @@ keep the text. Harness types nothing by itself after a restart, so only a person
 | The crash comes | In the box | If the person sends it again |
 |---|---|---|
 | while it waits | nothing | typed once |
-| after the Enter was held back | the words, marked | it waits behind them; they send or clear those first |
-| between the paste and the Enter | the words, no mark | **typed behind them, and sent as one** |
+| after the Enter was held back | the words, marked | the same message sent again: its one Enter (#6394). Another waits behind them; they send or clear those first |
+| between the paste and the Enter | the words, no mark | the same message sent again: its one Enter, or it waits where the box does not show it whole (#6394). Another: **typed behind them, and sent as one** |
 | after the Enter, the turn in the conversation | nothing | the app finds it there and doesn't offer it |
 | after the Enter, not yet in the conversation (queued in the engine behind a turn) | nothing | **it could be sent twice** |
 
-Two rows stay open. Between the paste and the Enter is a few seconds at most; closing it would take a registry write
-before every message, which the leader turned down as too much for a crash in that moment. The last row can't be closed
+Two rows stay open. Between the paste and the Enter, another message than the one left there is still joined to it; closing
+that would take a registry write before every message, too much for a crash in those few seconds. The last row can't be closed
 from here: neither Harness nor the app can see the engine's queue. In both the app says it doesn't know, and the person
 decides. An app closed at that moment, or at a stop, loses its text, as today.
 

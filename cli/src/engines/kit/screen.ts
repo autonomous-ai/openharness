@@ -111,10 +111,14 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   const busy = !!activity || tasks === 'work' || workGoesOn(engine, rows, tasks === 'over')
     || (typesWhileBusy && pane.idle && !question && atWork(engine, rows))
   const dialog = question ? null : personDialogOf(modal)
-  return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
+  const hold = teamHold(engine, capture, pane, question, typesWhileBusy)
+  return { pane, question, messageHold, teamHold: hold, activity, busy, stoppedGoal, dialog,
+    ...hold === 'team_waiting_draft' && LIMIT_WAIT.test(tailOf(capture.split('\n').map(stripVTControlCharacters))) ? { limitWait: true as const } : {},
     ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {},
     ...dialog && REFUSES_CONVERSATION.has(dialog) ? { refusesConversation: true } : {} }
 }
+/** The rows drawn last, not the pane's last: in a tall window they are blank, and Claude Code's limit wait was missed (#6069). */
+const tailOf = (lines: string[]): string => lastDrawn(lines, 15).join('\n')
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
   if (!capture) return 'team_waiting_unavailable'
   if (pane.dialog || question) return 'team_waiting_user'
@@ -122,8 +126,7 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   // Past a dialog and a draft, a pane not idle shows no prompt to type into.
   if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  // The rows drawn last, not the pane's last: in a tall window they are blank, and Claude Code's limit wait was missed (#6069).
-  const tail = lastDrawn(lines, 15).join('\n')
+  const tail = tailOf(lines)
   if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
   // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
   // the message would end that wait and run on the limited account. A hold of its own, as no turn runs: read as

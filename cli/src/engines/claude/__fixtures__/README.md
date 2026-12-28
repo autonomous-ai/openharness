@@ -257,6 +257,7 @@ and 2.1.337 draws the same. The same source and cut as above.
 |---|---|---|---|---|
 | capped-draft-2.1.339-100x27.txt, capped-draft-2.1.339-60x40.txt | 2.1.339 | 100 × 27, 60 × 40 | a long draft in a prompt box capped to the rows it has | #4815 |
 | capped-draft-renamed-2.1.339-100x27.txt, capped-draft-renamed-2.1.339-60x40.txt | 2.1.339 | 100 × 27, 60 × 40 | the same, in a renamed session | #4834 |
+| shell-draft-2.1.358-80x24.txt, draft-shell-words-2.1.358-80x24.txt | 2.1.358 | 80 × 24 | `ls -la` typed in shell mode (`!`), and in its own prompt box (in a container with no network) | #6394 |
 | multiline-draft-dialog-words-2.1.339-100x30.txt | 2.1.339 | 100 × 30 | a draft whose rows read as a dialog's words | #4820 |
 | tall-draft-bypass-2.1.337-60x12.txt | 2.1.337 | 60 × 12 | the visible rows of a draft taller than the pane, classic renderer, bypass mode: its footer wrapped, `◐ medium · /effort` on a row of its own (captured as the question dialogs above, its `❯` row left in the history) | #4872 |
 | renamed-session-2.1.317-120.txt, renamed-session-2.1.317-60.txt | 2.1.317 | 120, 60 columns | a renamed session's prompt box | #2786 |

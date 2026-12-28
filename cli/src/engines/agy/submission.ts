@@ -2,8 +2,9 @@ import { cellAdvance } from '../../lib/cellAdvance.js'
 import { submitContent } from '../../lib/submitTiming.js'
 import type { EngineSubmission, SubmissionReading } from '../facets/submission.js'
 import { screenLines } from '../kit/composer.js'
+import { DRAWN_LABEL } from '../kit/submission.js'
 import { AGY_SUBMISSION } from './contract.js'
-import { agyBox, type AgyBox, type AgyQueued, type AgyTall } from './pane.js'
+import { agyBox, typedRows, type AgyBox, type AgyQueued, type AgyTall } from './pane.js'
 
 /**
  * agy's reading of a message Harness typed, and the key that comes after its Enter (1.6.3, `__fixtures__/`). In a turn agy
@@ -106,15 +107,26 @@ function boxHolds({ text, tall }: AgyBox, message: string): SubmissionReading['b
   return (lines ? Number(lines) === message.split('\n').length : Number(chars) === [...message].length + spaces) ? 'maybe' : 'other'
 }
 
+/** Whether [rows], those of agy's box, are [message] to the letter, each line of it wrapped as agy wraps one in a pane of
+ *  [columns]; not known, on one row each. */
+function exactly(rows: string[] | null, message: string, columns = Infinity): boolean {
+  const ours = message.split('\n').map((line) => wrapped(line, columns - 3))
+  return !!rows && !ours.includes(null) && ours.flat().map((row) => row!.trimEnd()).join('\n') === rows.join('\n')
+}
+
 const NATIVE_DRAFT = { own: 'pending', maybe: 'unreadable', empty: 'clear', other: 'clear', unreadable: 'unreadable' } as const
 
 export function agySubmission({ platform = process.platform }: { platform?: NodeJS.Platform } = {}): EngineSubmission {
   return {
     policy: AGY_SUBMISSION,
-    read(capture, prompt) {
+    read(capture, prompt, columns) {
       const shown = agyBox(capture)
-      const box = shown ? boxHolds(shown, submitContent(prompt)) : 'unreadable'
-      return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box }
+      const message = submitContent(prompt), box = shown ? boxHolds(shown, message) : 'unreadable'
+      const holds = box === 'own' || box === 'maybe'
+      // A picture's mark is a label too: agy names none.
+      const unsure = holds && (DRAWN_LABEL.test(message) || /\[image/i.test(message)) ? { unsure: 'label' as const } : {}
+      return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box,
+        ...(box === 'own' && exactly(typedRows(capture), message, columns) ? { exact: true as const } : {}), ...unsure }
     },
     /** agy records the message as it was typed. */
     echo: (recorded) => ({ start: 0, end: recorded.length }),

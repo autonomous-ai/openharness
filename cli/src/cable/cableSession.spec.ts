@@ -2975,6 +2975,27 @@ describe('cable session', () => {
     } finally { await session.stop() }
   })
 
+  it('a sent voice says how long it was, and its language only when the dial said one', async () => {
+    const voiceEnded = vi.fn()
+    const host = makeHost({ transcribe: vi.fn(async () => transcription('ship it now')), voiceEnded })
+    const { session, port } = await connect(host)
+    try {
+      port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+      await settle()
+      const clip = heardClip(), bytes = clip.reduce((n, frame) => n + frame.length, 0)
+      for (const [uploadId, lang] of [['one', { lang: 'vi' }], ['two', {}]] as const) {
+        port.say({ t: 'voice.begin', agentId: 'a1', ...lang, sr: 16000, uploadId })
+        for (const frame of clip) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId })
+        await vi.waitFor(() => expect(port.sent.some((m) => m.t === 'voice.transcript' && m.uploadId === uploadId)).toBe(true))
+      }
+      const [[one], [two]] = voiceEnded.mock.calls as Array<[Record<string, unknown>]>
+      expect(one).toMatchObject({ outcome: 'sent', seconds: bytes / 32_000, lang: 'vi' })
+      expect(two).toMatchObject({ outcome: 'sent', seconds: bytes / 32_000 })
+      expect(two).not.toHaveProperty('lang')
+    } finally { await session.stop() }
+  })
+
   it('sends no recording under a second with no speech in it, and answers it as an empty transcript', async () => {
     const lines: string[] = []
     const transcribe = vi.fn(async () => transcription('thank you'))
@@ -5334,7 +5355,8 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
         expect(await said()).toEqual(transcript('reply-1'))
         expect(replyPin.mock.calls).toEqual([['0a1b2c3d', 'o9']])
         expect(sendReply.mock.calls).toEqual([[PIN, WORDS, TELL]])
-        expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true }]])
+        expect(voiceEnded.mock.calls).toEqual([[{ outcome: 'sent', agentId: 'o9', since: now, spoken: now, card: true,
+          seconds: expect.any(Number) as number }]])
         // The send closed its card: spoke would count these words as the person's prompt to that agent.
         for (const other of [spoke, appFocus, host.sendTurn, host.route, host.routeInWindow, host.focus, host.openAgent]) {
           expect(other).not.toHaveBeenCalled()
@@ -6475,13 +6497,13 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       '-- u1',
       'transcribe',
       'sendTurn "a2" "fix the login screen"',
-      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>,"seconds":0.4}',
       'spoke "a2"',
       '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u1"}',
       '-- u2',
       'transcribe',
       'sendTurn "a2" "/research fix the login screen"',
-      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>,"seconds":0.4}',
       'spoke "a2"',
       '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u2"}',
       '-- u3',
@@ -6489,13 +6511,13 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       'routeInWindow "fix the login screen"',
       'route "fix the login screen"',
       'sendTurn "a1" "fix the login screen"',
-      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>,"seconds":0.4}',
       'spoke "a1"',
       '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"uploadId":"u3"}',
       '-- u4',
       'transcribe',
       'routeInWindow "fix the login screen"',
-      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>}',
+      'voiceEnded {"outcome":"sent","agentId":"a2","since":<now>,"spoken":<now>,"seconds":0.4}',
       'spoke "a2"',
       '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a2","agentName":"Device firmware voice","needsConfirm":false,"uploadId":"u4"}',
       '-- u5',
@@ -6503,7 +6525,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       'selectPassage "cancel"',
       'transcribe',
       'sendTurn "a1" "fix the login screen\\n\\nContext I selected from this agent\'s terminal:\\n> const answer = 42;"',
-      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>,"seconds":0.4}',
       'spoke "a1"',
       '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"uploadId":"u5"}',
       'selectPassage "pin"',
@@ -6512,7 +6534,7 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
       '-- u6',
       'transcribe',
       'sendTurn "a1" "fix the login screen\\n\\nContext I selected from harness \\"Device firmware voice\\":\\n> const answer = 42;"',
-      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>}',
+      'voiceEnded {"outcome":"sent","agentId":"a1","since":<now>,"spoken":<now>,"seconds":0.4}',
       'spoke "a1"',
       '{"t":"voice.transcript","routeId":"","text":"fix the login screen","agentId":"a1","agentName":"Fix login screen","needsConfirm":false,"carryId":"quote","uploadId":"u6"}',
       '-- u7',

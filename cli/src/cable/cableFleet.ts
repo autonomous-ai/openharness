@@ -1,5 +1,6 @@
 // One protocol session per USB dial, sharing the desktop's event source.
 // Voice buffers, decoding, firmware transfers and disconnects remain per dial.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { resetBoard } from './boardReset.js'
@@ -123,6 +124,7 @@ export function testDialDiscovery(path: string | undefined, read: (file: string)
 
 export class CableFleet {
   private entries = new Map<string, Entry>()
+  private readonly handling = new AsyncLocalStorage<string>()
   private timer?: ReturnType<typeof setInterval>
   private scanTask?: Promise<void>
   private stopped = true
@@ -427,7 +429,7 @@ export class CableFleet {
           const value = Reflect.get(target, key, target)
           if (typeof value !== 'function') return value
           if (this.options.faults?.has(`dial.${id}`)) return () => { throw new Error(`injected fault: dial.${id}`) }
-          return value.bind(target)
+          return (...args: unknown[]) => this.handling.run(id, () => Reflect.apply(value, target, args) as unknown)
         },
       })
       const opener: PortOpener = async (onData, onClosed) => {
@@ -542,6 +544,9 @@ export class CableFleet {
       void entry.session.stop().finally(() => this.publish())
     }, 0)
   }
+
+  /** The dial whose input the desk is handling, through what that call waits on: for the counts kept by dial. */
+  dialNow(): string | undefined { return this.handling.getStore() }
 
   /**
    * One status out, carrying every device.
