@@ -1,6 +1,6 @@
-"""Run the build coordinator with disposable toolchain/publication processes.
+"""Run the build coordinator and the signing script with disposable toolchain/publication processes.
 
-These cover orchestration and failure isolation. Real signing, renderer pins,
+These cover orchestration, failure isolation and what is signed with what. Real signing, renderer pins,
 universal binaries, notarization and downloads are checked by the internal build.
 """
 import contextlib
@@ -9,6 +9,9 @@ import io
 import json
 import os
 from pathlib import Path
+import plistlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,7 +41,7 @@ if "--no-build" in args:
     app.joinpath("renderer").write_text(variant)
 else:
     if os.environ.get("COORDINATOR_FAIL")=="build":sys.exit(4)
-    assert variant=="apple-silicon"
+    assert variant=="apple-silicon" and "--unsigned" in args and "--build-only" not in args
     counter=Path("compile-count")
     counter.write_text(str(int(counter.read_text())+1) if counter.exists() else "1")
     Path("build-args.json").write_text(__import__("json").dumps(args))
@@ -207,6 +210,33 @@ print("published fixture")
         self.assertEqual(len(receipt["checks"]), 1)
         self.assertFalse(list(self.desktop.glob("*-publication.json")))
 
+    def test_each_part_does_its_own_and_no_other(self):
+        prefix = ("--metadata-prefix", "harness/desktop/.ci/123")
+
+        def names(receipt):
+            return {item["name"].rsplit("-intel")[0] for item in receipt["checks"] if "apple-silicon" not in item["name"]}
+
+        result, receipt = self.run_build("--only", "build")
+        self.assertEqual((result, names(receipt)), (0, {"universal-build"}), receipt)
+        self.assertFalse((self.output / "intel").exists())
+        result, receipt = self.run_build("--only", "sign", *prefix)
+        self.assertEqual((result, names(receipt)), (0, {"copy", "renderer", "package"}), receipt)
+        self.assertEqual((self.desktop / "compile-count").read_text(), "1")
+        self.assertFalse(list(self.desktop.glob("*-publication.json")))
+        # The upload's runner has the packages alone.
+        shutil.rmtree(self.desktop / "build/macos")
+        result, receipt = self.run_build("--only", "upload", *prefix)
+        self.assertEqual((result, names(receipt)), (0, {"publish"}), receipt)
+        self.assertEqual(len(list(self.desktop.glob("*-publication.json"))), 2)
+
+    def test_a_part_that_signs_or_uploads_refuses_what_only_a_build_takes(self):
+        for part in ("sign", "upload"):
+            for arguments in ([], ["--metadata-prefix", "scratch", "--dart-define=A=b"]):
+                with self.subTest(part=part, arguments=arguments), contextlib.redirect_stderr(io.StringIO()), \
+                        mock.patch.object(variants, "DESKTOP", self.desktop), self.assertRaises(SystemExit) as error:
+                    variants.main(["1.2.3", "--only", part, *arguments])
+                self.assertEqual(error.exception.code, 2)
+
     def test_invalid_versions_and_paths_fail_before_building(self):
         for arguments in (["../escape"], ["1.2.3", "--metadata-prefix", "../live"],
                           ["1.2.3", "--metadata-prefix", "/absolute"], ["1.2.3", "--artifact-prefix", "prefix"],
@@ -216,6 +246,128 @@ print("published fixture")
                     variants.main(arguments)
                 self.assertEqual(error.exception.code, 2)
         self.assertFalse((self.desktop / "compile-count").exists())
+
+
+# What macOS knows every released Harness by (`codesign -d -r- /Applications/Tim.app`, 1.5.x).
+REQUIREMENT = ('designated => anchor apple generic and identifier "ai.autonomous.harness" and '
+               '(certificate leaf[field.1.2.840.113635.100.6.1.9] /* exists */ or '
+               'certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and '
+               'certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and '
+               'certificate leaf[subject.OU] = "54DJVWMJCC")')
+TOOL = r'''
+import json, os, plistlib, sys
+from pathlib import Path
+root, tool, args = Path(os.environ["SIGN_FIXTURE"]), Path(sys.argv[0]).name, sys.argv[1:]
+mode = os.environ.get("SIGN_FAILURE", "")
+if tool == "uname":
+    print("Darwin")
+elif tool == "plutil" and args[0] == "-extract":
+    print({"CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "10203"}[args[1]])
+elif tool == "plutil":
+    assert args[:3] == ["-convert", "xml1", "-o"], args
+    data = plistlib.dumps(plistlib.loads(sys.stdin.buffer.read() if args[4] == "-" else Path(args[4]).read_bytes()))
+    sys.stdout.buffer.write(data) if args[3] == "-" else Path(args[3]).write_bytes(data)
+elif tool == "lipo":
+    # Xcode 27.3's refuses two architectures at once.
+    assert len(args) == 3 and args[1] == "-verify_arch", args
+    sys.exit(args[2] == "x86_64" and mode == "thin")
+elif tool == "flutter":
+    settings = {key: value for key, value in os.environ.items() if key.startswith("FLUTTER_XCODE_")}
+    (root / "flutter.json").write_text(json.dumps(settings))
+    (root / "desktop/build/macos/Build/Products/Release/Harness.app/Contents/Frameworks").mkdir(parents=True)
+elif tool == "codesign" and "--sign" in args:
+    signed = dict(args=args)
+    if "--entitlements" in args:
+        signed["entitlements"] = Path(args[args.index("--entitlements") + 1]).read_text()
+        (root / "entitlements").write_text(signed["entitlements"])
+    with (root / "signed").open("a") as log:
+        log.write(json.dumps(signed) + "\n")
+elif tool == "codesign" and "--entitlements" in args:
+    other = plistlib.dumps({"com.apple.security.get-task-allow": True}).decode()
+    print(other if mode == "entitlements" else (root / "entitlements").read_text(), end="")
+elif tool == "codesign" and "-r-" in args:
+    print("designated => identifier another" if mode == "requirement" else os.environ["SIGN_REQUIREMENT"])
+elif tool == "codesign" and "--verify" in args:
+    # Another certificate's signature is whole: only the requirement given with -R refuses it.
+    asked = "-R=" + os.environ["SIGN_REQUIREMENT"].removeprefix("designated => ") in args
+    sys.exit(3 if mode == "certificate" and asked else mode == "verify")
+elif tool == "codesign":
+    print("CodeDirectory flags=" + ("0x0(none)" if mode == "runtime" else "0x10000(runtime)"), file=sys.stderr)
+'''
+
+
+class MacOSSigningTests(unittest.TestCase):
+    """publish-macos-variant.sh is the one place a macOS release is signed."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("desktop/scripts/publish-macos-variant.sh", "desktop/macos/Runner/Release.entitlements"):
+            (self.root / name).parent.mkdir(parents=True)
+            shutil.copy(ROOT / name, self.root / name)
+        (self.root / "bin").mkdir()
+        for tool in ("uname", "plutil", "lipo", "codesign", "flutter"):
+            (self.root / "bin" / tool).write_text(f"#!{sys.executable} -I\n{TOOL}")
+            (self.root / "bin" / tool).chmod(0o755)
+
+    def run_script(self, variant, *options, failure=""):
+        app = self.root / variant / "Harness.app"
+        for name in ("App.framework", "FlutterMacOS.framework"):
+            (app / "Contents/Frameworks" / name).mkdir(parents=True, exist_ok=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "ai.autonomous.harness"}))
+        (self.root / "signed").write_text("")
+        environment = dict(os.environ, PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", SIGN_IDENTITY="Our name",
+                           SIGN_FIXTURE=str(self.root), SIGN_FAILURE=failure, SIGN_REQUIREMENT=REQUIREMENT)
+        environment.pop("APP_BUNDLE", None)
+        if "--no-build" in options:
+            environment["APP_BUNDLE"] = str(app)
+        done = subprocess.run(["bash", str(self.root / "desktop/scripts/publish-macos-variant.sh"), variant, "1.2.3", *options],
+                              env=environment, capture_output=True, text=True, timeout=30)
+        return app, done, [json.loads(line) for line in (self.root / "signed").read_text().splitlines()]
+
+    def test_the_frameworks_are_signed_before_the_app_that_seals_them(self):
+        # The Intel build's renderer is pinned with macOS's own PlistBuddy.
+        for variant in ("apple-silicon", *(("intel",) if sys.platform == "darwin" else ())):
+            with self.subTest(variant=variant):
+                app, done, signed = self.run_script(variant, "--no-build", "--build-only")
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual([item["args"][-1] for item in signed],
+                                 [str(app / "Contents/Frameworks/App.framework"),
+                                  str(app / "Contents/Frameworks/FlutterMacOS.framework"), str(app)])
+                for item in signed:
+                    self.assertEqual(item["args"][:4], ["--force", "--sign", "Our name", "--timestamp"])
+                for item in signed[:2]:
+                    self.assertEqual(len(item["args"]), 5, "a framework carries no runtime flag and no entitlements")
+                self.assertEqual(signed[2]["args"][4:7], ["--options", "runtime", "--entitlements"])
+                self.assertIn(f"-r={REQUIREMENT}", signed[2]["args"])
+                self.assertEqual(plistlib.loads(signed[2]["entitlements"].encode()), {
+                    "com.apple.security.network.client": True, "com.apple.security.network.server": True,
+                    "com.apple.security.get-task-allow": False})
+                self.assertNotIn("<!--", signed[2]["entitlements"])
+
+    def test_a_signature_that_came_out_different_stops_it(self):
+        for failure, why in (("entitlements", "the app was not signed with Release.entitlements"),
+                             ("requirement", "the app's designated requirement changed"),
+                             ("verify", "the signature does not verify"),
+                             ("certificate", "the signature does not verify"), ("runtime", "hardened runtime missing")):
+            with self.subTest(failure=failure):
+                _, done, _ = self.run_script("apple-silicon", "--no-build", "--build-only", failure=failure)
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn(why, done.stderr)
+
+    def test_an_app_without_both_architectures_is_not_signed(self):
+        _, done, signed = self.run_script("apple-silicon", "--no-build", "--build-only", failure="thin")
+        self.assertEqual((done.returncode, signed), (1, []))
+        self.assertIn("not a universal macOS binary", done.stderr)
+
+    def test_xcode_signs_nothing_and_an_unsigned_build_is_left_so(self):
+        _, done, signed = self.run_script("apple-silicon", "--unsigned")
+        self.assertEqual((done.returncode, signed), (0, []), done.stderr)
+        self.assertEqual(json.loads((self.root / "flutter.json").read_text()),
+                         {"FLUTTER_XCODE_CODE_SIGNING_ALLOWED": "NO", "FLUTTER_XCODE_CODE_SIGNING_REQUIRED": "NO"})
+        _, done, _ = self.run_script("apple-silicon", "--unsigned", "--no-build")
+        self.assertEqual(done.returncode, 1)
 
 
 if __name__ == "__main__":

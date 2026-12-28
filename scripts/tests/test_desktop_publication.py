@@ -234,7 +234,7 @@ class DesktopPublicationTests(unittest.TestCase):
     def test_a_missing_sum_names_the_job_that_owed_it_and_what_to_do(self):
         windows = "sign-windows (build-windows while Windows signing is off)"
         for name in NAMES.values():
-            job = "build-macos" if "macos" in name else "sign-linux" if "linux" in name else windows
+            job = "sign-macos" if "macos" in name else "sign-linux" if "linux" in name else windows
             for sum in (None, ""):
                 with self.subTest(name=name, sum=sum):
                     self.assert_not_published(self.recorded(**{name: sum}), f"{job} handed on no sha256 of {name}")
