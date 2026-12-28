@@ -293,5 +293,26 @@
     "platform": "win32-arm64",
     "document": {},
     "expect": "The desktop manifest has no Tim app for this computer (win32-arm64) yet."
+  },
+  {
+    "name": "fields it does not know are passed over",
+    "platform": "win32-x64",
+    "document": {
+      "tim-windows-x64": {
+        "version": "1.5.2",
+        "url": "https://cdn.example/x64.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1,
+        "built": "1.5.1"
+      },
+      "tim-windows-installer": {
+        "version": "1.5.2",
+        "url": "https://cdn.example/Tim-install.exe",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "size": 1,
+        "built": "1.5.1"
+      }
+    },
+    "expect": "1.5.2 https://cdn.example/x64.zip"
   }
 ]
