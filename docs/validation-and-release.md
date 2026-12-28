@@ -363,9 +363,9 @@ run and can be refreshed from its per-file JSON durations if later runs become
 uneven; stale estimates affect scheduling, never coverage. Vitest keeps its normal
 ordering within each shard; the normal local configuration, including file
 shuffling, is unchanged. Use `--config vitest.ci.config.ts --shard=N/5` to reproduce
-the CI assignment locally. No CI job compares the shards' reports: to prove that every
-discovered file ran exactly once, put the five `cli-shard-N` artifacts in one folder and run
-`scripts/verify-cli-test-shards.py` on it (`--suite unit --shards 5`).
+the CI assignment locally. The split gives every discovered file to exactly one shard
+(`cli/src/ciTestSequencer.spec.ts`). No CI job compares the shards' reports; each
+`cli-shard-N` artifact holds the complete file list beside what that shard ran.
 
 The CLI's end-to-end suite (`cli/e2e`) runs in its own workflow, **CLI end to end**
 (`.github/workflows/cli-e2e.yml`): nightly and on demand from a branch

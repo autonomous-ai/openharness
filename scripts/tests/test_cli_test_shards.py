@@ -17,10 +17,13 @@ spec.loader.exec_module(verifier)
 class WorkflowTests(unittest.TestCase):
     def test_the_default_suite_runs_in_five_shards_counted_in_one_place(self):
         # Four reached 595 of their 600 s (#6343). The run takes its total from the matrix, so the two can't disagree:
-        # a total above the matrix would leave a shard's files unrun, with every job green.
+        # a total above the shards would leave files unrun, with every job green. A second axis in the matrix would
+        # raise the total so, hence the whole block.
         ci = (SCRIPT.parents[1] / ".github/workflows/ci.yml").read_text()
         job = re.search(r"(?m)^  cli-tests:\n((?:(?:    .*)?\n)+)", ci)[1]
-        self.assertIn("        shard: [1, 2, 3, 4, 5]\n", job)
+        matrix = re.search(r"(?m)^      matrix:\n((?:        .*\n)+)", job)[1]
+        self.assertEqual([line.strip() for line in matrix.splitlines() if not line.strip().startswith("#")],
+                         ["shard: [1, 2, 3, 4, 5]"])
         self.assertEqual(re.findall(r"--shard=(.+?) --", job), ["${{ matrix.shard }}/${{ strategy.job-total }}"])
         self.assertIn("    timeout-minutes: 10\n", job)
 

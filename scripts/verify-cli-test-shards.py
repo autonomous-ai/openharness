@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verify that passing Vitest CI shards cover the discovered file set exactly once.
 
-Three uses: the default suite (`--suite unit`, ci.yml's five `cli-tests` shards, by hand on their artifacts), the
+Three uses: the default suite (`--suite unit`, which no workflow runs now), the
 end-to-end suite (`--suite e2e`, cli-e2e.yml, which has no contract job), and a pull request's own e2e
 files (ci.yml's linux-e2e-summary, `--suite e2e --selected`): exactly the selected files ran, each
 collecting at least one case, and the plan's canary (`--must-pass`) passing a case and skipping none.
