@@ -978,11 +978,12 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("firmware", planner.select(["devices/harness-max/firmware/main/CMakeLists.txt"])[0])
         self.assertEqual(planner.JOBS["firmware"], {"firmware-checks"})
         # The step, uncommented (ci_jobs leaves comment lines out), as a line of its own: nothing after it forgives a
-        # failure.
+        # failure, nor does the job.
         job = ci_jobs((REPOSITORY / ".github/workflows/ci.yml").read_text())["firmware-checks"]
         [step] = [step for step in re.split(r"(?m)^      - ", job)
                   if re.search(rf"(?m)^\s+bash {re.escape(test)}/run\.sh$", step)]
         self.assertNotIn("continue-on-error", step)
+        self.assertNotIn("continue-on-error", job.split("\n    steps:\n", 1)[0])
         # run.sh stops on the first failure and reaches the call, which is a line of its own: no exit at the top level
         # before it (the `exit 1`s of its checks are inside them).
         run_sh = (REPOSITORY / f"{test}/run.sh").read_text()

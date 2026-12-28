@@ -21,8 +21,19 @@ class PlainTests(unittest.TestCase):
         text = "a: b && c\nd:\n  - 'x*y'\n  - \"&z\"\n"
         self.assertEqual(plain(text), text)
 
-    def test_an_alias_without_its_anchor_or_at_another_depth_is_an_error(self):
-        for text in ("a: *gone", "a: &b\n  c: d\ne:\n  f: *b"):
+    def test_a_comment_at_any_depth_does_not_end_a_block(self):
+        self.assertEqual(plain("  - &a\n    b: c\n  # why\n# why\n    d: e\n  # the next\n  - *a\n"),
+                         "  - b: c\n  # why\n# why\n    d: e\n  # the next\n  - b: c\n  # why\n# why\n    d: e\n")
+
+    def test_a_script_is_left_alone(self):
+        text = "  - run: |\n      x: &a\n        y: z\n      x: *b\n    env: &c\n      d: e\n"
+        self.assertEqual(plain(text), text.replace("env: &c", "env:"))
+        self.assertEqual(plain("a: &s |\n  x: *b\nc: *s"), "a: |\n  x: *b\nc: |\n  x: *b")
+
+    def test_an_alias_whose_block_is_not_certain_is_an_error(self):
+        for text in ("a: *gone", "a: &b\n  c: d\ne:\n  f: *b",
+                     "a: &b\n- c\nd: *b",  # a list as deep as its key: its end isn't told
+                     "a: &b\n  c: d\ne: &b\n  c: e\nf: *b"):  # a name used twice
             with self.subTest(text=text), self.assertRaises(ValueError):
                 plain(text)
 
