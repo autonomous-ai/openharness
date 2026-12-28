@@ -722,16 +722,19 @@ void main() {
         'commands': 2,
         'survivors': 1,
       });
-      expect(pane.shown, "On Work · 1 command didn't stop | Close");
-      await pane.tap('Close');
-      expect(pane.computer.switches.last, {'agentId': 'a1', 'action': 'close'});
+      expect(pane.shown, "On Work · 1 command didn't stop | Dismiss");
+      await pane.tap('Dismiss');
+      expect(pane.computer.switches.last, {
+        'agentId': 'a1',
+        'action': 'dismissLeft',
+      });
       await pane.frame(null);
       expect(pane.line, isNull);
     },
   );
 
   testWidgets(
-    "the line of a command that didn't stop closes where an older computer keeps its row, and a pick refused takes no line away",
+    "the line of a command that didn't stop goes where an older computer keeps its row, and a pick refused takes no line away",
     (tester) async {
       final pane = _Pane(tester);
       const moved = {
@@ -744,7 +747,7 @@ void main() {
       };
       await pane.open();
       await pane.frame(moved);
-      // A Harness from before #6380 knows no close. An account picked that is gone by then is no Close.
+      // A Harness from before #6380 knows no dismissLeft. An account picked that is gone by then is no Dismiss.
       pane.computer.answer = const {'error': 'NOT_FOUND'};
       await pane.app.accounts.switchAgent(
         'studio',
@@ -758,7 +761,7 @@ void main() {
       await pane.settle();
       expect(pane.line, "On Work · 1 command didn't stop");
       pane.computer.answer = const {'error': 'INVALID_REQUEST'};
-      await pane.tap('Close');
+      await pane.tap('Dismiss');
       expect(pane.line, isNull);
       // The same row said again brings nothing back; the next switch has its own.
       await pane.frame(moved);

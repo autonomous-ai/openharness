@@ -369,10 +369,10 @@ void main() {
         'commands': 2,
         'survivors': 2,
       });
-      expect(page.shown, "On Work · 2 commands didn't stop | Close");
+      expect(page.shown, "On Work · 2 commands didn't stop | Dismiss");
       await takePicture(tester, 'account-command-left');
-      await page.tap('Close');
-      expect(page.sent.last, {'agentId': 'b', 'action': 'close'});
+      await page.tap('Dismiss');
+      expect(page.sent.last, {'agentId': 'b', 'action': 'dismissLeft'});
       await page.frame(null);
       expect(page.shown, '');
       await page.close();
@@ -380,7 +380,7 @@ void main() {
   );
 
   testWidgets(
-    "the line of a command that didn't stop closes where an older computer keeps its row",
+    "the line of a command that didn't stop goes where an older computer keeps its row",
     (tester) async {
       final page = _Page(tester);
       const moved = {
@@ -393,11 +393,11 @@ void main() {
       };
       await page.open(choiceState);
       await page.frame(moved);
-      expect(page.shown, endsWith("1 command didn't stop | Close"));
-      // A Harness from before #6380 knows no close.
+      expect(page.shown, endsWith("1 command didn't stop | Dismiss"));
+      // A Harness from before #6380 knows no dismissLeft.
       page.answer = const {'error': 'INVALID_REQUEST'};
-      await page.tap('Close');
-      expect(page.sent.single, {'agentId': 'b', 'action': 'close'});
+      await page.tap('Dismiss');
+      expect(page.sent.single, {'agentId': 'b', 'action': 'dismissLeft'});
       expect(page.shown, '');
       // The same row said again brings nothing back; the next switch has its own.
       await page.frame(moved);

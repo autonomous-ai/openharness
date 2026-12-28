@@ -3993,15 +3993,15 @@ describe('an agent that stops at its limit', () => {
         expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ error: 'NOT_FOUND' })
       })
 
-      it("a command that didn't stop is on the row until the person closes it or the next switch", async () => {
+      it("a command that didn't stop is on the row until the person dismisses it or the next switch", async () => {
         const left = { show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2, survivors: 1 }
         const outlived = { background: async () => ({ count: 2, lines: ['a', 'b'], left: async () => [true, false] }) }
         await waits(outlived)
         await pick({ action: 'now', mayEnd: 2 })
         await soon(() => expect(last()).toEqual(left))
-        expect(await pick({ action: 'close' })).toEqual({ ok: true })
+        expect(await pick({ action: 'dismissLeft' })).toEqual({ ok: true })
         expect(service.published.at(-1)).toEqual(['one', {}])
-        expect(await pick({ action: 'close' })).toEqual({ error: 'NOT_FOUND' })
+        expect(await pick({ action: 'dismissLeft' })).toEqual({ error: 'NOT_FOUND' })
       })
 
       it("and an agent's --now as well switch it once", async () => {
