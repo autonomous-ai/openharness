@@ -2387,11 +2387,10 @@ class ViewerDeviceLog {
       if (fresh.isEmpty) return false;
       file.suspended = [...file.suspended, for (final m in fresh) m.pub];
       await _write(file);
-      for (final m in fresh) {
-        if (m.kind != 'machine') continue;
-        final current = await keys.peer(m.machineId);
-        if (current != null && b64e(current.pub) == m.pub)
-          await keys.unlink(m.machineId);
+      // By the key, whatever computer it is linked as.
+      final pubs = {for (final m in fresh) m.pub};
+      for (final p in [...await keys.peers()]) {
+        if (pubs.contains(b64e(p.pub))) await keys.unlink(p.machineId);
       }
       return true;
     });

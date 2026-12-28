@@ -2459,6 +2459,19 @@ void main() {
       return (log, other);
     }
 
+    test(
+      'a suspended key is unpinned under every computer it is linked as',
+      () async {
+        final (log, other) = await forkedSetup();
+        await keys.pin('other-id', box3.pub);
+        await log.heard(b64e(box2.pub), gossipOf(other.state));
+        expect(await log.suspendedPubs(), {b64e(box3.pub)});
+        expect([for (final p in await keys.peers()) p.machineId], [_mid2]);
+        await log.rebaseline(confirm: true);
+        expect(await keys.peer(_mid3), isNotNull);
+      },
+    );
+
     test('a log already frozen on a fork still learns the split from a machine that is ahead', () async {
       final (log, other) = await forkedSetup();
       backend.lie = other.entries; // same length, a different entry at 2

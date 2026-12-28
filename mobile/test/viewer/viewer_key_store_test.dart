@@ -201,6 +201,35 @@ void main() {
       },
     );
 
+    test(
+      'linked again with another key, the one before is kept as the key it had',
+      () async {
+        final disk = MemoryKeyValueStore();
+        final store = ViewerKeyStore(storage: disk);
+        Future<Map<String, ({String pub, bool letGo})>> former() async =>
+            (await ViewerKeyStore(storage: disk).machineKeys()).former;
+        await store.pin('a', one);
+        await store.pin('a', one);
+        expect(await former(), isEmpty);
+        await store.pin('a', two);
+        expect(await former(), {'a': (pub: b64e(one), letGo: false)});
+        expect((await store.peer('a'))!.pub, two);
+        expect(await store.adopt('b', one), isFalse);
+        await store.pin('a', one);
+        expect(await former(), {'a': (pub: b64e(two), letGo: false)});
+      },
+    );
+
+    test(
+      'one not linked by the person leaves no key behind when they link it',
+      () async {
+        final store = ViewerKeyStore(storage: MemoryKeyValueStore());
+        await store.adopt('a', one);
+        await store.pin('a', two);
+        expect((await store.machineKeys()).former, isEmpty);
+      },
+    );
+
     test('let go of, the log names the next one, once', () async {
       final store = ViewerKeyStore(storage: MemoryKeyValueStore());
       await store.pin('a', one);
