@@ -34,6 +34,7 @@ import type { FleetRouting } from '../services/fleet.js'
 import { ServiceUnavailableError } from '../core/serviceHost.js'
 
 import { chiefProvision } from './chief.js'
+import { ChiefLearning, rewardWorker } from './chiefLearning.js'
 import { ChiefPolicy, chiefFile } from './chiefPolicy.js'
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
@@ -355,9 +356,17 @@ export class DaemonCableHost implements CableHost {
   private personal?: { owner: string; policy: ChiefPolicy }
   readonly chiefPolicy = () => {
     const owner = this.wiring.machineId()
-    if (!owner || !this.wiring.signedIn?.() || !chiefProvision()) return
+    const provision = chiefProvision()
+    if (!owner || !this.wiring.signedIn?.() || !provision) {
+      this.personal?.policy.close()
+      this.personal = undefined
+      return
+    }
     if (this.personal?.owner !== owner) {
-      this.personal = { owner, policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner)) }
+      this.personal?.policy.close()
+      const worker = provision.training ? rewardWorker() : undefined
+      const learning = worker && new ChiefLearning(owner, worker.run, line => this.wiring.log(line), worker.close)
+      this.personal = { owner, policy: new ChiefPolicy(chiefFile(join(accountHome(), '.config', 'harness'), owner), learning) }
     }
     return this.personal.policy
   }

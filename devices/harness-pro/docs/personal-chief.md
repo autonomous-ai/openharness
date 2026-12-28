@@ -40,3 +40,37 @@ The first coordinator is the machine provisioned for the Pro relay.
    not prove the human heard the sound.
 10. The host and Flutter client target macOS, Linux and Windows. A paired USB Pro handles
     voice. The isolated TRL job runs on Linux with CUDA. No change to the phone or web.
+
+## Running a decision
+
+On a named request, Codex starts with a private temporary home and the existing
+Qwen4 relay. Its only optional tool searches Harness. It can ask twice. A lookup
+considers up to 1,000 registered sessions, searches up to three relevant machines
+and returns up to six masked results in 8 KiB. Offline sources and partial
+coverage stay explicit. A message receipt supplies evidence of coordination.
+A title does not establish authority.
+
+A spoken “Remember that …” applies to the next request. “Instead, …” corrects
+the most recent suggestion for two minutes. “Just this time” adds no example.
+Changing a draft supplies a preference pair only after the edited reply was
+accepted. An unedited approval adds history without inventing a rejected option.
+On Desktop, a change in Settings → Chief applies at the coordinator. Only an
+explicit “Reply, …” to a pinned question with Replies set to Act can bypass
+the second readback. Generated replies always wait for review.
+
+## Personal training
+
+The prototype uses the existing private provisioning file. To enable training,
+the operator provisions a restricted SSH alias named harness-chief-gpu and a
+fixed command named harness-chief-policy running the [offline worker](../../../scripts/chief/README.md)
+under a dedicated login. Provision the host key and limit that login to this
+command. Only then set the optional training flag to true on the coordinator.
+No login, key or address ships with the build. Leave the flag off to use
+instant preferences and Qwen ranking only.
+
+After twelve comparisons, at 02:00 local time the coordinator submits a changed
+dataset once. The worker checks a chronological holdout and accepts only an
+improvement. Scoring compares “Notify now” with “Wait” within each row. A slow
+worker cannot extend the grouping deadline. Removal invalidates the active
+version and queues a purge before another training run. A worker outage leaves
+the old model unavailable until the purge succeeds.

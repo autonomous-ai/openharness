@@ -130,6 +130,8 @@ export class ChiefFocus {
   private readonly said = new Set<string>()
   private serial = 0
   private fingerprint = ''
+  private preferred?: string
+  prefer(key?: string) { this.preferred = key }
   private latest: Focus[] = []
   current?: Focus
   id = 0
@@ -153,6 +155,7 @@ export class ChiefFocus {
     this.later.clear()
     this.ended.clear()
     this.said.clear()
+    this.prefer()
     if (retainWatches) {
       for (const id of this.watching.keys()) this.watching.set(id, '')
     } else this.watching.clear()
@@ -311,6 +314,8 @@ export class ChiefFocus {
     for (const flag of flags) if (!flag.agent || !all.some((x) => x.agent === flag.agent)) all.push(flag)
     this.rank(all, goal)
     const keys = new Set(all.map((i) => i.key))
+    const preferred = this.preferred && all.find(i => i.key === this.preferred)
+    if (preferred && !all.some(i => (i.rank ?? 0) < 0)) preferred.rank = -0.5
     for (const [id, until] of this.later) if (!keys.has(id) || until <= Date.now()) this.later.delete(id)
     for (const key of this.said) if (!keys.has(key)) this.said.delete(key)
     const previous = this.current

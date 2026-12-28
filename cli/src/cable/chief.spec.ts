@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChiefThreads } from './chiefThreads.js'
+import { ChiefPolicy } from './chiefPolicy.js'
 import { Chief, chiefContext, createRelay } from './chief.js'
 import type { readTeam } from './chiefLive.js'
 import type { NeedRow } from './needs.js'
@@ -29,7 +30,7 @@ const row = (id: string): NeedRow => ({
   act: 'v',
 })
 const draft = { answer: 'Here is my draft.', to: [1, 2], message: 'Check the failing tests.' }
-function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, threads?: ChiefThreads) {
+function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, threads?: ChiefThreads, policy?: ChiefPolicy) {
   let roster = agents.slice(),
     needs: NeedRow[] = []
   const sent: Record<string, unknown>[] = []
@@ -50,6 +51,7 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, thre
   const update = vi.fn(async (_id: string): Promise<string | undefined> => undefined)
   const chief: Chief = new Chief(language, {
     stateFile,
+    policy,
     observe,
     threads,
     projects: {
@@ -93,6 +95,58 @@ function harness(disk = 200, stateFile?: string, observe?: typeof readTeam, thre
 }
 afterEach(() => vi.useRealTimers())
 describe('Chief', () => {
+  it('ranks a batch once in the existing window, keeps unchosen questions and never authorizes a send', async () => {
+    vi.useFakeTimers()
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, language, send, reply, set, sent } = harness(200, undefined, undefined, undefined, policy)
+    const rank = vi.fn(async () => 2)
+    Object.assign(language, { rank })
+    const b = { ...row('two'), agentId: agents[3].id, text: 'Decide now?' }
+    set(agents, [row('one'), b])
+    for (let i=0; i<40; i++) chief.sync()
+    await vi.advanceTimersByTimeAsync(3500)
+    expect(rank).toHaveBeenCalledOnce()
+    expect(sent.filter(f => f.t === 'chief.focus').at(-1)?.row).toBe('two')
+    expect(send).not.toHaveBeenCalled()
+    expect(reply).not.toHaveBeenCalled()
+    expect(language.speak.mock.calls[0][0]).toMatch(/2 decisions/)
+    chief.close()
+  })
+  it('drops an obsolete model ranking on replacement and keeps local timing when inference fails', async () => {
+    vi.useFakeTimers()
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, language, set, sent } = harness(200, undefined, undefined, undefined, policy)
+    const rank = vi.fn(async () => 2)
+    Object.assign(language, { rank })
+    set(agents, [row('one'), row('two')])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(2800)
+    set(agents, [row('one'), {...row('two'),text:'A different decision'}])
+    chief.sync()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(sent.filter(f => f.t === 'chief.focus').at(-1)?.row).toBe('one')
+    expect(language.speak).toHaveBeenCalledOnce()
+    chief.close()
+  })
+  it('respects explicit memory, scoped feedback, and a literal owner reply with a reply grant', async () => {
+    const policy = new ChiefPolicy(join(mkdtempSync(join(tmpdir(), 'chief-')), 'personal.json'))
+    const { chief, set, sent, language, reply } = harness(200, undefined, undefined, undefined, policy)
+    await chief.ask('Remember that Mirror needs review first.')
+    set(agents, [row('one')])
+    chief.sync()
+    await chief.ask('Who needs me?')
+    policy.edit({op:'mode',category:'replies',mode:'act', revision:policy.view().revision})
+    await chief.ask('Reply, wait for the tests.')
+    expect(reply).toHaveBeenCalledExactlyOnceWith('wait for the tests.')
+    expect(policy.view().history[0]?.text).toContain('Worker 2')
+    expect(language.ask).not.toHaveBeenCalled()
+    await chief.ask('What decisions did you make?')
+    expect(sent.at(-1)?.text).toContain('Worker 2')
+    await chief.ask('Forget everything.')
+    expect(policy.view().preferences).toEqual([])
+    expect(policy.view().history).toEqual([])
+    chief.close()
+  })
   it('ranks a goal before the tray cut and unrelated limits, even as the oldest of 101 questions', async () => {
     const { chief, sent, set } = harness()
     await chief.ask('My priority is Friday launch')

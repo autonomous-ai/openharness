@@ -1,3 +1,4 @@
+import type { ChiefLearning } from './chiefLearning.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -13,6 +14,11 @@ const comparison = z.object({
 }).strict()
 const saved = z.object({
   version: z.literal(1), revision,
+  training: z.object({
+    active: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    attempted: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+    erase: z.boolean().optional(),
+  }).strict().optional(),
   modes: z.object({ alerts: mode, followups: mode, replies: mode }).strict(),
   preferences: item.array().max(32),
   history: item.extend({ pair: comparison.optional() }).array().max(128),
@@ -34,12 +40,16 @@ const privateText = /\[(?:secret|private|redacted|masked)|\b(?:token|password|pr
 export class ChiefPolicy {
   private data: State
   private last?: { prompt: string; action: string; until: number }
-  constructor(private readonly file: string) {
+  constructor(private readonly file: string, private readonly learning?: ChiefLearning) {
     this.data = requireState(file, text => {
       if (Buffer.byteLength(text) > 512 * 1024) throw Error('Oversize policy')
       return saved.parse(JSON.parse(text))
     }) ?? { version: 1, revision: 0, modes: { alerts: 'recommend', followups: 'ask', replies: 'ask' }, history: [], preferences: [] }
+    learning?.restore(this.data.training ?? {}, training => this.write({ ...this.data, training }))
+    learning?.changed(this.examples())
   }
+  close() { this.learning?.close() }
+  rank(prompts: string[]) { return this.learning?.rank(prompts) }
   mode(key: z.infer<typeof category>) { return this.data.modes[key] }
   view() {
     const { revision, modes, preferences, history } = this.data
@@ -54,9 +64,13 @@ export class ChiefPolicy {
       corrections: this.examples().slice(-4).map(({ prompt, chosen }) => ({ situation: prompt, preferred: chosen })) }
   }
   private write(next: State) {
-    const state = { ...next, revision: this.data.revision + 1 }
+    const changed = next.history !== this.data.history
+    const ids = changed ? new Set(next.history.map(h => h.id)) : undefined
+    const erase = !!ids && this.data.history.some(h => h.pair && !ids.has(h.id))
+    const state = { ...next, revision: this.data.revision + 1, training: erase ? { erase: true } : next.training }
     if (!atomicWriteJson(this.file, state, 'trust')) throw Error('Chief save failed')
     this.data = state
+    if (changed) this.learning?.changed(this.examples(), erase)
   }
   edit(change: z.infer<typeof request>) {
     const state = this.data
@@ -80,6 +94,11 @@ export class ChiefPolicy {
   }
   end() { this.last = undefined }
   record(text: string, pair?: Comparison) {
+    if (pair) {
+      pair = { prompt: short(pair.prompt), chosen: short(pair.chosen), rejected: short(pair.rejected) }
+      if (!comparison.safeParse(pair).success || Object.values(pair).some(s => privateText.test(s)) ||
+        pair.chosen === pair.rejected) pair = undefined
+    }
     const event = { id: randomUUID(), text: short(text), pair }
     if (!event.text) return
     this.write({ ...this.data, history: [event, ...this.data.history].slice(0, 128) })
