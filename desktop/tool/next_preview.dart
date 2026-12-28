@@ -4,7 +4,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:harness/usage/usage_account_key.dart';
@@ -28,8 +27,7 @@ const _here = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     _book = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
 Future<void> main() async {
-  if (!kDebugMode || !kUnderTest)
-    throw StateError('Build with HARNESS_TEST=true, in debug.');
+  if (!kUnderTest) throw StateError('Build with HARNESS_TEST=true.');
   WidgetsFlutterBinding.ensureInitialized();
   grid.AppTheme.palette.value = HarnessPalette.paper;
   grid.AppTheme.brightness.value = Brightness.light;
