@@ -227,7 +227,7 @@ class _LinkMachineDialogState extends State<_LinkMachineDialog> {
         key: key,
         focusNode: first ? _actionFocus : null,
         onPressed: action,
-        style: danger ? grid.dangerButtonStyle() : null,
+        style: grid.dangerButtonStyle(),
         child: Text(label),
       );
     }
@@ -301,15 +301,10 @@ class _LinkMachineDialogState extends State<_LinkMachineDialog> {
         ),
       ];
     }
-    final close = _page == _Page.links;
     return [
       Tooltip(
-        message:
-            '${close ? 'Close' : 'Back'} · ${_hint('picker.cancel', 'esc')}',
-        child: TextButton(
-          onPressed: _back,
-          child: Text(close ? 'Close' : 'Back'),
-        ),
+        message: 'Close · ${_hint('picker.cancel', 'esc')}',
+        child: TextButton(onPressed: _back, child: const Text('Close')),
       ),
     ];
   }
