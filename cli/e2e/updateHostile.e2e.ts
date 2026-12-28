@@ -306,7 +306,12 @@ class Installed {
     const master = this.daemon.pid!
     const own = (one: { pid: number; ppid: number; command: string }) =>
       one.pid === master || (one.ppid === master && / __(?:run|service \S+)$/.test(one.command))
-    await until('only the master and its own children', () => this.daemonProcesses().every(own), 15_000, 200)
+    await until('only the master and its own children', () => {
+      const others = this.daemonProcesses().filter((one) => !own(one))
+      // A miss throws, so that the timeout names who is still there (`until`), without its folders.
+      if (others.length) throw new Error(others.map((one) => `pid ${one.pid} of ${one.ppid === master ? 'the master' : one.ppid}: ${one.command.replace(/\S*\//g, '')}`).join(', '))
+      return true
+    }, 15_000, 200)
     expect(this.daemonProcesses().filter((one) => one.command.endsWith(' __run'))).toHaveLength(1)
   }
 

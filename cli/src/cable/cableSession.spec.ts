@@ -4521,6 +4521,137 @@ describe('task voice draft over the cable', () => {
       expect(host.sendTurn).not.toHaveBeenCalled()
     } finally {await session.stop()}
   })
+  // #6367: an update waits while a message is open (lib/voiceOpen.ts).
+  describe('tells the host how long its voice may still be open', () => {
+    const SPEAKING = 615_000, ANSWER = 240_000, DRAFT = 600_000
+    /** The times told, in ms, to the nearest second: the clock runs on between a change and its telling. */
+    function told() {
+      const voiceOpen = vi.fn<NonNullable<CableHost['voiceOpen']>>()
+      return { voiceOpen, times: () => voiceOpen.mock.calls.map(([, ms]) => Math.round(ms / 1_000) * 1_000) }
+    }
+    it('from its begin until its words reached the agent', async () => {
+      const { voiceOpen, times } = told()
+      let reached!: () => void
+      const sendTurn = vi.fn(() => new Promise<{ ok: true }>((resolve) => { reached = () => resolve({ ok: true }) }))
+      const host = makeHost({ voiceOpen, sendTurn }), { session, port } = await connect(host)
+      try {
+        port.say({ t: 'voice.begin', agentId: 'a1', uploadId: 'v1' })
+        await vi.waitFor(() => expect(times()).toEqual([SPEAKING]))
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId: 'v1' })
+        await vi.waitFor(() => expect(sendTurn).toHaveBeenCalled())
+        expect(times()).toEqual([SPEAKING, ANSWER])
+        reached()
+        await vi.waitFor(() => expect(times()).toEqual([SPEAKING, ANSWER, 0]))
+        expect(voiceOpen.mock.calls.every(([dial]) => dial === session)).toBe(true)
+      } finally { await session.stop() }
+    })
+    it('no longer once it is cancelled, or the dial is pulled out', async () => {
+      const { voiceOpen, times } = told()
+      const { session, port } = await connect(makeHost({ voiceOpen }))
+      port.say({ t: 'voice.begin', agentId: 'a1', uploadId: 'v1' })
+      port.say({ t: 'voice.abort', uploadId: 'v1' })
+      await vi.waitFor(() => expect(times()).toEqual([SPEAKING, 0]))
+      port.say({ t: 'voice.begin', agentId: 'a1', uploadId: 'v2' })
+      await vi.waitFor(() => expect(times()).toHaveLength(3))
+      await session.stop()
+      expect(times()).toEqual([SPEAKING, 0, SPEAKING, 0])
+    })
+    it('while a draft of it waits to be sent, and no longer once it is sent or discarded', async () => {
+      const { voiceOpen, times } = told()
+      const { session, port } = await connect(makeHost({ voiceOpen, sendTurn: vi.fn(async () => ({ ok: true as const })) }))
+      try {
+        let p = await recorded(port, { agentId: 'a2' })
+        await vi.waitFor(() => expect(times().at(-1)).toBe(DRAFT))
+        await command(port, p, 'send')
+        await vi.waitFor(() => expect(times().at(-1)).toBe(0))
+        p = await recorded(port, { agentId: 'a2' })
+        await vi.waitFor(() => expect(times().at(-1)).toBe(DRAFT))
+        await command(port, p, 'discard')
+        await vi.waitFor(() => expect(times().at(-1)).toBe(0))
+      } finally { await session.stop() }
+    })
+    it.each(['words', 'a draft', 'a spoken answer'])('while %s are being sent, though the dial was pulled out meanwhile', async (what) => {
+      const { voiceOpen, times } = told()
+      let reached!: () => void
+      const send = vi.fn(() => new Promise<{ ok: true }>((resolve) => { reached = () => resolve({ ok: true }) }))
+      const { session, port } = await connect(makeHost({ voiceOpen, sendTurn: send, answerReviewed: send, canSpeakQuestion: () => true,
+        transcribe: async () => transcription('Only the parser, please.') }))
+      if (what === 'a draft') void command(port, await recorded(port, { agentId: 'a2' }), 'send').catch(() => {})
+      else {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' }); await settle()
+        await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+        await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+        const token = port.sent.find((m) => m.t === 'question.state')!.token
+        const asked = what === 'a spoken answer' ? { questionToken: token, questionIndex: 0 } : {}
+        port.say({ t: 'voice.begin', agentId: 'a1', uploadId: 'v1', ...asked })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end', uploadId: 'v1' })
+        if (what === 'a spoken answer') {
+          await vi.waitFor(() => expect(port.types()).toContain('voice.question'))
+          const { draftId } = port.sent.find((m) => m.t === 'voice.question')!
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send', token, choices: [0], drafts: [draftId] })
+        }
+      }
+      await vi.waitFor(() => expect(send).toHaveBeenCalled())
+      await session.stop()
+      expect(times().at(-1)).toBe(ANSWER)
+      reached()
+      await vi.waitFor(() => expect(times().at(-1)).toBe(0))
+    })
+    it('while a draft is being sent, however late, and no longer once the send failed: it cannot be sent again', async () => {
+      const { voiceOpen, times } = told()
+      let refuse!: () => void
+      const sendTurn = vi.fn(() => new Promise<{ ok: false; message: string }>((resolve) => { refuse = () => resolve({ ok: false, message: 'Not sent.' }) }))
+      const { session, port } = await connect(makeHost({ voiceOpen, sendTurn }))
+      try {
+        const p = await recorded(port, { agentId: 'a2' })
+        await vi.waitFor(() => expect(times().at(-1)).toBe(DRAFT))
+        const sending = command(port, p, 'send')
+        await vi.waitFor(() => expect(sendTurn).toHaveBeenCalled())
+        expect(times().at(-1)).toBe(DRAFT)
+        refuse()
+        await sending
+        await vi.waitFor(() => expect(times().at(-1)).toBe(0))
+      } finally { await session.stop() }
+    })
+    it('while a spoken answer to a question waits to be submitted, until it reached the agent', async () => {
+      const { voiceOpen, times } = told()
+      let reached!: () => void
+      const answerReviewed = vi.fn(() => new Promise<{ ok: true }>((resolve) => { reached = () => resolve({ ok: true }) }))
+      const { session, port } = await connect(makeHost({ voiceOpen, answerReviewed, canSpeakQuestion: () => true,
+        transcribe: async () => transcription('Only the parser, please.') }))
+      try {
+        port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' }); await settle()
+        await session.question('a1', 'q-speak', [{ key: 'scope', q: 'Which scope?', options: ['File', 'Project'], multi: false, canText: true }])
+        port.say({ t: 'question.read', agentId: 'a1', requestId: 'read' })
+        await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+        const token = port.sent.find((m) => m.t === 'question.state')!.token
+        port.say({ t: 'voice.begin', agentId: 'a1', questionToken: token, questionIndex: 0, uploadId: 'speech-q' })
+        for (const frame of heardClip()) port.pcm(frame)
+        port.say({ t: 'voice.end' })
+        await vi.waitFor(() => expect(port.types()).toContain('voice.question'))
+        await vi.waitFor(() => expect(times().at(-1)).toBe(DRAFT))
+        const { draftId } = port.sent.find((m) => m.t === 'voice.question')!
+        port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send', token, choices: [0], drafts: [draftId] })
+        await vi.waitFor(() => expect(answerReviewed).toHaveBeenCalled())
+        expect(times().at(-1)).toBe(DRAFT)
+        reached()
+        await vi.waitFor(() => expect(times().at(-1)).toBe(0))
+      } finally { await session.stop() }
+    })
+    it('a host that throws costs the voice nothing, and says so', async () => {
+      const lines: string[] = []
+      const host = makeHost({ log: (line) => lines.push(line), voiceOpen: () => { throw new Error('/private/path') } })
+      const { session, port } = await connect(host)
+      try {
+        expect((await recorded(port, { agentId: 'a1' }, false)).t).toBe('voice.transcript')
+        expect(lines.some((line) => line.startsWith('cable: voice open not told'))).toBe(true)
+        expect(lines.join('\n')).not.toContain('/private/path')
+      } finally { await session.stop() }
+    })
+  })
   it('a sent draft tells the counts when its send began, once', async () => {
     stillClock()
     const voiceEnded = vi.fn()

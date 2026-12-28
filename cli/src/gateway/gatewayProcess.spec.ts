@@ -82,11 +82,12 @@ function wire(dataDir = '/data') {
   const gateways: Array<ReturnType<typeof stubGateway>> = []
   const hosts: GatewayHost[] = []
   const linkStop = vi.fn()
+  const reconnect = vi.fn()
   // The process's own renewal of the sign-in (lib/authRefresh.ts), which reaches no backend here.
   const tokens = { accessToken: vi.fn(async (_options?: { force?: boolean; failedToken?: string }) => 'token-a') }
   const service = runGatewayService({
     dataDir, socketPath: '/data/daemon.sock', machineId: 'computer-1', token: 'token', tokens,
-    run: (given) => { options = given; return { stop: linkStop } },
+    run: (given) => { options = given; return { stop: linkStop, reconnect } },
     start: (host) => { hosts.push(host); const stub = stubGateway(); gateways.push(stub); return stub as unknown as StartedGateway },
   })
   const heard = {
@@ -114,7 +115,7 @@ function wire(dataDir = '/data') {
   }
   const connect = () => { options.onConnected!(core); link.connected() }
   const disconnect = () => { options.onDisconnected!(); link.disconnected() }
-  return { link, heard, gateways, hosts, connect, disconnect, tokens, backend, options: () => options, service, linkStop }
+  return { link, heard, gateways, hosts, connect, disconnect, tokens, backend, options: () => options, service, linkStop, reconnect }
 }
 
 describe('the gateway\'s process, spoken to by the core', () => {
@@ -130,6 +131,10 @@ describe('the gateway\'s process, spoken to by the core', () => {
     expect(w.gateways).toHaveLength(1)
     const [gateway] = w.gateways
     expect(w.hosts[0]).toMatchObject({ machineId: 'machine-1', computerId: 'computer-1', autonomousEnv: 'prod', signedIn: true, account: { machineId: 'machine-1', signIn: null } })
+    // To start again, it closes its link to the core, which says start to the next one.
+    expect(w.reconnect).not.toHaveBeenCalled()
+    w.hosts[0].startAgain!()
+    expect(w.reconnect).toHaveBeenCalledOnce()
     expect(gateway.port.holdRequests).toHaveBeenCalled()
     expect(gateway.port.localClients).toHaveBeenCalledWith({ desktop: 1, tui: 2 })
     expect(gateway.ops.reachable).toHaveBeenCalledWith(['m2'])

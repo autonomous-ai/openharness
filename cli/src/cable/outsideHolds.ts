@@ -30,6 +30,8 @@ export interface OutsideHoldsDeps {
   log(line: string): void
   /** Marks words on their way to that agent around a held send, as around the first; returns its end. */
   sending?(entry: HostEntry, what: SendKind): () => void
+  /** Words came or went: how long the last of them may still wait, 0 with none. A restart would lose them. */
+  waiting?(forMs: number): void
 }
 
 interface Hold {
@@ -93,6 +95,7 @@ export class OutsideHolds {
       what, device, tell, deadline: this.deps.now() + HOLD_MS })
     this.watch(source)
     this.arm()
+    this.tellWaiting()
     this.log('held', agent.id, text.length, 'queued')
     this.say(tell, { kind: 'queued', name: agent.name })
     return { ok: true, queued: true }
@@ -193,6 +196,11 @@ export class OutsideHolds {
     this.say(hold.tell, told)
     this.unwatch(hold.source)
     this.arm()
+    this.tellWaiting()
+  }
+
+  private tellWaiting(): void {
+    this.guard(() => this.deps.waiting?.(Math.max(0, ...this.holds.map((h) => h.deadline - this.deps.now()))))
   }
 
   /** Tells the device, whatever its toast does: a throw there neither keeps nor loses a hold. */
