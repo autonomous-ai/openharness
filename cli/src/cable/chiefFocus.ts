@@ -13,12 +13,13 @@ export interface Focus {
   row?: NeedRow
   draft?: boolean
   group?: number
+  check?: string
   rank?: number
 }
 const every = { limit: 0, ci: 1, question: 2, failed: 3, budget: 4, disk: 5, pace: 6, result: 7 }
 
 // Match the actual failing check. Never combine recipients or turn a group into a broadcast.
-export function signature(f: Focus) {
+function signature(f: Focus) {
   if (f.kind !== 'ci') return ''
   // Counts and "CI failed" do not identify a shared failure. Require a specific matching subject.
   const line = f.line
@@ -123,6 +124,21 @@ export function returnCue(item: Focus | undefined, finished: number, waiting: nu
 
 // One priority at a time. Keep the same item through roster reorderings and expire a Later with its exact question.
 export class ChiefFocus {
+  constructor(private readonly tabs: () => { id: string; agentIds?: string[] }[] = () => []) {}
+
+  // “Checkout tests failed” can refer to different repos. When there are tabs,
+  // require a single shared tab before one snooze or review covers both reports.
+  private projects() {
+    const tabs = this.tabs()
+    if (!tabs.length) return
+    const owners = new Map<string, string | undefined>()
+    for (const tab of tabs.slice(0, 128)) {
+      for (const agent of tab.agentIds?.slice(0, 1000) ?? [])
+        owners.set(agent, owners.has(agent) && owners.get(agent) !== tab.id ? undefined : tab.id)
+    }
+    return owners
+  }
+
   private readonly reports = new Map<string, Focus>()
   private readonly later = new Map<string, number>()
   private readonly watching = new Map<string, string>()
@@ -210,9 +226,9 @@ export class ChiefFocus {
     if (!this.current) return
     if (this.current.kind === 'result') this.reports.delete(this.current.agent)
     else {
-      const shared = signature(this.current)
+      const shared = this.current.check
       for (const item of this.latest)
-        if (item === this.current || (shared && signature(item) === shared))
+        if (item === this.current || (shared && item.check === shared))
           this.later.set(item.key, Date.now() + 600000)
     }
     this.said.delete(this.current.key)
@@ -257,16 +273,18 @@ export class ChiefFocus {
       .filter((s) => s.length >= 4)
       .slice(0, 8)
     const checks = new Map<string, Set<string>>()
+    const projects = all.some(f => f.kind === 'ci') ? this.projects() : undefined
     for (const f of all) {
-      const key = signature(f)
-      if (key) {
-        const group = checks.get(key) ?? new Set<string>()
-        group.add(f.agent)
-        checks.set(key, group)
-      }
+      const subject = signature(f)
+      const project = projects?.get(f.agent)
+      f.check = subject && (!projects || project) ? JSON.stringify([project, subject]) : undefined
+      if (!f.check) continue
+      const group = checks.get(f.check) ?? new Set<string>()
+      group.add(f.agent)
+      checks.set(f.check, group)
     }
     for (const f of all) {
-      f.group = checks.get(signature(f))?.size ?? 1
+      f.group = f.check ? checks.get(f.check)!.size : 1
       const match = words.some((s) => (f.name + ' ' + f.line).toLowerCase().includes(s))
       f.rank =
         (f.source === 'watch'

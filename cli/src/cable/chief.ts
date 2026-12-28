@@ -9,7 +9,7 @@ import { accountHome } from '../lib/accountHome.js'
 import { readPrivateStateFile } from '../lib/secureState.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import type { TurnStatsFields } from './turnStats.js'
-import { ChiefFocus, returnCue, speakFocus, checkFailed, signature, type Focus } from './chiefFocus.js'
+import { ChiefFocus, returnCue, speakFocus, checkFailed, type Focus } from './chiefFocus.js'
 import { reminderPlan } from './chiefReminders.js'
 import { ChiefThreads, readThread } from './chiefThreads.js'
 import { ChiefDesk } from './chiefDesk.js'
@@ -366,7 +366,7 @@ export class Chief {
   private updates = new Map<string, string>()
   private readonly results = new ProjectResults()
   private recaps = new Map<string, string>()
-  private focus = new ChiefFocus()
+  private focus = new ChiefFocus(() => this.port.projects?.tabs() ?? [])
   private timer?: ReturnType<typeof setTimeout>
   private lastSound = 0
   private lockedSince = 0
@@ -1305,9 +1305,9 @@ export class Chief {
     const suggestion = { owner, key: issue.key, until: Date.now() + 120000 }
     // Only a worker's own failure can become a one-person fix. A GitHub notice has no owner.
     if (issue.group === 1 && !issue.row && !issue.source) return { ...suggestion, reviewer: undefined }
-    const failure = signature(issue)
+    const failure = issue.check
     if (!failure || (issue.group ?? 0) < 2) return
-    const matches = new Set(this.focus.active.filter((item) => signature(item) === failure).map((item) => item.agent))
+    const matches = new Set(this.focus.active.filter((item) => item.check === failure).map((item) => item.agent))
     const reviewer = agents.find(
       (a) => a.id !== issue.agent && matches.has(a.id) && fits(a) && eligible(a, needs) && this.same(a, agents),
     )
@@ -1370,7 +1370,7 @@ export class Chief {
       const first = batch[0]
       const covered = typeof input === 'string'
         ? batch
-        : batch.filter(item => item === input || (input.kind === 'ci' ? !!signature(input) && signature(input) === signature(item)
+        : batch.filter(item => item === input || (input.kind === 'ci' ? !!input.check && input.check === item.check
           : input.kind === item.kind && !input.source && !item.source))
       const delivered = await this.port.frame({ t: 'chief.cue', id }).catch(() => false) && await this.playCue(id, text, signal)
       if (signal.aborted || this.quiet) return
@@ -1710,7 +1710,7 @@ export class Chief {
           (reviewer
             ? !this.available(reviewer, agents) ||
               !this.focus.active.some(
-                (x) => x.agent === reviewer.id && signature(x) && signature(x) === signature(this.focus.current!),
+                (x) => x.agent === reviewer.id && x.check && x.check === this.focus.current!.check,
               )
             : !this.available(owner, agents))
         ) {

@@ -1949,6 +1949,38 @@ describe('Chief', () => {
       rmSync(folder, { recursive: true, force: true })
     }
   })
+  it('snoozes a failing check only for sessions in the same project', async () => {
+    const { chief, set, tabs, sent } = harness()
+    const failures = agents.slice(0, 3).map((agent, i) =>
+      ({ ...row('test-' + i), text: 'Checkout tests failed.', agentId: agent.id }))
+    tabs.push({ id: 'app', name: 'App', agentIds: [agents[0].id, agents[1].id] },
+      { id: 'site', name: 'Site', agentIds: [agents[2].id] })
+    set(agents, failures)
+    chief.sync()
+    const top = () => sent.filter(m => m.t === 'chief.focus').at(-1)!
+    expect(top()).toMatchObject({ row: 'test-0', group: 2 })
+    await chief.control('later', top().id)
+    expect(top()).toMatchObject({ row: 'test-2', group: 1 })
+    chief.close()
+  })
+  it('keeps ambiguous check owners separate when tabs change', () => {
+    const { chief, set, tabs, sent } = harness()
+    const pair = agents.slice(1, 3).map(agent => agent.id)
+    set(agents, pair.map(id => ({ ...row(id), agentId: id, text: 'Checkout tests failed.' })))
+    const group = () => {
+      chief.sync()
+      return sent.filter(m => m.t === 'chief.focus').at(-1)?.group
+    }
+    tabs.push({ id: 'one', name: 'App', agentIds: pair })
+    expect(group()).toBe(2)
+    tabs.push({ id: 'two', name: 'Web', agentIds: [pair[0]] })
+    expect(group()).toBe(1)
+    tabs.splice(0, 1)
+    expect(group()).toBe(1)
+    tabs[0].agentIds = []
+    expect(group()).toBe(1)
+    chief.close()
+  })
   it('groups matching failed checks, favours the remembered goal and keeps separate question IDs', async () => {
     const { chief, set, sent } = harness()
     await chief.ask('Remember my priority is checkout.')
