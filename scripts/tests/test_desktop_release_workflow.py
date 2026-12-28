@@ -340,12 +340,14 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
         self.assertEqual(ran(self.jobs, self.dispatch(test_publication=True)), {"publication-test"})
         self.assertEqual(ran(self.jobs, {"github.event_name": "schedule"}), {"expire-candidates"})
 
-    def test_a_stop_of_windows_installer_stops_the_release(self):
-        for values in (self.RELEASE, dict(self.RELEASE, **{"vars.WINDOWS_SIGNING": None}), self.dispatch(prepare_only=True)):
-            jobs_run = ran(self.jobs, values, failed=("windows-installer",))
-            self.assertEqual(jobs_run & {"build-windows", "sign-windows", "upload-windows", "candidate", "publish",
-                                         "github-release"}, set())
-            self.assertIn("windows-installer", jobs_run)
+    def test_a_stop_of_windows_installer_stops_the_release_before_anything_is_built(self):
+        # A platform that uploads beside a stop uses the version up: cleanup takes its part away, so a rerun of the
+        # failed jobs has none to publish, and a macOS build made again has other bytes (RELEASE.md).
+        for values in (self.RELEASE, dict(self.RELEASE, **{"vars.WINDOWS_SIGNING": None}), self.dispatch(prepare_only=True),
+                       dict(self.RELEASE, **{"needs.preflight.outputs.reused": "true"})):
+            with self.subTest(values=values):
+                self.assertEqual(ran(self.jobs, values, failed=("windows-installer",)),
+                                 {"version", "windows-installer", "cleanup"})
 
     def test_the_installer_check_is_titled_as_one_and_never_as_a_candidate(self):
         text = (ROOT / ".github/workflows/release-desktop.yml").read_text()
