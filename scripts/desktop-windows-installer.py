@@ -88,8 +88,6 @@ def changed(git, tag):
             raise Stop(f"this commit has no {source}, which goes into the program")
     answer(git, "fetch", "--quiet", "--depth=1", "--no-tags", "--filter=blob:none", "origin", f"refs/tags/{tag}")
     then = sources(git, "FETCH_HEAD")
-    if not then:
-        raise Stop(f"{tag} lists none of what goes into the program")
     return sorted(path for path in now.keys() | then.keys() if now.get(path) != then.get(path))
 
 
