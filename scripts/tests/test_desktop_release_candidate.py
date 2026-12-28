@@ -14,6 +14,7 @@ import re
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('desktop_publication_fixture',
@@ -490,9 +491,22 @@ class CandidateIdentityTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'requires a matching'):
                 candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET, '--require-candidate'])
         self.assertEqual({call.args for call in output.call_args_list}, {('reused', 'false')})
-        self.assertIn("use a fresh build: the candidate's files are not the ones its receipt names\n", said.getvalue())
+        # Seen on the run's page, not only in a green job's log.
+        self.assertIn("\n::warning::Candidate unavailable; use a fresh build: the candidate's files could not be matched "
+                      "with its receipt, see each file above\n", said.getvalue())
         put_once.assert_not_called()
         gcloud.assert_not_called()
+
+    def test_whatever_is_wrong_with_a_candidate_a_fresh_build_follows(self):
+        identity = {key: make_receipt()[key] for key in ['repository', 'run_id', 'run_attempt', 'source_sha', 'source_tree', 'build_inputs']}
+        for error in (AttributeError('no text'), zlib.error('damaged'), IndexError('empty'), ValueError('two\n::error::lines')):
+            with self.subTest(error=error), patch.object(candidate, 'context', return_value=identity), \
+                    patch.object(candidate, 'find_candidate', side_effect=error), patch.object(candidate, 'promote') as promote, \
+                    patch.object(candidate, 'output') as output, contextlib.redirect_stdout(io.StringIO()) as said:
+                self.assertEqual(candidate.main(['reuse', '--version', VERSION, '--bucket', BUCKET]), 0)
+                output.assert_called_once_with('reused', 'false')
+                promote.assert_not_called()
+                self.assertEqual(said.getvalue(), f"::warning::Candidate unavailable; use a fresh build: {' '.join(str(error).split())}\n")
 
 
 class BuildInputTests(unittest.TestCase):
@@ -725,7 +739,7 @@ class CandidatePromotionTests(unittest.TestCase):
             with self.subTest(key=key, change=list(change)):
                 changed = make_receipt()
                 changed['artifacts'][key].update(change)
-                with self.assertRaisesRegex(ValueError, "^the candidate's files are not the ones its receipt names$"):
+                with self.assertRaisesRegex(ValueError, "^the candidate's files could not be matched with its receipt, see each file above$"):
                     check(changed)
 
     def test_sealing_rejects_missing_platform_or_wrong_source_url(self):

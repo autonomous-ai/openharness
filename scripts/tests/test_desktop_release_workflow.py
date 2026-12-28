@@ -677,6 +677,13 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
     def test_no_other_job_names_the_signing_key(self):
         self.assertEqual({name for name, job in self.jobs.items() if "TAURI_SIGNING" in job}, {"sign-linux"})
 
+    def test_preflight_outlasts_the_wait_for_a_candidate_and_the_check_of_its_files(self):
+        candidate = (ROOT / "scripts/desktop-release-candidate.py").read_text()
+        wait = int(re.search(r"(?m)^MAX_AGE_SECONDS = (\d+)$", candidate).group(1))
+        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)", self.job("preflight")).group(1))
+        # Nine files, three at a time, 90 s each at most; and the job's own steps before.
+        self.assertGreaterEqual(minutes * 60, wait + 3 * 90 + 120)
+
     def test_preflight_has_the_key_a_reused_candidates_linux_signatures_are_checked_against(self):
         self.assertIn("            /device-app/src-tauri/tauri.conf.json\n", self.job("preflight"))
 
