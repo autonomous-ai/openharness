@@ -371,17 +371,20 @@ class CandidateIdentityTests(unittest.TestCase):
             candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
 
     def test_failed_observation_of_a_live_build_never_triggers_another_build(self):
-        client = FakeGithub()
-        client.run.update(status='in_progress', conclusion=None)
-        original = client.api
-        def api(path):
-            if path == 'actions/runs/123' and client.run_reads:
-                raise RuntimeError('temporary GitHub outage')
-            return original(path)
-        client.api = api
-        with patch.object(candidate.time, 'sleep'):
-            with self.assertRaisesRegex(candidate.CandidatePendingError, 'Cannot confirm'):
-                candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
+        for answer in (RuntimeError('temporary GitHub outage'), ['an answer of another shape']):
+            client = FakeGithub()
+            client.run.update(status='in_progress', conclusion=None)
+            original = client.api
+            def api(path):
+                if path == 'actions/runs/123' and client.run_reads:
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+                return original(path)
+            client.api = api
+            with self.subTest(answer=answer), patch.object(candidate.time, 'sleep'):
+                with self.assertRaisesRegex(candidate.CandidatePendingError, 'Cannot confirm'):
+                    candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
 
     def test_other_workflow_or_repository_cannot_produce_a_candidate(self):
         for field, value in [('path', '.github/workflows/desktop-internal-build.yml'), ('event', 'pull_request'),
