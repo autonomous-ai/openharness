@@ -117,7 +117,10 @@ export function createTurnReplacements(normalizers: Pick<SessionNormalizers, 'li
         verify()
         // Even a naturally closed fold may predate this Stop's opener. Only a later explicit cancel
         // supersedes uncorrelated completion intent; parser availability does not grant that authority.
-        if (stopRevision > cancelRevision) throw new Error('Stop could not be matched to its turn; Cancel can resolve this hold')
+        // Its code is what the daemon's log says of it (lib/log.ts errorKind).
+        if (stopRevision > cancelRevision) {
+          throw Object.assign(new Error('Stop could not be matched to its turn; Cancel can resolve this hold'), { code: 'STOP_UNMATCHED' })
+        }
       },
       commit(plan: ReplacementPlan, next?: LiveState): boolean {
         if (!active || pending.get(id) !== replacement || normalizers.liveParsers.get(id) !== handle) return false

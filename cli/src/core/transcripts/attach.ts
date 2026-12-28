@@ -180,11 +180,12 @@ export function createAttach({
     const taken = setInterpretationHold(session.agentId, session.evidenceRevision, reason, create)
     return { taken, changed: taken && before !== resolve(session.agentId)?.interpretationHold }
   }
-  const explainRecovery = (session: RegisteredSession, reason?: string): boolean => {
+  /** `kind`: what the log says of it, never words an error brought: Export logs sends the log off the machine. */
+  const explainRecovery = (session: RegisteredSession, reason?: string, kind = reason): boolean => {
     const { taken, changed } = setHold(session, reason)
     if (changed) announceSession(resolve(session.agentId)!)
     // Held, the row waits on a Cancel or a new reading: said once for each new reason, as the hold retries each second.
-    if (changed && reason) console.warn(`[transcripts] ${session.engine} row held: ${reason}`)
+    if (changed && reason) console.warn(`[transcripts] ${session.engine} row held: ${kind}`)
     return taken
   }
   const beforeCancel = (session: RegisteredSession): void => {
@@ -821,7 +822,7 @@ export function createAttach({
         if (!session.interpretationHold) throw error
         if (current()) {
           if (error instanceof TranscriptRefused) refused?.(session)
-          else explainRecovery(session, `Waiting for transcript interpretation: ${error instanceof Error ? error.message : error}`)
+          else explainRecovery(session, `Waiting for transcript interpretation: ${error instanceof Error ? error.message : error}`, errorKind(error))
         }
         return true
       } finally {
