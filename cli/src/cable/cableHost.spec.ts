@@ -4824,7 +4824,7 @@ describe('the dial reaches the fleet through the core\'s port', () => {
     describe('bringAgent', () => {
       /** Every door a tap, a pick, a rest, a turn or a voice tells. */
       const DOORS = ['tapped', 'tappedUnlisted', 'openEnded', 'opened', 'focused', 'swiped', 'turned', 'appPicked', 'appBrought',
-        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded'] as const
+        'appPickBrought', 'appSwitched', 'appView', 'launchDesktop', 'dialShows', 'spoke', 'answered', 'voiceEnded', 'voiceOpen'] as const
       /** The host with its source's agents o1 and o2, whose open reads till `read`, then acts if it is still the latest. */
       function bringing(source: Partial<HostSource> = {}) {
         const opened: string[] = []
@@ -5758,6 +5758,25 @@ describe('sendTurn to a busy agent outside Harness', () => {
     return { host, w, send, typed, said, tell, change, hold, listeners, live: () => timers.filter((t) => !t.cancelled) }
   }
   const settle = () => new Promise((resolve) => setImmediate(resolve))
+
+  // #6367: held in memory alone, so a restart would lose them.
+  it('tells how long its words may still wait, and 0 once they went', async () => {
+    const s = setup('herdr'), told: Array<[object, number]> = []
+    s.w.voiceOpen = (who, forMs) => { told.push([who, forMs]) }
+    await s.host.sendTurn('o1', 'run the tests', undefined, s.tell)
+    expect(told).toHaveLength(1)
+    expect(told[0][0]).toBe(s.host)
+    expect(told[0][1]).toBeGreaterThan(9 * 60_000)
+    expect(told[0][1]).toBeLessThanOrEqual(10 * 60_000)
+    const open = s.hold()
+    s.change({ state: 'idle' })
+    await settle()
+    expect(told, 'still being typed').toHaveLength(1)
+    open()
+    await settle()
+    expect(s.typed).toEqual(['run the tests'])
+    expect(told.at(-1)).toEqual([s.host, 0])
+  })
 
   describe.each(FAMILIES)('%s', (family) => {
     it('is queued at once, types nothing while it works, and sends once when its prompt shows', async () => {

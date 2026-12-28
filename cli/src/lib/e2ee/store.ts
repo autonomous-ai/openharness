@@ -7,7 +7,8 @@
 import { mkdirSync, readdirSync } from 'fs'
 import { basename, join } from 'path'
 import { env } from '../../config/env.js'
-import { deleteSecretFile, type Wait } from '../deleteSecretFile.js'
+import { deleteHeld, deleteSecretFile, type Wait } from '../deleteSecretFile.js'
+import { errorKind } from '../log.js'
 import { atomicWriteJson, jsonArray, jsonObject, probeState, readState, requireState, StateFileUnreadable, type AtomicWriteOptions, type TrustFile } from '../secureState.js'
 import { newIdentity, newPairId, b64e, b64d, fingerprint, type Identity, type PairRole } from './core.js'
 import { stretchPassword } from './passwordPake.js'
@@ -125,6 +126,19 @@ function identityOnDisk(): Identity {
     // link to nothing, as Windows can leave) would have this mint for good, the daemon's loop blocked.
     if (attempt === IDENTITY_TRIES) throw new StateFileUnreadable(basename(IDENTITY_FILE), 'a link to nothing')
   }
+}
+
+/** Take this computer's key away: the next start takes a new one. Only its public half stays, beside, to say so
+ *  ([identitySpent]). Only `pub` itself goes, never one taken since; false when it is there still. */
+export function putIdentityAside(pub: string): boolean {
+  const held = readState(IDENTITY_FILE, 'trust', parseIdentity)
+  if (held.state !== 'ok' || b64e(held.value.pub) !== pub) return held.state !== 'unreadable'
+  try { deleteHeld(IDENTITY_FILE, false) } catch (err) {
+    console.warn(`[e2ee] this computer's key could not be taken away: ${errorKind(err)}`)
+    return false
+  }
+  try { writeTrustFile(`${IDENTITY_FILE}.removed-${Date.now()}`, { pub }) } catch { /* it is gone all the same */ }
+  return true
 }
 
 function pairedSet(entries: unknown[]): Map<string, PairedClient> {

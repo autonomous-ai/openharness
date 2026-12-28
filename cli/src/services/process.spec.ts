@@ -518,6 +518,18 @@ describe('a service in its own process', () => {
     expect(sockets).toHaveLength(6)
   })
 
+  it('comes back to the core when it asks to: its connection closes, and the next one hears the core from the start', () => {
+    const service = run()
+    socket().open()
+    socket().say({ type: 'connected' })
+    service.reconnect!()
+    expect(socket().closed).toBe(true)
+    socket().drop(1000)
+    vi.advanceTimersByTime(100)
+    expect(sockets).toHaveLength(2)
+    service.stop()
+  })
+
   it('asks again only once a minute when the core refuses it: a core that does not run it out of its process', () => {
     const service = run({ refusedBackoffMs: 60_000 })
     socket().drop(REFUSED)

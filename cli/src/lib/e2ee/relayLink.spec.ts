@@ -639,7 +639,7 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
     }
   })
 
-  it('e2e_denied during the handshake unlinks the peer and surfaces NO_PEER_LINK', async () => {
+  it('e2e_denied during the handshake unlinks the peer and says it was refused, then and at each later select', async () => {
     const wss = await loopbackServer()
     wss.on('connection', (ws) => {
       let selected = false
@@ -667,8 +667,11 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
       const sink = { sendFrame: () => true, sendBinary: () => true }
       await expect(
         pool.acquire(MACHINE_ID, 'prod', { type: 'machine_select', payload: { machineId: MACHINE_ID } }, sink, () => {}),
-      ).rejects.toThrow('NO_PEER_LINK')
+      ).rejects.toMatchObject({ message: 'E2E_DENIED', closeCode: 4404 })
       expect(peers.get(MACHINE_ID)).toBeNull()
+      const again = { type: 'machine_select', payload: { machineId: MACHINE_ID } }
+      await expect(pool.acquire(MACHINE_ID, 'prod', again, sink, () => {})).rejects.toMatchObject({ message: 'E2E_DENIED', closeCode: 4404 })
+      await expect(pool.acquireIsolated(MACHINE_ID, 'prod', again, sink, () => {})).rejects.toMatchObject({ message: 'E2E_DENIED', closeCode: 4404 })
     } finally {
       await new Promise<void>((resolve) => wss.close(() => resolve()))
     }
@@ -694,10 +697,10 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
       const pool = new RemoteRelayPool(fakeAuth, `ws://127.0.0.1:${port}`, C.newIdentity(), peers, { expectsTrust })
       const sink = { sendFrame: () => true, sendBinary: () => true }
       const dial = () => pool.acquire(MACHINE_ID, 'prod', { type: 'machine_select', payload: { machineId: MACHINE_ID } }, sink, () => {})
-      await expect(dial()).rejects.toThrow('NO_PEER_LINK')
-      await expect(dial()).rejects.toThrow('NO_PEER_LINK')
+      await expect(dial()).rejects.toThrow('E2E_DENIED')
+      await expect(dial()).rejects.toThrow('E2E_DENIED')
       expect(peers.get(MACHINE_ID)?.pub).toBe(pinned)
-      await expect(dial()).rejects.toThrow('NO_PEER_LINK')
+      await expect(dial()).rejects.toThrow('E2E_DENIED')
       expect(peers.get(MACHINE_ID)).toBeNull()
       expect(expectsTrust).toHaveBeenCalledTimes(3)
     } finally {
@@ -768,8 +771,18 @@ describe('RemoteRelayPool drops a peer the responder no longer trusts', () => {
       })
 
       const result = await closed
-      expect(result.code).toBe(4404)
+      expect(result).toEqual({ code: 4404, reason: 'E2E_DENIED' })
       expect(peers.get(MACHINE_ID)).toBeNull()
+      // Linked again, it is refused no more; unlinked here after that, it is only not linked.
+      peers.pin(MACHINE_ID, C.b64e(claim.peerPub), 'harness link')
+      await manager.setRemotePassword(REMOTE_PASSWORD)
+      const sink = { sendFrame: () => true, sendBinary: () => true }
+      const again = { type: 'machine_select', payload: { machineId: MACHINE_ID } }
+      const session = await pool.acquire(MACHINE_ID, 'prod', again, sink, () => {})
+      session.detach()
+      pool.close()
+      peers.unlink(MACHINE_ID)
+      await expect(pool.acquire(MACHINE_ID, 'prod', again, sink, () => {})).rejects.toThrow('NO_PEER_LINK')
     } finally {
       await new Promise<void>((resolve) => wss.close(() => resolve()))
     }

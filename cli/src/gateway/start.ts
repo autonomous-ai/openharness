@@ -19,7 +19,6 @@ import { nodeStatus } from '../lib/nodeStatus.js'
  * (lib/authRefresh.ts): it is the one part of the daemon that meets the backend, and the core asks it for a token
  * (`GatewayOps.accessToken`), so the core calls no other host (the core audit of 2026-11-12, decision 4).
  */
-import { renameSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -44,7 +43,8 @@ import {
 import { GroupSyncer, relayRequester, SELF_STAMP } from '../lib/e2ee/groupSyncer.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
 import { applySharedTrust, isSharedKey } from './sharedTrust.js'
-import { E2eeStore, linkedByPerson } from '../lib/e2ee/store.js'
+import { OwnKeysStore } from '../lib/e2ee/ownKeys.js'
+import { E2eeStore, linkedByPerson, putIdentityAside } from '../lib/e2ee/store.js'
 import { TrustGroupStore, type GroupMember } from '../lib/e2ee/trustGroup.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import { RemoteRelayPool } from '../lib/remoteRelay.js'
@@ -81,6 +81,9 @@ export interface GatewayHost {
   /** Whether the Wi-Fi device's service serves, its process asked for and waited for a while (core/wifi.ts `serving`):
    *  its direct links run only while it does. Absent: nothing to wait for. */
   wifiServing?(): Promise<boolean>
+  /** Build the gateway afresh: this computer's key was replaced, and what runs holds the one it had. Absent in the core's
+   *  process: the daemon's next start does it. */
+  startAgain?(): void
 }
 
 export interface StartedGateway {
@@ -353,10 +356,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
   if (usage) { gateway.productUsage = usage; void usage.sync(false) }
 
   /** The identity this machine was removed under is never used again: the next start mints a new one. */
-  const spendIdentity = (): void => {
-    const identityFile = join(env.ADAPTER_DATA_DIR, 'e2e', 'identity.json')
-    try { renameSync(identityFile, `${identityFile}.removed-${Date.now()}`) } catch { /* already gone */ }
-  }
+  const spendIdentity = (): void => { putIdentityAside(b64e(relayIdentityStore.getIdentity().pub)) }
   // Same on-disk identity `harness remote-password set`/`link connect` use (E2eeStore.init() is
   // idempotent per file, so a separate in-memory instance here just reads the one this machine
   // already has).
@@ -416,6 +416,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
   }
   // The same windows for one of the account's own remote apps, the phone's (#5592): one Share relay, one list of shares.
   gateway.serveShareWindows(windowRelay.acquireShare)
+  const ownKeys = new OwnKeysStore()
   /** This machine as its trust group knows it — see groupSyncer.ts's SELF_STAMP for the stamp. */
   const groupSelf = (): GroupMember => {
     const machineId = account.machineId
@@ -435,7 +436,7 @@ export function startGateway(given: GatewayHost): StartedGateway {
     request: relayRequester(relayPool, () => host.autonomousEnv),
     dropSessions: cutRelay,
     dropKey: (pub) => queueMicrotask(() => relayPool.cutKey(pub)),
-    suspended: () => new Set(devLogSyncer?.suspendedKeys() ?? []),
+    suspended: () => new Set([...(devLogSyncer?.suspendedKeys() ?? []), ...ownKeys.former().map((k) => k.pub)]),
     named: () => devLogSyncer?.named() ?? [],
     // Only a list the backend answered says who is offline; otherwise try every member.
     reachable: () => reachable,
@@ -514,6 +515,12 @@ export function startGateway(given: GatewayHost): StartedGateway {
     letGo: (former) => syncer.letGo(former),
     askGroup: () => syncer.syncAll(true),
     blocked: (pub) => !!syncer.isBlocked(pub),
+    ownKeys,
+    replaceKey: (pub) => {
+      if (!putIdentityAside(pub)) return false
+      host.startAgain?.()
+      return true
+    },
     isTrusted: (pub) => gateway.pairedPeers().some((p) => p.identityPub === pub),
     announce: (m) => announceNewDevice(host.events, m),
     removed: (n) => reportRemovedDevice(host.events, n),

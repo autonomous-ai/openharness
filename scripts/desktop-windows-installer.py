@@ -206,7 +206,9 @@ def main(argv=None):
         print(f"error: {error}\nNothing was uploaded: rerun the failed job if the network failed. To make a new Tim-install.exe "
               "instead, raise `version` in installer/Cargo.toml and in its Cargo.lock line.", file=sys.stderr)
         return 1
-    append("GITHUB_OUTPUT", f"keep={str(choice.keep).lower()}\nbuilt={choice.built}\nsha256={choice.sha256}\n")
+    # A dot after each character, as sign-windows writes its sums: upload-desktop-windows.sh reads one form.
+    dotted = "".join(f"{character}." for character in choice.sha256)
+    append("GITHUB_OUTPUT", f"keep={str(choice.keep).lower()}\nbuilt={choice.built}\nsha256={dotted}\n")
     said = f"Tim-install.exe: {'keep' if choice.keep else 'new'}, {choice.why}"
     if choice.keep:
         said += f"; sha256 {choice.sha256}"

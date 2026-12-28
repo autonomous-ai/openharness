@@ -4,7 +4,7 @@
  * harness's fake (HARNESS_OPEN_BIN, harness/daemon.ts), so a tap brings nothing forward.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -27,7 +27,7 @@ describe.skipIf(process.platform !== 'darwin')('an agent in CTerm on the dial', 
   })
 
   /** A daemon of its own with a dial that holds one app's ring, as the round dial's firmware greets. */
-  const fresh = async (): Promise<{ d: IsolatedDaemon; dial: FakeDial }> => {
+  const fresh = async (before?: (home: string) => void): Promise<{ d: IsolatedDaemon; dial: FakeDial }> => {
     const d = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false' } })
     daemon = d
     const open = d.env.HARNESS_OPEN_BIN ?? ''
@@ -38,6 +38,7 @@ describe.skipIf(process.platform !== 'darwin')('an agent in CTerm on the dial', 
     writeFileSync(file, '[]')
     desk = new Desk(file)
     onTestFailed(() => console.log(`---- daemon log\n${d.log().split('\n').slice(-120).join('\n')}`))
+    before?.(d.env.HOME!)
     await d.start()
     await d.hooksInstalled(['claude'])
     const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0c', { appFilter: 'v1' })
@@ -90,6 +91,28 @@ describe.skipIf(process.platform !== 'darwin')('an agent in CTerm on the dial', 
     again.send({ t: 'agent.open', agentId: agent.id })
     await until('the tap\'s open', () => d.opens().length > before, 30_000, 50)
     expect(d.opens().slice(before)).toEqual([['-b', CTERM, `cterm://session/${session}`]])
+  })
+
+  // CTerm stops an idle agent and keeps its conversation in sleeping.json (#6331): the file first, then the process ends.
+  it('an agent CTerm put to sleep keeps its row, and a tap opens its conversation', async () => {
+    const { d, dial } = await fresh((home) => mkdirSync(join(home, 'Library', 'Application Support', 'CTerm'), { recursive: true }))
+    const agent = await Outside.start(d, 'web', { TERM_PROGRAM: 'CTerm', CTERM_SESSION: randomUUID() })
+    outside.push(agent)
+    expect(await listed(dial, agent)).toMatchObject({ host: 'cterm' })
+    const file = join(d.env.HOME!, 'Library', 'Application Support', 'CTerm', 'sleeping.json')
+    const since = dial.messages.length
+    writeFileSync(`${file}.tmp`, JSON.stringify({ web: agent.sessionId }))
+    renameSync(`${file}.tmp`, file)
+    // Its SessionEnd hook runs, as when CTerm ends it.
+    agent.type('!exit')
+    await dial.next((m) => m.t === 'agent' && m.id === agent.id && m.caps === 'sf', 45_000, 'its row asleep')
+    // It was never off the dial on the way there: each list since holds it.
+    const lists = dial.messages.slice(since).filter((m) => m.t === 'agents.end')
+    expect(lists.map((m) => m.total)).toEqual(lists.map(() => 1))
+    const before = d.opens().length
+    dial.send({ t: 'agent.open', agentId: agent.id })
+    await until('the tap\'s open', () => d.opens().length > before, 30_000, 50)
+    expect(d.opens().slice(before)).toEqual([['-b', CTERM, `cterm://conversation/${agent.sessionId}`]])
   })
 
   it('a session that is no UUID never reaches a link: the tap only brings CTerm forward', async () => {
