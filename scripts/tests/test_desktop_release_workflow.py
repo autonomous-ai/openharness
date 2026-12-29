@@ -981,6 +981,8 @@ class ReleaseDesktopWorkflowTests(unittest.TestCase):
                         self.assertIn("\n      if: inputs.save-cache == 'true' && ", step)
                     else:
                         self.assertNotIn("actions/cache", step)
+                    if "uses: subosito/flutter-action@" in step:
+                        self.assertIn("\n        cache: false\n        pub-cache: false\n", step)
                     if "uses: azure/artifact-signing-action@" in step:   # it caches what it signs with, unless told not to
                         self.assertIn("\n        cache-dependencies: false\n", step)
 
