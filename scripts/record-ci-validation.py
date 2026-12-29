@@ -42,7 +42,7 @@ SOURCE_INPUTS = {
     # test_macos_variants.py signs with the app's entitlements, for a stand-in codesign.
     # test_sign_in_pins.py reads the sign-in pin guard's Containerfile and runs its run.sh with a fake docker (#5412).
     "process": (".github/", "scripts/", "desktop/scripts/", "cli/scripts/release-cli.sh", "backend/scripts/release-be.sh",
-                "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
+                "cli/scripts/bundle-cli.sh", "cli/scripts/upload-cli.sh", "cli/scripts/publish-cli-staging.sh", "cli/scripts/publish-pty-payload.sh", "cli/scripts/cli-entry.mjs", "cli/scripts/lib/gcs.sh", "cli/scripts/lib/runtimeManifest.mjs",
                 "cli/scripts/lib/verify-node-shasums.sh", ".node-version", "cli/scripts/publish-node-runtime-windows.sh", "cli/scripts/windows-cli-e2e/fake-cdn.sh",
                 "cli/scripts/windows-install-manifest.mjs", "desktop/RELEASE.md", "desktop/README.md", "desktop/CLAUDE.md",
                 "desktop/macos/Runner/Release.entitlements",

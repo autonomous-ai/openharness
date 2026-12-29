@@ -1,20 +1,12 @@
 #!/usr/bin/env bash
-# Release the `harness` adapter CLI: bump version -> bundle -> upload to a PUBLIC GCS bucket.
+# Publish the `harness` adapter CLI that bundle-cli.sh left in cli/dist to a PUBLIC GCS bucket.
 # Running daemons poll the manifest (ADAPTER_UPDATE_URL) and self-update within ~1 min. See RELEASE.md.
 #
-# Usage:
-#   bash scripts/upload-cli.sh              # auto-bump (0.0.1 -> 0.0.2; 0.0.99 -> 0.1.1)
-#   bash scripts/upload-cli.sh 0.1.0        # release an explicit version
-#   bash scripts/upload-cli.sh --no-bump    # keep the current version, bundle + upload
-#   bash scripts/upload-cli.sh --no-build   # upload the existing dist/ artifact as-is; the checks below refuse one
-#                                           # built without this checkout's guarded require (check-lean-bundle.mjs)
-#   GCS_BUCKET=other bash scripts/upload-cli.sh   # env overrides (see below)
-#
-# The CURRENT version is read from the remote metadata.json on GCS (single source of truth) and the
-# patch is bumped from there — nothing is git-committed (the version is injected into the bundle via
-# ADAPTER_VERSION, so the running binary's version equals the published manifest version).
+# Usage: bash cli/scripts/upload-cli.sh <X.Y.Z>
+#   <X.Y.Z> is the version bundle-cli.sh baked in. This only reads the three files' bytes: it builds nothing and runs
+#   none of them. GCS_BUCKET, METADATA_PATH and the others below can be set from the environment.
 # Prereqs: `gcloud storage` authenticated with WRITE access on the bucket; the
-# bucket/objects must be public-read; `node`+`npm`.
+# bucket/objects must be public-read; `node` and `python3`.
 set -euo pipefail
 
 ADAPTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # this package
@@ -34,33 +26,13 @@ CDN_ASSET_BASE_URL="${CDN_ASSET_BASE_URL:-https://cdn.autonomous.ai}"
 METADATA_PATH="${METADATA_PATH:-harness/cli/metadata.json}"
 OTA_KEY="${OTA_KEY:-cli}"   # must match ADAPTER_UPDATE_KEY in src/config/env.ts
 
-next_adapter_version() {
-  local current="$1" major minor patch
-  if [[ ! "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-    echo "error: version '$current' must look like X.Y.Z" >&2
-    return 1
-  fi
-  major=$((10#${BASH_REMATCH[1]}))
-  minor=$((10#${BASH_REMATCH[2]}))
-  patch=$((10#${BASH_REMATCH[3]}))
-  if (( patch >= 99 )); then
-    printf '%d.%d.1\n' "$major" "$((minor + 1))"
-  else
-    printf '%d.%d.%d\n' "$major" "$minor" "$((patch + 1))"
-  fi
-}
-
-# --- Parse args (optional explicit version + flags) ---
-NEW_VER=""
-DO_BUMP=1
-DO_BUILD=1
-for arg in "$@"; do
-  case "$arg" in
-    --no-bump)  DO_BUMP=0 ;;
-    --no-build) DO_BUILD=0 ;;
-    -*)         echo "error: unknown flag '$arg'" >&2; exit 1 ;;
-    *)          NEW_VER="$arg" ;;
-  esac
+VER="${1:-}"
+if [[ $# -ne 1 || ! "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "usage: $0 <X.Y.Z>" >&2
+  exit 2
+fi
+for file in "$CLI" "$NOTIFY" "$INBOX"; do
+  [ -f "$file" ] || { echo "error: cli/dist/${file##*/} is missing: run bundle-cli.sh first" >&2; exit 1; }
 done
 
 command -v node >/dev/null 2>&1 || { echo "error: node not found" >&2; exit 1; }
@@ -90,42 +62,10 @@ command -v python3 >/dev/null 2>&1 || { echo "error: python3 not found" >&2; exi
 cleanup() { rm -f "${DST:-}"; }
 trap cleanup EXIT
 
-# --- Step 1: resolve the version (source of truth = remote metadata.json; fallback = package.json) ---
 META_URL="${GCS_PUBLIC_BASE_URL%/}/${METADATA_PATH#/}"
-CUR="$(curl -fsSL "$META_URL" 2>/dev/null | node -e '
-let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
-  try { process.stdout.write(String((JSON.parse(s)[process.argv[1]]||{}).version||"")) } catch { process.stdout.write("") }
-})' "$OTA_KEY" 2>/dev/null || true)"
-if [ -n "$CUR" ]; then
-  echo ">> current published version (from metadata.json): $CUR"
-else
-  CUR="$(node -p "require('$ADAPTER_DIR/package.json').version" 2>/dev/null || echo '0.0.0')"
-  echo ">> could not read remote metadata — falling back to package.json: $CUR" >&2
-fi
-if [ -n "$NEW_VER" ]; then
-  VER="$NEW_VER"                                   # explicit version wins
-elif [ "$DO_BUMP" -eq 1 ]; then
-  VER="$(next_adapter_version "$CUR")"
-else
-  VER="$CUR"                                       # --no-bump: keep current
-fi
-[[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "error: version '$VER' must look like X.Y.Z" >&2; exit 1; }
 echo ">> releasing adapter version: $VER"
 
-# --- Step 2: bundle (version baked into the artifact) ---
-if [ "$DO_BUILD" -eq 1 ]; then
-  echo ">> bundling…"
-  # Required on any computer: a Mac's bundle with no artifact named makes its own native helpers, a release never does.
-  ( cd "$ADAPTER_DIR" && HARNESS_REQUIRE_PROCESS_IMAGES=1 ADAPTER_VERSION="$VER" npm run bundle )
-fi
-[ -f "$CLI" ] && [ -f "$NOTIFY" ] && [ -f "$INBOX" ] || { echo "error: dist/cli.js, dist/notify.mjs or dist/inbox.mjs missing — bundle first (drop --no-build)" >&2; exit 1; }
-head -1 "$CLI" | grep -q '^#!' || { echo "error: dist/cli.js lost its shebang on line 1 (esbuild change?)" >&2; exit 1; }
-[ "$(node "$CLI" version)" = "$VER" ] || { echo "error: bundled version != $VER (ADAPTER_VERSION not injected)" >&2; exit 1; }
-node "$ADAPTER_DIR/scripts/test-core-harness-upgrade.mjs" "$CLI"
-node "$ADAPTER_DIR/scripts/check-lean-bundle.mjs" "$CLI"
-node "$ADAPTER_DIR/scripts/check-inbox-bundle.mjs" "$INBOX"
-
-# --- Step 3: upload the three artifacts + merge the manifest ---
+# --- Upload the three files + merge the manifest ---
 CLI_GCS="harness/cli/${VER}/cli.js"
 NOTIFY_GCS="harness/cli/${VER}/notify.mjs"
 INBOX_GCS="harness/cli/${VER}/inbox.mjs"

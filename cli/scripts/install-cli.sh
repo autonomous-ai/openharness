@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the adapter CLI from THIS working tree into Harness's cli folder (~/.harness/cli; on Linux, the
 # one harness_roots below finds) — the local twin of
-# scripts/upload-cli.sh with the GCS round-trip cut out. It produces exactly the layout the public
+# scripts/bundle-cli.sh and upload-cli.sh with the GCS round-trip cut out. It produces exactly the layout the public
 # installer does (the hosted installer), so afterwards `harness` on this computer IS
 # your build. Nothing is uploaded, nothing is version-bumped, nothing is git-committed.
 #

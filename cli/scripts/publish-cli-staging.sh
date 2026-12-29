@@ -7,7 +7,7 @@
 #   bash cli/scripts/publish-cli-staging.sh 0.4.18-dev.win1               # bundle with ADAPTER_VERSION, then publish
 #   CLI_DIST_DIR=<dir> bash cli/scripts/publish-cli-staging.sh <version> --no-build   # publish <dir>/cli.js as it is
 #
-# With or without --no-build, upload-cli.sh's checks refuse a bundle built without this checkout's guarded require.
+# With or without --no-build, bundle-cli.sh's checks refuse a bundle built without this checkout's guarded require.
 #
 # STAGING_PREFIX (default harness/staging) must be harness/staging or a folder under it; anything else is refused.
 # Each file goes up through scripts/gcs_put_once.py (#5382, #5406): the same bytes already there skip, so a rerun after
@@ -66,7 +66,7 @@ CLI="$CLI_DIST_DIR/cli.js"
 NOTIFY="$CLI_DIST_DIR/notify.mjs"
 INBOX="$CLI_DIST_DIR/inbox.mjs"
 [ -f "$CLI" ] && [ -f "$NOTIFY" ] && [ -f "$INBOX" ] || { echo "error: $CLI, $NOTIFY or $INBOX is missing; bundle first (drop --no-build)" >&2; exit 1; }
-# upload-cli.sh's checks on the bundle.
+# bundle-cli.sh's checks on the bundle.
 head -1 "$CLI" | grep -q '^#!' || { echo "error: $CLI lost its shebang on line 1" >&2; exit 1; }
 said="$(node "$CLI" version)"
 [ "$said" = "$VERSION" ] || { echo "error: $CLI reports '$said', not $VERSION (ADAPTER_VERSION not injected)" >&2; exit 1; }

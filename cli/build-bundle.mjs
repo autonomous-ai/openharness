@@ -6,7 +6,7 @@
  * artifact it names, a Mac's build from source from its own build of them.
  *
  * Version is baked in via esbuild `define(__ADAPTER_VERSION__)`, sourced from `ADAPTER_VERSION`
- * (set by scripts/upload-cli.sh) else package.json — so the running binary's version EXACTLY
+ * (set by scripts/bundle-cli.sh) else package.json — so the running binary's version EXACTLY
  * equals the published manifest version (the self-updater compares them).
  *
  * ws's optional native helpers resolve to a module that throws, so ws takes its JavaScript path; the banner's
