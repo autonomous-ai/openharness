@@ -583,6 +583,16 @@ test('keys an input method claims never reach noVNC; every other key does', () =
   ]);
 });
 
+test('a held key the input method claims mid-repeat still comes up on the remote', () => {
+  const p = page({ mac: false });
+  // Windows repeats a held Shift; noVNC sent the first press down.
+  deliver(p, 'keydown', { key: 'Shift', code: 'ShiftLeft', keyCode: 16, location: 1 });
+  compose(p, 'compositionstart', '');
+  deliver(p, 'keydown', { key: 'Process', code: 'ShiftLeft', keyCode: 229, location: 1, isComposing: true, repeat: true });
+  deliver(p, 'keyup', { key: 'Shift', code: 'ShiftLeft', keyCode: 16, location: 1, isComposing: true });
+  assert.deepEqual(p.rfb.log, [['key', 0xffe1, 'ShiftLeft', true], ['key', 0xffe1, 'ShiftLeft', false]]);
+});
+
 test('an input method that rewrites the textarea sends the difference', () => {
   const p = page({ mac: false });
   const steps = [['v', 'v'], ['i', 'vi'], ['e', 'vie'], ['e', 'viê'], ['t', 'viêt'], ['j', 'việt']];
