@@ -54,28 +54,32 @@ async function ask<T>(question: (store: VoiceSlotStore) => Promise<T>): Promise<
 
 /** A slot for one stream or upload of the account, given back by calling the answer (once or more), or null when it has
  *  MAX_VOICE_SLOTS running. */
-export async function takeVoiceSlot(userId: string): Promise<(() => void) | null> {
-  const here = running.get(userId) ?? 0
-  if (here >= MAX_VOICE_SLOTS) return null
+export const takeVoiceSlot = (userId: string): Promise<(() => void) | null> => takeSlot(userId, MAX_VOICE_SLOTS)
+
+/** A slot among [max] of [account]'s: voice's by the bare user id, and other work of a person's counted apart from it under
+ *  a name of its own before the id (Chief's, lib/chiefLimits.ts). */
+export async function takeSlot(account: string, max: number): Promise<(() => void) | null> {
+  const here = running.get(account) ?? 0
+  if (here >= max) return null
   // Counted before the store is asked, so takes at the same moment see each other.
-  running.set(userId, here + 1)
+  running.set(account, here + 1)
   const uncount = () => {
-    const left = running.get(userId)! - 1
-    if (left) running.set(userId, left)
-    else running.delete(userId)
+    const left = running.get(account)! - 1
+    if (left) running.set(account, left)
+    else running.delete(account)
   }
   const id = randomUUID()
-  if (await ask((s) => s.hold(userId, id, MAX_VOICE_SLOTS)) === false) {
+  if (await ask((s) => s.hold(account, id, max)) === false) {
     uncount()
     return null
   }
-  const renewal = setInterval(() => void ask((s) => s.hold(userId, id)), SLOT_RENEW_MS).unref()
+  const renewal = setInterval(() => void ask((s) => s.hold(account, id)), SLOT_RENEW_MS).unref()
   let released = false
   return () => {
     if (released) return
     released = true
     clearInterval(renewal)
     uncount()
-    void ask((s) => s.drop(userId, id))
+    void ask((s) => s.drop(account, id))
   }
 }

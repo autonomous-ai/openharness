@@ -1,0 +1,73 @@
+import { pub } from './bus.js'
+import { takeSlot } from './voiceSlots.js'
+import { logger } from '../utils/logger.js'
+
+/**
+ * What one person's Chief may ask of its relay (lib/chiefRelay.ts): the GPUs are everyone's, and speech is paid by the
+ * letter. Counted together by every pod: what runs at once on the leases voice has (lib/voiceSlots.ts), what a day used in
+ * Redis, by UTC day. A day's count that cannot be read lets nothing through: Chief's tokens are in the same Redis, so there
+ * is no outage in which refusing here is what stops Chief.
+ */
+
+/** A computer's Chief is two sessions that each ask one thing at a time: four computers. */
+export const MODEL_AT_ONCE = 8
+/** A computer says one thing at a time: four computers. */
+export const SPEECH_AT_ONCE = 4
+/**
+ * Think sends its whole conversation, up to 300,000 tokens, each time it looks, at most every 30 s. A thousand looks in a
+ * day, three requests each at 150,000 tokens, are 450 million, nearly all of them sent before: a relay that says so is
+ * counted a tenth of those (`tokensOf`), and one that does not still has room.
+ */
+export const TOKENS_A_DAY = 600_000_000
+/** Two sentences are about 200 letters: five hundred answers. */
+export const CHARACTERS_A_DAY = 100_000
+
+export const takeModelSlot = (userId: string): Promise<(() => void) | null> => takeSlot(`chief-model:${userId}`, MODEL_AT_ONCE)
+export const takeSpeechSlot = (userId: string): Promise<(() => void) | null> => takeSlot(`chief-speech:${userId}`, SPEECH_AT_ONCE)
+
+const DAY_MS = 24 * 60 * 60_000
+/** Past the end of its day by one, for an answer that runs over midnight. */
+const KEPT_MS = 2 * DAY_MS
+
+// What does not fit is refused and not counted, in one step, so two pods never both take the last of a day.
+const TAKE_SCRIPT = `
+if tonumber(redis.call('GET', KEYS[1]) or '0') + tonumber(ARGV[1]) > tonumber(ARGV[2]) then return 0 end
+if redis.call('INCRBY', KEYS[1], ARGV[1]) == tonumber(ARGV[1]) then redis.call('PEXPIRE', KEYS[1], ARGV[3]) end
+return 1`
+
+/**
+ * Takes [amount] of the person's day, or null when that would pass [limit]. The answer puts right what was taken, once
+ * what was really used is known; never called, what was taken stands.
+ */
+export async function takeToday(
+  what: 'tokens' | 'characters', userId: string, amount: number, limit: number, now = Date.now(),
+): Promise<((used: number) => Promise<void>) | null> {
+  const key = `chief:${what}:${userId}:${Math.floor(now / DAY_MS)}`
+  if (await pub.eval(TAKE_SCRIPT, 1, key, amount, limit, KEPT_MS) !== 1) return null
+  return async (used) => {
+    try {
+      await pub.incrby(key, used - amount)
+    } catch (err) {
+      logger.warn('chief: a day\'s count was not put right', { user: userId, what, error: err instanceof Error ? err.name : 'unknown' })
+    }
+  }
+}
+
+/** Seconds until a day's counts start again, for Retry-After. */
+export const secondsLeftToday = (now = Date.now()): number => Math.ceil((DAY_MS - now % DAY_MS) / 1000)
+
+/** What the requests this process has in hand came to. It also carries people's terminals: past this, one more waits at
+ *  its own computer. */
+const HELD_MAX_BYTES = 256 * 1024 * 1024
+let held = 0
+
+/** Room for [bytes], given back by calling the answer (once or more), or null when there is none. */
+export function holdBytes(bytes: number): (() => void) | null {
+  if (held + bytes > HELD_MAX_BYTES) return null
+  held += bytes
+  let holding = true
+  return () => {
+    if (holding) held -= bytes
+    holding = false
+  }
+}

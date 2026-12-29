@@ -21,6 +21,8 @@ export const HARNESS_HANDOFF_PREFIX = 'hnh_'
 export const HARNESS_QR_PREFIX = 'hnq_'
 /** Held by the computer showing that QR, to learn the answer and claim the session. Never shown. */
 export const HARNESS_QR_POLL_PREFIX = 'hnp_'
+/** Held by the Claude Code sessions of a computer's Chief, in place of its sign-in: good for Chief's model alone. */
+export const HARNESS_CHIEF_PREFIX = 'hnc_'
 
 const BODY = /^[A-Za-z0-9_-]{43}$/
 
@@ -35,6 +37,7 @@ export const isHarnessRefreshToken = (token: unknown): token is string => shaped
 export const isHarnessHandoffCode = (token: unknown): token is string => shaped(token, HARNESS_HANDOFF_PREFIX)
 export const isHarnessQrCode = (token: unknown): token is string => shaped(token, HARNESS_QR_PREFIX)
 export const isHarnessQrPollToken = (token: unknown): token is string => shaped(token, HARNESS_QR_POLL_PREFIX)
+export const isChiefToken = (token: unknown): token is string => shaped(token, HARNESS_CHIEF_PREFIX)
 
 export function newHarnessToken(prefix: string): string {
   return prefix + randomBytes(32).toString('base64url')

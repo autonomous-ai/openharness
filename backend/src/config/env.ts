@@ -274,6 +274,12 @@ const envSchema = z.object({
   // key's OpenRouter credit limit stays the hard cap. Past it ⌘B says Harness's Jev budget has run out until the next UTC day.
   JEV_DAILY_DECISIONS: z.coerce.number().int().positive().default(200_000),
 
+  // Chief's relay (lib/chiefRelay.ts): our own GPUs for its model, in Anthropic's format, and its voice. The address is the
+  // relay's root and the key a server's: neither is written in this public repository. Without both, Chief's routes say
+  // that it is not set up here.
+  CHIEF_RELAY_URL: z.string().trim().url().or(z.literal('')).default(''),
+  CHIEF_RELAY_KEY: z.string().trim().default(''),
+
   // Where the Swarm stored its files, read only by the removal of its data (lib/db/swarmDataRemoval.ts), and gone with it: the
   // attachments bucket and its chat folder, the base64 of the service account JSON key that writes to it (empty: application
   // default credentials, as Workload Identity), and the avatars' own bucket where there was one.

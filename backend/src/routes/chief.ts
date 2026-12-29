@@ -1,0 +1,296 @@
+/**
+ * Chief's model and voice behind the Harness sign-in (devices/harness-pro/docs/chief.md, "Behind the sign-in").
+ *
+ *   POST /api/chief/token         a computer's sign-in → { token, expiresIn, model }
+ *   POST /api/chief/v1/messages   that token, Anthropic's Messages format → the relay's answer, streamed through
+ *   POST /api/chief/speech        a sign-in, { text } → 16 kHz mono PCM16, streamed through
+ *
+ * WHY A TOKEN OF ITS OWN. The model is called by Claude Code, which holds what it calls with for days, in a process that
+ * reads other agents' words. So it holds a token that opens this model and nothing else of the account's, lives 30
+ * minutes, and ends with the computer's session: signed out, the next request is refused, on every pod
+ * (lib/harnessSession.ts). Claude Code asks for the next one by itself (cli/src/chief/model.ts). Speech is asked for by
+ * Harness's own process, which has the sign-in, as `/api/voice/stt` is.
+ *
+ * WHAT IS FIXED HERE. The model, the voice, and the relay's address and key: a caller names none of them.
+ *
+ * WHAT IS NOT KEPT. Anything anyone wrote or said: not here, and in no log line, error or measure. A log line is a failure's,
+ * with the account, a status and a time: Chief asks thousands of times a day, so what went well is only counted.
+ *
+ * WHAT BOUNDS IT is in lib/chiefLimits.ts, and below: the size of a request and how long one may take.
+ */
+import { once } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { finished } from 'node:stream/promises'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z } from 'zod'
+import {
+  askModel, askVoice, CHIEF_MODEL, chiefRelayConfigured, drop, modelRequest, openWait, refusalOf, tokensOf, usageReader,
+  type Refusal, type Wait,
+} from '../lib/chiefRelay.js'
+import {
+  CHARACTERS_A_DAY, holdBytes, secondsLeftToday, takeModelSlot, takeSpeechSlot, takeToday, TOKENS_A_DAY,
+} from '../lib/chiefLimits.js'
+import { authenticateChiefToken, CHIEF_TOKEN_TTL_SEC, issueChiefToken } from '../lib/harnessSession.js'
+import { metrics } from '../lib/metrics.js'
+import { createRateLimiter } from '../lib/rateLimit.js'
+import { bearerToken, SsoAuthError } from '../lib/ssoAuth.js'
+import { errorHandler } from '../middlewares/errorHandler.js'
+import { validateBody } from '../middlewares/validation.js'
+import { sendError, sendSuccess } from '../utils/response.js'
+import { logger } from '../utils/logger.js'
+
+/** A session is begun again after 300,000 tokens, about 1.5 MB as Claude Code sends them. */
+const MODEL_MAX_BYTES = 4 * 1024 * 1024
+/** A long conversation the relay has not read before takes it a while to read; Claude Code itself gives up after 10 minutes. */
+const MODEL_WAITS = { silenceMs: 120_000, wholeMs: 600_000 }
+
+/** Sixteen seconds of speech, the most a Pro is sent, are about 250 letters. */
+const SPEECH_MAX_CHARACTERS = 1_000
+/** Those letters in any script, each escaped as JSON may. */
+const SPEECH_MAX_BYTES = 8 * 1024
+const SPEECH_WAITS = { silenceMs: 10_000, wholeMs: 30_000 }
+
+const MINUTE_MS = 60_000
+/** Far above two sessions on each of a person's computers, so only a loop meets them. */
+const asksAMinute = createRateLimiter('chief-model', MINUTE_MS, 300)
+const tokensAMinute = createRateLimiter('chief-token', MINUTE_MS, 60)
+
+const NOT_SET_UP = 'Chief is not set up on this server'
+
+/** Runs [done] when the answer's connection is over, however the request ended: answered, refused or its caller gone. */
+function afterwards(reply: FastifyReply, done: () => void): void {
+  if (reply.raw.destroyed) done()
+  else reply.raw.once('close', done)
+}
+
+export async function chiefRoutes(app: FastifyInstance): Promise<void> {
+  if (!chiefRelayConfigured()) logger.info('chief off: no CHIEF_RELAY_URL and CHIEF_RELAY_KEY')
+  await app.register(modelRoutes)
+
+  // The sign-in's own gate applies (middlewares/authMiddleware.ts). Only a computer runs Chief, and only its Harness session
+  // can be ended at once: a sign-in of the account service's is told apart from one that is over, as the computer has only
+  // to renew it to be given a session (routes/auth.ts `harnessSession`).
+  app.post('/api/chief/token', async (req, reply) => {
+    const { sub: userId, harnessSessionId, harnessSessionKind } = req.user!
+    if (!chiefRelayConfigured()) return sendError(reply, NOT_SET_UP, 'CHIEF_NOT_CONFIGURED', 503)
+    if (!harnessSessionId || harnessSessionKind !== 'computer') {
+      return sendError(reply, 'Chief needs a computer signed in to Harness', 'COMPUTER_SESSION_REQUIRED', 403)
+    }
+    if (!await tokensAMinute.allows(userId)) return sendError(reply, 'Too many requests. Try again in a minute.', 'RATE_LIMITED', 429)
+    try {
+      return sendSuccess(reply, { token: await issueChiefToken(harnessSessionId, userId), expiresIn: CHIEF_TOKEN_TTL_SEC, model: CHIEF_MODEL })
+    } catch (err) {
+      logger.error('chief: no token could be made', undefined, { user: userId, error: err instanceof Error ? err.name : 'unknown' })
+      return sendError(reply, 'Authentication service unavailable', 'AUTH_SERVICE_UNAVAILABLE', 503)
+    }
+  })
+
+  app.post<{ Body: { text: string } }>('/api/chief/speech', {
+    bodyLimit: SPEECH_MAX_BYTES,
+    preHandler: [validateBody(z.object({ text: z.string().trim().min(1).max(SPEECH_MAX_CHARACTERS) }))],
+  }, async (req, reply) => {
+    const { text } = req.body
+    const userId = req.user!.sub
+    if (!chiefRelayConfigured()) return sendError(reply, NOT_SET_UP, 'CHIEF_NOT_CONFIGURED', 503)
+    const release = await takeSpeechSlot(userId)
+    if (!release) return sendError(reply, 'Chief is already speaking', 'SPEECH_BUSY', 429)
+    afterwards(reply, release)
+    let settle
+    try {
+      settle = await takeToday('characters', userId, text.length, CHARACTERS_A_DAY)
+    } catch (err) {
+      logger.error('chief: the day\'s count could not be read', undefined, { user: userId, what: 'speech', error: err instanceof Error ? err.name : 'unknown' })
+      return sendError(reply, 'Chief\'s voice is unavailable. Try again.', 'SPEECH_UNAVAILABLE', 503)
+    }
+    if (!settle) {
+      reply.header('retry-after', String(secondsLeftToday()))
+      return sendError(reply, 'Chief has said all it can today. It starts again at midnight UTC.', 'DAILY_SPEECH_LIMIT', 429)
+    }
+    const took = await relayed(req, reply, {
+      what: 'speech', waits: SPEECH_WAITS, type: 'audio/pcm', ask: (signal) => askVoice(text, signal),
+      // Sound has no way to say that it was cut short, but for the connection.
+      cut: (out) => { out.destroy() },
+      refused: () => { sendError(reply, 'Chief\'s voice did not answer', 'SPEECH_FAILED', 502) },
+      used: (bytes) => ({ characters: bytes > 0 ? text.length : 0 }),
+    })
+    if (!took) await settle(0)
+    return reply
+  })
+}
+
+/** A refusal in Anthropic's own shape, which Claude Code reads. `again: false`: asking again now cannot help. */
+function refuse(reply: FastifyReply, status: number, type: string, message: string, { retryAfter, again }: { retryAfter?: number; again?: false } = {}): FastifyReply {
+  if (retryAfter) reply.header('retry-after', String(retryAfter))
+  if (again === false) reply.header('x-should-retry', 'false')
+  return reply.code(status).send({ type: 'error', error: { type, message } })
+}
+
+const DID_NOT_ANSWER = 'Chief\'s model did not answer.'
+/** What a refusal of the relay's is to Claude Code. Never a 401 or 403, which would send it for a new token over a key of ours. */
+const REFUSED: Record<Refusal, (reply: FastifyReply) => FastifyReply> = {
+  // The words Claude Code makes room on.
+  too_long: (reply) => refuse(reply, 400, 'invalid_request_error', 'prompt is too long'),
+  invalid: (reply) => refuse(reply, 400, 'invalid_request_error', 'Chief\'s model could not take that request.'),
+  busy: (reply) => refuse(reply, 529, 'overloaded_error', 'Chief\'s model is busy.', { retryAfter: 2 }),
+  key: (reply) => refuse(reply, 502, 'api_error', DID_NOT_ANSWER, { again: false }),
+  down: (reply) => refuse(reply, 502, 'api_error', DID_NOT_ANSWER),
+}
+
+const STOPPED_EVENT = `event: error\ndata: ${JSON.stringify({ type: 'error', error: { type: 'api_error', message: DID_NOT_ANSWER } })}\n\n`
+
+/** What Claude Code calls, under `ANTHROPIC_BASE_URL` = <backend>/api/chief: everything here takes Chief's token alone. */
+async function modelRoutes(app: FastifyInstance): Promise<void> {
+  app.setErrorHandler(async (error: Error & { statusCode?: number; code?: string }, req, reply) => {
+    const status = error.statusCode ?? 500
+    if (status === 413) {
+      // Answered while it is still being sent, the caller hears only that the connection broke, and sends it all again.
+      req.raw.resume()
+      await finished(req.raw).catch(() => { /* its caller left */ })
+      return refuse(reply, 413, 'request_too_large', 'That is more than Chief can read at once.')
+    }
+    if (status >= 400 && status < 500) return refuse(reply, 400, 'invalid_request_error', 'That request could not be read.')
+    return errorHandler(error as Parameters<typeof errorHandler>[0], req, reply)
+  })
+
+  app.addHook('onRequest', async (req, reply) => {
+    const key = req.headers['x-api-key']
+    try {
+      req.user = await authenticateChiefToken(bearerToken(req.headers.authorization) ?? (typeof key === 'string' ? key : ''))
+    } catch (err) {
+      if (err instanceof SsoAuthError && err.code === 'INVALID_TOKEN') return refuse(reply, 401, 'authentication_error', 'Sign in to Harness again.')
+      return refuse(reply, 503, 'api_error', 'Harness could not check your sign-in.')
+    }
+  })
+
+  // What Claude Code may ask for beside the messages (counting tokens, a list of models): it does without each on a 404.
+  app.route({ method: ['GET', 'POST'], url: '/api/chief/v1/*', handler: async (_req, reply) => refuse(reply, 404, 'not_found_error', 'Chief has only its messages.') })
+
+  app.post('/api/chief/v1/messages', { bodyLimit: MODEL_MAX_BYTES, onRequest: room }, async (req, reply) => {
+    const userId = req.user!.sub
+    const body = req.body as Record<string, unknown> | null | undefined
+    if (!body || typeof body !== 'object' || !Array.isArray(body.messages)) return refuse(reply, 400, 'invalid_request_error', 'A request needs its messages.')
+    const sent = modelRequest(body)
+    // Megabytes that the answer has no use for, let go before a wait that can take minutes.
+    req.body = undefined
+    let settle
+    try {
+      // About four letters to a token, until the relay says what it was.
+      settle = await takeToday('tokens', userId, Math.ceil(sent.length / 4), TOKENS_A_DAY)
+    } catch (err) {
+      logger.error('chief: the day\'s count could not be read', undefined, { user: userId, what: 'model', error: err instanceof Error ? err.name : 'unknown' })
+      return refuse(reply, 503, 'api_error', DID_NOT_ANSWER)
+    }
+    if (!settle) {
+      return refuse(reply, 429, 'rate_limit_error', 'Chief has read all it can today. It starts again at midnight UTC.', { retryAfter: secondsLeftToday(), again: false })
+    }
+    const stream = body.stream === true
+    const usage = usageReader(stream)
+    const took = await relayed(req, reply, {
+      what: 'model', waits: MODEL_WAITS, type: stream ? 'text/event-stream' : 'application/json',
+      ask: (signal) => askModel(sent, formatHeaders(req), signal),
+      heard: (piece) => { usage.read(piece) },
+      // The format's own event for an answer that stopped: a connection only closed says nothing of why.
+      cut: (out) => { if (stream) out.end(STOPPED_EVENT); else out.destroy() },
+      refused: async (answer) => { REFUSED[answer ? await refusalOf(answer) : 'down'](reply) },
+      used: () => ({ ...usage.used() }),
+    })
+    const used = usage.used()
+    if (!took) await settle(0)
+    // An answer that did not say what it used stands at what was taken for it.
+    else if (used) await settle(tokensOf(used))
+    return reply
+  })
+
+  /** Room for the request before a byte of it is read: a request of the person's at once, and of this process's memory. */
+  async function room(req: FastifyRequest, reply: FastifyReply): Promise<unknown> {
+    const userId = req.user!.sub
+    if (!chiefRelayConfigured()) return refuse(reply, 503, 'api_error', `${NOT_SET_UP}.`, { again: false })
+    if (!await asksAMinute.allows(userId)) return refuse(reply, 429, 'rate_limit_error', 'Too many requests.', { retryAfter: 30 })
+    const release = await takeModelSlot(userId)
+    if (!release) return refuse(reply, 429, 'rate_limit_error', 'Chief is already asking as much as it can at once.', { retryAfter: 1 })
+    afterwards(reply, release)
+    const declared = Number(req.headers['content-length'])
+    const letGo = holdBytes(Number.isFinite(declared) && declared > 0 ? Math.min(declared, MODEL_MAX_BYTES) : MODEL_MAX_BYTES)
+    if (!letGo) return refuse(reply, 529, 'overloaded_error', 'Harness is busy.', { retryAfter: 2 })
+    afterwards(reply, letGo)
+  }
+}
+
+/** The format's own headers, which say how the request is to be read: nothing else of the caller's goes to the relay. */
+function formatHeaders(req: FastifyRequest): Record<string, string> {
+  return Object.fromEntries(['anthropic-version', 'anthropic-beta'].flatMap((name) => {
+    const value = req.headers[name]
+    return typeof value === 'string' && value.length <= 2_000 ? [[name, value]] : []
+  }))
+}
+
+interface Relayed {
+  what: 'model' | 'speech'
+  waits: Parameters<typeof openWait>[1]
+  /** What a real answer says it is: a proxy's page, with its own 200, is none. */
+  type: string
+  ask(signal: AbortSignal): Promise<Response>
+  heard?(piece: Uint8Array): void
+  /** Ends an answer that stopped before its end, so that its reader knows. */
+  cut(out: PassThrough): void
+  /** Answers the caller when the relay did not: with its refusal, or without one when it was not reached. */
+  refused(answer?: Response): void | Promise<void>
+  used(bytes: number): Record<string, number>
+}
+
+/**
+ * Asks the relay and sends its answer on as it comes, no faster than the caller takes it. False when the relay did not take
+ * the request, so nothing was used. A caller that left, or a wait that ran out, after it was sent is not that: the relay
+ * was at work on it.
+ */
+async function relayed(req: FastifyRequest, reply: FastifyReply, { what, waits, type, ask, heard, cut, refused, used }: Relayed): Promise<boolean> {
+  const wait: Wait = openWait(reply.raw, waits)
+  const began = performance.now()
+  const since = () => Math.round(performance.now() - began)
+  let firstMs: number | undefined
+  let bytes = 0
+  const over = (outcome: string, status?: number): void => {
+    wait.close()
+    metrics.chief(what, outcome, firstMs, used(bytes))
+    if (outcome !== 'ok' && outcome !== 'gone') {
+      logger.error('chief: the relay did not answer', undefined, { user: req.user!.sub, what, outcome, ...(status ? { status } : {}), ms: since() })
+    }
+  }
+
+  if (wait.signal.aborted) { over('gone'); return false }
+  let answer: Response
+  try {
+    answer = await ask(wait.signal)
+  } catch {
+    const ended = wait.ended()
+    over(ended ?? 'unreachable')
+    if (ended !== 'gone') await refused()
+    return ended !== undefined
+  }
+  if (!answer.ok || !answer.body || !answer.headers.get('content-type')?.startsWith(type)) {
+    const { status } = answer
+    if (answer.ok) await drop(answer, undefined)
+    await refused(answer.ok ? undefined : answer)
+    over('refused', status)
+    return false
+  }
+
+  const out = new PassThrough()
+  // `no-transform` and nginx's own header: an event is of use when it is made, not when a buffer is full.
+  reply.code(200).header('content-type', type).header('cache-control', 'no-store, no-transform').header('x-accel-buffering', 'no').send(out)
+  try {
+    for await (const piece of answer.body) {
+      firstMs ??= since()
+      wait.heard()
+      bytes += piece.length
+      heard?.(piece)
+      if (!out.write(piece)) await once(out, 'drain', { signal: wait.signal })
+    }
+    out.end()
+    over('ok')
+  } catch {
+    cut(out)
+    over(wait.ended() ?? 'cut')
+  }
+  return true
+}

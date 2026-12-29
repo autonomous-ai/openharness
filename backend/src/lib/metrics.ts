@@ -40,6 +40,17 @@ export function createMetrics(hour: LastHour = createLastHour()) {
     labelNames: ['work'] as const, registers: [registry] })
   const framesDropped = new Counter({ name: 'ws_frames_dropped_total', help: 'Socket text frames dropped as not a JSON object, by socket',
     labelNames: ['socket'] as const, registers: [registry] })
+  const chiefAnswers = new Counter({ name: 'chief_answers_total', help: "Requests to Chief's relay, by what came of them",
+    labelNames: ['what', 'outcome'] as const, registers: [registry] })
+  const chiefFirstByte = new Histogram({
+    name: 'chief_first_byte_seconds',
+    help: "Chief's relay, from asking to the first byte of its answer",
+    labelNames: ['what'] as const,
+    buckets: [0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128],
+    registers: [registry],
+  })
+  const chiefUsed = new Counter({ name: 'chief_used_total', help: 'What Chief used: tokens in, in from the cache and out, and characters said',
+    labelNames: ['unit'] as const, registers: [registry] })
   const works = new Set<string>()
   const work = (kind: string) => {
     if (works.has(kind)) return kind
@@ -69,6 +80,12 @@ export function createMetrics(hour: LastHour = createLastHour()) {
     busyWindow(window: BusyWindow) {
       for (const [kind, ms] of window) workBusy.inc({ work: work(kind) }, ms / 1000)
       hour.busy(window)
+    },
+    /** One request to Chief's relay (routes/chief.ts): counts and times alone, for everyone's together. */
+    chief(what: 'model' | 'speech', outcome: string, firstMs: number | undefined, used: Record<string, number>) {
+      chiefAnswers.inc({ what, outcome })
+      if (firstMs !== undefined) chiefFirstByte.observe({ what }, firstMs / 1000)
+      for (const [unit, n] of Object.entries(used)) chiefUsed.inc({ unit }, n)
     },
     /** A socket text frame that is not a JSON object, dropped (lib/wsFrame.ts parseFrame). */
     frameDropped(socket: FrameSocket) { framesDropped.inc({ socket }) },

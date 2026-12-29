@@ -17,11 +17,13 @@ import {
 } from './ssoSession.js'
 import {
   HARNESS_ACCESS_PREFIX,
+  HARNESS_CHIEF_PREFIX,
   HARNESS_HANDOFF_PREFIX,
   HARNESS_QR_POLL_PREFIX,
   HARNESS_QR_PREFIX,
   HARNESS_REFRESH_PREFIX,
   harnessTokenHash,
+  isChiefToken,
   isHarnessHandoffCode,
   isHarnessQrCode,
   isHarnessQrPollToken,
@@ -61,11 +63,14 @@ import {
 /** How long a code in a QR stays good. The Add Phone dialog asks for a new one every minute. */
 export const HANDOFF_TTL_SEC = 90
 export const HARNESS_ACCESS_TTL_SEC = 60 * 60
+/** Chief's Claude Code sessions ask for the next one every 20 minutes (cli/src/chief/model.ts KEY_HELPER_TTL_MS). */
+export const CHIEF_TOKEN_TTL_SEC = 30 * 60
 /** Idle lifetime: every refresh moves it on, so only a phone left unused this long is signed out. */
 const SESSION_IDLE_DAYS = 90
 
 const handoffKey = (hash: string): string => `hnauth:handoff:${hash}`
 const accessKey = (hash: string): string => `hnauth:access:${hash}`
+const chiefKey = (hash: string): string => `hnauth:chief:${hash}`
 
 const sessionExpiry = (): Date => new Date(Date.now() + SESSION_IDLE_DAYS * 24 * 60 * 60 * 1000)
 
@@ -212,14 +217,20 @@ export async function revokeHarnessSession(refreshToken: string): Promise<void> 
   await signInsChanged(session.userId)
 }
 
-async function issueAccess(sessionId: string, userId: string): Promise<string> {
-  const token = newHarnessToken(HARNESS_ACCESS_PREFIX)
-  await pub.set(
-    accessKey(harnessTokenHash(token)),
-    JSON.stringify({ sessionId, userId }),
-    'EX',
-    HARNESS_ACCESS_TTL_SEC,
-  )
+const issueAccess = (sessionId: string, userId: string): Promise<string> =>
+  issue(HARNESS_ACCESS_PREFIX, accessKey, HARNESS_ACCESS_TTL_SEC, sessionId, userId)
+
+/**
+ * A token for Chief's model and nothing else (routes/chief.ts), on the session [sessionId] of a computer: what that
+ * computer's Claude Code holds, which must not be the sign-in itself. It ends with the session, at once, as an access
+ * token does.
+ */
+export const issueChiefToken = (sessionId: string, userId: string): Promise<string> =>
+  issue(HARNESS_CHIEF_PREFIX, chiefKey, CHIEF_TOKEN_TTL_SEC, sessionId, userId)
+
+async function issue(prefix: string, key: (hash: string) => string, ttlSec: number, sessionId: string, userId: string): Promise<string> {
+  const token = newHarnessToken(prefix)
+  await pub.set(key(harnessTokenHash(token)), JSON.stringify({ sessionId, userId }), 'EX', ttlSec)
   return token
 }
 
@@ -239,6 +250,17 @@ export async function authenticateHarnessAccessToken(token: string): Promise<Aut
   // A Harness Team account's, made before Team accounts went: a bad token, so an old Team daemon's socket and requests
   // answer 401 and it stops. Read nowhere. Until 2026-12-10, then `hta_` goes with its prefix (harnessTokenFormat.ts).
   if (isTeamAccessToken(token)) throw invalid()
+  return accountOf(token, accessKey)
+}
+
+/** The account one of Chief's tokens speaks for ([issueChiefToken]), as an access token's is found. Any other token is none. */
+export async function authenticateChiefToken(token: string): Promise<AuthUser> {
+  if (!isChiefToken(token)) throw invalid()
+  return accountOf(token, chiefKey)
+}
+
+/** The account of a token kept in Redis under [key], its session still live. */
+async function accountOf(token: string, key: (hash: string) => string): Promise<AuthUser> {
   const hash = harnessTokenHash(token)
   const remembered = harnessAuthCache.get(hash)
   let user: Awaited<ReturnType<typeof userService.get>>
@@ -249,9 +271,9 @@ export async function authenticateHarnessAccessToken(token: string): Promise<Aut
   try {
     let raw: string | null
     if (remembered) {
-      [raw, epoch] = await pub.mget(accessKey(hash), authEpochKey(remembered.userId))
+      [raw, epoch] = await pub.mget(key(hash), authEpochKey(remembered.userId))
     } else {
-      raw = await pub.get(accessKey(hash))
+      raw = await pub.get(key(hash))
       epoch = null
     }
     if (!raw) {
