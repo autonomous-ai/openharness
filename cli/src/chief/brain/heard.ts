@@ -223,9 +223,8 @@ export function understood(d: Pick<Decision, 'options' | 'spoken' | 'yes' | 'no'
   const inOrder = [before, d.spoken].some((said) => { const at = options.map((option) => plain(said).indexOf(plain(option))); return at.every((one, i) => one >= 0 && (i === 0 || one > at[i - 1])) })
   if (nth >= 0 && nth < options.length && inOrder) return { option: nth, sure: true }
   // "Drop it", "keep it in": all that these words say is in one option alone.
-  const own = content(words)
-  const its = own.length && !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(words).split(' ').length <= 5 ? options.flatMap((option, index) => { const known = new Set(content(option)); return own.every((word) => known.has(word)) ? [index] : [] }) : []
-  return its.length === 1 ? { option: its[0], sure: true } : undefined
+  const named = got(words) || words, one = !HAS_NO.test(plain(words)) && !tellsOf(words) && plain(named).split(' ').length <= 5 ? inOne(named, options) : undefined
+  return one === undefined ? undefined : { option: one, sure: true }
 }
 
 /** The words that carry a meaning, whole. */
@@ -234,7 +233,8 @@ const telling = (text: string): string[] => meant(text).filter((word) => word.le
  *  word of it is there, and one at least only by its sound. "Turn the label down" is an order of its own: "turn" is no "drop", and
  *  "don't trop the label" is none of it. */
 export function misheard(options: string[], words: string): number | undefined {
-  const heard = telling(words)
+  const heard = telling(words), hasAll = (option: string): boolean => { const own = telling(option); return own.length > 0 && own.every((word) => heard.some((one) => stem(one) === stem(word))) }
+  if (options.some(hasAll)) return undefined
   const found = options.flatMap((option, index) => {
     // "Leave it" has one word, and "I love the new logo" one that sounds like it: one of them at least is there as it is.
     const own = telling(option).filter((word) => !BARE.has(word))
@@ -332,7 +332,15 @@ const ITS_OWN = new RegExp(`(?:^| )(?:${OF_CHIEF})(?= |$)`, 'u')
 const FOR_ME = new RegExp(`(?:^| )(?:${OF_CHIEF}|(?:show|give|leave|get|send|bring|find|ask|keep|help|spare)(?: (?:it|that|this|them))?(?: to)? (?:me|us)|let (?:me|us) (?:see|look|read|have)|cho (?:anh|em|chị|tôi|mình) (?:xem|coi|biết|nghe|hỏi))(?= |$)`, 'u')
 /** They want something for themselves. That chooses none of [options], whatever word one of them has as well: "Tell me more." to "Tell
  *  them the date?" went out as "Yes, tell them" (2026-12-29). An option that says so itself ("Show me first") is that one. */
-export const wantsForMe = (words: string, options: string[]): boolean => { const it = FOR_ME.exec(plain(words))?.[0].trim(); return it !== undefined && !options.some((one) => plain(one).includes(it)) }
+export const wantsForMe = (words: string, options: string[]): boolean => { const it = FOR_ME.exec(plain(words))?.[0].trim(); return it !== undefined && !options.some((one) => plain(one).includes(it)) && inOne(got(words), options) === undefined }
+/** "Give me the dark green one" is the dark green one. */
+const GETS = /^(?:give|get|send|bring|leave|let (?:me|us) have)(?= |$)/u
+const got = (words: string): string => { const said = plain(words), it = FOR_ME.exec(said)?.[0].trim(); return it === undefined ? words : GETS.test(it) ? said.replace(it, ' ').trim() : '' }
+/** The one option that has all they name. */
+const inOne = (words: string, options: string[]): number | undefined => {
+  const own = content(words), all = own.length ? options.flatMap((option, index) => { const known = new Set(content(option)); return own.every((word) => known.has(word)) ? [index] : [] }) : []
+  return all.length === 1 ? all[0] : undefined
+}
 /** And only Chief can give it: "tell me more" is nothing for an agent. */
 export const asksOfChief = (words: string): boolean => ITS_OWN.test(plain(words))
 /** They gave an answer to what they were just asked: it begins as one, or names an option. */

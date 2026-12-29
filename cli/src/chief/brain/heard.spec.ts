@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put } from './heard.js'
+import { answersIt, against, agrees, asksAgain, asksAPerson, asksDecided, asksPicture, asksSent, asksStuck, asksView, chooses, chosenOf, forbidden, isAbout, isAnswer, isNoise, isOrder, isQuestion, isYesOrNo, isOwnAnswer, doubts, isHum, leavesIt, letsItBe, misheard, readsAsAnswer, optionOf, saysWhat, shortOf, stopsShort, takenBack, theirWords, tongueOf, understood, viewOf, within, wrongTongue, asksBackground, asksMore, buildersWords, asksOptions, asksStatus, isTold, type Put, wantsForMe } from './heard.js'
 
 const beta = { options: ['Yes', 'Keep it closed'], spoken: 'The beta is ready. Open it to everyone tonight?' }
 /** The option code is sure of, or undefined. */
@@ -326,4 +326,12 @@ it('the question\'s own verb is about it, with a time, a "not" or a limit of the
   const vi = { ...beta, question: 'Mở bản thử tối nay?', options: ['Có, mở đi', 'Chưa mở'], spoken: 'Bản thử xong rồi. Mở tối nay không?' }
   for (const words of ['mở đi', 'đừng mở', 'mai mở', 'mở đi nhưng đừng mở cho châu Âu']) expect(answersIt(words, vi), words).toBe(true)
   for (const words of ['mở cửa đi', 'để anh hỏi vợ đã']) expect(answersIt(words, vi), words).toBe(false)
+})
+
+it('"give me" before one of them is that choice, and what they want told, shown or left to them is none', () => {
+  const green = { options: ['Dark green', 'Light green'], spoken: 'The box needs a colour. Dark green, or light green?' }, boxes = { options: ['Ten boxes', 'Twenty boxes'], spoken: 'The shelf is empty. Ten boxes, or twenty?' }
+  for (const [d, words, option] of [[green, 'give me the dark green one', 0], [green, "I'd say give me light green", 1], [green, 'let me have the light green', 1], [boxes, 'get me twenty boxes', 1], [boxes, 'send me ten', 0], [boxes, 'give me twenty', 1]] as const) expect([understood(d, words), wantsForMe(words, [...d.options])], words).toEqual([{ option, sure: true }, false])
+  for (const [d, words] of [[green, 'show me the dark green one'], [green, 'let me see the light green first'], [boxes, 'give me a day'], [boxes, 'send me the list first'], [boxes, 'give me the numbers'], [green, 'read me the options']] as const) expect([understood(d, words), wantsForMe(words, [...d.options])], words).toEqual([undefined, true])
+  // What is there word for word was not misheard as the other.
+  expect(misheard(boxes.options, 'get me twenty boxes')).toBeUndefined()
 })
