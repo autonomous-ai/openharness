@@ -379,7 +379,7 @@ interface Clip {
 
 /** One talk of the two, from its start until Chief is told that it is over. `about`: the decision it came to last. `isLed`: Chief was
  *  told that they began it and said nothing. */
-interface Talk { began: 'they' | 'Chief'; at: number; turns: number; still?: NodeJS.Timeout; about?: string; isLed?: true }
+interface Talk { began: 'they' | 'Chief'; at: number; turns: number; still?: NodeJS.Timeout; about?: string; isLed?: true; /** Its microphone was open. */ hasRecorded?: true }
 
 export class ChiefPro {
   asleep: boolean
@@ -603,7 +603,7 @@ export class ChiefPro {
     this.desk.deps.soon()
     // With its word before it, but for one that was lost.
     if (!this.talk) this.touched({ t: 'chief.control', op: 'talk' })
-    this.goes('they')
+    this.goes('they').hasRecorded = true
     this.paused = undefined
     this.drops()
     this.isShut = false
@@ -706,6 +706,11 @@ export class ChiefPro {
     this.desk.tell({ speaking: is })
   }
 
+  /** The talk that is on, for what is made out later of what is said in it now. */
+  get current(): object | null { return this.talk ?? null }
+  /** Another one than [of] is on by now. */
+  isPast(of: object | null): boolean { return this.talk !== undefined && this.talk !== of }
+
   /** They began by the light, something waits, and nobody has said a word: the room's voices end a recording as theirs do, and keep the
    *  Pro from saying so itself. Chief is told, once a talk, and the light thinks until what waits is brought. */
   leads(): boolean {
@@ -731,9 +736,14 @@ export class ChiefPro {
 
   /** What a note to Chief says, [ms] after its end, '' when nothing was made out of it. Whatever was being said is over: they
    *  talked. [known]: what `ended` said of it. [unsure]: the words of it that are doubted. [isLate]: it came after `listensOn`.
-   *  [loud]: how loud the voice in it was, in dB of full scale. */
-  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number): void {
+   *  [loud]: how loud the voice in it was, in dB of full scale. [of]: the talk it was recorded in. */
+  heard(text: string, ms?: number, known?: string, unsure: string[] = [], isLate = false, loud?: number, of: object | null = this.current): void {
     if (known !== undefined && isSame(text, known)) return
+    // That nothing was made out in the talk before says nothing to this one: it had brought what waits over their first words.
+    if (!text && this.isPast(of)) {
+      if (!this.talk!.hasRecorded) this.speaks(false)
+      return
+    }
     const { perhaps } = this
     this.perhaps = undefined
     if (!isLate) this.isUnknown = false

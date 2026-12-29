@@ -1011,7 +1011,7 @@ const CHIEF_RATE = 16_000
 
 /** A note to Chief from its end until Chief has its words. [before]: the one said before it, whose words go first. [known]: what
  *  Chief has of it already (chiefPro.ts `ended`). [isLate]: the microphone opened before its words were known. */
-interface ChiefNote { uploadId: string; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
+interface ChiefNote { uploadId: string; /** The talk it was recorded in. */ talk: object | null; over: Promise<void>; before?: ChiefNote; known?: string; isDropped?: true; isLate?: true }
 
 const otherVoice = (turn: VoiceTurn) => !!(turn.draft || turn.question || turn.form || turn.search || turn.chief)
 
@@ -3708,7 +3708,7 @@ export class CableSession {
     if (turn?.chief) {
       // Its own from here on.
       this.voiceSegments = undefined
-      note = this.chiefNote = { uploadId: this.voiceUploadId, over: new Promise((resolve) => { isOver = resolve }), before }
+      note = this.chiefNote = { uploadId: this.voiceUploadId, talk: this.chief?.current ?? null, over: new Promise((resolve) => { isOver = resolve }), before }
     }
     const isAgents = turn !== null && !note
     if (isAgents) this.agentNotes++
@@ -3772,7 +3772,7 @@ export class CableSession {
       clearTimeout(opens)
       await note?.before?.over
       const sent = note?.isLate || await isOver()
-      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().voice))
+      if (current()) chief?.heard(words, ms, note?.known, unsure, note?.isLate, segments && loudnessOf(segments.level().voice), note?.talk)
       return sent
     }
     const isOver = () => reply({ t: 'voice.transcript', agentId: '', text: '', routeId: '' })
@@ -3780,7 +3780,7 @@ export class CableSession {
      *  it is over, and its microphone opens meanwhile, so that what they add is heard. But as a talk begins, what waits is brought. */
     let opens: NodeJS.Timeout | undefined
     const openEarly = () => {
-      if (!note || !current()) return
+      if (!note || !current() || chief?.isPast(note.talk)) return
       chief?.unheard()
       if (!chief?.mayOpen || chief.leads()) return
       note.isLate = true

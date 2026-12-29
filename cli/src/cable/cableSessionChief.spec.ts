@@ -759,6 +759,48 @@ describe('a note to Chief whose words are still looked for', () => {
     expect(desk.say({ id: 5, text: 'Here.', answers: word })).toBe(true)
   })
 
+  // Tapped off and on again: that the microphone before had heard nobody was told as said in the talk after it, while its first words were still
+  // looked for.
+  describe('in a talk that is over by then', () => {
+    type Next = 'touched' | 'listening' | 'heard'
+    /** They tap it off, and on again: how far the next talk is as the words of the one before come. */
+    const tapped = async (next: Next, text: string) => {
+      const one = await streamed({ transcribe: async () => says(text) }), { port } = one
+      one.desk.list([{ id: 'd1', topic: 'Phone prices', agent: 'api' }])
+      await one.sound(text ? Buffer.concat(heardClip()) : unspoken(1_500, 110))
+      one.over()
+      port.say({ t: 'chief.control', op: 'over', by: 'tap' })
+      port.say({ t: 'chief.control', op: 'talk' })
+      const opens = (): void => port.say({ t: 'voice.begin', agentId: '@chief', lang: 'en', sr: 16_000, uploadId: 'u2' })
+      const ends = async (): Promise<void> => { port.pcm(unspoken(1_500, 110)); await settle(); port.say({ t: 'voice.end', uploadId: 'u2' }); await vi.waitFor(() => expect(one.streams).toHaveLength(2)) }
+      if (next !== 'touched') opens()
+      if (next === 'heard') await ends()
+      await settle()
+      const since = one.lines.length
+      one.say({ type: 'done', text })
+      await vi.waitFor(() => expect(port.of('voice.transcript')).toHaveLength(1))
+      await settle()
+      const lines = one.lines.slice(since)
+      // The next goes on as any other: with nobody heard in it, what waits is brought.
+      if (next === 'touched') opens()
+      if (next !== 'heard') await ends()
+      one.streams[1]!.send(JSON.stringify({ type: 'done', text: '' }))
+      await vi.waitFor(() => expect(port.of('voice.transcript')).toHaveLength(2))
+      await settle()
+      return { lines, then: one.lines.slice(since + lines.length) }
+    }
+    it.each([['touched', [{ speaking: false }]], ['listening', []], ['heard', []]] as const)('nothing says nothing to the next, which goes on as any other: %s', async (next, told) => {
+      const { lines, then } = await tapped(next, '')
+      expect(lines).toEqual(told)
+      expect(then).toContainEqual({ nothing: true })
+    })
+    it.each(['touched', 'listening', 'heard'] as const)('and a word is one there as well: %s', async (next) => {
+      const { lines, then } = await tapped(next, 'Hello?')
+      expect(lines).toContainEqual({ heard: expect.objectContaining({ text: 'Hello?' }) })
+      expect([...lines, ...then]).not.toContainEqual({ nothing: true })
+    })
+  })
+
   it('is nothing in the end when nobody finds a word, and the microphone stays as it is', async () => {
     const { port, second, notes } = await looked()
     second('')
