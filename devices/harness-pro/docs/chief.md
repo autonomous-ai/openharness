@@ -70,9 +70,12 @@ signed in, and they are one Chief to the person ([One Chief, every computer](#on
    Which words those are stands in one place, by kind (`brain/words.ts`).
 15. Two things in one breath: the end counts. "Open it, wait, no" and "open it, but never mind" send nothing, and "open it, but I'm
    not sure" is asked back. An order for another agent is no part of an answer ("yes, and tell the price page to use title 2"):
-   each has its own. `brain/pairs.spec.ts` holds each meaning before each other.
+   each has its own. `brain/pairs.spec.ts` holds each meaning before each other. What has nothing to do with the answer before it is
+   answered by itself: "Later. How many orders came in?" is put off, and has the number. A yes goes by code there only where what follows
+   is surely for Chief and of another agent.
 16. An answer is to what stood before them when they stopped speaking, however late their words are made out, and to nothing once
-   something else came in between, unless they name a thing of it: then they are asked, by its name.
+   something else came in between, unless they name a thing of it: then they are asked, by its name. Of two recordings in a row the
+   words of the second may be there first: both are answered, in the order they were said.
 17. An agent may be called as a word is that people say all day ("1", "fix", "Later"). It is meant only where somebody is spoken of
    ("tell Later to wait", "how is fix doing"), and Chief calls it "agent 1". Of several with one name Chief asks which.
 

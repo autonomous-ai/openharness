@@ -104,6 +104,8 @@ const WENT_ON = 'they went on, so this is not answered any more'
 const ORDERED_MS = 24 * 60 * 60_000
 /** The rest of a sentence comes within this. */
 const JOIN_MS = 12_000
+/** An answer that was cut off so soon by words said before what it answers is given once more, with those. */
+const OVERTAKEN_MS = 4_000
 /** An order Chief asked back about is still meant for this long. */
 const ORDER_MS = 2 * 60_000
 
@@ -172,9 +174,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     talk.talking ??= { isFresh, step: talk.write({ kind: 'conversation', title: began === 'person' ? 'They began to talk' : 'Chief began to talk', began, code: [why], ...(from.length && { from }) }), at: talk.now() }
     stayOn()
   }
+  /** What they said last, what stood before them then, and whether they heard its answer to the end. */
+  let newest: { turn: Answering; before: Talking['before']; table: Talking['table']; isHeard?: true } | undefined
   /** [goesOn]: at another Pro, or here once the cable is back. After any other end nothing it asked is before them any more. */
   const talkEnds = (how: 'silence' | 'touch' | 'goodbye' | 'lost', code: string[] = []): void => {
     const goesOn = how === 'lost'
+    newest = undefined
     if (!goesOn && (talk.before || talk.table)) {
       const d = talk.onTable()
       talk.forget(d && { id: d.id, at: talk.now() })
@@ -417,7 +422,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       stayOn()
     }
     const isFresh = talk.talking?.isFresh === true, isCalled = callsChief(heard, whole), looks = isChiefs(whole ?? heard, room.hasChief()) ? ANOTHER_CHIEF : looksLike(heard, asked, earlier)
-    const tongueWas = talk.tongue
+    const tongueWas = talk.tongue, stood = { before: talk.before, table: talk.table }
     talk.tongue = tongueOf(heard, talk.tongue)
     const isAfterStop = talk.talking?.isStopped
     if (talk.talking && !isGuess) talk.talking.isFresh = talk.talking.isStopped = false
@@ -440,6 +445,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       turn.asking.catch(() => { /* told where it is waited for */ })
     }
     talk.current = turn
+    newest = { turn, ...stood }
     talk.letBe()
     return { turn, done: run(turn) }
   }
@@ -502,6 +508,17 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     return true
   }
 
+  /** What they asked last, where words come now that they had said before it ([ms] ago): with two recordings in a row those of the second may be there first,
+   *  and what it had asked was lost with the first word of the other. What stood before them then stands again. */
+  const overtaken = (ms: number | undefined): Answering | undefined => {
+    const { turn, before, table, isHeard } = newest ?? {}
+    if (!turn || ms === undefined || turn.isGuess || isHeard || talk.now() - ms >= turn.from || turn.sent.length || turn.underway || !isQuestion(turn.whole ?? turn.heard)) return undefined
+    if (talk.current !== turn && talk.now() - turn.since > OVERTAKEN_MS) return undefined
+    const its = iso(turn.since)
+    ;[talk.past, talk.unheard] = [talk.past, talk.unheard].map((all) => all.filter((one) => one.t !== its || one.heard === '')) as [Exchange[], Exchange[]]
+    ;[talk.before, talk.table] = [before, table]
+    return turn
+  }
   const cut = (): void => {
     talk.drop()
     talk.current?.abort.abort()
@@ -602,6 +619,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
           const last = talk.past.at(-1)
           if (!line.said.ok && last) talk.halfHeard.add(last.t)
           talk.heardIt()
+          if (line.said.ok && newest) newest.isHeard = true
         }
         const cut = talk.voice.line(line)
         if (cut) talk.cutOff(cut.clip, cut.heard)
@@ -645,6 +663,19 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
         talk.drop()
         // Nothing made out of it: the devices have told the Pro so. A microphone that closed on silence is no new talk.
         if (!heard) { heardNothing(); return void spoke()?.() }
+        const later = overtaken(line.heard.ms)
+        if (later) {
+          // A hum, or somebody else's words, add nothing to it. An answer counts by itself, as it would have if it had come in time.
+          const isTheirs = !isHum(heard) && !isNoise(heard) && !isRooms(heard) && !isAnother, theirs = later.whole ?? later.heard, isApart = isTheirs && !line.heard.unsure?.length && talk.apart(heard, theirs, talk.onTable())
+          const both = isTheirs ? `${said}${/[.!?…]$/u.test(said) || stopsShort(heard) ? '' : '.'} ${theirs}` : theirs, all = isApart ? heard : bareWords(both, afterWhat())
+          const doubted = [...(isTheirs ? unsure ?? [] : []), ...(isApart ? [] : later.unsure ?? [])], louds = [isTheirs ? line.heard.loud : undefined, later.loud].filter((one) => one !== undefined)
+          cut()
+          talk.short = undefined
+          const { turn, done } = open(line.heard.id, all, line.heard.ms, doubted, false, louds.length ? Math.max(...louds) : undefined, all === both ? undefined : both)
+          if (isApart) turn.rest = theirs
+          turn.code.push(`"${heard}" was made out only now, and said before that: both are heard, in the order they were said`)
+          return go(done)
+        }
         // A hum is an answer after a question, and after anything else it says that they heard.
         const last = talk.recent()
         const isAnswering = last !== undefined && ((isHum(heard) && (last.put !== undefined || last.text.endsWith('?'))) || (last.opens !== undefined && wantsIt(heard)))

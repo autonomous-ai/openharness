@@ -12,7 +12,7 @@ import { FakeDevices, FakeReader, folder } from './testing/fakes.js'
 
 const WENT = /^(?:Sent!|Done, your message is there\.|They have your message now\.)/
 let reader: FakeReader, devices: FakeDevices, decisions: Decisions, notes: Notes, talk: Talk, dir: string
-let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string
+let agents: ChiefAgent[], steps: Map<string, Step>, asked: string[], mind: (text: string) => string | Promise<string>
 let voices: number, whom: (() => Promise<number>) | undefined
 
 const trace: Trace = (step) => { const id = step.id ?? `s${steps.size + 1}`; steps.set(id, { ...steps.get(id), ...step, id } as Step); return id }
@@ -1488,6 +1488,107 @@ it('what waits comes in the clip that "Sent!" has begun', async () => {
   expect(await say('Tell Docs to use euros. What waits?')).toMatch(/^Sent to Docs! .*phone prices/i)
   expect(new Set(devices.pieces.map(({ id }) => id)).size).toBe(1)
   expect(devices.pieces.at(-1)!.more ?? false).toBe(false)
+})
+
+// "Later. How many orders came in?": "I'll remind you.", and nothing of the orders (2026-12-30).
+describe('an answer, and something else behind it in the same breath', () => {
+  const FOUR = 'Four came in this morning.'
+  const asks = async (): Promise<Decision> => {
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(2_000)
+    mind = () => `<say>[calm] ${FOUR}</say>`
+    return d!
+  }
+  const sent = (): string[] => devices.sends.map((one) => `${reader.agent(one.agentId)!.name}: ${one.text.split('\n')[0]}`)
+  it.each([
+    ['Later. How many orders came in?', `I'll remind you. ${FOUR}`], ['Later, how many orders came in?', `I'll remind you. ${FOUR}`], ["I'm in a meeting. How many orders came in?", `I'll remind you. ${FOUR}`], ['Not now. How is Docs?', `I'll remind you. ${FOUR}`],
+    ['Hold on. How many orders came in?', FOUR], ['Ask me again in an hour. How many orders came in?', `I will ask you in an hour. ${FOUR}`],
+  ])('"%s": it is put off, and that is answered', async (words, said) => {
+    const d = await asks()
+    expect(await say(words)).toBe(said)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[], 'later'])
+  })
+  // With half of a clip the Pro waits for the rest of it, and takes no other: what waits came in one of its own.
+  it.each([['Later. What waits?', /^I'll remind you\. .*phone prices/i], ['Later. What else?', /^I'll remind you\. .*phone prices/i], ['Yes. What waits?', /^(?:Sent|Done|Your|They).* .*phone prices/i], ['Tell Docs to use euros. What waits?', /^Sent to Docs! ./], ['Later. Did you watch the game last night?', /^I'll remind you\.$/], ['Later. Say that again?', /./]])('"%s" is all said in one clip', async (words, said) => {
+    await asks()
+    waits('Phone prices')
+    const from = devices.pieces.length
+    expect(await say(words)).toMatch(said)
+    await pass(2_000)
+    const pieces = devices.pieces.slice(from)
+    expect(new Set(pieces.map(({ id }) => id)).size).toBe(1)
+    expect(pieces.at(-1)!.more ?? false).toBe(false)
+  })
+  it('an order behind it goes to the one it names', async () => {
+    const d = await asks()
+    expect(await say('Later. Tell Docs to use euros.')).toBe("I'll remind you. Sent to Docs!")
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([['Docs: Use euros.'], 'later'])
+  })
+  it.each([['Yes. How is Docs?', 'Yes, do it'], ['Yes, how is Docs?', 'Yes, do it'], ['Yes, do it. How is Docs?', 'Yes, do it'], ['No, leave it. How is Docs?', 'No, leave it'], ['Leave it. How is Docs?', 'No, leave it']])('"%s": it goes, and that is answered', async (words, option) => {
+    const d = await asks()
+    expect(await say(words)).toContain(FOUR)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([[`Site: ${option}`], 'said'])
+  })
+  it.each(['Yes. What waits?', 'Yes. What else?'])('"%s" too, and what waits comes', async (words) => {
+    const d = await asks()
+    waits('Phone prices')
+    expect(await say(words)).toMatch(/phone prices/i)
+    expect([sent(), decisions.get(d.id)!.how]).toEqual([['Site: Yes, do it'], 'said'])
+  })
+  // What comes after it holds it back, is of the same thing or its agent, doubts it, or was said to somebody in the room, as the yes may have been.
+  it.each([
+    'Yes. Wait, how is Docs?', 'Yes, but how is Docs?', 'Yes. Really?', 'Yes. Is it ready?', 'Yes. Are you sure?', 'Yes. Why?', 'Yes. What does it cost?', 'Yes. Can we take them back later?', 'Yes. How is Site?', 'Yes. Tell Site to stop.', 'Yes. Should we cancel the project?', 'Yes. What should I decide?',
+    'Yes. Do you want noodles or rice today?', 'Yes. What do you need?', 'Yes. Did you watch the game last night?', "Yes. What's up?", 'Yes. Who took my coffee?', 'Yes. How many orders came in?', 'Okay. How is Docs?', 'No, what waits?', 'No. How is Docs?',
+  ])('"%s" sends no answer by code', async (words) => {
+    await asks()
+    await say(words)
+    expect(sent().filter((one) => /Yes, do it|No, leave it/.test(one))).toEqual([])
+  })
+})
+
+// "Later.", and at once a question. What is known for sure at a pause is told at once, and the "Later." before it was made out only then: it cut off the
+// question, and that got no answer (chiefTalk.e2e.ts, 2026-12-30).
+describe('two things in a row, the second made out before the first', () => {
+  const FOUR = 'Four came in this morning.', ORDERS = 'How many orders came in?'
+  const both = async (first: string, second: string, between = 400, thinks = 3_000): Promise<{ d: Decision; said: string[]; last?: string }> => {
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(2_000)
+    mind = () => new Promise((done) => { setTimeout(() => { done(`<say>[calm] ${FOUR}</say>`) }, thinks) })
+    const from = devices.clips.length
+    talk.line({ heard: { id: 'second', text: second, ms: 0 } })
+    await pass(between)
+    talk.line({ heard: { id: 'first', text: first, ms: between + 300 } })
+    await pass(12_000)
+    return { d: d!, said: devices.clips.slice(from).map(({ text }) => text), last: devices.clips.at(-1)!.answers }
+  }
+  it.each([['Later.', 'later', "I'll remind you."], ['Yes.', 'said', 'Sent!'], ['Hmm.', undefined, ''], ['Right here on the table.', undefined, '']] as const)('"%s", and the question it cut off: both are answered', async (first, how, also) => {
+    const { d, said, last: answers } = await both(first, ORDERS)
+    expect(said.join(' ')).toContain(FOUR)
+    if (also) expect(said.join(' ')).toMatch(/I'll remind you|Sent|Done|way|have it/)
+    expect(decisions.get(d.id)!.how).toBe(how)
+    expect(answers).toBe('first')
+  })
+  it('also where its answer had begun, and was cut off', async () => {
+    const { said } = await both('Later.', ORDERS, 300, 10)
+    expect(said.at(-1)).toBe(`I'll remind you. ${FOUR}`)
+  })
+  it('an order that went is not sent again', async () => {
+    const { said } = await both('Later.', 'Tell Docs to use euros.')
+    expect(said[0]).toBe('Sent to Docs!')
+    expect(devices.sends).toHaveLength(1)
+  })
+  it('and in the order they were said each is heard by itself', async () => {
+    const [d] = await there('Beta')
+    talk.line({ touch: 'next', decision: d!.id }); await pass(2_000)
+    mind = () => `<say>[calm] ${FOUR}</say>`
+    talk.line({ heard: { id: 'first', text: 'Later.', ms: 300 } })
+    await pass(400)
+    talk.line({ heard: { id: 'second', text: ORDERS, ms: 0 } })
+    await pass(4_000)
+    expect(last()).toBe(FOUR)
+    expect(devices.clips.at(-1)!.answers).toBe('second')
+    expect(decisions.get(d!.id)!.how).toBe('later')
+  })
 })
 
 // Two wait. They say yes to the first, and hear "Sent! …" and the second in one clip. "Not yet." asked whether to tell the first to wait, and a

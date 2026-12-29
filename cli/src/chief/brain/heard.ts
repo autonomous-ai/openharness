@@ -803,6 +803,8 @@ export function asksOfIt(words: string, d: Pick<Decision, 'question' | 'spoken' 
   const its = `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''} ${d.facts.join(' ')}`
   return OF_IT.test(said) || shares(asked, its) || (content(said.replace(/(?:^| )(?:xong|chưa|rồi)(?= |$)/gu, ' ')).length === 0 && all.length <= 4 && !/(?:^| )(?:you|we|i|everyone|everybody|anyone|anybody|there|chief|em|con|mẹ|bố)(?= |$)/u.test(said))
 }
+/** They speak of [d], or of what may be it: "can we take them back?" */
+export const maybeOfIt = (words: string, d: Parameters<typeof asksOfIt>[1]): boolean => asksOfIt(words, d) || OF_IT.test(plain(words)) || shares(words, `${d.question} ${d.spoken} ${d.options.join(' ')} ${d.topic ?? ''}`)
 /** They asked for more than the sentence or two that an answer is. */
 export const wantsMore = (text: string): boolean => asksMore(text) || LONG.test(text.normalize('NFC'))
 /** What only those who build it say. */
