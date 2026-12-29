@@ -123,20 +123,36 @@ export function texts() {
  * One CDP session per tab, kept as long as the tool server lives (#6424): after the find box closed with Escape, a
  * session to a tab that is opened and then detached makes Chrome drop every plain letter typed after it until a reload
  * (measured in Chrome 159). `open(page)` makes a page's session on first need; every later ask shares it, and with it
- * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here. One
- * that did not open is tried again on the next ask.
+ * its isolated world. A tab that closes takes its session along: it leaves the cache, detached by nobody here; a tab
+ * already closed is refused, never cached. One that did not open in LOOK_MS is tried again on the next ask, and kept
+ * if it opens late into an entry still empty. One whose send rejects, Chrome having detached it under a live tab (a
+ * prerendered page swapped in), is dropped, so the next ask opens a fresh one. What is given out has `send` only.
  */
 export function keptSessions(open) {
   const kept = new Map()
+  const hold = (page, opened) => {
+    const entry = opened.then(session => ({
+      send: (method, params) => session.send(method, params).catch((error) => {
+        if (kept.get(page) === entry) kept.set(page, null)
+        throw error
+      }),
+    }))
+    kept.set(page, entry)
+    return entry
+  }
   return (page) => {
+    if (page.isClosed()) return Promise.reject(new Error('The tab is closed'))
     if (!kept.has(page)) page.once('close', () => kept.delete(page))
-    let session = kept.get(page)
-    if (!session) {
-      session = (async () => open(page))()
-      kept.set(page, session)
-      session.catch(() => { if (kept.get(page) === session) kept.set(page, null) })
-    }
-    return session
+    const held = kept.get(page)
+    if (held) return held
+    const opening = (async () => open(page))()
+    const entry = hold(page, withTimeout(opening, LOOK_MS, 'Opening a session'))
+    entry.catch(() => {
+      if (kept.get(page) !== entry) return
+      kept.set(page, null)
+      opening.then((late) => { if (kept.get(page) === null) hold(page, Promise.resolve(late)) }, () => {})
+    })
+    return entry
   }
 }
 
