@@ -2747,7 +2747,11 @@ class _TerminalPageState extends State<TerminalPage>
       onTerminal: (paste) async {
         if (notifier.watchingChat(machineId, agentId)) {
           if (!mounted || !widget.isActive) return null;
-          return _withTerminal('attach', (session) => pasteOn(session, paste));
+          return _withTerminal(
+            'attach',
+            (session) => pasteOn(session, paste),
+            settle: what == Attached.file ? _spaceGoesIn : null,
+          );
         }
         final session = await _takingInput(
           () => notifier.paneOfAgent(machineId, agentId)?.session,
@@ -2857,6 +2861,10 @@ class _TerminalPageState extends State<TerminalPage>
       }) ??
       false;
 
+  /// How long the space after a file's path ([TerminalSession.attachFile]) has to go in: the computer pastes it with
+  /// two short commands and says nothing of it, and a let-go of the terminal meanwhile would drop it.
+  static const _spaceGoesIn = Duration(milliseconds: 500);
+
   /// [press] on [session]'s keys, then a wait for the agent to draw again, at most 1.5 s. Until then what was pressed may
   /// still be on its way out, and a let-go of the terminal ([_withTerminal]) would drop it.
   Future<void> _pressedAndDrawn(
@@ -2881,11 +2889,13 @@ class _TerminalPageState extends State<TerminalPage>
   /// terminal ([AppNotifier.watchingChat]) that is a take for [action] alone: it lets go after, however [action] ends,
   /// done, failed, thrown or with the page gone meanwhile, so whoever works at the computer gets its keys and its size
   /// back (#6210). Rows that overlap share the take, let go once the last of them ends ([AppNotifier.rowStarted]),
-  /// whichever page started them. Null where the terminal can't be had.
+  /// whichever page started them. Null where the terminal can't be had. [settle]: how long the take lasts after
+  /// [action], for what the computer gives no answer to.
   Future<T?> _withTerminal<T>(
     String why,
-    Future<T> Function(TerminalSession session) action,
-  ) async {
+    Future<T> Function(TerminalSession session) action, {
+    Duration? settle,
+  }) async {
     // Read now: the page may be gone by the time the take ends.
     final notifier = widget.notifier,
         machineId = widget.machineId,
@@ -2894,7 +2904,9 @@ class _TerminalPageState extends State<TerminalPage>
     try {
       final session = await _sessionForInput(why: why);
       if (session == null) return null;
-      return await action(session);
+      final done = await action(session);
+      if (settle != null) await Future<void>.delayed(settle);
+      return done;
     } finally {
       if (notifier.rowEnded(machineId, agentId) &&
           notifier.watchingChat(machineId, agentId)) {
@@ -3955,10 +3967,11 @@ class _TerminalPageState extends State<TerminalPage>
   Future<T?> _afterPicker<T>(
     String why,
     TerminalSession session,
-    Future<T> Function(TerminalSession session) paste,
-  ) async {
+    Future<T> Function(TerminalSession session) paste, {
+    Duration? settle,
+  }) async {
     if (widget.notifier.watchingChat(widget.machineId, widget.agentId)) {
-      return _withTerminal(why, paste);
+      return _withTerminal(why, paste, settle: settle);
     }
     return session.acceptsInput ? paste(session) : null;
   }
@@ -4011,7 +4024,12 @@ class _TerminalPageState extends State<TerminalPage>
               session,
             ),
         report: _reports(),
-        onTerminal: (paste) => _afterPicker<bool?>('file', session, paste),
+        onTerminal: (paste) => _afterPicker<UploadEnd?>(
+          'file',
+          session,
+          paste,
+          settle: _spaceGoesIn,
+        ),
       );
     } finally {
       _picking = false;
