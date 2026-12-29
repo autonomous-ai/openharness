@@ -9,7 +9,7 @@ import type { Decisions } from './decisions.js'
 import { endsUnasked } from './ending.js'
 import { against, agrees, chooses, clauses, content, isAbout, doubts, forbidden, isBare, isNo, isPlainYes, isRetry, isSameWay, isShaky, isYesOrNo, misheard, nearest, optionOf, ordersIt, plain, readsAsAnswer, restates, saidOfIt, saysAll, saysEachOf, saysEveryone, saysTheRest, saysWhat, shares, takenBack, tellsWhat, theirWords, understood, within, type Put } from './heard.js'
 import { findAgent, handles, mentioned, named as whoIsNamed, restingIn, NAMED, SURE } from './names.js'
-import { namesOther } from './other.js'
+import { answeredLately, namesOther } from './other.js'
 import { questionsIn, takesYes } from './speech.js'
 import { untraced } from './steps.js'
 
@@ -267,7 +267,7 @@ export function openDelivery({ reader, decisions, devices, trace = untraced }: {
       const picked = exact ?? (given === undefined || given === null || given === '' ? null
         : optionOf(d.options, String(given)) ?? (/^\d$/.test(String(given)) && d.options[Number(given) - 1] !== undefined ? Number(given) - 1 : undefined))
       const back = 'In their language, say back the one they most likely mean as one short yes-or-no question.'
-      if (asked && !said.turn.isOffered && namesOther(said.turn.heard, d, decisions.open(), reader.agents())) {
+      if (asked && !said.turn.isOffered && namesOther(said.turn.heard, d, [...decisions.open(), ...answeredLately(decisions.all(), Date.now())], reader.agents())) {
         said.turn.onOther?.(d)
         return no(`They name something else than ${d.id} in "${said.turn.heard}". Nothing was sent: they are asked whether it is to that.`)
       }

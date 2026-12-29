@@ -558,3 +558,60 @@ describe('what ends a whole project, and is none of the options', () => {
     expect(decisions.get(d.id)!.call).toBe(1)
   })
 })
+
+describe('a change of mind just after it was sent, with the next question before them already', () => {
+  const van = (): Decision => decisions.add({
+    kind: 'design', agent: docs.id, message: reader.write(docs, 'agent', 'I drew the van in two colours. Should it be blue or white?').n, question: 'Blue or white for the van?', options: ['Blue', 'White'], facts: [], spoken: 'The van is drawn in two colours. Blue, or white?', pick: 0, why: 'It is calm.', topic: 'Van colour',
+  })
+  const both = async (): Promise<{ first: Decision; next: Decision }> => {
+    const first = van(), next = beta()
+    talk.line({ touch: 'talk' })
+    await say("what's waiting")
+    await say('both')
+    expect(await say('blue')).toMatch(/Open it to everyone tonight\?$/)
+    expect(devices.sends).toMatchObject([{ agentId: docs.id }])
+    return { first, next }
+  }
+
+  it.each(['no, I meant white', 'sorry, white', 'actually make it white', 'wait, not blue', 'no, the other one'])('"%s" is asked about by name, and never the answer to that one', async (words) => {
+    const { next } = await both()
+    tries = everyWay(next, words)
+    expect(await say(words)).toBe('Shall I tell Docs: white instead?')
+    expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
+    // With their yes it goes, and what they were asked comes again.
+    expect(await say('yes')).toMatch(/Docs.*Open it to everyone tonight\?$/)
+    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^White, instead of my last answer\./) }])
+    await say('yes')
+    expect(decisions.get(next.id)).toMatchObject({ how: 'said', call: 0 })
+  })
+
+  it('is not sent with their no, and the question is before them again', async () => {
+    const { next } = await both()
+    await say('no, I meant white')
+    expect(await say('no')).toBe('Okay. Open it to everyone tonight?')
+    expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
+  })
+
+  it('what no list has is asked about as well, whatever a model makes of it', async () => {
+    const { next } = await both(), words = 'no, the white one was what I wanted'
+    tries = everyWay(next, words)
+    expect(await say(words)).toMatch(/\?$/)
+    expect([devices.sends.length, decisions.get(next.id)!.how]).toEqual([1, undefined])
+  })
+
+  it.each([['tell Docs to stop', 'cancel that'], ['tell Docs to stop', 'wait, no'], ['bảo Docs dừng', 'đổi ý rồi']])('of an order too: "%s", "%s"', async (order, words) => {
+    await say(order)
+    expect(devices.sends).toHaveLength(1)
+    expect(await say(words)).toMatch(/^(?:Shall I tell Docs to wait with it|Nhắn Docs khoan làm nhé)\?$/)
+    await say(order.startsWith('bảo') ? 'ừ' : 'yes')
+    expect(devices.sends.slice(1)).toMatchObject([{ agentId: docs.id, text: expect.stringMatching(/^(?:Please wait with that|Khoan làm việc vừa rồi)/) }])
+  })
+
+  it.each([['no wait yes', 'open it, yes?'], ['yes. wait. no.', 'Keep it closed, yes?']])('"%s" is asked about, and not sent as it is', async (words, back) => {
+    const d = beta()
+    await tap()
+    tries = everyWay(d, words)
+    expect((await say(words)).toLowerCase()).toContain(back.toLowerCase().slice(0, 7))
+    expect(devices.sends).toEqual([])
+  })
+})
