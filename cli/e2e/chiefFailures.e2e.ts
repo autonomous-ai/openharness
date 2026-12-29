@@ -173,8 +173,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief, when something fails', () => {
     )
     await it.says(ids[0], 'The new menu page is live.')
     await it.says(ids[1], 'The plant list is in order again.')
-    const passing = () => it.relay.looks.filter(({ asked, request }) => JSON.stringify(request.system ?? '').includes('{\\"en\\":') && /menu page|plant list/.test(asked)).length
-    await until('both to be on the page', () => passing() >= 2 || null, 90_000, 100)
+    const isOnPage = (what: string) => it.relay.looks.some(({ asked, request }) => JSON.stringify(request.system ?? '').includes('{\\"en\\":') && asked.includes(what))
+    await until('both to be on the page', () => (isOnPage('menu page') && isOnPage('plant list')) || null, 90_000, 100)
     await new Promise((done) => setTimeout(done, 2_000))
     it.relay.mind = () => ({ status: 503 })
     const ask = async (words: string): Promise<string> => {

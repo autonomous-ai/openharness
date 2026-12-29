@@ -27,8 +27,8 @@ export interface Settles { when: string; is: 'answered' | 'moot'; option?: numbe
 /** [goesOn]: it is asked again with what its tools answered, where a model is done with that otherwise. */
 /** What came of an order that holds [when], by the agent's words since: as brain/prompts/report.md asks for it. */
 export interface Comes { when: string; done: 'yes' | 'part' | 'cannot' | 'no'; said: string }
-/** What Think puts on the page once an agent's message holds [when], and what is said of it in passing, [en]. */
-export interface Writes { when: string; project: string; text: string; en: string }
+/** What Think puts on the page once an agent's message holds [when], and what is said of it aloud, [en]: one sentence, or that and more. */
+export interface Writes { when: string; project: string; text: string; en: string | string[] }
 export type Hears = { when: RegExp; answer: Answer | ((look: Look) => Answer); goesOn?: true }
 
 /** The decision they were just asked, as Talk is told it; else the first that waits. */

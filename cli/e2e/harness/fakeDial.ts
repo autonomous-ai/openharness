@@ -110,9 +110,21 @@ export class FakeDial {
     this.refreshing = setInterval(() => this.model.refresh(), CAROUSEL_REFRESH_MS)
   }
 
+  /** What it has not heard yet, while the wire stands still. */
+  private late: Array<() => void> | null = null
+  /** Nothing the daemon sends is heard for [ms], and then all of it, in order: a computer, or a dial, that gets no time for a moment. */
+  stall(ms: number): void {
+    const late = this.late ??= []
+    setTimeout(() => {
+      if (this.late === late) this.late = null
+      for (const hear of late.splice(0)) hear()
+    }, ms)
+  }
+
   /** What the daemon sent, framed by [decoder]: one for each connection, so a frame cut short by a port that closed is
    *  never joined to the next connection's bytes. */
   private hear(decoder: CableDecoder, chunk: Buffer): void {
+    if (this.late) { this.late.push(() => this.hear(decoder, chunk)); return }
     decoder.feed(chunk, (frame) => {
       if (frame.type !== CableType.Json) { this.bytes?.(frame.type, frame.payload); return }
       let message: DialMessage

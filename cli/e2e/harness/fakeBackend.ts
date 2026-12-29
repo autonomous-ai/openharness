@@ -768,7 +768,8 @@ export class FakeBackend {
   // ── speech ───────────────────────────────────────────────────────────────────────────────────
 
   private attachSpeech(ws: WebSocket, { wordMs, finalMs }: NonNullable<FakeBackend['speechStream']>): void {
-    const parts = () => (this.speech ?? '').split(' … ')
+    /** What each stretch of sound says, as it began: by the time it is made out a story may be saying the next thing already. */
+    const said: string[] = []
     const later = (ms: number, frame: Record<string, unknown>, then?: () => void) => setTimeout(() => {
       if (ws.readyState !== WebSocket.OPEN) return
       ws.send(json(frame))
@@ -777,7 +778,7 @@ export class FakeBackend {
     /** In ms of what came: all of it, the stretch of sound that is on, and how long it has been still since. */
     let at = 0, part = -1, from = 0, until = 0, still = 0
     let isSounding = false
-    const words = (final: boolean) => later(wordMs, { type: 'partial', text: parts()[part] ?? '', final, start: from / 1_000, end: until / 1_000 })
+    const words = (final: boolean) => later(wordMs, { type: 'partial', text: said[part] ?? '', final, start: from / 1_000, end: until / 1_000 })
     later(0, { type: 'ready', model: 'e2e' })
     ws.on('error', () => { /* its close says so */ })
     ws.on('message', (raw, binary) => {
@@ -786,7 +787,7 @@ export class FakeBackend {
         let isLoud = false
         for (let i = 0; i + 1 < pcm.length && !isLoud; i += 32) isLoud = Math.abs(pcm.readInt16LE(i)) > 600
         if (isLoud) {
-          if (!isSounding) { part++; from = at }
+          if (!isSounding) { said[++part] = (this.speech ?? '').split(' … ')[part] ?? ''; from = at }
           isSounding = true
           still = 0
           until = at + ms
@@ -800,7 +801,7 @@ export class FakeBackend {
       }
       const { type } = JSON.parse(String(raw)) as { type?: string }
       if (type === 'close') ws.close(1_000)
-      else if (type === 'finalize') later(finalMs, { type: 'done', text: parts().slice(0, part + 1).join(' ').trim(), ms: at }, () => ws.close(1_000))
+      else if (type === 'finalize') later(finalMs, { type: 'done', text: said.join(' ').trim(), ms: at }, () => ws.close(1_000))
     })
   }
 

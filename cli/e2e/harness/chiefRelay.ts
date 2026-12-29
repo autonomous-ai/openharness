@@ -78,6 +78,9 @@ export class ChiefRelay {
   /** Whom words are for, where Chief asks the model for that one word first (brain/toWhom.ts): how likely it is Chief, 0 to 1. Without it
    *  the server has no such question, as before. */
   whom?: (heard: string) => number | { status: number } | { hang: true }
+  /** Whether the notes of a project bear out what is to be said of it, where Chief asks the model for that one word (brain/passing.ts): how
+   *  likely it is a yes, 0 to 1. Without it the server has no such question, as before. */
+  bears?: (sentence: string) => number | { status: number }
   /** The words it was asked that of. */
   readonly judged: string[] = []
   /** Every request is refused, as with a key that is good no more. */
@@ -129,6 +132,7 @@ export class ChiefRelay {
     if (path.endsWith('/count_tokens')) { res.end('{"input_tokens":100}'); return }
     if (path.endsWith('/chat/completions') && this.whom && body.includes('Heard now: ')) return this.judge(body, res)
     if (path.endsWith('/chat/completions') && this.reads && body.includes('The ways to answer it:')) return this.read(body, res)
+    if (path.endsWith('/chat/completions') && this.bears && body.includes('The sentence: ')) return this.bear(body, res)
     if (!path.endsWith('/messages')) { res.writeHead(404).end('{}'); return }
     const look = new Look(JSON.parse(body) as ModelRequest)
     this.looks.push(look)
@@ -155,8 +159,16 @@ export class ChiefRelay {
     this.judged.push(heard)
     const is = this.whom!(heard)
     if (typeof is === 'object' && 'hang' in is) return
+    this.word(['chief', 'room'], is, res)
+  }
+  private bear(body: string, res: ServerResponse): void {
+    const { messages } = JSON.parse(body) as { messages: Array<{ content: string }> }
+    this.word(['yes', 'no'], this.bears!(/The sentence: "([^]*)"\s*$/.exec(messages.at(-1)!.content)?.[1] ?? ''), res)
+  }
+  /** One word of the model's, the first of [either] with the likelihood [is]. */
+  private word(either: readonly [string, string], is: number | { status: number }, res: ServerResponse): void {
     if (typeof is === 'object') { res.writeHead(is.status, { 'content-type': 'application/json' }).end('{}'); return }
-    const top = [['chief', is], ['room', 1 - is]].map(([token, of]) => ({ token, logprob: Math.log(Math.max(Number(of), 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
+    const top = ([[either[0], is], [either[1], 1 - is]] as const).map(([token, of]) => ({ token, logprob: Math.log(Math.max(Number(of), 1e-6)) })).sort((a, b) => b.logprob - a.logprob)
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: top[0]!.token }, logprobs: { content: [{ ...top[0], top_logprobs: top }] } }] }))
   }
 

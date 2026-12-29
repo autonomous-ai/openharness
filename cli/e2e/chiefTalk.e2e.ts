@@ -425,6 +425,26 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     expect(without).toEqual([])
   })
 
+  // Under load a computer gets no time for two seconds now and then, at 80 it was one answer in thirty. It gave the clip up as one that the
+  // Pro does not take, and the Pro, which had it by then, sat there with half of it.
+  story('is heard also when the cable stands still for a moment, for as long as a computer under load does', async (it, mind) => {
+    await it.agent('site')
+    await it.plug()
+    mind.hears.unshift({ when: /orders/i, answer: ['Four came in this morning.'] })
+    const without: string[] = []
+    for (const ms of [1_000, 2_200, 3_500]) {
+      const since = it.pro.heard.length
+      it.tell('How many orders came in?')
+      it.pro.dial.stall(ms)
+      const isAnswered = () => it.pro.heard.slice(since).some(({ text }) => text.includes('Four came in this morning.'))
+      await until('an answer', () => isAnswered() || null, ms + 8_000, 20).catch(() => { without.push(`${ms} ms: ${it.pro.isSpeaking ? 'half a clip' : it.pro.thinking ? 'it thinks' : it.pro.isListening ? 'it listens' : 'dark'}, refused ${JSON.stringify(it.pro.refused.slice(-2))}`) })
+      it.pro.tap()
+      it.pro.hangUp()
+      await sleep(500)
+    }
+    expect(without).toEqual([])
+  })
+
   // Two questions in a row (chiefHurry.e2e.ts, seeds 1 and 2). The answer to the first came while the second was being made out, and then the
   // answer to that was not taken any more. Or the first, a hum, was made out after it, and with that nothing was to be answered.
   for (const [what, first, lateMs, soonMs, thinksMs] of [['is answered as well when the answer to the first comes in between', 'Are the pictures in?', 700, 700, 0], ['is answered when the hum before it is made out only then', 'Hmm.', 700, 20, 4_500]] as const) {

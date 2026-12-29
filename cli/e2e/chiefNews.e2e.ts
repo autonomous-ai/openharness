@@ -34,8 +34,8 @@ describe.skipIf(!REAL_CLAUDE)('What came of an order', () => {
     }
     pro.hangUp()
   }
-  /** What Chief began to say by itself, in order. */
-  const byItself = ({ pro }: ChiefWorld): string[] => pro.heard.filter(({ answer }) => !answer).map(({ text }) => text)
+  /** What Chief began to say by itself, in order. That an order went may come late, after its "Okay.": it is no news. */
+  const byItself = ({ pro }: ChiefWorld): string[] => pro.heard.filter(({ answer, text }) => !answer && !SAYS_SENT.test(text)).map(({ text }) => text)
 
   story('is told once by Chief itself, and asks for nothing', async (it) => {
     await it.agent('shop')
