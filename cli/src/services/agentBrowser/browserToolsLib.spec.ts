@@ -463,45 +463,40 @@ describe('typeWithin', () => {
     expect(page.listenerCount('close')).toBe(0)
   })
 
-  // Opening alone may hang on a busy Chrome: a text bounds each look, and the next one asks anew.
-  it('an open that does not settle in 200 ms is dropped; one that opens late is kept only while none was opened since', async () => {
+  // Opening alone may hang on a busy Chrome: each ask is bounded, and none starts a second open while one is out, so
+  // the session that opens late is the tab's one session, and none is left attached beside it.
+  it('one open at a time per tab: asks during a slow open wait on it, each within its 200 ms, and it is then the tab\'s session', async () => {
     vi.useFakeTimers()
     const outcome = (asked: Promise<unknown>) => {
       const seen: { value?: string } = {}
       asked.then(() => { seen.value = 'opened' }, (error: Error) => { seen.value = error.message })
       return seen
     }
-    const { page, make } = keeping()
+    const { page, made, make } = keeping()
     const opened: (() => void)[] = []
     const open = vi.fn(() => new Promise<ReturnType<typeof make>>((done) => { opened.push(() => done(make())) }))
     const sessionOf = keptSessions(open)
-    const slow = outcome(sessionOf(page))
-    await vi.advanceTimersByTimeAsync(199)
-    expect(slow.value).toBeUndefined()
+    const first = outcome(sessionOf(page))
+    await vi.advanceTimersByTimeAsync(100)
+    const second = outcome(sessionOf(page))
+    expect(open).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(99)
+    expect(first.value).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
-    expect(slow.value).toMatch(/timed out/)
+    expect(first.value).toMatch(/timed out/)
+    expect(second.value).toBeUndefined()
+    // Past the first's bound, the open still out: a third ask starts none either.
+    const third = outcome(sessionOf(page))
+    expect(open).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(second.value).toMatch(/timed out/)
     opened[0]!()
     await vi.advanceTimersByTimeAsync(0)
-    // Late, into an empty entry: kept, and the next ask opens nothing.
+    expect(third.value).toBe('opened')
     await expect((await sessionOf(page)).send('m')).resolves.toBe(0)
     expect(open).toHaveBeenCalledTimes(1)
-
-    const other = keeping()
-    const opens: (() => void)[] = []
-    const opening = vi.fn(() => new Promise<ReturnType<typeof other.make>>((done) => { opens.push(() => done(other.make())) }))
-    const kept = keptSessions(opening)
-    const first = outcome(kept(other.page))
-    await vi.advanceTimersByTimeAsync(200)
-    expect(first.value).toMatch(/timed out/)
-    const second = kept(other.page)
-    opens[1]!()
-    await expect((await second).send('m')).resolves.toBe(0)
-    // The first opens after the second: left alone, neither kept nor detached.
-    opens[0]!()
-    await vi.advanceTimersByTimeAsync(0)
-    await expect((await kept(other.page)).send('m')).resolves.toBe(0)
-    expect(opening).toHaveBeenCalledTimes(2)
-    expect(other.made.map(session => session.detach.mock.calls.length)).toEqual([0, 0])
+    expect(made).toHaveLength(1)
+    expect(made[0]!.detach).not.toHaveBeenCalled()
   })
 
   // Chrome can detach a session under a live tab (a prerendered page swapped in): its sends reject from then on, with
