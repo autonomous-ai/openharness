@@ -252,7 +252,7 @@ describe('what waits', () => {
     expect(decisions.open().map((d) => d.topic)).toEqual(['Camera prices', 'Shop colours'])
     // One that is skipped stays in the list.
     expect(await say('the camera prices')).toBe(all[0].spoken)
-    expect(await say('skip that one')).toBe('Okay.')
+    expect(await say('skip that one')).toMatch(/^Okay, it stays in the list\./)
     expect(decisions.open()).toHaveLength(2)
     expect(asked).toEqual([])
   })
@@ -279,6 +279,38 @@ describe('what waits', () => {
     expect(await say('okay do that')).toMatch(WENT)
     expect(devices.sends[0].text).toMatch(/^Add it tonight\n/)
     expect(asked).toEqual([])
+  })
+
+  it('as the owner said it, 14:21 to 14:25: what is going on, let us skip this, and what did you say', async () => {
+    // Two minutes after an opening that nobody answered, and it is settled by then.
+    const first = waits('Camera prices')
+    await pass(20_100)
+    talk.line({ over: 'silence' })
+    decisions.close(first.id, 'moved_on')
+    await pass(2 * 60_000)
+    const [lamp, shop] = [waits('Lamp arms'), waits('Shop colours')]
+    talk.line({ touch: 'talk' })
+    mind = () => '<say>[cheerful] The page went live this morning.</say>'
+    expect(await say("What's going on?")).toMatch(/^Two wait for you: (?:the )?lamp arms and (?:the )?shop colours\. The page went live this morning\.$/)
+    talk.line({ touch: 'next', decision: lamp.id })
+    await pass(50)
+    mind = () => '<say>[calm] The restart can wait; the recording is more important right now.</say>'
+    const models = asked.length
+    expect(await say("I'm not really sure. Let's skip this for now.")).toMatch(/^Okay, it stays in the list\. One more: (?:the )?shop colours\.$/)
+    expect(decisions.open().map((d) => d.id)).toEqual([lamp.id, shop.id])
+    // Again is what was said last, word for word, however they ask for it.
+    const before = last()
+    for (const words of ['What was said? What did you say?', "Sorry, I didn't catch that.", 'say it again', 'nói gì vậy']) expect(await say(words), words).toBe(before)
+    expect(asked).toHaveLength(models)
+    expect(devices.sends).toEqual([])
+  })
+
+  it('a yes to an opening whose decision is settled by then gets what waits, or that nothing does', async () => {
+    const first = waits('Camera prices')
+    await pass(20_100)
+    decisions.close(first.id, 'moved_on')
+    const lamp = waits('Lamp arms')
+    expect(await say('what is it')).toBe(lamp.spoken)
   })
 
   it('and why is told by code, from what was written as it was opened, and the question again', async () => {

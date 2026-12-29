@@ -370,6 +370,7 @@ export const SAID = {
   noMore: { en: '[calm] That was all.', vi: '[calm] Hết rồi.' },
   later: { en: '[calm] Later, then.', vi: '[calm] Để sau vậy.' },
   sorry: { en: '[curious] Say that once more?', vi: '[curious] Nói lại giúp nhé?' },
+  stays: { en: '[cheerful] Okay, it stays in the list.', vi: '[cheerful] Ừ, vẫn để trong danh sách.' },
   okay: { en: '[cheerful] Okay.', vi: '[cheerful] Rồi nhé.' },
   unsaid: { en: '[cheerful] Okay, that is not sent.', vi: '[cheerful] Ừ, chưa gửi gì cả.' },
   unseen: { en: '[sorry] I have not seen anything about that.', vi: '[sorry] Chưa thấy gì về việc đó.' },

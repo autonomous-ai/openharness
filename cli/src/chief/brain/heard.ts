@@ -609,6 +609,15 @@ const STUCK = /\b(?:stuck|blocked|waiting|waits|failing|failed|in trouble|having
 /** They ask which agents cannot go on. */
 export const asksStuck = (text: string): boolean => isQuestion(text) && STUCK.test(text.normalize('NFC')) && /\b(?:who|anyone|anybody|any|which|what|everyone)\b|(?:^|\s)(?:ai|agent nào|cái nào|có ai|đứa nào|con nào)(?:\s|$)/iu.test(text.normalize('NFC'))
 
+/** "Did you see the match?": of what a person saw or did, which Chief never did. */
+export const asksAPerson = (words: string): boolean => /^(?:(?:hey|so|and|oh|well|ok|okay) )*(?:did|have|were|had) you (?:(?:ever|also|even|already|guys) )*(?:see|seen|hear|heard|watch|watched|eat|eaten|sleep|slept|go|gone|been|get home|meet|met|bring|brought|buy|bought|drive|driven|have (?:lunch|dinner|breakfast))(?= |$)/u.test(plain(words))
+const LET_BE = /(?:^| )(?:(?:let s |let us |can we |we can |could we |just |i d |i would |please )*(?:skip|leave|park) (?:this|that|it|this one|that one)(?: (?:one|for now|for later|here|for today|then|be|there|open))*|not (?:this|that)(?: one)? (?:now|today|yet)|bỏ qua(?: (?:cái này|cái đó|đi|đã))*|để (?:đó|cái này lại)(?: (?:đã|đi))*)$/u
+/** They want what is before them left as it is, whatever they say before that: "I'm not really sure. Let's skip this for now." */
+export const letsItBe = (words: string): boolean => !isQuestion(words) && LET_BE.test(plain(words)) && !/^(?:please |chief )?(?:tell|ask|have|get|make|bảo|nhắn)(?= )/u.test(plain(words))
+/** They want the last thing said again, in as many ways as they ask for it: "What was said? What did you say?" */
+export const asksAgain = (words: string): boolean => { const all = parted(words); return all.length > 0 && all.every((one) => shortOf(one) === 'again' || AGAIN.test(plain(one))) && all.some((one) => shortOf(one) === 'again' || !/^(?:sorry|what|huh|excuse me)$/.test(plain(one))) }
+const AGAIN = /^(?:(?:sorry|excuse me|wait|oh|chief|and|but) )*(?:what (?:was|did) (?:said|that|it|you (?:just )?(?:say|ask|said)|chief say)(?: (?:again|just now|to me|before))*|(?:can|could) you (?:say|repeat) (?:it|that)(?: again)?(?: please)?|say (?:it |that )?(?:again|once more)|i (?:didn t|did not|couldn t) (?:hear|catch|get|understand)(?: (?:you|that|it|what you said))?|(?:one|once) more(?: time)?|sorry|what|huh|excuse me|(?:em )?(?:vừa )?nói (?:gì|cái gì)(?: (?:vậy|thế|đó))?|nghe không (?:rõ|kịp)|không nghe (?:rõ|kịp|thấy))$/u
+
 /** Said to Chief alone, and answered with no model: the whole of what they said is one of these. */
 export type Short = 'skip' | 'next' | 'needs' | 'later' | 'again' | 'nothing'
 const SHORT: Record<Short, RegExp> = {

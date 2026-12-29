@@ -770,11 +770,11 @@ describe('the clock of a turn: a few words by four seconds, and the answer in th
       expect(devices.pieces, words).toEqual([])
       expect(devices.missed, words).toBe(missed + 1)
     }
-    // Once the model says that it was for Chief, it is answered.
+    // A question that nothing marks as the room's is for the one who has just answered.
     mind = after(8_000, () => 'I only follow your agents, so I do not know.')
-    hear('how tall is the tower in Paris')
+    hear('did the bank call back?')
     await pass(9_000)
-    expect(devices.clips).toMatchObject([{ text: 'I only follow your agents, so I do not know.' }])
+    expect(devices.clips).toMatchObject([{ text: 'Let me look. I only follow your agents, so I do not know.' }])
   })
 })
 

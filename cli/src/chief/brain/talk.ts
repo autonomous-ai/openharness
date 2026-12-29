@@ -21,7 +21,7 @@ import { alike, isOpen } from './check.js'
 import { LATER_MS, type Decisions } from './decisions.js'
 import type { Again, Delivery, Sent, Turn } from './deliver.js'
 import {
-  asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, asksWhy, beginsNo, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isShaky, isRetry, isTold, isYes, isYesOrNo, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysThanks, saysTheRest, saysWhat, shares, shortOf, takenBack, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
+  asksAgain, asksAPerson, asksBackground, asksBeside, asksDecided, asksElse, asksOptions, asksPicture, asksSent, asksStatus, asksView, asksViewOf, asksWhy, beginsNo, content, doubts, chosenOf, forbidden, isAnswer, isForChief, isHum, isNo, isNoise, isOrder, isOwnAnswer, isQuestion, isShaky, isRetry, isTold, isYes, isYesOrNo, letsItBe, meant, misheard, needsThought, optionOf, ordersIt, plain, readsAsAnswer, saidOfIt, saysBye, saysThanks, saysTheRest, saysWhat, shares, shortOf, takenBack, tongueOf, understood, viewOf, wantsAsked, wantsMore, within, wrongTongue,
   type Choice, type Put, type Tongue,
 } from './heard.js'
 import { openFeelings } from './feeling.js'
@@ -702,6 +702,12 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     finished = []
     return doneSaid(all, tongue)
   }
+  /** What is before them stays in the list: only what they put off goes from it. Then what they had picked, or what else waits. */
+  const leaveIt = (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<true> => {
+    const others = waits().filter(({ id }) => id !== turn.asked?.id && !queue.includes(id))
+    table = undefined
+    return did('they want this one left: it stays in the list', () => finish(turn, [SAID.stays[tongue], !queue.length && others.length ? moreWaits(others, tongue) : ''].filter(Boolean).join(' '), { goesOn: true, ...(!queue.length && others.length && { picks: others.map(({ id }) => id) }) }))
+  }
   /** They were asked for a minute, or speak of what waits: which of it they want now, and which not. True once that is answered. */
   const byList = async (turn: Answering, did: (line: string, doing: () => Promise<unknown>) => Promise<true>): Promise<boolean> => {
     const { heard, asked, stands: { opens, picks, rest } } = turn
@@ -718,7 +724,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     const hush = opens && isBusy(heard) && !turn.acting && !turn.maybe
     // "What else is waiting?" leaves out what they know of already, and is answered further down.
     if (!got || ('all' in got && asksElse(heard)) || (hush && busyUntil(heard, now()) - now() <= BUSY_MS)) {
-      if (opens && !hush && wantsIt(heard)) return opens.length ? go(opens, 'they have a minute') : did('they want to hear what is done', () => finish(turn, tellDone()))
+      if (opens && !hush && wantsIt(heard)) return openOf(opens).length ? go(openOf(opens).map(({ id }) => id), 'they have a minute') : opens.length && all.length ? go([all[0].id], 'they have a minute, and what Chief came for is settled: what waits first is brought') : did('they want to hear what is done', () => finish(turn, tellDone()))
       // "Tell Docs to wait until tomorrow" is an order of their own, and no "tomorrow" to that.
       if (hush) {
         if (talking) talking.isLater = true
@@ -741,8 +747,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
       queue = queue.filter((id) => !got.skip.includes(id))
       // It stays in the list: only what they put off goes from it.
       if (!asked || !got.skip.includes(asked.id)) return did('they do not want that one now: it stays in the list', () => finish(turn, SAID.okay[tongue], { asks: asked?.id }))
-      table = undefined
-      return did('they want this one skipped: it stays in the list', () => finish(turn, queue.length ? '' : SAID.okay[tongue], { goesOn: true }))
+      return leaveIt(turn, did)
     }
     if ('take' in got) {
       const { take, later, until } = got
@@ -821,6 +826,8 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     // "The key, tonight" answers "Add it tonight?"; of one that asks for no time it puts the asking off (picking.ts).
     const named_ = saidOfOne(heard, asked), isItsTime = named_?.isIt === true && shares(named_.words, `${named_.d.question} ${named_.d.options.join(' ')}`)
+    // "I'm not really sure. Let's skip this for now.": the model had an opinion of its own on that (the owner, 14:23).
+    if (!isOption && asked && letsItBe(heard)) return leaveIt(turn, did)
     if (!isOption && !isItsTime && await byList(turn, did)) return true
     const { later, crowd, offer } = turn.stands
     if (later && isYes(heard)) {
@@ -979,7 +986,7 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
     }
     // In a new talk too: only what it asked is over with the one before.
     const said_ = before?.text ?? past.at(-1)?.said
-    if (short === 'again' && said_) {
+    if (asksAgain(heard) && said_) {
       turn.spoken = true
       return did('they want it said again', () => speak({ ...before, text: said_, answers: turn.id, from: [turn.step] }))
     }
@@ -1233,7 +1240,9 @@ export function openTalk({ book, reader, decisions, notes, delivery, devices, se
   const looksLike = (heard: string, asked: Decision | undefined, earlier: string | undefined): Pick<Answering, 'acting' | 'maybe' | 'isOurs' | 'forRoom'> => {
     const does = doesWhat(heard, asked, earlier)
     const whom = forWhom(heard, { agents: reader.agents(), waits: waits(), asked, before: before?.text, isNear: brief.near(heard) !== undefined })
-    const isOurs = whom.to !== 'room' && (whom.to === 'chief' || does.acting || does.maybe || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || shortOf(heard) !== undefined
+    // A question that nothing marks as the room's is for the one who has just answered: with a model that hung, "Did the bank call
+    // back?" got twenty-four seconds of silence.
+    const isOurs = whom.to !== 'room' && (whom.to === 'chief' || (isQuestion(heard) && !asksAPerson(heard)) || does.acting || does.maybe || isForChief(heard) || /(?:^| )chief(?= |$)/.test(plain(heard)) || asksPicture(heard) || asksStatus(heard) || asksView(heard) || wantsMore(heard) || asksBackground(heard) || asksDecided(heard) || shortOf(heard) !== undefined
       || mentioned(reader.agents(), heard).length > 0 || wantsTopic(waits(), heard) !== undefined || brief.near(heard) !== undefined || (asked !== undefined && shares(heard, `${asked.question} ${asked.spoken} ${asked.options.join(' ')} ${asked.facts.join(' ')}`)))
     return { ...does, isOurs, ...(whom.to === 'room' && !does.acting && !does.maybe && { forRoom: whom.why }) }
   }
