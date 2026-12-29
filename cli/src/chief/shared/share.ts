@@ -383,8 +383,9 @@ export class Share {
     const { on, w, pro, volume: level } = line as Line & { pro: string; volume: number }, had = this.volumes.get(pro)
     if (had && (had.w > w || (had.w === w && had.on > on))) return
     this.volumes.set(pro, { w, on, level })
-    this.deps.volume?.(pro, level)
+    if (had?.level !== level) this.deps.volume?.(pro, level)
   }
+  volumeOf(pro: string): number | undefined { return this.volumes.get(pro)?.level }
 
   /** The person asked for it here. */
   async setVolume(pro: string, level: number): Promise<void> {

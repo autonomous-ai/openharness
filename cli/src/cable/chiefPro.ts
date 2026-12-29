@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto'
 import type { ChiefClip, ChiefLine, ChiefRow, VoiceAccess } from '../chief/types.js'
 import { errorKind } from '../lib/log.js'
 import { Speech } from './chiefSpeech.js'
-import { percentOf } from './chiefVolume.js'
+import { digestOf, percentOf } from './chiefVolume.js'
 
 /** Whom a Pro names when the person talks to Chief: no agent has this id. */
 export const CHIEF = '@chief'
@@ -83,8 +83,8 @@ export interface ChiefPort {
 export interface ChiefDeskDeps {
   /** The line to Chief's process (services/devicesListener.ts `chiefStream`): open for as long as it is there. */
   lines: { isOpen(): boolean; pro(state: { pro: boolean; quiet: boolean }): void; tell(line: ChiefLine): boolean }
-  /** How loud Chief speaks on each Pro (chiefVolume.ts), by its mac. */
-  volumes: { of(mac: string): number; set(mac: string, level: number): void }
+  /** How loud Chief speaks on each Pro, by a digest of its mac (chiefVolume.ts). */
+  volumes: { of(pro: string): number; set(pro: string, level: number): void }
   /** Chief's voice, null when this computer has none: it has said why. */
   voice(): Promise<VoiceAccess | null>
   /** The person begins to talk to Chief, or asks what waits: words for an agent may follow in some seconds. */
@@ -123,7 +123,7 @@ export class ChiefDesk {
   /** The Pro whose cable went in the middle of a talk last, and when. */
   cutOff: { mac: string; at: number } | undefined
 
-  constructor(private readonly deps: ChiefDeskDeps) {}
+  constructor(readonly deps: ChiefDeskDeps) {}
 
   /** A Pro said hello. */
   connect(port: ChiefPort): ChiefPro {
@@ -208,7 +208,7 @@ export class ChiefDesk {
   volume(level?: number): number | undefined {
     const asked = [...this.pros].filter((pro) => pro.thinks), to = asked.length > 0 ? asked : [...this.pros]
     if (level !== undefined) for (const pro of to) pro.setVolume(level)
-    return to[0]?.volume
+    return to[0] && (level ?? to[0].volume)
   }
 
   /** Nothing is said to what was just said or touched. [renews]: it was for Chief. */
@@ -288,23 +288,11 @@ export class ChiefDesk {
     this.deps.lines.pro({ pro: awake.length > 0, quiet: awake.length > 0 && awake.every((pro) => pro.quiet) })
   }
 
-  get volumes(): ChiefDeskDeps['volumes'] { return this.deps.volumes }
-  /** They asked for another loudness at another computer, and it is known here now. */
-  volumesHeard(): void {
-    if (this.there) for (const pro of this.pros) void pro.tellVolume()
+  /** They asked for another loudness of [pro], here or at another computer, and it is kept. */
+  volumeHeard(pro: string): void {
+    if (this.there) for (const one of this.pros) if (one.its === pro) void one.tellVolume()
   }
 
-  voice(): Promise<VoiceAccess | null> {
-    return this.deps.voice()
-  }
-
-  soon(): void {
-    this.deps.soon()
-  }
-
-  wakeDisplay(): void {
-    this.deps.wakeDisplay()
-  }
 }
 
 /** A clip from the moment it is taken until one `said` line tells what came of it. */
@@ -390,11 +378,11 @@ export class ChiefPro {
     void this.port.send({ t: 'chief.gone' })
   }
 
-  get volume(): number { return this.desk.volumes.of(this.port.mac) }
+  get its(): string { return digestOf(this.port.mac) }
+  get volume(): number { return this.desk.deps.volumes.of(this.its) }
 
   setVolume(level: number): void {
-    this.desk.volumes.set(this.port.mac, level)
-    void this.tellVolume()
+    this.desk.deps.volumes.set(this.its, level)
   }
 
   /** Before each `chief.ready`, as a Pro forgets it when it starts again, and never before a clip: one that turned itself down
@@ -484,7 +472,7 @@ export class ChiefPro {
 
   /** The microphone opened for Chief: what would slow its answer gives way from here on. */
   begun(): void {
-    this.desk.soon()
+    this.desk.deps.soon()
     // With its word before it, but for one that was lost.
     if (!this.talk) this.touched({ t: 'chief.control', op: 'talk' })
     this.goes('they')
@@ -604,7 +592,7 @@ export class ChiefPro {
       case 'next':
         if (!isDecision(decision)) return
         this.goes('they').about = decision
-        this.desk.soon()
+        this.desk.deps.soon()
         this.cut()
         this.think()
         if (!this.desk.tell({ touch: op, decision })) this.end()
@@ -642,7 +630,7 @@ export class ChiefPro {
         return
       case 'wakeDisplay':
         // A touch on a dark glass. Nothing else lights a locked computer's display.
-        if (this.asleep) this.desk.wakeDisplay()
+        if (this.asleep) this.desk.deps.wakeDisplay()
     }
   }
 
@@ -745,7 +733,7 @@ export class ChiefPro {
     const asked = performance.now()
     const since = (at: number): number => Math.round(at - asked)
     try {
-      const voice = await this.desk.voice()
+      const voice = await this.desk.deps.voice()
       if (!voice || signal.aborted) return false
       let grew = (): void => {}
       const speech = new Speech(voice, signal, () => grew())

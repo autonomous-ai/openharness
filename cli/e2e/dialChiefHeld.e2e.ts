@@ -74,7 +74,7 @@ describe('an answer that was held as Harness started again', () => {
   }
   const send = (name: string, text: string) => {
     const { side, id } = agents.get(name)!
-    return chief.chiefSend({ agentId: id, text, machine: (side === 'here' ? fleet.a : fleet.b).machineId })
+    return chief.send({ agentId: id, text, machine: (side === 'here' ? fleet.a : fleet.b).machineId })
   }
   /** Every prompt that agent was given, as its own computer reads them. */
   const given = async (name: string): Promise<string[]> => {

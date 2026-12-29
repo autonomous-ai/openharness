@@ -33,7 +33,7 @@ import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/
 import { ChiefDesk } from '../cable/chiefPro.js'
 import { createChiefLine, type ChiefLineDeps } from '../cable/chiefLine.js'
 import { OpenQuestions } from '../cable/chiefQuestion.js'
-import { CHIEF_VOLUME_FILE, ChiefVolume } from '../cable/chiefVolume.js'
+import { LEVEL_MAX } from '../cable/chiefVolume.js'
 import { CHIEF_HELD_FILE, ChiefHeld, endOf } from '../cable/chiefHeld.js'
 import { VoiceWatch } from '../cable/chiefVoice.js'
 import { createChiefSend } from '../cable/chiefSend.js'
@@ -1849,7 +1849,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       chiefSharing.chiefWent()
     }),
   })
-  const chiefVolume = new ChiefVolume(join(core.dataDir, CHIEF_VOLUME_FILE), log, (pro, level) => chiefSharing.setVolume(pro, level))
   const voiceWatch = new VoiceWatch({
     voice: deps.chief?.voice ?? (async () => (await import('../chief/model.js')).voiceAccess(log, (options) => core.account.accessToken(options))),
     changed: (isOut) => part.call('chief', () => chief.isOut('voice', isOut)), wanted: () => chief.hasPro, log,
@@ -1877,7 +1876,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     wakeDisplay: createDisplayWake(log),
     look: () => voiceWatch.look(),
     soon: () => chiefLine.warm(),
-    volumes: chiefVolume,
+    volumes: { of: (pro) => chiefSharing.volumeOf(pro) ?? LEVEL_MAX, set: (pro, level) => chiefSharing.setVolume(pro, level) },
   })
   // What Chief remembers, on every computer of the person's.
   const chiefSharing = createChiefSharing({
@@ -1886,7 +1885,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     tell: (line) => chiefLines.tell(line),
     without: (body) => chief.without(body),
     changed: () => part.call('dial', () => holdLane()),
-    volume: (pro, level) => part.call('chief', () => { if (chiefVolume.heard(pro, level)) chief.volumesHeard() }),
+    volume: (pro) => part.call('chief', () => chief.volumeHeard(pro)),
     over: () => part.call('chief', () => chief.over()),
   })
   const chiefLine = createChiefLine({

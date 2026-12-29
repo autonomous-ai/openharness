@@ -13,6 +13,7 @@ import { PITCHES, spoken, TAPS, unspoken, type Tap } from './__fixtures__/voiceC
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { CableSession, type CableHost, type CablePort } from './cableSession.js'
 import { ChiefDesk } from './chiefPro.js'
+import { digestOf } from './chiefVolume.js'
 import { loud } from './chiefLoud.js'
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
@@ -115,7 +116,7 @@ describe('which boards are told of Chief', () => {
     const kinds = port.sent.map(({ t }) => t)
     expect(kinds.indexOf('chief.ready')).toBeGreaterThan(kinds.indexOf('welcome'))
     expect(port.of('chief.')).toEqual([{ t: 'chief.control', op: 'volume', volume: 60 }, { t: 'chief.ready' }, { t: 'chief.list', total: 0, at: 0, items: [] }, { t: 'chief.keys', ids: [] }])
-    expect(volumes.of).toHaveBeenCalledWith(PRO.mac)
+    expect(volumes.of).toHaveBeenCalledWith(digestOf(PRO.mac))
     expect(start).toHaveBeenCalledOnce()
     expect(states.at(-1)).toEqual({ pro: true, quiet: false })
     expect(logged).toContainEqual(expect.stringMatching(/ caps .*\bchief$/))

@@ -305,7 +305,7 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     chief.pro(AWAKE)
     const lines: ChiefLine[] = []
     const row: ChiefRow = { id: 'd1', topic: 'Phone prices', agent: 'button edge' }
-    await client.chiefList([row])
+    await client.list([row])
     const open = client.openChief((line) => lines.push(line))
     await vi.waitFor(() => expect(lines).toEqual([AWAKE]))
     // Said again as the stream opened.
@@ -314,17 +314,17 @@ describe.skipIf(process.platform === 'win32')('Chief\'s process and the devices,
     for (const line of said) chief.tell(line)
     await vi.waitFor(() => expect(lines).toEqual([AWAKE, ...said]))
 
-    expect(await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })).toBe(true)
+    expect(await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })).toBe(true)
     expect(did.say).toHaveBeenLastCalledWith({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
     did.say.mockReturnValue(false)
-    expect(await client.chiefSay({ id: 8, text: 'Hello.' })).toBe(false)
-    await client.chiefEnd()
-    await client.chiefEnd(true)
+    expect(await client.say({ id: 8, text: 'Hello.' })).toBe(false)
+    await client.end()
+    await client.end(true)
     expect(did.end.mock.calls).toEqual([[false], [true]])
-    await client.chiefKeys(['a2', 'a1'])
+    await client.keys(['a2', 'a1'])
     expect(did.keys).toHaveBeenLastCalledWith(['a2', 'a1'])
     did.send.mockResolvedValue({ ok: false, reason: 'It has a question open on its screen.' })
-    expect(await client.chiefSend({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })).toEqual({ ok: false, reason: 'It has a question open on its screen.' })
+    expect(await client.send({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })).toEqual({ ok: false, reason: 'It has a question open on its screen.' })
     expect(did.send).toHaveBeenLastCalledWith({ agentId: 'a1', text: 'Ship it.', decision: 'd1' })
     open.close()
     await vi.waitFor(() => expect(chief.isOpen()).toBe(false))

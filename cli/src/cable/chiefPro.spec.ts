@@ -143,10 +143,10 @@ function deskOf(over: Partial<Pick<ChiefDeskDeps, 'voice'>> = {}) {
     here: vi.fn<() => void>(),
     talking: vi.fn<(is: boolean) => void>(),
     mayBegin: vi.fn<() => boolean>(() => true),
-    volumes: { of: (mac: string) => levels.get(mac) ?? 10, set: (mac: string, level: number) => { levels.set(mac, level) } },
+    volumes: { of: (pro: string) => levels.get(pro) ?? 10, set: (pro: string, level: number) => { levels.set(pro, level); desk.volumeHeard(pro) } },
     ...over,
   }
-  const desk = new ChiefDesk(deps)
+  const desk: ChiefDesk = new ChiefDesk(deps)
   const plug = (asleep = false): FakePro => {
     const fake = new FakePro()
     fake.port.asleep = asleep
@@ -365,14 +365,13 @@ describe('what Chief shows', () => {
     const { desk, heard, plug, deps } = deskOf(), pro = plug()
     await pro.pro.ready()
     const told = () => pro.sentOf('chief.control').length, before = told()
-    deps.volumes.set(pro.port.mac, 5)
-    desk.volumesHeard()
+    deps.volumes.set(pro.pro.its, 5)
     await settled()
     expect(told()).toBe(before + 1)
     expect(pro.sentOf('chief.control').at(-1)).toMatchObject({ op: 'volume', volume: 45 })
     // With no Chief there it is told as Chief comes.
     heard.open = false
-    desk.volumesHeard()
+    desk.volumeHeard(pro.pro.its)
     await settled()
     expect(told()).toBe(before + 1)
   })

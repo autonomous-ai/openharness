@@ -81,7 +81,7 @@ describe('Chief sends to an agent on any computer', () => {
   /** As Chief sends: it knows which computer each agent is on. */
   const send = (name: string, text: string) => {
     const { client, id } = agents.get(name)!
-    return chief.chiefSend({ agentId: id, text, machine: (client === here ? fleet.a : fleet.b).machineId })
+    return chief.send({ agentId: id, text, machine: (client === here ? fleet.a : fleet.b).machineId })
   }
   /** The newest of that agent's conversation, as its own computer reads it. */
   const conversation = async (name: string): Promise<Frame[]> => {
@@ -175,16 +175,16 @@ describe('Chief sends to an agent on any computer', () => {
     const { sessionId, createdAt } = (await row(there, id))!
     expect(await there.request('agent_close', { agentId: id, sessionId, createdAt, mode: 'now' }, 60_000)).toMatchObject({ closed: true })
     expect(await send('stopped', 'Go on.')).toEqual({ ok: false, reason: 'It is not running.' })
-    expect(await chief.chiefSend({ agentId: 'nobody', text: 'Go on.' })).toEqual({ ok: false, reason: 'It is not there any more.' })
+    expect(await chief.send({ agentId: 'nobody', text: 'Go on.' })).toEqual({ ok: false, reason: 'It is not there any more.' })
   })
 
   it('one is found by this computer\'s own list too, and a computer that is off is named', async () => {
     const { id } = agents.get('last')!
-    expect(await chief.chiefSend({ agentId: id, text: 'Go on.' })).toEqual({ ok: true, held: false })
+    expect(await chief.send({ agentId: id, text: 'Go on.' })).toEqual({ ok: true, held: false })
     there.close()
     await fleet.b.daemon.stop()
     for (const machine of [undefined, fleet.b.machineId]) {
-      const { ok, reason } = await chief.chiefSend({ agentId: id, text: 'And on.', ...(machine && { machine }) })
+      const { ok, reason } = await chief.send({ agentId: id, text: 'And on.', ...(machine && { machine }) })
       expect(ok).toBe(false)
       expect(reason).toMatch(/^machine-b (is off|cannot be reached now)\.$/)
     }

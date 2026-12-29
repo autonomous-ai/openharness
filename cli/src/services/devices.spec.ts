@@ -1597,7 +1597,7 @@ describe('Chief at the devices', () => {
     const { desk, port } = begin({ faults: ['chief.process'] })
     await eventually(() => expect(logs).toContain('[chief] not started · Error'))
     // With no stand-in it is this computer's own voice, which has a way in or has said why not.
-    await desk.voice()
+    await desk.deps.voice()
     await port.stop()
   })
 

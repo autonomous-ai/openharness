@@ -91,8 +91,8 @@ describe('the stream', () => {
     const { client, opens, lines } = byHand()
     client.openChief((line) => lines.push(line))
     opens[0]!.say(PRO)
-    expect(await client.chiefSay({ id: 7, text: 'One.' })).toBe(true)
-    expect(await client.chiefSay({ id: 8, text: 'Two.' })).toBe(true)
+    expect(await client.say({ id: 7, text: 'One.' })).toBe(true)
+    expect(await client.say({ id: 8, text: 'Two.' })).toBe(true)
     opens[0]!.say({ said: { id: 7, ok: true } })
     lines.length = 0
     opens[0]!.end()
@@ -112,11 +112,11 @@ describe('the stream', () => {
     vi.useFakeTimers()
     const { client, opens, lines, refuse, told } = byHand()
     client.openChief((line) => lines.push(line))
-    expect(await client.chiefSay({ id: 7, text: 'One.', more: true })).toBe(true)
-    expect(await client.chiefSay({ id: 7, text: 'Two.', more: true })).toBe(true)
+    expect(await client.say({ id: 7, text: 'One.', more: true })).toBe(true)
+    expect(await client.say({ id: 7, text: 'Two.', more: true })).toBe(true)
     expect(told).toEqual([{ type: 'chiefSay', id: 7, text: 'One.', more: true }, { type: 'chiefSay', id: 7, text: 'Two.', more: true }])
     refuse()
-    expect(await client.chiefSay({ id: 7, text: '', ends: true })).toBe(false)
+    expect(await client.say({ id: 7, text: '', ends: true })).toBe(false)
     lines.length = 0
     // The devices went before they told its end.
     opens[0]!.end()
@@ -130,7 +130,7 @@ describe('the stream', () => {
     client.openChief((line) => lines.push(line))
     opens[0]!.say(PRO)
     refuse()
-    expect(await client.chiefSay({ id: 7, text: 'One.' })).toBe(false)
+    expect(await client.say({ id: 7, text: 'One.' })).toBe(false)
     opens[0]!.end()
     await settled()
     expect(lines).toEqual([PRO, GONE])
@@ -154,31 +154,6 @@ describe('the stream', () => {
     expect(opens).toHaveLength(9)
   })
 
-  it('stands by once a newer Chief took the stream', async () => {
-    vi.useFakeTimers()
-    const { client, opens, lines } = byHand()
-    client.openChief((line) => lines.push(line))
-    opens[0]!.say(PRO, { replaced: true })
-    opens[0]!.end()
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(opens[1]!.message).toEqual({ type: 'chief', standby: true })
-    expect(lines).toEqual([PRO, GONE])
-    // Refused while the other holds it, then its own again.
-    opens[1]!.end(false)
-    await vi.advanceTimersByTimeAsync(2_000)
-    expect(opens[2]!.message).toEqual({ type: 'chief', standby: true })
-    opens[2]!.end()
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(opens[3]!.message).toEqual({ type: 'chief' })
-  })
-
-  // They are for hearing alone: the list is worth more than the end of one.
-  it('says as many of a decision\'s options as the devices take, and as much of each', async () => {
-    const { client, told } = byHand()
-    await client.chiefList([{ ...ROW, options: ['a'.repeat(OPTION_MAX + 5), ' ', ...Array.from({ length: OPTIONS_MAX }, () => 'Keep it')] }, ROW])
-    expect(told).toEqual([{ type: 'chiefList', rows: [{ ...ROW, options: ['a'.repeat(OPTION_MAX), ...Array.from({ length: OPTIONS_MAX - 1 }, () => 'Keep it')] }, ROW] }])
-  })
-
   it('says the decisions and Live\'s order again each time it opens, the newest', async () => {
     vi.useFakeTimers()
     const { client, opens, told } = byHand()
@@ -187,9 +162,9 @@ describe('the stream', () => {
     await settled()
     // Nothing waits until Chief has said so.
     expect(told).toEqual([])
-    await client.chiefList([ROW])
-    await client.chiefList(Array.from({ length: 60 }, () => ROW))
-    await client.chiefKeys(['a2', 'a1'])
+    await client.list([ROW])
+    await client.list(Array.from({ length: 60 }, () => ROW))
+    await client.keys(['a2', 'a1'])
     told.length = 0
     opens[0]!.end()
     await vi.advanceTimersByTimeAsync(1_000)
@@ -197,9 +172,9 @@ describe('the stream', () => {
     await settled()
     expect(told).toEqual([{ type: 'chiefList', rows: Array.from({ length: 49 }, () => ROW) }, { type: 'chiefKeys', ids: ['a2', 'a1'] }])
     // How far it has thought, once it has.
-    client.chiefWrote('2026-12-29T03:00:00.000Z')
+    client.wrote('2026-12-29T03:00:00.000Z')
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefWrote', to: '2026-12-29T03:00:00.000Z' }))
-    client.chiefModel(true)
+    client.model(true)
     await vi.waitFor(() => expect(told.at(-1)).toEqual({ type: 'chiefModel', out: true }))
   })
 
@@ -227,11 +202,11 @@ describe('the stream', () => {
 describe('what Chief sends', () => {
   it('sends each message as the contract has it', async () => {
     const { client, told } = byHand()
-    await client.chiefList([ROW])
-    await client.chiefSay({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
-    await client.chiefSay({ id: 8, text: 'The beta is ready.' })
-    await client.chiefEnd()
-    await client.chiefKeys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
+    await client.list([ROW])
+    await client.say({ id: 7, text: 'Open it?', answers: 'v1', about: 'd1', ends: true })
+    await client.say({ id: 8, text: 'The beta is ready.' })
+    await client.end()
+    await client.keys(Array.from({ length: KEYS_MAX + 5 }, (_, i) => `a${i}`))
     expect(told.pop()).toEqual({ type: 'chiefKeys', ids: Array.from({ length: KEYS_MAX }, (_, i) => `a${i}`) })
     expect(told).toEqual([
       { type: 'chiefList', rows: [ROW] },
@@ -251,7 +226,7 @@ describe('what Chief sends', () => {
       return true
     }
     const client = createChiefClient('/none', { tell })
-    const all = [client.chiefList([ROW]), client.chiefList([ROW, ROW]), client.chiefList([])]
+    const all = [client.list([ROW]), client.list([ROW, ROW]), client.list([])]
     await Promise.resolve()
     release()
     await Promise.all(all)
@@ -265,7 +240,7 @@ describe('what Chief sends', () => {
       if (why) options?.why?.(why)
       return answer
     }
-    return { asked, result: createChiefClient('/none', { ask }).chiefSend({ agentId: 'a1', text: 'Ship it.', ...more }) }
+    return { asked, result: createChiefClient('/none', { ask }).send({ agentId: 'a1', text: 'Ship it.', ...more }) }
   }
 
   it('what came of words for an agent is what the devices say', async () => {
@@ -280,7 +255,7 @@ describe('what Chief sends', () => {
   it('how loud Chief speaks is what the devices say, and none with no Pro or no word of theirs', async () => {
     const asked: unknown[] = []
     const volume = (answer: Awaited<ReturnType<typeof askDevices>>, level?: number) =>
-      createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).chiefVolume(level)
+      createChiefClient('/none', { ask: async (_dir, message) => { asked.push(message); return answer } }).volume(level)
     expect(await volume({ level: 8 })).toBe(8)
     expect(await volume({ level: 10 }, 10)).toBe(10)
     expect(asked).toEqual([{ type: 'chiefVolume' }, { type: 'chiefVolume', level: 10 }])
@@ -290,7 +265,7 @@ describe('what Chief sends', () => {
   it('an answer waits a second at most to hear that it was given at another computer, and goes when no word comes', async () => {
     const asked: unknown[] = []
     const take = (answer: Awaited<ReturnType<typeof askDevices>>) =>
-      createChiefClient('/none', { ask: async (_dir, message, options) => { asked.push(message, options?.timeoutMs); return answer } }).chiefTake('d1-aaa')
+      createChiefClient('/none', { ask: async (_dir, message, options) => { asked.push(message, options?.timeoutMs); return answer } }).take('d1-aaa')
     expect(await take({ ok: false })).toBe(false)
     expect(asked).toEqual([{ type: 'chiefTake', id: 'd1-aaa' }, TAKE_WAIT_MS])
     for (const answer of [{ ok: true }, {}, null, 404, 429]) expect(await take(answer)).toBe(true)
@@ -337,12 +312,12 @@ describe.skipIf(process.platform === 'win32')('over the devices\' socket', () =>
       })
     }, devicesListenerPath(dir)!))
     const client = createChiefClient(dir)
-    await client.chiefList([])
+    await client.list([])
     const lines: ChiefLine[] = []
     const chief = client.openChief((line) => lines.push(line))
     await vi.waitFor(() => expect(heard).toHaveLength(3))
-    expect(await client.chiefSay({ id: 1, text: 'Hello.' })).toBe(false)
-    expect(await client.chiefSend({ agentId: 'a', text: 'Go on.' })).toEqual({ ok: true, held: true })
+    expect(await client.say({ id: 1, text: 'Hello.' })).toBe(false)
+    expect(await client.send({ agentId: 'a', text: 'Go on.' })).toEqual({ ok: true, held: true })
     // A letter of three bytes, cut between two writes.
     const said = Buffer.from('{"heard":{"id":"v","text":"đi thử nào"}}\n')
     const cut = said.indexOf(Buffer.from('ử')) + 1

@@ -3,6 +3,7 @@
  * (devices/harness-pro/docs/chief.md). It reads one account's agents into that account's folder, so it starts over when
  * another account signs in here.
  */
+import { env } from '../config/env.js'
 import { ensureUtf8Locale } from '../lib/childLocale.js'
 import { exitOnFatal, ignoreLogWriteErrors, installTimestampedConsole } from '../lib/log.js'
 import { chiefFolder } from './folder.js'
@@ -110,13 +111,11 @@ export async function startChief(): Promise<void> {
   const over = new AbortController()
   process.stdin.on('end', () => over.abort()).on('error', () => over.abort()).resume()
   process.once('SIGTERM', () => over.abort())
-  const [{ openReader }, { openBrain }, { modelAccess }, client] = await Promise.all([
+  const [{ openReader }, { openBrain }, { modelAccess }, { createChiefClient }] = await Promise.all([
     import('./listen/reader.js'), import('./brain/brain.js'), import('./model.js'), import('../devices/chiefClient.js'),
   ])
-  await runChief({
-    folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: client.openChief, keys: client.chiefKeys,
-    devices: { list: client.chiefList, say: client.chiefSay, end: client.chiefEnd, volume: client.chiefVolume, send: client.chiefSend, take: client.chiefTake, model: client.chiefModel, wrote: client.chiefWrote },
-  }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
+  const devices = createChiefClient(env.ADAPTER_DATA_DIR)
+  await runChief({ folder: () => chiefFolder(), modelAccess, openReader, openBrain, openChief: devices.openChief, keys: devices.keys, devices }, over.signal, (line) => console.log(line.startsWith('[chief]') ? line : `[chief] ${line}`))
   // All is closed: the devices process's pipe is the last thing that holds this one open.
   process.stdin.destroy()
 }

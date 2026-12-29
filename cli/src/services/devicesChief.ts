@@ -31,6 +31,7 @@ export type Forgotten = { ok: true; later: string[] } | { ok: false }
 /** Share's own, once its code is there. */
 export interface ChiefSharing extends Pick<Share, 'resume' | 'proCame' | 'proWent' | 'chiefCame' | 'chiefWent' | 'wrote' | 'acted' | 'talks' | 'take' | 'heard' | 'listed' | 'back' | 'gone' | 'stop'> {
   setVolume(pro: string, level: number): void
+  volumeOf(pro: string): number | undefined
   mayBegin(): boolean
   forget(): Promise<Forgotten>
   /** It answers on the lane. */
@@ -68,6 +69,7 @@ export function createChiefSharing(deps: ChiefSharingDeps): ChiefSharing {
     chiefCame: () => run((share) => share.chiefCame()),
     chiefWent: () => there((share) => share.chiefWent()),
     wrote: (to) => run((share) => share.wrote(to)),
+    volumeOf: (pro) => share?.volumeOf(pro),
     setVolume: (pro, level) => run((share) => { share.setVolume(pro, level).catch(failed) }),
     acted: () => there((share) => share.acted()),
     talks: (on) => there((share) => share.talks(on)),
