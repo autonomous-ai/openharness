@@ -1907,11 +1907,7 @@ void main() {
                 (f.kind, utf8.decode(f.bytes)),
           ];
 
-          final pasting = s.pasteFile(
-            'notes.txt',
-            Uint8List.fromList([1, 2]),
-            app: true,
-          );
+          final pasting = s.attachFile('notes.txt', Uint8List.fromList([1, 2]));
           await Future<void>.delayed(Duration.zero);
           await answer(s, 'terminal_chunked_upload_begin_result', {
             'accepted': true,
@@ -1933,7 +1929,7 @@ void main() {
 
     test('a file that was not pasted is followed by nothing', () async {
       final (s, _) = await live();
-      final pasting = s.pasteFile('notes.txt', Uint8List(2), app: true);
+      final pasting = s.attachFile('notes.txt', Uint8List(2));
       await Future<void>.delayed(Duration.zero);
       await answer(s, 'terminal_chunked_upload_begin_result', {
         'accepted': false,

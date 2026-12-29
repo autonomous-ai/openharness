@@ -102,10 +102,8 @@ Future<String?> deliverAttachedTask(
         : 'The harness did not open in time. Attach the files in its pane.';
   }
   for (final file in files) {
-    // Both the app's own puts, not a person's draft: the task goes in with them (#6217).
-    if (await session.pasteFile(file.name, file.bytes, app: true) !=
-            UploadEnd.pasted ||
-        !await session.appPaste(' ')) {
+    // The app's own put, not a person's draft: the task goes in with it (#6217).
+    if (await session.attachFile(file.name, file.bytes) != UploadEnd.pasted) {
       appLog.warn('attach', '${file.name} did not reach $agentId');
       return 'Could not attach ${file.name}. Attach it in the pane.';
     }
