@@ -267,7 +267,7 @@ class CandidateIdentityTests(unittest.TestCase):
         candidate.find_candidate(client, VERSION, INPUTS, BUCKET, 456)
         paths = [path for path in client.calls if path.startswith('git/trees/')]
         # The root, then each folder on a build input's path once: cli/scripts/lib holds the macOS upload's gcs.sh.
-        self.assertEqual(len(paths), 11)
+        self.assertEqual(len(paths), 10)
         self.assertEqual(len(paths), len(set(paths)))
         self.assertTrue(all('?' not in path for path in paths))
 
