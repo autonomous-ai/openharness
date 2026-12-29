@@ -69,6 +69,9 @@ export function runLimitMs(tool: string): number {
 }
 
 type Rpc = { id?: unknown; result?: unknown; error?: unknown }
+/** What a line hears when its tool server is killed here: a failure, not the end of one that went, which a call reads
+ *  as the Browser starting (agentBrowser.ts), so the agent would do it again. */
+const KILLED: Rpc = { error: 'killed' }
 
 interface Child {
   process: ToolChild
@@ -80,7 +83,7 @@ interface Child {
   gone: boolean
   /** The id of the last text written to it. */
   text?: number
-  /** The lines written and not answered yet, by id. Each hears its reply, or null when the child goes first. */
+  /** The lines written and not answered yet, by id. Each hears its reply, null when the child goes first, or KILLED. */
   pending: Map<number, (reply: Rpc | null) => void>
 }
 
@@ -311,7 +314,7 @@ export class ToolServers {
     this.cancelText(child)
     child.process.stdin.end()
     child.process.kill()
-    this.forget(server, child)
+    this.forget(server, child, KILLED)
   }
 
   /** Ended here with a text still unanswered and not cancelled, the tool server reads its cancel before its input
@@ -344,11 +347,11 @@ export class ToolServers {
   }
 
   /** The child is no longer the agent's: the next call starts another, and what waited on it hears it went. */
-  private forget(server: Server, child: Child): void {
+  private forget(server: Server, child: Child, reply: Rpc | null = null): void {
     child.gone = true
     server.child = null
     const pending = [...child.pending.values()]
     child.pending.clear()
-    for (const heard of pending) heard(null)
+    for (const heard of pending) heard(reply)
   }
 }
