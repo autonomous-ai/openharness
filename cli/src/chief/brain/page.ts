@@ -42,6 +42,12 @@ function parse(page: string): Section[] {
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 /** The projects on the page, as they are called there. */
 export const projects = (page: string): string[] => parse(page).map((s) => s.project)
+/** What the page says of the work of whoever goes by [names]: the projects that share a word with them. */
+export function sectionsOn(page: string, names: string): string {
+  const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+  const theirs = words(names)
+  return parse(page).filter((s) => [...words(s.project)].some((w) => theirs.has(w))).map((s) => `## ${s.project}\n${s.lines.join('\n')}`).join('\n')
+}
 const newest = (s: Section, now: number) => Math.max(...s.lines.map((l) => lineTime(l, now) ?? 0))
 
 /** The page with old lines gone, the project that moved last first, and no longer than it may be. */

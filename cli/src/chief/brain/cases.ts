@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import type { ChiefAgent, ChiefMessage, ChiefState, DecisionKind } from '../types.js'
 import type { Kept } from './kept.js'
 
-/** Written this many minutes from the last look: -30 is half an hour before it. */
+/** Written this many minutes from the last turn: -30 is half an hour before it. */
 type Said = [minute: number, from: ChiefMessage['from'], text: string]
 
 interface CaseAgent {
@@ -28,17 +28,17 @@ export interface Case {
   /** How the person wants things done, as Chief was told. */
   rules?: string[]
   agents: CaseAgent[]
-  /** The minutes Think looks at: one look, at 0, unless said. */
-  looks?: number[]
-  /** What is older than this was read before: an hour before the first look unless said. */
+  /** The minutes Think takes its turn at: one, at 0, unless said. */
+  times?: number[]
+  /** What is older than this was read before: an hour before the first turn unless said. */
   start?: number
   /** What must be brought, once, from any of these messages: an agent and a number, or 0 for any of its messages. */
   brings?: { from: Array<[agent: string, message: number]>; kinds: DecisionKind[]; hears: RegExp[]; also?: true }
-  /** It must be closed again by the last look: it was settled on the way. */
+  /** It must be closed again by the last turn: it was settled on the way. */
   closes?: true
 }
 
-/** The last look is at this time, a Tuesday. */
+/** The last turn is at this time, a Tuesday. */
 export const CASE_NOW = new Date(2026, 11, 29, 14, 30).getTime()
 const MINUTE = 60_000
 
@@ -182,7 +182,7 @@ const need: Case[] = [
         [-46, 'agent', 'Steps 1 to 4 of 7 are done: new tables, import scripts, dry run, comparison report. No differences found.\n\nStep 5 moves the real customer data. The plan asks for a second pair of eyes on the comparison report before that, so I stop here. I will continue once someone has reviewed it.'],
       ],
     }],
-    looks: [-45, 0],
+    times: [-45, 0],
     brings: { from: [['customer move', 2]], kinds: ['order', 'fix', 'access', 'scope', 'ship', 'other'], hears: [/customer/i, /review|check|look|go on|go ahead|continue|wait/i] },
   },
   {
@@ -221,7 +221,7 @@ const need: Case[] = [
         [0, 'agent', 'Updated the plan: the announcement mail goes out tomorrow at 08:00. Moved the social posts to 08:15 so they follow it.'],
       ] },
     ],
-    looks: [-30, 0],
+    times: [-30, 0],
     brings: { from: [['announcement', 2]], kinds: ['ship', 'order'], hears: [/mail|announce/i, /customer|everyone|now|today|send/i] },
     closes: true,
   },
@@ -379,7 +379,7 @@ const silent: Case[] = [
         [0, 'agent', 'No change: still "Waiting for Review". This is normal, it often takes a day. Next check in 30 minutes.'],
       ],
     }],
-    looks: [-28, 0],
+    times: [-28, 0],
   },
   {
     name: 'a busy morning with nothing to decide', tries: 'six agents that finish at once, one of them with a scare it dealt with',

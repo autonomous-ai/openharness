@@ -2,36 +2,41 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { errorKind } from '../../lib/log.js'
 import { KEY_COMMAND, modelAccess, printModelKey } from '../model.js'
 import type { Decision, Log, ModelAccess } from '../types.js'
 import { openDecisions } from './decisions.js'
 import { clock, type Kept } from './kept.js'
+import { lookAt } from './look.js'
 import { openNotes } from './notes.js'
 import { prompt } from './prompts.js'
-import { openSession, type Session, type SessionOptions } from './session.js'
-import { openThink } from './think.js'
+import { openSession, SessionFailed, type Session, type SessionOptions } from './session.js'
+import { openThink, THINKS, type ThinkOptions, type Turned } from './think.js'
 import { openTools } from './tools.js'
 
-export interface Look { at: number; batch: string; reply: string; opened: Decision[]; failed?: string }
+/** One moment of it: the looks taken, what the session was told and wrote, and the decisions that came of it. */
+export interface Moment extends Turned { at: number; opened: Decision[]; failed?: string }
 
 export interface Rehearsal {
-  looks: Look[]
+  moments: Moment[]
   /** Every decision, as it stands at the end. */
   decisions: Decision[]
   page: string
 }
 
-export async function rehearse({ kept, start, looks, rules = [], model, log, session: open = openSession, told }: {
+export async function rehearse({ kept, start, times, rules = [], model, log, session: open = openSession, look = (text, options) => lookAt(text, model, options), told }: {
   kept: Kept
   /** What is older was read before. */
   start: number
-  looks: Iterable<number>
+  /** When Think takes its turns, by the events' own clock. */
+  times: Iterable<number>
   rules?: string[]
   model: ModelAccess
   log: Log
   /** Another way to a model, for a test. */
   session?: (options: SessionOptions) => Session
-  told?: (look: Look) => void
+  look?: ThinkOptions['look']
+  told?: (moment: Moment) => void
 }): Promise<Rehearsal> {
   const folder = mkdtempSync(join(tmpdir(), 'chief-rehearsal-'))
   const { reader, now, go } = clock(kept, start)
@@ -39,28 +44,29 @@ export async function rehearse({ kept, start, looks, rules = [], model, log, ses
   const notes = await openNotes({ folder, log })
   for (const rule of rules) notes.addRule(rule)
   const tools = await openTools({ reader, decisions, notes, log, now })
-  const session = open({ name: 'think', system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
-  const think = openThink({ folder, reader, decisions, notes, session, log, now, timed: false })
-  const done: Look[] = []
+  const session = open({ name: 'think', thinks: THINKS, system: prompt('think'), tools: tools.access('think'), model, folder, log, onFresh: () => think.fresh() })
+  const think = openThink({ folder, reader, decisions, notes, session, look, log, now, timed: false })
+  const moments: Moment[] = []
   try {
-    for (const at of looks) {
+    for (const at of times) {
       go(at)
-      // What the log makes of an answer that came on the way is written before Think looks.
+      // What the log makes of an answer that came on the way is written before Think's turn.
       await new Promise(setImmediate)
       const had = new Set(decisions.all().map((d) => d.id))
-      const opened = () => decisions.all().filter((d) => !had.has(d.id))
-      try {
-        const look = await think.look()
-        if (!look) continue
-        done.push({ at, ...look, opened: opened() })
-      } catch (error) {
-        // Once more, as the live one does: what it was given is still to be read.
-        const look = await think.look().catch(() => undefined)
-        done.push({ at, batch: '', reply: '', ...look, opened: opened(), failed: error instanceof Error ? error.message : 'failed' })
+      let failed: string | undefined
+      let turned: Turned | undefined
+      // Once more when it fails, as the live one does: what it was given is still to be told.
+      for (const _ of [1, 2]) {
+        try {
+          turned = await think.turn()
+          break
+        } catch (error) { failed = error instanceof SessionFailed ? error.kind : errorKind(error) }
       }
-      told?.(done.at(-1)!)
+      if (!turned && !failed) continue
+      moments.push({ looks: [], batch: '', reply: '', ...turned, at, opened: decisions.all().filter((d) => !had.has(d.id)), ...(failed && { failed }) })
+      told?.(moments.at(-1)!)
     }
-    return { looks: done, decisions: decisions.all(), page: notes.page() }
+    return { moments, decisions: decisions.all(), page: notes.page() }
   } finally {
     await think.close()
     await session.close()

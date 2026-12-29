@@ -66,12 +66,13 @@ describe('the score', () => {
 
   it('adds up, and says what did not run', async () => {
     const printed: string[] = []
-    const looks = [{ at: 0, batch: '', reply: 'checkout: ready. The person.', opened: [] }]
+    const no = { asks: '', if_silent: '', bring: false, why: 'only a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other' as const, spoken: '', facts: [] }
+    const moments = [{ at: 0, looks: [{ agent: caseId('onboarding'), answers: [no, { ...no, bring: true, why: 'a matter of taste', spoken: 'Which one?' }] }], batch: '', reply: '', opened: [] }]
     const sum = await score([c, named('which library'), named('which first screen'), named('dark mode'), named('a limit that ends soon')].filter(Boolean), 2, async (one) => {
       if (one.name === 'a limit that ends soon') throw new Error('no model')
-      return { looks, page: '', decisions: one === c ? [good] : one.name === 'which library' ? [good] : [] }
+      return { moments, page: '', decisions: one === c ? [good] : one.name === 'which library' ? [good] : [] }
     }, (text) => printed.push(text))
     expect(sum).toMatch(/^Brought rightly 1 of 2, 1 of them said well\. Missed 1\. For nothing 1, in 4 cases\. 1 did not run\./)
-    expect(printed.join('\n')).toMatch(/right +release before[^]*FOR NOTHING +which library[^]*MISSED +which first screen[^]*FAILED +a limit that ends soon: no model/)
+    expect(printed.join('\n')).toMatch(/right +release before[^]*FOR NOTHING +which library[^]*MISSED +which first screen[^]*Looks at onboarding: 1 of 2 would bring it\n +no +only a report\n +yes +a matter of taste \| Which one\?[^]*FAILED +a limit that ends soon: no model/)
   })
 })

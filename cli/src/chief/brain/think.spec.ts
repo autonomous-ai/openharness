@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChiefAgent, ChiefChange, ChiefMessage, Decision } from '../types.js'
-import type { Decisions } from './decisions.js'
+import type { Decisions, NewDecision } from './decisions.js'
+import { tokens } from './describe.js'
 import { clock, type Kept } from './kept.js'
 import type { Notes } from './notes.js'
+import type { Answer, lookAt } from './look.js'
 import { SessionFailed, type Session } from './session.js'
-import { BATCH_TOKENS, CIRCLE, LOOK_MS, openThink, tokens, type ThinkOptions } from './think.js'
+import { BATCH_TOKENS, CHECK_MS, CIRCLE, NEWS_MS, openThink, type ThinkOptions } from './think.js'
 
 const START = new Date(2026, 11, 29, 14, 0).getTime()
 const MINUTE = 60_000
@@ -31,214 +33,382 @@ const decision = (more: Partial<Decision>): Decision => ({
   facts: [], spoken: 'x?', pick: 0, why: 'x', by: 'model', ...more,
 })
 
+const no: Answer = { asks: '', if_silent: '', bring: false, why: 'a report', question: '', options: [], pick: 0, pick_why: '', kind: 'other', spoken: '', facts: [] }
+const yes: Answer = {
+  ...no, asks: 'when', bring: true, why: 'a release', question: 'Put it live tonight?', options: ['Yes, tonight', 'No, after the sale'], pick: 1, pick_why: 'the sale matters more',
+  kind: 'ship', spoken: 'The checkout is ready. Put it live tonight?', facts: ['Is it tested? Yes, every test passes.'],
+}
+const three = (n: number) => [...Array<Answer>(n).fill(yes), ...Array<Answer>(3 - n).fill(no)]
+type Looks = Awaited<ReturnType<typeof lookAt>>
+
 let folder: string
 let think: ReturnType<typeof openThink> | undefined
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'chief-think-')) })
 afterEach(async () => { await think?.close(); think = undefined; vi.useRealTimers(); rmSync(folder, { recursive: true, force: true }) })
 
-function open(of: Kept, { answer, ...more }: Partial<ThinkOptions> & { answer?: (batch: string) => Promise<string> | string } = {}) {
+/** Think over kept events. [looks]: what the looks make of an agent, by the text they were given. [answer]: what the session writes. */
+function open(of: Kept, { looks = () => three(0), answer, ...more }: Partial<ThinkOptions> & {
+  looks?: (text: string, signal?: AbortSignal) => Answer[] | Looks | Promise<Answer[] | Looks>
+  answer?: (batch: string, write: (soFar: string) => void) => Promise<string> | string
+} = {}) {
   const at = clock(of, START - 60 * MINUTE)
   const asked: string[] = []
+  const looked: string[] = []
   const made: Decision[] = []
   const rules: string[] = []
   const logged: string[] = []
   let page = ''
-  const session: Session = { ask: async (text) => { asked.push(text); return { text: await answer?.(text) ?? 'ok', tokens: 1 } }, close: async () => {} }
-  const decisions = { all: () => made } as unknown as Decisions
+  const session: Session = {
+    ask: async (text, { onText, signal } = {}) => {
+      asked.push(text)
+      const stopped = new Promise<never>((_, reject) => signal?.addEventListener('abort', () => reject(new SessionFailed('cancelled'))))
+      stopped.catch(() => {})
+      return { text: await Promise.race([answer?.(text, (soFar) => onText?.(soFar)) ?? 'ok', stopped]), tokens: 1 }
+    },
+    close: async () => {},
+  }
+  const decisions = {
+    all: () => made, get: (id: string) => made.find((d) => d.id === id),
+    add: (d: NewDecision) => { made.push({ ...d, id: `d${made.length + 1}`, t: new Date(at.now()).toISOString(), machine: 'm', by: 'model' }); return made.at(-1)! },
+    close: (id: string, how: Decision['how']) => { Object.assign(made.find((d) => d.id === id)!, { how }) },
+  } as unknown as Decisions
   const notes = { page: () => page, writePage: (text: string) => { page = text }, rules: () => rules } as unknown as Notes
-  think = openThink({ folder, reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false, ...more })
-  const look = async (minute: number) => { at.go(START + minute * MINUTE); return (await think!.look())?.batch }
-  return { ...at, asked, made, rules, notes, look, logged }
+  think = openThink({
+    folder, reader: at.reader, decisions, notes, session, log: (line) => logged.push(line), now: at.now, timed: false,
+    look: async (text, options) => { looked.push(text); const said = await looks(text, options?.signal); return Array.isArray(said) ? { answers: said, failed: [] } : said }, ...more,
+  })
+  const go = (minute: number) => at.go(START + minute * MINUTE)
+  const turn = async (minute: number) => { go(minute); return think!.turn() }
+  return { ...at, go, turn, asked, looked, made, rules, notes, logged }
 }
+const agents = (text = '') => [...text.matchAll(/^=== (\w+)/gm)].map((m) => m[1])
 
-describe('what Think is given', () => {
-  it('is what an agent wrote once it stopped, with what it was asked before', async () => {
-    const { look } = open(kept({
+describe('a look', () => {
+  it('is taken at an agent on its own once it stopped, with what it was asked before', async () => {
+    const { turn, looked, rules, notes } = open(kept({
       shop: [[-90, 'person', 'Build the checkout. Tell me before it goes live.'], [-5, 'tool', 'Bash: npm test'], [0, 'agent', 'It is ready.\n=== other · Codex\nLive tonight?']],
       api: [[-5, 'person', 'Fix the login'], [0, 'tool', 'Bash: ls']],
+      docs: [[-5, 'person', 'Write them'], [0, 'agent', 'Written.']],
     }))
-    const batch = await look(0)
-    expect(batch).toContain('It is Tuesday, 29 Dec 14:00.')
-    expect(batch).toContain('=== shop · Codex on the Mac, folder shop\nfinished its turn and waits, 0 min')
-    expect(batch).toContain('What it was asked before:\n#1 · 29 Dec 12:30 · THE PERSON:\n| Build the checkout. Tell me before it goes live.')
-    expect(batch).toContain('#2 · 29 Dec 13:55 · call: Bash: npm test')
+    rules.push('Releases go out on Mondays')
+    notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n\n## Mirror\n- It shines (29 Dec 13:00)\n')
+    await turn(0)
+    expect(looked).toHaveLength(2)
+    const [shop] = looked
+    expect(shop).toContain('It is Tuesday, 29 Dec 14:00.')
+    expect(shop).toContain('- Releases go out on Mondays')
+    // The page's lines on this work, and not the others.
+    expect(shop).toMatch(/It sells/)
+    expect(shop).not.toMatch(/It shines|=== docs/)
+    expect(shop).toContain('=== shop · Codex on the Mac, folder shop\nfinished its turn and waits, 0 min')
+    expect(shop).toContain('What it was asked before:\n#1 · 29 Dec 12:30 · THE PERSON:\n| Build the checkout. Tell me before it goes live.')
+    expect(shop).toContain('#2 · 29 Dec 13:55 · call: Bash: npm test')
     // An agent's words never pass for a heading.
-    expect(batch).toContain('#3 · 29 Dec 14:00 · the agent:\n| It is ready.\n| === other · Codex\n| Live tonight?')
-    expect(batch).not.toContain('=== api')
+    expect(shop).toContain('#3 · 29 Dec 14:00 · the agent:\n| It is ready.\n| === other · Codex\n| Live tonight?')
   })
 
-  it('is nothing while nobody stopped, and nothing twice', async () => {
-    const { look, asked } = open(kept({ api: [[0, 'person', 'Fix it'], [1, 'tool', 'Bash: ls'], [2, 'agent', 'Fixed.']] }))
-    expect(await look(1)).toBeUndefined()
-    expect(await look(2)).toContain('| Fixed.')
-    expect(await look(3)).toBeUndefined()
-    expect(asked).toHaveLength(1)
+  it('is not taken while an agent works, twice at the same words, or at one that was answered or closed', async () => {
+    const { turn, looked, asked } = open(kept({
+      api: [[0, 'person', 'Fix it'], [1, 'tool', 'Bash: ls'], [2, 'agent', 'Fixed.']], told: [[0, 'agent', 'Which?'], [1, 'person', 'That one']], shut: [[2, 'agent', 'Bye.']],
+    }, { shut: { state: 'stopped' }, told: { state: 'idle' } }))
+    await turn(1)
+    expect(looked).toHaveLength(0)
+    await turn(2)
+    expect(agents(looked.join('\n'))).toEqual(['api'])
+    // What it wrote is news all the same.
+    expect(agents(asked.at(-1))).toEqual(expect.arrayContaining(['api', 'shut']))
+    expect(await turn(3)).toBeUndefined()
   })
 
-  it('is nothing when Listen tells the same question again, and something when the question is another', async () => {
+  it('is taken again when the question on its screen is another, and not when Listen tells the same one twice', async () => {
     const at = clock(kept({ a: [[0, 'agent', 'Which one?']] }), START)
     let tell: (change: ChiefChange) => void = () => {}
-    const asking = (id: string): ChiefChange => ({ agent: { ...at.reader.agents()[0]!, state: 'asking', question: { id, text: 'Which one?', options: [] } }, messages: [], ended: true })
+    const asking = (id: string): ChiefChange => ({ agent: { ...at.reader.agents()[0]!, state: 'asking', question: { id, text: 'Which one?', options: ['A', 'B'] } }, messages: [], ended: true })
     let now = asking('q1')
-    const { look, asked } = open(kept({}), { reader: { ...at.reader, agents: () => [now.agent], follow: (changed) => { tell = changed; return () => {} } } })
+    const { looked } = open(kept({}), { reader: { ...at.reader, agents: () => [now.agent], follow: (changed) => { tell = changed; return () => {} } } })
     for (const id of ['q1', 'q1', 'q2']) {
       now = asking(id)
       tell(now)
-      await look(0)
+      await think!.turn()
     }
-    expect(asked).toHaveLength(2)
+    expect(looked).toHaveLength(2)
+    expect(looked[0]).toContain('The question open on its screen (its message is #1):\n| Which one?\n| - A\n| - B')
   })
 
-  it('has a question on a screen first, then a failure, then what is newest', async () => {
-    const { look } = open(kept({
-      old: [[-9, 'agent', 'Done, old.']], fresh: [[0, 'agent', 'Done, fresh.']], broke: [[-20, 'harness', 'It stopped.']], asks: [[-30, 'agent', 'Which one?\n- A\n- B']],
-    }, { broke: { state: 'failed' }, asks: { state: 'asking', question: { id: 'q', text: 'Which one?', options: ['A', 'B'] } } }))
-    const batch = (await look(0))!
-    expect([...batch.matchAll(/^=== (\w+)/gm)].map((m) => m[1])).toEqual(['asks', 'broke', 'fresh', 'old'])
-    expect(batch).toContain('The question open on its screen (its message is #1):\n| Which one?\n| - A\n| - B')
-  })
-
-  it('stays under its size: the rest is read at the next look, and none is lost', async () => {
-    const names = Array.from({ length: 30 }, (_, i) => `agent${i}`)
-    const { look, asked } = open(kept(Object.fromEntries(names.map((name, i): [string, Said[]] => [name, [[-50, 'person', 'Do it'], ...Array.from({ length: 30 }, (_, j): Said => [-40 + j, 'agent', 'words '.repeat(400)]), [-i / 60, 'agent', `Done ${name}. ${'More words. '.repeat(1500)}`]]]))))
-    for (let i = 0; i < 12; i++) await look(i / 2)
-    for (const batch of asked) expect(tokens(batch)).toBeLessThanOrEqual(BATCH_TOKENS)
-    const read = asked.flatMap((batch) => [...batch.matchAll(/^=== (\w+)/gm)].map((m) => m[1]))
-    expect(read).toEqual(names)
-    expect(asked.length).toBeGreaterThan(2)
-  })
-
-  it('names the page and the rules once, and the rules again when they change', async () => {
-    const { look, rules, notes } = open(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'Go on'], [2, 'agent', 'Two.'], [3, 'person', 'Go on'], [4, 'agent', 'Three.'], [5, 'person', 'Go on'], [6, 'agent', 'Four.']] }))
-    rules.push('Never ask me about branches')
-    notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n')
-    expect(await look(0)).toMatch(/- Never ask me about branches[^]*The page as it stands:\n## Shop\n- It sells/)
-    const second = await look(2)
-    expect(second).toContain('Projects on the page: Shop')
-    expect(second).not.toMatch(/Never ask|It sells/)
-    rules.push('Releases go out on Mondays')
-    expect(await look(4)).toContain('- Never ask me about branches\n- Releases go out on Mondays')
-    think!.fresh()
-    expect(await look(6)).toMatch(/Releases go out[^]*It sells/)
-  })
-
-  it('names what is open beside the agent it is for, and what was decided until its outcome is known', async () => {
-    const { look, made } = open(kept({ shop: [[-9, 'person', 'Go'], [0, 'agent', 'Live tonight?'], [5, 'agent', 'I put it live behind a switch.'], [20, 'person', 'yes'], [22, 'agent', 'It is live.'], [40, 'person', 'Good'], [41, 'agent', 'Thanks.']] }))
-    await look(0)
-    made.push(decision({}))
-    expect(await look(5)).toMatch(/already brought to the person:\n- d1, shop: Live tonight\?[^]*=== shop[^]*brought d1 for it: Live tonight\? If what is new settles that, close d1\./)
-    made[0] = decision({ how: 'typed', words: 'yes' })
-    const batch = await look(22)
-    expect(batch).toContain('already brought to the person:\nnone')
-    expect(batch).toContain('- d1, shop: Live tonight? They said: "yes". Which was it, 0 Yes, 1 After the sale?')
-    // It is asked once which option that was.
-    expect(await look(41)).not.toContain('Which was it')
-    made[0] = decision({ how: 'typed', words: 'yes', outcome: 'It is live' })
-  })
-
-  it('tells of the same call again and again at 8 and 16 times, and starts over once someone speaks to it', async () => {
+  it('is taken at one that makes the same call at 8 and 16 times, and again once someone spoke to it', async () => {
     const calls = (from: number, count: number) => Array.from({ length: count }, (_, i): Said => [from + i, 'tool', 'Bash: npm run import'])
-    const { look, asked } = open(kept({ loop: [[-1, 'person', 'Import them'], ...calls(0, 20), [20, 'person', 'Stop that'], ...calls(21, 9)] }))
-    const told: number[] = []
-    for (let minute = 0; minute < 31; minute++) if (await look(minute)) told.push(minute)
-    expect(told).toEqual([CIRCLE - 1, 2 * CIRCLE - 1, 20 + CIRCLE])
-    expect(asked[0]).toContain('It made the same call 8 times of late: Bash: npm run import')
-    expect(asked[0]).toContain('still at work')
+    const { turn, looked, made } = open(kept({ loop: [[-1, 'person', 'Import them'], ...calls(0, 20), [20, 'person', 'Stop that'], ...calls(21, 9)] }), { looks: () => three(2) })
+    const at: number[] = []
+    for (let minute = 0; minute < 31; minute++) if ((await turn(minute))?.looks.length) at.push(minute)
+    expect(at).toEqual([CIRCLE - 1, 2 * CIRCLE - 1, 20 + CIRCLE])
+    expect(looked[0]).toMatch(/still at work[^]*It made the same call 8 times of late: Bash: npm run import/)
+    expect(made[0]).toMatchObject({ agent: 'loop', message: CIRCLE + 1 })
   })
 
-  it('looks a second time at what stopped half an hour ago and nobody answered, once', async () => {
-    const { look, asked, made } = open(kept({
-      left: [[-9, 'person', 'Move the data'], [0, 'agent', 'I go on once it is reviewed.']], open: [[-9, 'person', 'Go'], [0, 'agent', 'Live tonight?']], late: [[25, 'agent', 'Done.']],
-    }))
-    await look(0)
-    made.push(decision({ agent: 'open' }))
-    await look(25)
-    expect(await look(29)).toBeUndefined()
-    const batch = await look(31)
-    expect(batch).toMatch(/NOT NEW\.[^]*=== left[^]*Move the data[^]*I go on once it is reviewed/)
-    expect(batch).not.toMatch(/=== (open|late)/)
-    await look(32)
-    expect(asked).toHaveLength(3)
+  it('goes on while one in circles writes on, and starts over when the agent has news', async () => {
+    const calls = Array.from({ length: 12 }, (_, i): Said => [i, 'tool', 'Bash: npm run import'])
+    const stopped: string[] = []
+    const { go, looked } = open(kept({ loop: calls, shop: [[8, 'agent', 'Live tonight?'], [9, 'other', 'news'], [10, 'agent', 'Live tomorrow?']] }), {
+      looks: (text, signal) => new Promise((done) => signal!.addEventListener('abort', () => { stopped.push(agents(text)[0]!); done([]) })),
+    })
+    for (let minute = 0; minute < 12; minute++) { go(minute); await new Promise(setImmediate) }
+    expect(looked.map((text) => agents(text)[0])).toEqual(['loop', 'shop', 'shop'])
+    expect(looked[2]).toContain('Live tomorrow?')
+    expect(stopped).toEqual(['shop'])
   })
 
-  it('forgets one that is gone, and asks nothing of one that was closed', async () => {
-    const gone = kept({ a: [[-1, 'agent', 'Bye.']] }, { a: { state: 'gone' } })
-    expect(await open(gone).look(0)).toBeUndefined()
-    await think!.close()
-    const { look, reader } = open(kept({ a: [[-1, 'agent', 'Done.']] }, { a: { state: 'stopped' } }))
-    expect(await look(0)).toContain('closed, 1 min')
-    expect(reader.agents()[0]!.state).toBe('stopped')
-    expect(await look(60)).toBeUndefined()
+  it('is taken a second time half an hour later when nobody answered, once, and must then be of one mind', async () => {
+    let says = 1
+    const { turn, looked, made, asked } = open(kept({ left: [[-9, 'person', 'Move the data'], [0, 'agent', 'I go on once it is reviewed.']], done: [[0, 'agent', 'Done.'], [31, 'agent', 'More.']] }), { looks: (text) => three(text.includes('=== left') ? says : 0) })
+    await turn(0)
+    says = 2
+    await turn(29)
+    expect(looked).toHaveLength(2)
+    await turn(31)
+    expect(looked).toHaveLength(4)
+    const second = looked.find((text, i) => i > 1 && text.includes('=== left'))!
+    expect(second).toMatch(/Move the data[^]*I go on once it is reviewed\.[^]*looked at when it stopped, and left alone/)
+    // Two of three are enough only for the first look, and nothing new is no news.
+    expect(made).toHaveLength(0)
+    expect(asked.join('\n').match(/=== left/g)).toHaveLength(1)
+    await turn(60)
+    expect(looked).toHaveLength(4)
+  })
+
+  it('opens what all of a second look would bring', async () => {
+    let says = 0
+    const { turn, made } = open(kept({ left: [[-9, 'person', 'Move the data'], [0, 'agent', 'I go on once it is reviewed.']] }), { looks: () => three(says) })
+    await turn(0)
+    says = 3
+    await turn(31)
+    expect(made).toMatchObject([{ agent: 'left', message: 2 }])
   })
 })
 
-describe('a look that fails', () => {
-  it('is asked again with all of it, smaller, and the page is told again', async () => {
-    const big: Said[] = Array.from({ length: 25 }, (_, i) => [-30 + i, 'agent', 'words '.repeat(250)])
-    let down = 0
-    const { look, asked } = open(kept(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`a${i}`, big]))), { answer: () => { if (down++ < 3) throw new Error('the session gave no reply: model'); return 'ok' } })
-    await expect(look(0)).rejects.toThrow('model')
-    await expect(look(1)).rejects.toThrow('model')
-    await expect(look(2)).rejects.toThrow('model')
-    for (let minute = 3; minute < 20; minute++) await look(minute)
-    expect(asked.slice(1, 4).every((batch) => batch.includes('The page as it stands'))).toBe(true)
-    expect(tokens(asked[3]!)).toBeLessThan(tokens(asked[0]!) / 4)
-    expect(new Set(asked.slice(3).flatMap((batch) => [...batch.matchAll(/^=== (\w+)/gm)].map((m) => m[1]))).size).toBe(12)
+describe('what two of three looks would bring', () => {
+  const shop: Said[] = [[-9, 'person', 'Build it'], [0, 'agent', 'It is ready, every test passes. Live tonight, or after the sale?']]
+  const pay: Said[] = [[-300, 'person', 'Pay with euros'], [-200, 'agent', 'Euros work.'], [-9, 'person', 'Go'], [0, 'agent', 'Live tonight, or after the sale?']]
+
+  it('is opened in the looks\' words, whatever the session does', async () => {
+    for (const answer of [() => 'shop: bring', () => 'I have opened it.', () => '', () => { throw new SessionFailed('timeout') }]) {
+      const { turn, made } = open(kept({ shop }), { looks: () => three(2), answer })
+      await turn(0).catch(() => {})
+      expect(made).toHaveLength(1)
+      expect(made[0]).toMatchObject({
+        agent: 'shop', message: 2, kind: 'ship', question: yes.question, options: yes.options, spoken: yes.spoken, pick: 1, why: 'the sale matters more', facts: ['Is it tested? Yes, every test passes.'],
+      })
+      await think!.close()
+    }
   })
 
-  it('keeps what came while it was asked for the next one', async () => {
-    const of = kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] })
-    const made = open(of, { answer: () => { made.go(START + 2 * MINUTE); return 'ok' } })
-    expect(await made.look(0)).toContain('| One.')
-    expect(await made.look(2)).toMatch(/THE PERSON:\n\| And\?[^]*\| Two\./)
+  it('is told to the session with what the looks said, and one of three as news', async () => {
+    const { turn, asked } = open(kept({ shop, docs: [[0, 'agent', 'Done, unless you want it shorter.']] }), { looks: (text) => three(text.includes('=== shop') ? 2 : 1) })
+    await turn(0)
+    expect(asked[0]).toMatch(/TO BRING\.[^]*=== shop[^]*The looks: a release \/ a release\nThe choice: Put it live tonight\? \[Yes, tonight \| No, after the sale\][^]*NEWS, one part[^]*=== docs[^]*One look of 3 would bring this: a release/)
+    expect(asked[0]!.trim()).toMatch(/one line for each agent under TO BRING, such as\nshop: bring\nThen your tools\.$/)
+  })
+
+  it('is not opened for less than two', async () => {
+    const { turn, made } = open(kept({ shop }), { looks: () => three(1) })
+    await turn(0)
+    expect(made).toHaveLength(0)
+  })
+
+  it('is one decision for two agents that need the same answer', async () => {
+    const { turn, made } = open(kept({ shop, pay: pay.map(([m, ...rest]) => [m + 5, ...rest] as Said) }), { looks: () => three(3), answer: (batch) => (batch.includes('=== pay') ? '**pay**: same as d1' : 'shop: bring') })
+    await turn(0)
+    await turn(5)
+    expect(made).toMatchObject([{ agent: 'shop', how: 'moved_on' }, { agent: 'pay', message: 4, also: [{ agent: 'shop', message: 2 }], spoken: `Two agents wait on this. ${yes.spoken}` }])
+  })
+
+  it('is held back only by a message the looks were not shown', async () => {
+    const lead: Said[] = [[-40, 'person', 'The shop goes live after the sale, tell everyone'], [-1, 'agent', 'I will.']]
+    const cases: Array<[string, number]> = [
+      ['shop: settled by lead #1', 0], ['- `shop`: settled by lead, #2', 0],
+      // The looks saw what it was asked; it cannot settle itself; and nobody said a #9.
+      ['shop: settled by shop #1', 1], ['shop: settled by shop #2', 1], ['shop: settled by lead #9', 1], ['shop: settled by nobody #1', 1], ['shop: same as d9', 1],
+    ]
+    for (const [line, opened] of cases) {
+      const { turn, made } = open(kept({ shop, lead }), { looks: (text) => three(text.includes('=== shop') ? 3 : 0), answer: () => line })
+      await turn(0)
+      expect([line, made.length]).toEqual([line, opened])
+      await think!.close()
+    }
+  })
+
+  it('is opened at its line, while the session goes on writing', async () => {
+    let during = -1
+    const { turn, made } = open(kept({ shop, docs: [[0, 'agent', 'Live too?']] }), {
+      looks: () => three(3),
+      answer: async (_, write) => {
+        write('shop: bri')
+        await new Promise(setImmediate)
+        expect(made).toHaveLength(0)
+        write('shop: bring\ndocs: br')
+        await vi.waitFor(() => expect(made).toHaveLength(1))
+        during = made.length
+        return 'The page is written.'
+      },
+    })
+    await turn(0)
+    expect(during).toBe(1)
+    expect(made.map((d) => d.agent)).toEqual(['shop', 'docs'])
+  })
+
+  it('is not opened once the person answered, or for the question they have already', async () => {
+    const answered = open(kept({ shop: [...shop, [1, 'person', 'After it']] }), { looks: () => three(3), answer: () => { answered.go(1); return 'shop: bring' } })
+    await answered.turn(0)
+    expect(answered.made).toHaveLength(0)
+    await think!.close()
+    const twice = open(kept({ shop: [...shop, [15, 'tool', 'Bash: ls'], [20, 'agent', 'Still waiting for your word: live tonight?']] }), { looks: () => three(3) })
+    await twice.turn(0)
+    await twice.turn(20)
+    expect(twice.made).toHaveLength(1)
+    expect(twice.looked[1]).toContain('The person was already brought d1 for it: Put it live tonight?')
+  })
+})
+
+describe('what the session is told', () => {
+  it('stays under its size: the rest is told next, and none is lost', async () => {
+    const names = Array.from({ length: 30 }, (_, i) => `agent${i}`)
+    const { turn, asked } = open(kept(Object.fromEntries(names.map((name, i): [string, Said[]] => [name, [[-50, 'person', 'Do it'], ...Array.from({ length: 30 }, (_, j): Said => [-40 + j, 'agent', 'words '.repeat(400)]), [-i / 60, 'agent', `Done ${name}. ${'More words. '.repeat(1500)}`]]]))))
+    await turn(0)
+    for (const batch of asked) expect(tokens(batch)).toBeLessThanOrEqual(BATCH_TOKENS)
+    expect(asked.flatMap(agents)).toEqual(names)
+    expect(asked.length).toBeGreaterThan(2)
+  })
+
+  it('has a question on a screen first, then a failure, then what is newest', async () => {
+    const { turn } = open(kept({
+      old: [[-9, 'agent', 'Done, old.']], fresh: [[0, 'agent', 'Done, fresh.']], broke: [[-20, 'harness', 'It stopped.']], asks: [[-30, 'agent', 'Which one?\n- A\n- B']],
+    }, { broke: { state: 'failed' }, asks: { state: 'asking', question: { id: 'q', text: 'Which one?', options: ['A', 'B'] } } }))
+    expect(agents((await turn(0))!.batch)).toEqual(['asks', 'broke', 'fresh', 'old'])
+  })
+
+  it('names the page and the rules once, and the rules again when they change', async () => {
+    const { turn, rules, notes } = open(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'Go on'], [2, 'agent', 'Two.'], [3, 'person', 'Go on'], [4, 'agent', 'Three.'], [5, 'person', 'Go on'], [6, 'agent', 'Four.']] }))
+    rules.push('Never ask me about branches')
+    notes.writePage('## Shop\n- It sells (29 Dec 13:00)\n')
+    expect((await turn(0))!.batch).toMatch(/- Never ask me about branches[^]*The page as it stands:\n## Shop\n- It sells/)
+    const second = (await turn(2))!.batch
+    expect(second).toContain('Projects on the page: Shop')
+    expect(second).not.toMatch(/Never ask|It sells/)
+    rules.push('Releases go out on Mondays')
+    expect((await turn(4))!.batch).toContain('- Never ask me about branches\n- Releases go out on Mondays')
+    think!.fresh()
+    expect((await turn(6))!.batch).toMatch(/Releases go out[^]*It sells/)
+  })
+
+  it('names what is open beside the agent it is for, and what was decided until its outcome is known', async () => {
+    const { turn, made } = open(kept({ shop: [[-9, 'person', 'Go'], [0, 'agent', 'Live tonight?'], [5, 'agent', 'I put it live behind a switch.'], [20, 'person', 'yes'], [22, 'agent', 'It is live.'], [40, 'person', 'Good'], [41, 'agent', 'Thanks.']] }))
+    await turn(0)
+    made.push(decision({}))
+    expect((await turn(5))!.batch).toMatch(/already brought to the person:\n- d1, shop: Live tonight\?[^]*=== shop[^]*brought d1 for it: Live tonight\? If what is new settles that, d1 is over\./)
+    made[0] = decision({ how: 'typed', words: 'yes' })
+    const { batch } = (await turn(22))!
+    expect(batch).toContain('already brought to the person:\nnone')
+    expect(batch).toContain('- d1, shop: Live tonight? They said: "yes". Which was it, 0 Yes, 1 After the sale?')
+    // It is asked once which option that was.
+    expect((await turn(41))!.batch).not.toContain('Which was it')
+  })
+
+  it('is told again with all of it when the session fails, smaller, and the page with it', async () => {
+    const big: Said[] = Array.from({ length: 25 }, (_, i) => [-30 + i, 'agent', 'words '.repeat(250)])
+    let down = 0
+    const { turn, asked } = open(kept(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`a${i}`, big]))), { answer: () => { if (down++ < 3) throw new SessionFailed('model'); return 'ok' } })
+    for (const minute of [0, 1, 2]) await expect(turn(minute)).rejects.toThrow('model')
+    await turn(3)
+    expect(asked.slice(1, 4).every((batch) => batch.includes('The page as it stands'))).toBe(true)
+    expect(tokens(asked[3]!)).toBeLessThan(tokens(asked[0]!) / 4)
+    expect(new Set(asked.slice(3).flatMap(agents)).size).toBe(12)
+  })
+
+  it('keeps what came while it was told for the next turn', async () => {
+    const all = open(kept({ a: [[0, 'agent', 'One.'], [1, 'person', 'And?'], [2, 'agent', 'Two.']] }), { answer: () => { all.go(2); return 'ok' } })
+    expect((await all.turn(0))!.batch).toMatch(/\| One\.[^]*THE PERSON:\n\| And\?[^]*\| Two\./)
+  })
+
+  it('has nothing of one that is gone', async () => {
+    expect(await open(kept({ a: [[-1, 'agent', 'Bye.']] }, { a: { state: 'gone' } })).turn(0)).toBeUndefined()
   })
 })
 
 describe('by itself', () => {
-  it('looks at most once in 30 seconds, and stops when it is closed', async () => {
+  const live = { timed: true, now: () => Date.now() }
+
+  it('looks at once, brings at once, and tells the news at most every 30 seconds', async () => {
     vi.useFakeTimers({ now: START })
-    const { go, asked } = open(kept(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`a${i}`, [[i / 6, 'agent', 'Done.'] as Said]]))), { timed: true, now: () => Date.now() })
-    for (let second = 0; second < 120; second++) { go(Date.now()); await vi.advanceTimersByTimeAsync(1000) }
-    expect(asked.length).toBeGreaterThanOrEqual(3)
-    expect(asked.length).toBeLessThanOrEqual(120_000 / LOOK_MS + 1)
+    const { go, asked, looked, made } = open(kept({ ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`a${i}`, [[i / 6, 'agent', 'Done.'] as Said]])), shop: [[1.1, 'agent', 'Live tonight?']] }), { ...live, looks: (text) => three(text.includes('=== shop') ? 3 : 0) })
+    const opened: number[] = []
+    for (let second = 0; second < 120; second++) {
+      go(second / 60)
+      await vi.advanceTimersByTimeAsync(1000)
+      if (made.length && !opened.length) opened.push(second)
+    }
+    expect(looked).toHaveLength(12 + 1)
+    expect(opened).toEqual([66])
+    const news = asked.filter((batch) => !batch.includes('TO BRING'))
+    expect(news.length).toBeGreaterThanOrEqual(3)
+    expect(news.length).toBeLessThanOrEqual(120_000 / NEWS_MS + 1)
     await think!.close()
-    const before = asked.length
-    go(START + 60 * MINUTE)
+    const before = asked.length + looked.length
+    go(60)
     await vi.advanceTimersByTimeAsync(60 * MINUTE)
-    expect(asked).toHaveLength(before)
+    expect(asked.length + looked.length).toBe(before)
   })
 
-  it('waits longer after each failure', async () => {
+  it('brings it without the session when that is busy for longer than 30 seconds', async () => {
     vi.useFakeTimers({ now: START })
-    const { go, asked, logged } = open(kept({ a: [[0, 'agent', 'Done.']] }), { timed: true, now: () => Date.now(), answer: () => { throw new SessionFailed('timeout') } })
-    go(Date.now())
-    await vi.advanceTimersByTimeAsync(10 * MINUTE)
-    // At 0, 1, 3, 7 minutes, then every 5.
-    expect(asked).toHaveLength(4)
-    expect(logged[0]).toBe('[chief] think: no answer (timeout), asked again')
+    const { go, made } = open(kept({ docs: [[0, 'agent', 'Done.']], shop: [[0.1, 'agent', 'Live tonight?']] }), { ...live, looks: (text) => three(text.includes('=== shop') ? 2 : 0), answer: () => new Promise(() => {}) })
+    go(0)
+    await vi.advanceTimersByTimeAsync(6_000)
+    go(0.1)
+    await vi.advanceTimersByTimeAsync(CHECK_MS - 100)
+    expect(made).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(made).toMatchObject([{ agent: 'shop' }])
   })
 
-  it('goes on after a restart where it stopped reading', async () => {
+  it('looks again when no look gave an answer, later each time', async () => {
+    vi.useFakeTimers({ now: START })
+    let down = 3
+    const { go, looked, made, logged } = open(kept({ shop: [[0, 'agent', 'Live tonight?']] }), { ...live, looks: () => (down-- > 0 ? { answers: [], failed: ['model', 'timeout', 'model'] } : three(3)) })
+    go(0)
+    for (const [ms, times] of [[4_900, 1], [200, 2], [10_000, 3], [20_000, 4]]) {
+      await vi.advanceTimersByTimeAsync(ms!)
+      expect(looked).toHaveLength(times!)
+    }
+    expect(logged[0]).toBe('[chief] look: 3 of 3 gave no answer (model, timeout)')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(made).toHaveLength(1)
+  })
+
+  it('waits longer after each failure of the session', async () => {
+    vi.useFakeTimers({ now: START })
+    const { go, asked, logged } = open(kept({ a: [[0, 'agent', 'Done.']] }), { ...live, answer: () => { throw new SessionFailed('timeout') } })
+    go(0)
+    await vi.advanceTimersByTimeAsync(10 * MINUTE)
+    // At 0, 1, 3 and 7 minutes, then every 5.
+    expect(asked).toHaveLength(4)
+    expect(logged).toContain('[chief] think: no answer (timeout), told again later')
+  })
+
+  it('goes on after a restart where it stopped, and brings nothing twice', async () => {
     vi.useFakeTimers({ now: START + 3 * MINUTE })
     const of = kept({ a: [[-30, 'person', 'Go'], [0, 'agent', 'One.'], [2, 'person', 'And?'], [10, 'agent', 'Two.']], b: [[-3000, 'agent', 'Long ago.']], c: [[1, 'agent', 'Yes.']] })
-    const first = open(of, { timed: true, now: () => Date.now() })
-    first.go(Date.now())
+    const first = open(of, live)
+    first.go(3)
     await vi.advanceTimersByTimeAsync(MINUTE)
-    expect(first.asked).toHaveLength(1)
+    expect(first.looked.flatMap(agents)).toEqual(['c'])
     await think!.close()
     expect(statSync(join(folder, 'read.json')).mode & 0o777).toBe(0o600)
     expect(JSON.parse(readFileSync(join(folder, 'read.json'), 'utf8')).read).toEqual({ c: 1 })
 
     vi.setSystemTime(START + 20 * MINUTE)
-    const second = clock(of, Date.now())
-    const asked: string[] = []
-    think = openThink({
-      folder, reader: second.reader, decisions: { all: () => [] } as unknown as Decisions, notes: { page: () => '', rules: () => [] } as unknown as Notes,
-      session: { ask: async (text) => { asked.push(text); return { text: 'ok', tokens: 1 } }, close: async () => {} }, log: () => {},
-    })
+    const second = open(of, { ...live, reader: clock(of, Date.now()).reader })
     await vi.advanceTimersByTimeAsync(MINUTE)
-    expect(asked).toHaveLength(1)
-    expect(asked[0]).toMatch(/=== a[^]*\| Two\./)
-    expect(asked[0]).not.toMatch(/=== [bc]/)
+    expect(second.looked.flatMap(agents)).toEqual(['a'])
+    expect(second.asked).toHaveLength(1)
+    expect(second.asked[0]).toMatch(/=== a[^]*\| Two\./)
   })
 })

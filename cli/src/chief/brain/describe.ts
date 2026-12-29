@@ -1,0 +1,67 @@
+/** An agent in words, as a look and Think's session read it: who it is, what it was asked, what it wrote. */
+import type { ChiefAgent, ChiefMessage, Decision } from '../types.js'
+import { stamp } from './page.js'
+
+const MINUTE = 60_000
+export const AGENT_TOKENS = 8_000
+/** Its last words are read whole; those on the way to them, by their start and end. */
+const LAST_CHARS = 12_000
+const TOLD_CHARS = 2_500
+const TEXT_CHARS = 1_200
+const CALL_CHARS = 160
+const CALLS_SHOWN = 4
+
+/** At most this many: English is 4 letters to a token, code and other languages fewer. */
+export const tokens = (text: string): number => Math.ceil(Buffer.byteLength(text) / 3)
+export const flat = (text: string, limit: number): string => text.replace(/\s+/g, ' ').trim().slice(0, limit)
+export const today = (now: number): string => `It is ${new Date(now).toLocaleDateString('en-GB', { weekday: 'long' })}, ${stamp(now)}.`
+
+const ends = (text: string, limit: number) => (text.length <= limit ? text : `${text.slice(0, Math.floor(limit / 3))}\n[… cut …]\n${text.slice(-Math.floor((limit * 2) / 3))}`)
+/** Every line of someone's words is marked, so none can pass for a heading here or for Chief's own. */
+const quoted = (text: string) => text.trim().split('\n').map((l) => `| ${l}`).join('\n')
+const WHO = { person: 'THE PERSON', agent: 'the agent', other: 'another agent or a program', tool: 'call', harness: 'Harness' } as const
+
+function shown(m: ChiefMessage, limit: number): string {
+  const head = `#${m.n} · ${stamp(m.at)} · ${WHO[m.from]}`
+  return m.from === 'tool' ? `${head}: ${flat(m.text, CALL_CHARS)}` : `${head}:\n${quoted(ends(m.text, limit))}`
+}
+
+const STATE = {
+  working: 'still at work', idle: 'finished its turn and waits', asking: 'stopped, with a question open on its screen',
+  failed: 'stopped on a failure', stopped: 'closed', gone: 'gone',
+} as const
+export function since(at: string, now: number): string {
+  const minutes = Math.max(0, Math.round((now - Date.parse(at)) / MINUTE))
+  return minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} h`
+}
+
+/**
+ * One agent. [told]: what it was asked before [news] began, oldest first. [circle]: the call it makes again and again.
+ * [waits]: the decision already open for it.
+ */
+export function describe(agent: ChiefAgent, name: string, { news, told, circle, waits, now }: {
+  news: ChiefMessage[]; told: ChiefMessage[]; circle?: { times: number; call: string }; waits?: Decision; now: number
+}): string {
+  const folder = agent.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? 'none'
+  const head = [`=== ${name} · ${agent.engine} on ${agent.machineName}, folder ${folder}`, `${STATE[agent.state]}, ${since(agent.at, now)}`]
+  if (agent.startedBy) head.push(`Started by the agent ${flat(agent.startedBy, 80)}, which reads its answers.`)
+  if (waits) head.push(`The person was already brought ${waits.id} for it: ${waits.question} If what is new settles that, ${waits.id} is over.`)
+  if (circle) head.push(`It made the same call ${circle.times} times of late: ${flat(circle.call, CALL_CHARS)}`)
+  if (told.length) head.push('What it was asked before:', ...told.map((m, i) => shown(m, i === told.length - 1 ? TOLD_CHARS : TEXT_CHARS)))
+
+  // Its last words first, then back from there while there is room; of its calls only the last few.
+  const last = news.findLast((m) => m.from === 'agent' || m.from === 'harness')
+  const calls = new Set(news.filter((m) => m.from === 'tool').slice(-CALLS_SHOWN))
+  const parts: string[] = []
+  let left = 0
+  let room = AGENT_TOKENS - tokens(head.join('\n'))
+  for (const m of news.toReversed()) {
+    const part = m.from === 'tool' && !calls.has(m) ? undefined : shown(m, m === last ? LAST_CHARS : TEXT_CHARS)
+    if (part === undefined || (parts.length && tokens(part) > room)) { left++; continue }
+    room -= tokens(part)
+    parts.unshift(part)
+  }
+  if (news.length) head.push(left ? `New, without ${left} smaller steps:` : 'New:')
+  if (agent.question) parts.push(`The question open on its screen${agent.last ? ` (its message is #${agent.last})` : ''}:\n${quoted([agent.question.text, ...agent.question.options.map((o) => `- ${o}`)].join('\n'))}`)
+  return [...head, ...parts].join('\n')
+}

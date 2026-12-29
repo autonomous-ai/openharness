@@ -4,8 +4,8 @@
  *
  *   npx tsx src/chief/brain/replay.ts <Chief's folder, or its events/> [--since 6h] [--every 30s] [--all]
  *
- * --since: only the last so many hours or days of it (24h unless said). --every: how often Think looks, by the events'
- * own clock; longer is faster. --all: also what it wrote about each agent it brought nothing for.
+ * --since: only the last so many hours or days of it (24h unless said). --every: how often Think takes a turn, by the
+ * events' own clock; longer is faster. --all: also what each look said, and what Think wrote.
  */
 import { homedir } from 'node:os'
 import { parseArgs } from 'node:util'
@@ -13,7 +13,7 @@ import type { ChiefMessage, Decision } from '../types.js'
 import { handles } from './check.js'
 import { clock, readKept, type Kept } from './kept.js'
 import { stamp } from './page.js'
-import type { Look, Rehearsal } from './rehearse.js'
+import type { Moment, Rehearsal } from './rehearse.js'
 
 const UNITS = { s: 1_000, m: 60_000, h: 60 * 60_000, d: 24 * 60 * 60_000 }
 /** "30s", "5m", "6h", "2d". */
@@ -54,9 +54,12 @@ export function* steps(from: number, to: number, every: number): Generator<numbe
   for (let at = from + every; at < to + every; at += every) yield at
 }
 
-export function summed({ looks, decisions }: Pick<Rehearsal, 'looks' | 'decisions'>, messages: number, agents: number, seconds: number): string {
-  const failed = looks.filter((l) => l.failed).length
-  return `${messages} messages of ${agents} agents, ${looks.length} looks in ${seconds} s${failed ? `, ${failed} not answered at first` : ''}: ${decisions.length} decisions, ${decisions.filter((d) => d.how === undefined).length} still open.`
+export function summed({ moments, decisions }: Pick<Rehearsal, 'moments' | 'decisions'>, messages: number, agents: number, seconds: number): string {
+  const looks = moments.flatMap((m) => m.looks)
+  const failed = moments.filter((m) => m.failed).length
+  const agreed = [3, 2, 1, 0].map((n) => looks.filter((l) => l.answers.filter((a) => a.bring).length === n).length)
+  return `${messages} messages of ${agents} agents, looked at ${looks.length} times in ${seconds} s: ${agreed[0]} that all three looks would bring, ${agreed[1]} two, ${agreed[2]} one, ${agreed[3]} none.`
+    + ` ${decisions.length} decisions, ${decisions.filter((d) => d.how === undefined).length} still open.${failed ? ` The session gave no answer at first ${failed} times.` : ''}`
 }
 
 async function main() {
@@ -71,11 +74,16 @@ async function main() {
   const { to } = clock(kept)
   const start = to - duration(values.since)
   const began = Date.now()
-  const print = (look: Look) => {
-    if (values.all) console.log(`\n${stamp(look.at)}  looked${look.failed ? `, ${look.failed}` : ''}\n${look.reply.trim().split('\n').map((l) => `    ${l}`).join('\n')}`)
-    for (const d of look.opened) console.log(`\n${told(d, kept)}`)
+  const names = handles(kept.agents)
+  const print = ({ at, looks, reply, failed, opened }: Moment) => {
+    if (values.all) {
+      console.log(`\n${stamp(at)}${failed ? `  the session gave no answer at first: ${failed}` : ''}`)
+      for (const { agent, answers } of looks) console.log(`  ${names.get(agent)}: ${answers.filter((a) => a.bring).length} of ${answers.length} would bring it\n${answers.map((a) => `    ${a.bring ? 'yes' : 'no '}  ${a.why}`).join('\n')}`)
+      if (reply) console.log(reply.trim().split('\n').map((l) => `    > ${l}`).join('\n'))
+    }
+    for (const d of opened) console.log(`\n${told(d, kept)}`)
   }
-  const done = await rehearse({ kept, start, looks: steps(start, to + 31 * 60_000, duration(values.every)), model, log: () => {}, told: print })
+  const done = await rehearse({ kept, start, times: steps(start, to + 31 * 60_000, duration(values.every)), model, log: () => {}, told: print })
   const within = [...kept.messages.values()].map((said) => said.filter((m) => Date.parse(m.at) > start).length).filter(Boolean)
   console.log(`\nHow each stands at the end\n${done.decisions.map((d) => `  ${d.id}  ${d.how ?? 'open'}  ${d.spoken}`).join('\n') || '  none was opened'}`)
   console.log(`\nThe page at the end\n${done.page || 'empty'}`)

@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 import type { Decision } from '../types.js'
 import { isOpen } from './check.js'
 import { CASE_NOW, caseId, CASES, scene, type Case } from './cases.js'
-import type { Rehearsal } from './rehearse.js'
+import type { Moment, Rehearsal } from './rehearse.js'
 
 const MINUTE = 60_000
 
@@ -41,6 +41,12 @@ export function judge(c: Case, { decisions }: Pick<Rehearsal, 'decisions'>): Ver
   return { rightly: 1, missed: 0, forNothing: decisions.filter((x) => x !== d && !replaced(x)), wrong }
 }
 
+/** What the looks at each agent made of it, a line for each look. */
+function judged(c: Case, { looks }: Pick<Moment, 'looks'>): string[] {
+  return looks.flatMap(({ agent, answers }) => [`Looks at ${c.agents.find((a) => caseId(a.name) === agent)?.name}: ${answers.filter((a) => a.bring).length} of ${answers.length} would bring it`,
+    ...answers.map((a) => `  ${a.bring ? 'yes' : 'no '}  ${a.why}${a.bring ? ` | ${a.spoken}` : ''}`)])
+}
+
 /** Each of [items] through [work], [atOnce] at a time. */
 async function each<T>(items: T[], atOnce: number, work: (item: T) => Promise<void>): Promise<void> {
   const left = [...items]
@@ -61,15 +67,15 @@ export async function score(cases: Case[], atOnce: number, run: (c: Case) => Pro
     sum.missed += v.missed
     sum.forNothing += v.forNothing.length
     if (v.rightly && !v.wrong.length) sum.well++
-    const unread = done.looks.filter((l) => l.failed).length
+    const failed = done.moments.flatMap((m) => m.failed ?? [])
     const what = v.missed ? 'MISSED' : v.forNothing.length ? 'FOR NOTHING' : v.wrong.length ? 'NOT WELL' : 'right'
     const lines = [`${what.padEnd(12)} ${c.name}`]
     if (what !== 'right') lines.push(`             tries: ${c.tries}`)
     if (v.wrong.length) lines.push(`             ${v.wrong.join('; ')}`)
-    if (unread) lines.push(`             ${unread} looks were not answered at first`)
+    if (failed.length) lines.push(`             the session gave no answer at first: ${failed.join(', ')}`)
     for (const d of done.decisions) lines.push(`             ${v.forNothing.includes(d) ? 'for nothing' : 'says'}: ${d.spoken} [${d.options.join(' | ')}] picks ${d.options[d.pick]}: ${d.why}`)
-    if (what !== 'right' || all) for (const l of done.looks) lines.push(...(all ? [l.batch] : []), l.reply || '(wrote nothing)')
-    print(lines.join('\n').replace(/\n(?! {13})/g, '\n             '))
+    if (what !== 'right' || all) for (const m of done.moments) lines.push(...judged(c, m), ...(all ? [m.batch] : []), m.reply && `Think wrote: ${m.reply}`)
+    print(lines.filter(Boolean).join('\n').replace(/\n(?! {13})/g, '\n             '))
   })
   const need = cases.filter((c) => c.brings).length
   return `Brought rightly ${sum.rightly} of ${need}, ${sum.well} of them said well. Missed ${sum.missed}. For nothing ${sum.forNothing}, in ${cases.length} cases.`
@@ -82,8 +88,8 @@ async function main() {
   const model = await rehearsalModel()
   const cases = CASES.filter((c) => !positionals.length || positionals.some((words) => c.name.includes(words)))
   console.log(await score(cases, Number(values['at-once']), (c) => {
-    const looks = (c.looks ?? [0]).map((m) => CASE_NOW + m * MINUTE)
-    return rehearse({ kept: scene(c), start: c.start === undefined ? looks[0]! - 60 * MINUTE : CASE_NOW + c.start * MINUTE, looks, rules: c.rules, model, log: () => {} })
+    const times = (c.times ?? [0]).map((m) => CASE_NOW + m * MINUTE)
+    return rehearse({ kept: scene(c), start: c.start === undefined ? times[0]! - 60 * MINUTE : CASE_NOW + c.start * MINUTE, times, rules: c.rules, model, log: () => {} })
   }, (text) => console.log(text), values.all))
 }
 
