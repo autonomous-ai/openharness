@@ -44,7 +44,7 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       const { pro } = world, from = pro.talks[0]?.at ?? Date.now(), at = (ms?: number) => ms === undefined ? '' : `${((ms - from) / 1_000).toFixed(1)} s`
       console.log(`---- talks ${pro.talks.map((talk) => `${talk.by} at ${at(talk.at)}, ${talk.over ?? 'on'} ${at(talk.overAt)}`).join(' · ')}\nheard ${pro.heard.map((one) => `${at(one.began)} ${one.text}`).join(' | ')}\nrefused ${JSON.stringify(pro.refused)}\nrows ${pro.rows.map(({ topic }) => topic).join(', ')}`)
       console.log(`---- what Chief did, and why\n${world.why()}`)
-      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]/.test(line)).slice(-50).join('\n')}`)
+      console.log(`---- daemon log\n${world.log.split('\n').filter((line) => /\[chief\]|chief: |chief · |\[inject\]|cable: (?:open|closed|dial )/.test(line)).slice(-50).join('\n')}`)
     }
     const mind = new StoryMind([PHONE, BUTTON, MAC].map(({ words, open }) => ({ when: words, open })), [{ when: /^yes/i, answer: decides }])
     world.relay.mind = mind.mind
@@ -66,6 +66,12 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
   const goesOn = async (world: ChiefWorld, words: string): Promise<string> => {
     expect(world.pro.isListening, `the microphone open for “${words}”`).toBe(true)
     return hears(world, () => world.tell(words))
+  }
+
+  /** As `goesOn`, once Chief has said what it is saying. */
+  const goesOnAfter = async (world: ChiefWorld, words: string): Promise<string> => {
+    await until('it to listen', () => world.pro.isListening || null, 15_000, 20)
+    return goesOn(world, words)
   }
 
   story('they begin with one touch, and Chief says nothing while they lead; five turns go on with no other', async (it, mind) => {
@@ -288,7 +294,12 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
     await sleep(30_000)
     expect(begun(it), 'begun within the hour').toBe(1)
     it.later(20 * MINUTE)
-    it.pro.swipe('light')
+    // One touch may be lost: a clock that jumps is a computer that slept, and its cables are opened anew.
+    for (let touch = 0; touch < 3 && begun(it) < 2; touch++) {
+      it.pro.passes(MINUTE)
+      it.pro.swipe('light')
+      await sleep(3_000)
+    }
     await until('Chief to begin once more', () => begun(it) === 2 || null, 90_000, 50)
     await until('it to listen', () => it.pro.isListening || null, 15_000, 20)
     const text = it.pro.heard.at(-1)!.text
@@ -449,6 +460,29 @@ describe.skipIf(!REAL_CLAUDE || !HAS_TALKS)('A talk with Chief', () => {
       await sleep(500)
     }
     expect(without).toEqual([])
+  })
+
+  // "Okay. Sent! The card 10 is ready. Print it?" "Not yet." "Shall I tell radio to wait with it?": that was the one before
+  // (chiefFirst.e2e.ts).
+  for (const words of ['Not yet.', 'No.', 'Not now.', 'Wait with that.']) story(`a no right after “Sent!” and the next question is to that question: ${words}`, async (it) => {
+    const [site, shop] = [await it.agent('site'), await it.agent('shop')]
+    await it.plug()
+    it.pro.setQuiet(true)
+    await it.says(site, PHONE.words)
+    await it.says(shop, BUTTON.words)
+    await it.pro.light(2)
+    it.pro.setQuiet(false)
+    await until('Chief to begin with both', () => it.pro.heard.some(({ answer }) => !answer) || null, 100_000, 50)
+    const first = await goesOnAfter(it, 'Yes.'), isPhone = first.includes(PHONE.spoken)
+    expect(isPhone || first.includes(BUTTON.spoken), first).toBe(true)
+    const second = await goesOnAfter(it, 'Yes.'), next = isPhone ? BUTTON : PHONE, [had, asks] = isPhone ? [site, shop] : [shop, site]
+    expect(second).toMatch(SAYS_SENT)
+    expect(second).toContain(next.spoken)
+    const said = await goesOnAfter(it, words)
+    await sleep(1_500)
+    expect(it.allGiven(had).map((text) => text.split('\n')[0]), `the one before got more; heard “${said}”`).toEqual(['Yes'])
+    expect(said, 'asked of the one before').not.toContain(isPhone ? 'site' : 'shop')
+    expect(it.allGiven(asks), `heard “${said}”`).toHaveLength(1)
   })
 
   // Where Chief stays silent the light stops thinking all the same, and they are listened to.

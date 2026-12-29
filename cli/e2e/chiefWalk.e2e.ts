@@ -5,7 +5,8 @@
  * get a word, which way it goes, and that "Sent" is said when it was and only then.
  *
  * `CHIEF_SEED=1,2,3` and `CHIEF_STEPS=100` walk other ways, one after another. With an even seed the model is asked for whom words are,
- * and what they say to the question, too, and is right about that nine times in ten. The world is that of chief.e2e.ts.
+ * and what they say to the question, too, and is right about that nine times in ten. `CHIEF_NAMES=main,fix,later,1` walks with agents that
+ * are called as words are that people say all day, and then they say those words too. The world is that of chief.e2e.ts.
  */
 import { describe, expect, it } from 'vitest'
 import { asked, said, SAYS_SENT, StoryMind } from './harness/chiefMind.js'
@@ -15,8 +16,8 @@ import { until } from './harness/daemon.js'
 
 const SEEDS = process.env.CHIEF_SEED?.split(',').map(Number) ?? [7]
 const STEPS = Number(process.env.CHIEF_STEPS ?? 40)
-const AGENTS = ['site', 'shop', 'docs', 'radio'] as const
-type Agent = (typeof AGENTS)[number]
+const AGENTS = process.env.CHIEF_NAMES?.split(',') ?? ['site', 'shop', 'docs', 'radio']
+type Agent = string
 
 /** What an agent asks: of a thing that is only its own. */
 const ASKS: Array<(thing: string) => { says: string; question: string; yes: string; no: string }> = [
@@ -28,14 +29,16 @@ const ASKS: Array<(thing: string) => { says: string; question: string; yes: stri
 const THINGS = ['Poster', 'Gate', 'Lamp', 'Bench', 'Flag', 'Stamp', 'Door', 'Kite']
 
 /** What they say, and what may come of it. */
-type Kind = 'yes' | 'no' | 'order' | 'both' | 'nothing'
+type Kind = 'yes' | 'no' | 'order' | 'both' | 'own' | 'nothing'
 const WORDS: Record<Kind, string[]> = {
   yes: ['Yes.', 'Yeah, go ahead.', 'Do it.', 'Sure.', 'Correct.', 'Okay.'],
   no: ['No.', 'No, leave it.', 'No need.', "Don't.", 'Not this one.', 'Forget it.'],
   order: AGENTS.map((name) => `Tell ${name} to use the short title.`),
   // An answer, and an order to another, in one breath.
   both: AGENTS.map((name) => `Yes, and tell ${name} to use the short title.`),
-  nothing: ["Hmm, I don't know.", 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Let me think.', 'Tell me more.', 'Later.', 'What else?', 'Tell it to stop.', 'They did a great job.', 'So, what do we eat tonight?', 'Wait.',
+  // What they want in words of their own: for the one whose question is before them, and never for the one that is called as a word in it.
+  own: process.env.CHIEF_NAMES ? ['Test it first.', 'Fix it later.', 'Not the main one.', 'Only one of them.', 'Merge it into main.', 'After the fix is in.'] : [],
+  nothing: [...(process.env.CHIEF_NAMES ? ['Give me one second.', 'What is the main thing?', 'Is the test green?', 'The fix is in.', 'I will do it later.', 'Delete the main branch.', 'We test on Friday.', 'One more time.'] : []), "Hmm, I don't know.", 'Maybe.', 'What would you do?', 'Is it really ready?', 'That was my phone, sorry.', 'Let me think.', 'Tell me more.', 'Later.', 'What else?', 'Tell it to stop.', 'They did a great job.', 'So, what do we eat tonight?', 'Wait.',
     'Mum, I will call you back in a minute.', 'Can you pass me the salt?', 'From now on ask me before anything is ordered.', 'What was that?', 'I am back.', 'Which one is that?', 'It rains again.', 'No idea.', 'Why?',
   ],
 }
@@ -142,6 +145,8 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       // Whom they may mean: who asked what Chief had just put to them, and whom it or they named.
       // "Only this one" is what was named before it.
       const thing = isIn ? thingOf(last) ?? pro.heard.slice(-6, since).map(({ text }) => thingOf(text)).findLast(Boolean) : undefined, meant = new Set<string>(AGENTS.filter((name) => new RegExp(`\\b${name}\\b`, 'i').test(`${last} ${words}`)))
+      // Only who is told something by its name is meant by a word that is one.
+      if (process.env.CHIEF_NAMES) for (const name of [...meant]) if (!new RegExp(`\\b(?:tell|ask) (?:agent )?${name}\\b`, 'i').test(words)) meant.delete(name)
       if (thing) meant.add(things.get(thing)!.agent)
       if (kind === 'nothing' && got.length) amiss(`“${words}” went to ${got.map(({ agent }) => agent).join(', ')}`)
       if (got.length > (kind === 'both' ? 2 : 1)) amiss(`“${words}” went to ${got.length}`)
@@ -163,6 +168,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
     }
 
     const steps: Array<[number, () => Promise<void>]> = [
+      ...(WORDS.own.length ? [[24, () => say(one(WORDS.own))]] satisfies Array<[number, () => Promise<void>]> : []),
       [30, () => say(one(WORDS.yes))], [22, () => say(one(WORDS.no))], [10, () => say(one(WORDS.order))], [8, () => say(one(WORDS.both))], [34, () => say(one(WORDS.nothing))],
       [14, bring],
       [12, async () => { note('they tap: what waits?'); const since = pro.heard.length, ends = pro.ended; pro.tap(); await until('an answer', () => pro.heard.length > since || pro.ended > ends || null, 60_000, 25).catch(() => note('  (no answer)')); await quiet(); const told = heard(since); if (pro.waiting && /nothing (?:needs|waits|is left)|all quiet/i.test(told)) amiss(`it said “${told}”, and ${pro.waiting} wait`) }],
@@ -186,7 +192,7 @@ describe.skipIf(!REAL_CLAUDE)('Chief on a walk', () => {
       if (seed % 2 === 0) {
         const isRight = () => modelRoll() < 0.9, ROOMS = /match|eat tonight|mum|salt|rains|great job/i
         world.relay.whom = (words) => (ROOMS.test(words) === isRight() ? 0.05 : 0.95)
-        world.relay.reads = (words) => ({ yes: '1', no: '2', both: '1', order: 'chief', nothing: /later|wait/i.test(words) ? 'later' : 'else' })[isRight() ? kindOf(words) : one(['yes', 'no', 'nothing'] as const, modelRoll)]
+        world.relay.reads = (words) => ({ yes: '1', no: '2', both: '1', order: 'chief', own: 'own', nothing: /later|wait/i.test(words) ? 'later' : 'else' })[isRight() ? kindOf(words) : one(['yes', 'no', 'nothing'] as const, modelRoll)]
       }
       await world.plug()
       gets()

@@ -47,9 +47,21 @@ it.skipIf(!REAL_CLAUDE)(`the first hour of somebody new, whose ${AGENTS} agents 
     // They look at it for a while.
     let told = 0
     const listen = () => { for (; told < pro.heard.length; told++) note(`Chief${pro.heard[told]!.answer ? '' : ', by itself'}, ${since(pro.heard[told]!.began)} after the plug: ${pro.heard[told]!.text}`) }
-    for (let at = 0; at < 90; at++) { await sleep(1_000); listen() }
+    for (let at = 0; at < 90 && !pro.heard.length; at++) { await sleep(1_000); listen() }
     note(`on DECISIONS: ${pro.rows.length}: ${pro.rows.map(({ topic, agent }) => `${topic} (${agent})`).join(', ')}`)
     const first = pro.heard[0]
+    // They take it up: a yes, a no, one put off, and what comes after the first three.
+    const given = () => all.reduce((sum, { id }) => sum + world.allGiven(id).length, 0), before = given()
+    for (const words of ['Yes.', 'Yes.', 'Not yet.', 'Later.', 'What else?', 'Enough for now.']) {
+      await until('to be heard', () => pro.isListening || !pro.talk || null, 15_000, 20)
+      const from = pro.heard.length
+      world.tell(words)
+      await until('an answer', () => pro.heard.length > from || null, 12_000, 20).catch(() => {})
+      await sleep(1_500)
+      told = pro.heard.length
+      note(`“${words}” → ${pro.heard.slice(from).map(({ text }) => `“${text}”`).join(' ') || 'nothing'}`)
+    }
+    expect(given() - before, 'answers that went to agents').toBe(2)
     pro.hangUp()
     for (let minute = 0; minute < 10; minute++) { world.later(MINUTE); pro.passes(MINUTE); if (minute % 3 === 0) pro.swipe(minute % 2 ? 'live' : 'light'); await sleep(2_000); listen() }
     note(`ten minutes later on DECISIONS: ${pro.rows.length}: ${pro.rows.map(({ topic }) => `${topic}, ${all.find((one) => one.thing === topic.toLowerCase())?.hours} h old`).join('; ')}`)

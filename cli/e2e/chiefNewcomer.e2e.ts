@@ -50,6 +50,15 @@ describe.skipIf(!REAL_CLAUDE)('Somebody new to Chief', () => {
     expect(it.allGiven(site)).toEqual([])
   })
 
+  story('plugs it in, and nothing waits', async (it, note) => {
+    for (const [name, words] of [['site', 'The new page is up.'], ['shop', 'The prices are in.']] as const) await it.says(await it.agent(name), words)
+    const plugged = Date.now()
+    await it.plug()
+    note(`the light is Chief's after ${((Date.now() - plugged) / 1_000).toFixed(1)} s`)
+    await sleep(75_000)
+    note(it.pro.heard.length ? it.pro.heard.map(({ text, began }) => `by itself after ${((began - plugged) / 1_000).toFixed(1)} s: “${text}”`).join(' ') : 'by itself: nothing in 75 s')
+  })
+
   story('says hello, asks who that is, what it can do and how to stop it', async (it, note, says) => {
     const site = await it.agent('site'), amiss: string[] = []
     await it.plug()
